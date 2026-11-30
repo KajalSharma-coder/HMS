@@ -1,0 +1,6 @@
+const mongoose=require('mongoose')
+const versionSchema=new mongoose.Schema({version:Number,body:String,whatsappTemplateName:String,updatedBy:{type:mongoose.Schema.Types.ObjectId,ref:'User'},updatedAt:{type:Date,default:Date.now}},{_id:false})
+const schema=new mongoose.Schema({hospital:{type:mongoose.Schema.Types.ObjectId,ref:'Hospital',required:true,index:true},eventType:{type:String,required:true},channel:{type:String,enum:['sms','whatsapp'],required:true},language:{type:String,enum:['en','hi'],required:true},body:{type:String,required:true,maxlength:1000},variables:{type:[String],default:[]},whatsappTemplateName:{type:String,default:''},essential:{type:Boolean,default:false},active:{type:Boolean,default:false},version:{type:Number,default:1},history:{type:[versionSchema],default:[]},updatedBy:{type:mongoose.Schema.Types.ObjectId,ref:'User'}},{timestamps:true})
+schema.index({hospital:1,eventType:1,channel:1,language:1,active:1})
+schema.index({hospital:1,eventType:1,channel:1,language:1},{unique:true,partialFilterExpression:{active:true},name:'one_active_notification_template_per_variant'})
+module.exports=mongoose.models.NotificationTemplate||mongoose.model('NotificationTemplate',schema)

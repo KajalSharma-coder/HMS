@@ -1,0 +1,32 @@
+import { useMemo, useState } from 'react'
+import { Check, RotateCcw, SwatchBook, PanelsTopLeft } from 'lucide-react'
+import { layouts as registryLayouts, themes as registryThemes } from '../../customization/presets'
+import { useCustomization } from '../../customization/useCustomization'
+
+export default function CustomizationPage({ user }) {
+  const { config, defaults, portal, setPortal, setTheme, setLayout, setMode, setLanguage, setDefaultLanguage, setAvailablePresets, availableThemes, availableLayouts, saveError, t, saveDraft, publishDraft, reset } = useCustomization()
+  const isSuperAdmin = user?.role === 'super_admin'
+  const hospitalId = user?.hospital?.id || user?.hospital?._id
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const filteredThemes = useMemo(() => registryThemes.filter(item => `${item.name} ${item.category} ${item.description}`.toLowerCase().includes(query.toLowerCase())), [query])
+  const filteredLayouts = useMemo(() => registryLayouts.filter(item => `${item.name} ${item.category} ${item.description}`.toLowerCase().includes(query.toLowerCase())), [query])
+  const pageSize = 20
+  const visibleThemes = filteredThemes.slice((page - 1) * pageSize, page * pageSize)
+  const visibleLayouts = filteredLayouts.slice((page - 1) * pageSize, page * pageSize)
+  const themes = visibleThemes
+  const layouts = visibleLayouts
+  function togglePreset(kind, id, enabled) {
+    const current = kind === 'theme' ? availableThemes : availableLayouts
+    const next = enabled ? [...current, id] : current.filter((value) => value !== id)
+    void setAvailablePresets(kind === 'theme' ? next : availableThemes, kind === 'layout' ? next : availableLayouts)
+  }
+  return <div className="custom-page">
+    <div className="custom-heading"><div><span className="eyebrow">{t('Workspace preferences')}</span><h1>{t('Appearance & language')}</h1><p>{t('Choose a visual style and page arrangement for this workspace.')}</p></div><div className="custom-heading-actions"><label>{t('Portal')}<select value={portal} onChange={(e) => setPortal(e.target.value)}><option value="admin">{t('Admin Portal')}</option><option value="patient">{t('Patient Portal')}</option></select></label><button className="btn-secondary" onClick={() => void saveDraft()}>{t('Save draft')}</button><button className="primary-btn" onClick={() => void publishDraft()}>{t('Publish')}</button><button className="btn-secondary" onClick={reset}><RotateCcw size={15}/>{t('Restore defaults')}</button></div></div>
+    {saveError && <p className="custom-save-error" role="alert">{t(saveError)}</p>}
+    <section className="panel custom-controls"><label>{t('Search presets')}<input value={query} onChange={(e) => { setQuery(e.target.value); setPage(1) }} placeholder={t('Search presets')} /></label><label>{t('Color mode')}<select value={config.mode} onChange={(e) => setMode(e.target.value)}><option value="system">{t('System preference')}</option><option value="light">{t('Light')}</option><option value="dark">{t('Dark')}</option></select></label><label>{t('Language')}<select value={config.language} onChange={(e) => setLanguage(e.target.value)}><option value="en">{t('English')}</option><option value="hi">{t('Hindi')}</option></select></label>{isSuperAdmin || hospitalId ? <label>{isSuperAdmin ? t('Platform default language') : t('Hospital default language')}<select value={config.defaultLanguage} onChange={(e) => setDefaultLanguage(e.target.value)}><option value="en">{t('English')}</option><option value="hi">{t('Hindi')}</option></select></label> : null}<p>{t(isSuperAdmin ? 'Platform defaults and preset availability are stored on the server. Display mode and language are local to this browser.' : 'Hospital theme, layout, and default language are stored on the server. Display mode and personal language are local to this browser.')}</p></section>
+    {isSuperAdmin && <section className="panel preset-governance"><div><h2>Available presets</h2><p>Super Admin controls which approved presets hospitals can select.</p></div><div className="preset-governance-grid">{themes.map((item) => <label key={item.id}><input type="checkbox" checked={availableThemes.includes(item.id)} onChange={(e) => togglePreset('theme', item.id, e.target.checked)}/>{t(item.name)}</label>)}{layouts.map((item) => <label key={item.id}><input type="checkbox" checked={availableLayouts.includes(item.id)} onChange={(e) => togglePreset('layout', item.id, e.target.checked)}/>{t(item.name)}</label>)}</div></section>}
+    <section className="custom-section"><div className="custom-section-title"><SwatchBook size={18}/><div><h2>{t('Theme gallery')}</h2><p>{availableThemes.length} approved presets · {t('Apply theme')}</p></div></div><div className="theme-grid">{themes.filter(({ id }) => availableThemes.includes(id)).map((theme) => <article className={`panel theme-card ${theme.id === config.theme ? 'is-selected' : ''}`} key={theme.id}><div className="theme-preview" style={{ '--preview-bg': theme.vars.bg, '--preview-surface': theme.vars.surface, '--preview-text': theme.vars.text, '--preview-primary': theme.vars.primary, '--preview-border': theme.vars.border }}><div className="preview-sidebar"/><div className="preview-content"><span/><span/><i/><b/></div></div><div className="theme-palette">{theme.colors.map((color) => <i key={color} style={{ backgroundColor: color }} />)}</div><h3>{t(theme.name)}{theme.id === defaults.theme && <span className="default-pill">{t('Default')}</span>}</h3><p>{t(theme.description)}</p><button className={theme.id === config.theme ? 'btn-secondary' : 'primary-btn'} onClick={() => setTheme(theme.id)}>{theme.id === config.theme ? <><Check size={14}/>{t('Applied')}</> : t('Apply theme')}</button></article>)}</div></section>
+    <section className="custom-section"><div className="custom-section-title"><PanelsTopLeft size={18}/><div><h2>{t('Layout presets')}</h2><p>Choose a shared navigation and page arrangement.</p></div></div><div className="layout-grid">{layouts.filter(({ id }) => availableLayouts.includes(id)).map((layout) => <button className={`panel layout-card ${layout.id === config.layout ? 'is-selected' : ''}`} key={layout.id} onClick={() => setLayout(layout.id)}><span className={`layout-sample ${layout.id}`}><i/><i/><i/><b/></span><strong>{t(layout.name)}</strong><small>{t(layout.description)}</small>{layout.id === config.layout && <Check size={16}/>}</button>)}</div></section>
+  </div>
+}

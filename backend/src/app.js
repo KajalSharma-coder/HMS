@@ -1,0 +1,160 @@
+const fs = require('fs')
+const path = require('path')
+const express = require('express')
+const helmet = require('helmet')
+const cors = require('cors')
+const cookieParser = require('cookie-parser')
+const morgan = require('morgan')
+const { rateLimit } = require('express-rate-limit')
+const authRoutes = require('./routes/auth')
+const dashboardRoutes = require('./routes/dashboard')
+const hospitalRoutes = require('./routes/hospitals')
+const userRoutes = require('./routes/users')
+const roleRoutes = require('./routes/roles')
+const patientRoutes = require('./routes/patients')
+const doctorRoutes = require('./routes/doctors')
+const departmentRoutes = require('./routes/departments')
+const publicPortalRoutes = require('./routes/publicPortal')
+const appointmentRoutes = require('./routes/appointments')
+const testRoutes = require('./routes/tests')
+const phase4PublicRoutes = require('./routes/phase4Public')
+const admissionRoutes = require('./routes/admissions')
+const revisitRoutes = require('./routes/revisits')
+const dischargeRoutes = require('./routes/discharges')
+const accountRoutes = require('./routes/accounts')
+const notificationRoutes = require('./routes/notifications')
+const operationsRoutes = require('./routes/operations')
+const operationsReportsRoutes = require('./routes/operationsReports')
+const generalInventoryRoutes = require('./routes/generalInventory')
+const prescriptionRoutes = require('./routes/prescriptions')
+const { notFound, errorHandler } = require('./middleware/errors')
+const app = express()
+app.disable('x-powered-by')
+app.set('trust proxy', 1)
+app.use(helmet({
+  frameguard: false,
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", 'https://checkout.razorpay.com'],
+      connectSrc: ["'self'", 'https://api.razorpay.com'],
+      frameSrc: ["'self'", 'https://checkout.razorpay.com', 'https://api.razorpay.com'],
+      frameAncestors: ["'self'", 'https://ais-dev-q3cnsqjk75dw74io62a2q4-948314846858.asia-northeast1.run.app', 'https://ais-pre-q3cnsqjk75dw74io62a2q4-948314846858.asia-northeast1.run.app', 'https://aistudio.google.com', 'https://*.aistudio.google.com'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+      objectSrc: ["'none'"],
+      upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
+    },
+  },
+}))
+
+const isOriginAllowed = (origin) => {
+  if (!origin) return true
+  if (origin === process.env.FRONTEND_URL) return true
+  if (origin.endsWith('.run.app') || origin.endsWith('.aistudio.google.com')) return true
+  if (process.env.NODE_ENV !== 'production' && (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))) return true
+  return false
+}
+
+app.use(cors({
+  origin: (origin, callback) => {
+    if (isOriginAllowed(origin)) {
+      callback(null, true)
+    } else {
+      callback(new Error('Blocked by CORS policy'))
+    }
+  },
+  credentials: true,
+}))
+
+app.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    if (req.path.startsWith('/api/v1/accounts/webhook') || req.path.startsWith('/api/v1/notifications/webhooks/')) {
+      return next()
+    }
+    const token = req.cookies?.[process.env.COOKIE_NAME || 'hms_token']
+    if (token) {
+      try {
+        const origin = req.headers.origin || (req.headers.referer ? new URL(req.headers.referer).origin : null)
+        if (origin && !isOriginAllowed(origin)) {
+          return res.status(403).json({ success: false, message: 'Cross-site request blocked by CSRF policy' })
+        }
+      } catch {}
+    }
+  }
+  next()
+})
+app.post('/api/v1/accounts/webhook', express.raw({ type: 'application/json', limit: '1mb' }), (req, res, next) => next())
+app.post('/api/v1/notifications/webhooks/meta',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
+app.post('/api/v1/notifications/webhooks/msg91',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
+app.use(express.json({ limit: '32kb' }))
+app.use(cookieParser())
+if (process.env.NODE_ENV !== 'test') app.use(morgan('tiny'))
+app.use('/api/v1', (req, res, next) => {
+  if (!req.path.includes('/branding/')) {
+    delete req.headers['if-none-match']
+    delete req.headers['if-modified-since']
+    res.set({
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+      Pragma: 'no-cache',
+      Expires: '0',
+    })
+  }
+  next()
+})
+app.use('/api/v1/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false, message: { success: false, message: 'Too many sign-in attempts. Try again later.' } }))
+app.get('/api/v1/health', (req, res) => res.json({ success: true, service: 'careflow-hms-api', status: 'ok' }))
+app.use('/api/v1/auth', authRoutes)
+app.use('/api/v1/dashboard', dashboardRoutes)
+app.use('/api/v1/hospitals', hospitalRoutes)
+app.use('/api/v1/users', userRoutes)
+app.use('/api/v1/roles', roleRoutes)
+app.use('/api/v1/patients', patientRoutes)
+app.use('/api/v1/doctors', doctorRoutes)
+app.use('/api/v1/departments', departmentRoutes)
+app.use('/api/v1/public', publicPortalRoutes)
+app.use('/api/v1/appointments', appointmentRoutes)
+app.use('/api/v1/tests', testRoutes)
+app.use('/api/v1/public', phase4PublicRoutes)
+app.use('/api/v1/admissions', admissionRoutes)
+app.use('/api/v1/revisits', revisitRoutes)
+app.use('/api/v1/discharges', dischargeRoutes)
+app.use('/api/v1/accounts', accountRoutes)
+app.use('/api/v1/notifications',notificationRoutes)
+app.use('/api/v1/operations', prescriptionRoutes)
+app.use('/api/v1/operations', generalInventoryRoutes)
+app.use('/api/v1/operations', operationsRoutes)
+app.use('/api/v1/operations', operationsReportsRoutes)
+
+app.use('/api', notFound)
+const frontendDist = path.resolve(__dirname, '../../frontend/dist')
+const frontendIndex = path.join(frontendDist, 'index.html')
+if (fs.existsSync(frontendDist)) {
+  app.use(express.static(frontendDist))
+}
+app.get('*', (req, res, next) => {
+  if (fs.existsSync(frontendIndex)) {
+    return res.sendFile(frontendIndex)
+  }
+  return notFound(req, res, next)
+})
+
+app.use((err, req, res, next) => {
+  if (
+    err.name === 'MongooseError' ||
+    err.name === 'MongoNetworkError' ||
+    err.name === 'MongoServerSelectionError' ||
+    (err.message && (err.message.includes('buffering timed out') || err.message.includes('Client must be connected')))
+  ) {
+    console.warn('[AI Studio] Database offline — returning JSON error response')
+    return res.status(500).json({
+      success: false,
+      message: 'Database connection is unavailable. Please verify MongoDB connectivity and IP allowlist, then try again.',
+      error: 'Database connection unavailable',
+    })
+  }
+  next(err)
+})
+app.use(errorHandler)
+module.exports = app

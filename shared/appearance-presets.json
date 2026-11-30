@@ -1,0 +1,23 @@
+{
+  "themes": [
+    { "id": "care-teal", "name": "Care Teal", "description": "A calm, elegant clinical light theme.", "colors": ["#0d9488", "#14b8a6", "#f6f8fc"], "vars": { "primary": "#0d9488", "secondary": "#14b8a6", "accent": "#0f766e", "bg": "#f6f8fc", "surface": "#ffffff", "text": "#0f172a", "border": "#e2e8f0" } },
+    { "id": "ocean-blue", "name": "Ocean Blue", "description": "Clear blue with cool surfaces.", "colors": ["#245b9b", "#4b9ad1", "#eef5fc"], "vars": { "primary": "#245b9b", "secondary": "#4b9ad1", "accent": "#e39c52", "bg": "#f2f6fb", "surface": "#ffffff", "text": "#192a3c", "border": "#dce6f0" } },
+    { "id": "forest", "name": "Forest", "description": "Grounded greens and warm neutrals.", "colors": ["#356b4b", "#79a66a", "#f2f6ef"], "vars": { "primary": "#356b4b", "secondary": "#79a66a", "accent": "#c58b50", "bg": "#f4f6f1", "surface": "#ffffff", "text": "#24352a", "border": "#e2e8dd" } },
+    { "id": "lavender", "name": "Lavender", "description": "Soft violet for a gentle workspace.", "colors": ["#6657a6", "#9c8acb", "#f4f1fb"], "vars": { "primary": "#6657a6", "secondary": "#9c8acb", "accent": "#d78b8b", "bg": "#f7f5fb", "surface": "#ffffff", "text": "#28243a", "border": "#e8e3f1" } },
+    { "id": "sunrise", "name": "Sunrise", "description": "Warm coral accents and ivory.", "colors": ["#a8483c", "#df8a62", "#fff6ef"], "vars": { "primary": "#a8483c", "secondary": "#df8a62", "accent": "#d1a644", "bg": "#fbf6f2", "surface": "#ffffff", "text": "#392924", "border": "#eee2d9" } },
+    { "id": "slate", "name": "Slate", "description": "Focused, understated contrast.", "colors": ["#42566d", "#71869b", "#f0f3f6"], "vars": { "primary": "#42566d", "secondary": "#71869b", "accent": "#3f9b90", "bg": "#f2f4f6", "surface": "#ffffff", "text": "#1e2b38", "border": "#dfe4e8" } },
+    { "id": "rose", "name": "Rose", "description": "Muted rose with neutral surfaces.", "colors": ["#9b4d65", "#ce8194", "#fbf2f5"], "vars": { "primary": "#9b4d65", "secondary": "#ce8194", "accent": "#b58b4e", "bg": "#faf5f6", "surface": "#ffffff", "text": "#38252d", "border": "#eee1e6" } },
+    { "id": "amber", "name": "Amber", "description": "Golden accents with deep evergreen.", "colors": ["#566c36", "#b08b39", "#f8f6ed"], "vars": { "primary": "#566c36", "secondary": "#b08b39", "accent": "#b86642", "bg": "#f7f6f0", "surface": "#ffffff", "text": "#303328", "border": "#e7e4d8" } },
+    { "id": "midnight", "name": "Midnight", "description": "Dark surfaces for low light.", "colors": ["#70c8bb", "#88a9e8", "#18232e"], "vars": { "primary": "#70c8bb", "secondary": "#88a9e8", "accent": "#efb26d", "bg": "#111a23", "surface": "#1b2733", "text": "#e8eff5", "border": "#31404d" } },
+    { "id": "high-contrast", "name": "High Contrast", "description": "Strong text and clear boundaries.", "colors": ["#005a9c", "#007e67", "#ffffff"], "vars": { "primary": "#005a9c", "secondary": "#007e67", "accent": "#a84400", "bg": "#f5f7fa", "surface": "#ffffff", "text": "#101820", "border": "#9aa8b5" } }
+  ],
+  "layouts": [
+    { "id": "classic", "name": "Classic sidebar", "description": "Full sidebar with familiar header." },
+    { "id": "compact", "name": "Compact sidebar", "description": "More room for tables and dashboards." },
+    { "id": "top-nav", "name": "Top navigation", "description": "Navigation links along the page header." },
+    { "id": "minimal", "name": "Minimal dashboard", "description": "Compact controls and a focused canvas." },
+    { "id": "spacious", "name": "Spacious dashboard", "description": "Comfortable spacing for larger screens." }
+  ],
+  "defaultTheme": "care-teal",
+  "defaultLayout": "classic"
+}

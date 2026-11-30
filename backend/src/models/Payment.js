@@ -1,0 +1,22 @@
+const mongoose = require('mongoose')
+
+const schema = new mongoose.Schema({
+  paymentId: { type: String, required: true, unique: true, immutable: true, index: true },
+  hospital: { type: mongoose.Schema.Types.ObjectId, ref: 'Hospital', required: true, index: true, immutable: true },
+  patient: { type: mongoose.Schema.Types.ObjectId, ref: 'Patient', required: true, index: true, immutable: true },
+  serviceType: { type: String, enum: ['appointment','test_booking','admission','revisit','discharge'], required: true, immutable: true },
+  serviceReference: { type: mongoose.Schema.Types.ObjectId, required: true, immutable: true },
+  amountPaise: { type: Number, required: true, min: 1, immutable: true }, currency: { type: String, required: true, default: 'INR', immutable: true },
+  status: { type: String, enum: ['created','pending','authorized','captured','failed','partially_refunded','refunded'], default: 'created', index: true },
+  paymentMethod: { type: String, default: '' }, gatewayOrderId: { type: String, default: '', index: true }, gatewayPaymentId: { type: String, default: '', index: true },
+  activeServiceKey: { type: String, default: undefined },
+  description: { type: String, required: true }, referenceNumber: { type: String, default: '', immutable: true }, capturedAt: { type: Date, default: null }, refundPaise: { type: Number, default: 0, min: 0 },
+  gatewayStatusAt: { type: Date, default: null },
+  timeline: [{ status: String, at: { type: Date, default: Date.now }, source: String, note: String }],
+}, { timestamps: true })
+schema.index({ hospital: 1, gatewayOrderId: 1 }, { unique: true, partialFilterExpression: { gatewayOrderId: { $type: 'string', $gt: '' } } })
+schema.index({ hospital: 1, gatewayPaymentId: 1 }, { unique: true, partialFilterExpression: { gatewayPaymentId: { $type: 'string', $gt: '' } }, name: 'hospital_gateway_payment_unique' })
+schema.index({ hospital: 1, patient: 1, createdAt: -1 })
+schema.index({ activeServiceKey: 1 }, { unique: true, sparse: true })
+schema.index({ serviceType: 1, serviceReference: 1, status: 1 })
+module.exports = mongoose.models.Payment || mongoose.model('Payment', schema)

@@ -1,0 +1,308 @@
+const { Router } = require('express')
+const crypto = require('node:crypto')
+const mongoose = require('mongoose')
+const { body, validationResult } = require('express-validator')
+const { rateLimit } = require('express-rate-limit')
+const { protect, requirePermission, requireAnyPermission } = require('../middleware/auth')
+const { resolveHospital, hospitalFilter } = require('../services/tenant')
+const { quote, createGatewayOrder, gatewayConfigured, validCheckoutSignature, capture, paise } = require('../services/payments')
+const Payment = require('../models/Payment')
+const Patient = require('../models/Patient')
+const Hospital = require('../models/Hospital')
+const LedgerEntry = require('../models/LedgerEntry')
+const WebhookEvent = require('../models/PaymentWebhookEvent')
+const Invoice = require('../models/Invoice')
+const Refund = require('../models/Refund')
+const Expense = require('../models/Expense')
+const { createTextPdf } = require('../utils/pdf')
+const { loadReceiptLogo } = require('../utils/receiptLogo')
+const { recordAudit } = require('../utils/audit')
+const { requirePatientPortal } = require('../middleware/patientPortal')
+const { finalizeRefund } = require('../services/payments')
+const { notifyEvent } = require('../services/notifications')
+const router = Router()
+const orderLimit = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false })
+function message(error) { return error.message || 'Payment request failed' }
+function zonedBoundary(date, timeZone, firstOfMonth = false) { const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(date).reduce((o,p)=>(o[p.type]=p.value,o),{}); const y=Number(parts.year),m=Number(parts.month),d=firstOfMonth?1:Number(parts.day); const localAsUtc=Date.UTC(y,Number(parts.month)-1,Number(parts.day),Number(parts.hour),Number(parts.minute),Number(parts.second)); const offset=localAsUtc-Math.floor(date.getTime()/1000)*1000; return new Date(Date.UTC(y,m-1,d)-offset) }
+async function createOrReusePayment(hospitalId, patient, serviceType, serviceReference) {
+  const hospital = await Hospital.findById(hospitalId).select('name settings.payment')
+  if (!hospital?.settings?.payment?.enabled) throw new Error('Online payments are disabled for this hospital')
+  const quoteData = await quote(serviceType, serviceReference, hospitalId, patient._id)
+  const activeServiceKey = `${hospitalId}:${serviceType}:${quoteData.service._id}`
+  let payment = await Payment.findOne({ activeServiceKey })
+  if (payment?.gatewayOrderId) return { payment, hospital }
+  try { payment = await Payment.create({ paymentId: `PAY-${crypto.randomUUID()}`, hospital: hospitalId, patient: patient._id, serviceType, serviceReference: quoteData.service._id, amountPaise: quoteData.amountPaise, currency: hospital.settings.payment.currency || 'INR', description: quoteData.description, status: 'pending', activeServiceKey, timeline: [{ status: 'created', source: 'api' }] }) } catch (error) { if (error.code === 11000) { const concurrent = await Payment.findOne({ activeServiceKey }); if (concurrent?.gatewayOrderId) return { payment: concurrent, hospital }; } throw error }
+  try { const order = await createGatewayOrder(payment); payment.gatewayOrderId = order.id; payment.timeline.push({ status: 'pending', source: 'gateway_order' }); await payment.save(); return { payment, hospital } }
+  catch (error) { payment.status = 'failed'; payment.activeServiceKey = undefined; payment.timeline.push({ status: 'failed', source: 'gateway_order' }); await payment.save(); throw error }
+}
+async function submitRefundToGateway(refund, actorId, source) {
+  const payment=await Payment.findById(refund.payment);if(!payment?.gatewayPaymentId)throw new Error('Captured gateway payment reference is unavailable')
+  const reserved=await Refund.aggregate([{$match:{payment:payment._id,_id:{$ne:refund._id},status:{$in:['approved','processing']}}},{$group:{_id:null,total:{$sum:'$amountPaise'}}}]);if((reserved[0]?.total||0)+refund.amountPaise>payment.amountPaise-payment.refundPaise)throw new Error('Refund amount is no longer available')
+  refund.status='approved';refund.approvedBy=actorId;refund.timeline.push({status:'approved',actor:actorId,source});await refund.save();refund.status='processing';refund.timeline.push({status:'processing',actor:actorId,source});await refund.save()
+  let response,gateway
+  try{response=await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}/refund`,{method:'POST',headers:{Authorization:`Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}`,'Content-Type':'application/json'},body:JSON.stringify({amount:refund.amountPaise,notes:{refundId:refund.refundId,reason:refund.reason}})});gateway=await response.json()}catch(error){refund.status='failed';refund.timeline.push({status:'failed',actor:actorId,source:'gateway_transport'});await refund.save();throw error}
+  if(!response.ok||!gateway.id||gateway.amount!==refund.amountPaise){refund.status='failed';refund.timeline.push({status:'failed',actor:actorId,source:'gateway'});await refund.save();throw new Error('Gateway did not accept the refund')}
+  refund.gatewayRefundId=gateway.id
+  if(gateway.status==='processed')return finalizeRefund(refund,gateway.id,'gateway_response')
+  if(gateway.status==='failed'){refund.status='failed';refund.timeline.push({status:'failed',actor:actorId,source:'gateway_response'})}
+  await refund.save();return refund
+}
+
+router.post('/portal/:slug/orders', requirePatientPortal, orderLimit, [body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge']), body('serviceReference').isString().isLength({ min: 3, max: 80 })], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid payment details' })
+    if (!gatewayConfigured()) return res.status(503).json({ success: false, message: 'Razorpay test mode is not configured' })
+    const patient = await Patient.findById(req.patientPortal.patientId).select('_id patientId fullName')
+    const { payment, hospital } = await createOrReusePayment(req.patientPortal.hospitalId, patient, req.body.serviceType, req.body.serviceReference)
+    return res.status(201).json({ success: true, data: { paymentId: payment.paymentId, orderId: payment.gatewayOrderId, keyId: process.env.RAZORPAY_KEY_ID, amount: payment.amountPaise, currency: payment.currency, hospitalName: hospital.name, patientName: patient.fullName, serviceDescription: payment.description } })
+  } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'A payment order is already being created. Retry shortly.' }); if (/not payable|not found|not configured|already paid|no payable|disabled|estimate/.test(error.message)) return res.status(400).json({ success: false, message: message(error) }); return next(error) }
+})
+
+router.post('/portal/:slug/verify', requirePatientPortal, [body('razorpay_order_id').isString(), body('razorpay_payment_id').isString(), body('razorpay_signature').isHexadecimal().isLength({ min: 64, max: 64 })], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid verification details' })
+    const payment = await Payment.findOne({ gatewayOrderId: req.body.razorpay_order_id, hospital: req.patientPortal.hospitalId, patient: req.patientPortal.patientId })
+    if (!payment) return res.status(404).json({ success: false, message: 'Payment order not found' })
+    if (!validCheckoutSignature(payment.gatewayOrderId, req.body.razorpay_payment_id, req.body.razorpay_signature)) return res.status(400).json({ success: false, message: 'Payment signature is invalid' })
+    if (['captured','partially_refunded','refunded'].includes(payment.status)) return res.json({ success: true, data: { paymentId: payment.paymentId, status: payment.status } })
+    const response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(req.body.razorpay_payment_id)}`, { headers: { Authorization: `Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}` } })
+    const remote = await response.json()
+    if (!response.ok || remote.order_id !== payment.gatewayOrderId || remote.amount !== payment.amountPaise || remote.currency !== payment.currency) return res.status(400).json({ success: false, message: 'Gateway payment does not match this order' })
+    if (remote.status === 'captured') { const done = await capture(payment, remote.id, remote.method, 'patient_checkout'); return res.json({ success: true, data: { paymentId: done.paymentId, status: done.status } }) }
+    if (remote.status === 'authorized') { payment.status = 'authorized'; payment.gatewayPaymentId = remote.id; payment.gatewayStatusAt = remote.created_at ? new Date(remote.created_at * 1000) : new Date(); payment.timeline.push({ status: 'authorized', source: 'patient_checkout' }); await payment.save(); return res.json({ success: true, data: { paymentId: payment.paymentId, status: 'authorized' } }) }
+    return res.json({ success: true, data: { paymentId: payment.paymentId, status: 'pending' } })
+  } catch (error) { return next(error) }
+})
+
+router.get('/portal/:slug/history', requirePatientPortal, async (req, res, next) => {
+  try { const rows = await Payment.find({ hospital: req.patientPortal.hospitalId, patient: req.patientPortal.patientId }).select('paymentId serviceType serviceReference description amountPaise currency status createdAt capturedAt').sort({ createdAt: -1 }).limit(50).lean(); const invoices=await Invoice.find({hospital:req.patientPortal.hospitalId,patient:req.patientPortal.patientId,payment:{$in:rows.map(r=>r._id)}}).select('_id payment invoiceNumber').lean(); const map=new Map(invoices.map(i=>[String(i.payment),i])); return res.json({ success: true, data: { payments: rows.map(r=>({...r,invoice:map.get(String(r._id))||null})) } }) } catch (error) { return next(error) }
+})
+router.get('/portal/:slug/status/:paymentId', requirePatientPortal, async(req,res,next)=>{try{const payment=await Payment.findOne({paymentId:req.params.paymentId,hospital:req.patientPortal.hospitalId,patient:req.patientPortal.patientId}).select('_id paymentId status').lean();if(!payment)return res.status(404).json({success:false,message:'Payment not found'});const invoice=payment.status==='captured'?await Invoice.findOne({payment:payment._id}).select('_id invoiceNumber').lean():null;return res.json({success:true,data:{paymentId:payment.paymentId,status:payment.status,invoice}})}catch(error){return next(error)}})
+router.get('/portal/:slug/invoices/:invoiceId.pdf', requirePatientPortal, async (req, res, next) => {
+  try { const invoice = await Invoice.findOne({ _id: req.params.invoiceId, hospital: req.patientPortal.hospitalId, patient: req.patientPortal.patientId }).lean(); if (!invoice) return res.status(404).json({ success: false, message: 'Receipt not found' }); const logo=await loadReceiptLogo(invoice.hospitalSnapshot.logoUrl); const pdf = createTextPdf(invoice.hospitalSnapshot.name, [`Receipt ${invoice.invoiceNumber}`, invoice.hospitalSnapshot.address, `Patient: ${invoice.patientSnapshot.name} (${invoice.patientSnapshot.patientId})`, `Service: ${invoice.serviceDescription}`, `Amount paid: ${invoice.currency} ${(invoice.amountPaise / 100).toFixed(2)}`, `Payment: ${invoice.gatewayPaymentId || invoice.payment}`, `Date: ${invoice.paidAt.toISOString()}`],logo); res.setHeader('Content-Type','application/pdf'); res.setHeader('Content-Disposition',`attachment; filename="${invoice.invoiceNumber.replace(/[^A-Za-z0-9-]/g,'_')}.pdf"`); return res.send(pdf) } catch (error) { return next(error) }
+})
+
+router.post('/orders', protect, requirePermission('accounts:create'), orderLimit, [body('patientId').isMongoId(), body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge']), body('serviceReference').isMongoId()], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid payment details' })
+    if (!gatewayConfigured()) return res.status(503).json({ success: false, message: 'Razorpay test mode is not configured' })
+    const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const patient = await Patient.findOne({ _id: req.body.patientId, hospital: scope.hospitalId, isActive: true }).select('_id patientId fullName')
+    if (!patient) return res.status(404).json({ success: false, message: 'Patient not found' })
+    const { payment, hospital } = await createOrReusePayment(scope.hospitalId, patient, req.body.serviceType, req.body.serviceReference)
+    return res.status(201).json({ success: true, data: { paymentId: payment.paymentId, orderId: payment.gatewayOrderId, keyId: process.env.RAZORPAY_KEY_ID, amount: payment.amountPaise, currency: payment.currency, hospitalName: hospital.name, patientName: patient.fullName, serviceDescription: payment.description } })
+  } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'A payment order is already being created for this service. Retry in a moment.' }); if (/not payable|not found|no payable|disabled|configured|estimate/.test(error.message)) return res.status(400).json({ success: false, message: message(error) }); return next(error) }
+})
+
+router.post('/verify', protect, requirePermission('accounts:create'), [body('razorpay_order_id').isString().isLength({ min: 3, max: 100 }), body('razorpay_payment_id').isString().isLength({ min: 3, max: 100 }), body('razorpay_signature').isHexadecimal().isLength({ min: 64, max: 64 })], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid verification details' })
+    const payment = await Payment.findOne({ gatewayOrderId: req.body.razorpay_order_id, ...hospitalFilter(req, req.body.hospitalId) })
+    if (!payment) return res.status(404).json({ success: false, message: 'Payment order not found' })
+    if (!validCheckoutSignature(payment.gatewayOrderId, req.body.razorpay_payment_id, req.body.razorpay_signature)) return res.status(400).json({ success: false, message: 'Payment signature is invalid' })
+    if (['captured','partially_refunded','refunded'].includes(payment.status)) return res.json({ success: true, data: { paymentId: payment.paymentId, status: payment.status } })
+    const auth = `Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}`
+    const response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(req.body.razorpay_payment_id)}`, { headers: { Authorization: auth } }); const remote = await response.json()
+    if (!response.ok || remote.order_id !== payment.gatewayOrderId || remote.amount !== payment.amountPaise || remote.currency !== payment.currency || !['authorized','captured'].includes(remote.status)) return res.status(400).json({ success: false, message: 'Gateway payment details do not match this order' })
+    if (remote.status === 'authorized') { payment.status = 'authorized'; payment.gatewayPaymentId = remote.id; payment.gatewayStatusAt = remote.created_at ? new Date(remote.created_at * 1000) : new Date(); payment.timeline.push({ status: 'authorized', source: 'gateway_verification' }); await payment.save(); return res.json({ success: true, data: { paymentId: payment.paymentId, status: payment.status } }) }
+    const updated = await capture(payment, remote.id, remote.method, 'checkout_verification')
+    return res.json({ success: true, data: { paymentId: updated.paymentId, status: updated.status } })
+  } catch (error) { return next(error) }
+})
+
+router.post('/offline-payments', protect, requirePermission('accounts:create'), [body('patientId').isMongoId(), body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge']), body('serviceReference').isString().isLength({ min: 3, max: 80 }), body('amountPaise').isInt({ min: 1 }), body('paymentMethod').isIn(['cash','bank_transfer','card','upi']), body('referenceNumber').isString().trim().isLength({ min: 3, max: 100 })], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid offline payment details' })
+    const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const patient = await Patient.findOne({ _id: req.body.patientId, hospital: scope.hospitalId, isActive: true }).select('_id')
+    if (!patient) return res.status(404).json({ success: false, message: 'Patient not found' })
+    const reference = req.body.referenceNumber.trim(); if (await Payment.exists({ hospital: scope.hospitalId, gatewayPaymentId: `OFFLINE-${reference}` })) return res.status(409).json({ success: false, message: 'Payment reference already recorded' })
+    const quoted = await quote(req.body.serviceType, req.body.serviceReference, scope.hospitalId, patient._id)
+    const amountPaise = Number(req.body.amountPaise); if (amountPaise > quoted.amountPaise) return res.status(400).json({ success: false, message: 'Offline payment exceeds the outstanding balance' })
+    const payment = await Payment.create({ paymentId: `PAY-${crypto.randomUUID()}`, hospital: scope.hospitalId, patient: patient._id, serviceType: req.body.serviceType, serviceReference: quoted.service._id, amountPaise, currency: 'INR', description: quoted.description, status: 'pending', paymentMethod: req.body.paymentMethod, referenceNumber: reference, gatewayPaymentId: `OFFLINE-${reference}`, timeline: [{ status: 'created', source: 'offline' }] })
+    const captured = await require('../services/payments').capture(payment, `OFFLINE-${reference}`, req.body.paymentMethod, 'offline')
+    await recordAudit(req, { action: 'accounts.offline_payment.record', hospital: scope.hospitalId, resource: 'Payment', resourceId: captured._id })
+    return res.status(201).json({ success: true, data: { payment: captured } })
+  } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'Payment reference already recorded' }); if (/not payable|no payable|not found|already paid/.test(error.message)) return res.status(400).json({ success: false, message: error.message }); return next(error) }
+})
+
+router.get('/expenses', protect, requirePermission('accounts:view'), async (req, res, next) => { try { const filter = hospitalFilter(req, req.query.hospitalId); if (req.query.status) filter.status = req.query.status; const page = Math.max(1, Number(req.query.page) || 1), limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25)); const [expenses, total] = await Promise.all([Expense.find(filter).populate('createdBy approvedBy', 'name').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Expense.countDocuments(filter)]); return res.json({ success: true, data: { expenses, pagination: { page, limit, total, pages: Math.ceil(total / limit) } } }) } catch (error) { return next(error) } })
+router.post('/expenses', protect, requirePermission('accounts:create'), [body('category').isString().trim().isLength({ min: 2, max: 80 }), body('amountPaise').isInt({ min: 1 }), body('description').isString().trim().isLength({ min: 3, max: 500 }), body('referenceNumber').isString().trim().isLength({ min: 3, max: 100 }), body('paymentMethod').isIn(['cash', 'bank_transfer', 'card', 'upi'])], async (req, res, next) => { try { if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid expense details' }); const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error }); const expense = await Expense.create({ ...req.body, hospital: scope.hospitalId, createdBy: req.user._id }); await recordAudit(req, { action: 'accounts.expense.create', hospital: scope.hospitalId, resource: 'Expense', resourceId: expense._id }); return res.status(201).json({ success: true, data: { expense } }) } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'Expense reference already recorded' }); return next(error) } })
+router.post('/expenses/:id/approve', protect, requireAnyPermission('accounts:approve', 'accounts:manage'), async (req, res, next) => { const session = await mongoose.startSession(); try { const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error }); let expense; await session.withTransaction(async () => { expense = await Expense.findOne({ _id: req.params.id, hospital: scope.hospitalId, status: 'requested' }).session(session); if (!expense) throw Object.assign(new Error('Expense request not found'), { status: 404 }); expense.status = 'approved'; expense.approvedBy = req.user._id; await expense.save({ session }); await LedgerEntry.create([{ hospital: expense.hospital, entryId: `LED-${crypto.randomUUID()}`, entryType: 'expense_recorded', referenceId: expense._id, transactionReference: expense.referenceNumber, paymentMethod: expense.paymentMethod, status: expense.status, debitPaise: expense.amountPaise, amountPaise: expense.amountPaise, currency: 'INR', description: `${expense.category}: ${expense.description}`, createdBy: req.user._id }], { session }) }); await recordAudit(req, { action: 'accounts.expense.approve', hospital: scope.hospitalId, resource: 'Expense', resourceId: expense._id }); return res.json({ success: true, data: { expense } }) } catch (error) { return next(error) } finally { await session.endSession() } })
+
+router.get('/transactions', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try {
+    const filter = hospitalFilter(req, req.query.hospitalId)
+    if (req.query.status) filter.status = req.query.status
+    if (req.query.serviceType) filter.serviceType = req.query.serviceType
+    if (req.query.search) { const safe = String(req.query.search).trim().slice(0, 80).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); filter.$or = [{ paymentId: new RegExp(safe, 'i') }, { gatewayPaymentId: new RegExp(safe, 'i') }, { gatewayOrderId: new RegExp(safe, 'i') }, { description: new RegExp(safe, 'i') }] }
+    if (req.query.from || req.query.to) { filter.createdAt = {}; if (req.query.from && !Number.isNaN(Date.parse(req.query.from))) filter.createdAt.$gte = new Date(req.query.from); if (req.query.to && !Number.isNaN(Date.parse(req.query.to))) filter.createdAt.$lte = new Date(req.query.to) }
+    const page = Math.max(1, Number(req.query.page) || 1), limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20))
+    const [rows, total] = await Promise.all([Payment.find(filter).populate('patient','patientId fullName').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Payment.countDocuments(filter)])
+    return res.json({ success: true, data: { transactions: rows, pagination: { page, limit, total, pages: Math.ceil(total / limit) } } })
+  } catch (error) { return next(error) }
+})
+router.get('/transactions/:id', protect, requirePermission('accounts:view'), async (req,res,next)=>{try{const ref=mongoose.isValidObjectId(req.params.id)?[{_id:req.params.id}]:[];const payment=await Payment.findOne({$or:[...ref,{paymentId:req.params.id}],...hospitalFilter(req,req.query.hospitalId)}).populate('patient','patientId fullName').populate('hospital','name code').lean();if(!payment)return res.status(404).json({success:false,message:'Transaction not found'});const refunds=await Refund.find({payment:payment._id}).sort({createdAt:1}).lean();const invoice=await Invoice.findOne({payment:payment._id}).lean();const timeline=[...(payment.timeline||[]),...refunds.flatMap(r=>(r.timeline||[]).map(e=>({...e,refund:true})))].sort((a,b)=>new Date(a.at)-new Date(b.at));return res.json({success:true,data:{transaction:payment,refunds,invoice,timeline}})}catch(error){return next(error)}})
+
+router.get('/summary', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try {
+    const filter = hospitalFilter(req, req.query.hospitalId), now = new Date(); const timezoneHospitalId=req.user.role==='super_admin'?req.query.hospitalId:req.user.hospital?._id; const timezoneHospital=timezoneHospitalId?await Hospital.findById(timezoneHospitalId).select('settings.timezone'):null; const timezone=timezoneHospital?.settings?.timezone||'Asia/Kolkata'; const today=zonedBoundary(now,timezone); const month=zonedBoundary(now,timezone,true)
+    if (req.query.from || req.query.to) { filter.capturedAt = {}; if (req.query.from && Number.isNaN(Date.parse(req.query.from))) return res.status(400).json({ success:false,message:'Invalid start date' }); if (req.query.to && Number.isNaN(Date.parse(req.query.to))) return res.status(400).json({ success:false,message:'Invalid end date' }); if(req.query.from)filter.capturedAt.$gte=new Date(req.query.from);if(req.query.to)filter.capturedAt.$lte=new Date(req.query.to) }
+    if (req.query.serviceType && ['appointment','test_booking','admission','revisit','discharge'].includes(req.query.serviceType)) filter.serviceType = req.query.serviceType
+    const capturedFilter = { ...filter, status: { $in: ['captured','partially_refunded','refunded'] } }
+    const expenseFilter = { ...hospitalFilter(req, req.query.hospitalId), status: 'approved' }; if (filter.capturedAt) expenseFilter.createdAt = filter.capturedAt
+    const ledgerFilter = hospitalFilter(req, req.query.hospitalId); if (filter.capturedAt) ledgerFilter.createdAt = filter.capturedAt
+    const [captured, pending, failed, refunds, todayRows, monthRows, ledger, expenses, departmentRevenue] = await Promise.all([
+      Payment.aggregate([{ $match: capturedFilter }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
+      Payment.aggregate([{ $match: { ...filter, status: { $in: ['created','pending','authorized'] } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
+      Payment.countDocuments({ ...filter, status: 'failed' }),
+      Payment.aggregate([{ $match: { ...filter } }, { $group: { _id: null, total: { $sum: '$refundPaise' } } }]),
+      Payment.aggregate([{ $match: { ...capturedFilter, capturedAt: { $gte: today } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
+      Payment.aggregate([{ $match: { ...capturedFilter, capturedAt: { $gte: month } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
+      LedgerEntry.aggregate([{ $match: filter }, { $group: { _id: '$entryType', total: { $sum: '$amountPaise' } } }]),
+      Expense.aggregate([{ $match: expenseFilter }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
+      LedgerEntry.aggregate([{ $match: { ...ledgerFilter, entryType: 'payment_received' } }, { $group: { _id: '$department', amount: { $sum: '$creditPaise' } } }, { $sort: { amount: -1 } }]),
+    ])
+    const [dailyRevenue, monthlyRevenue, serviceRevenue, paymentMethods, outstanding, admissions] = await Promise.all([
+      Payment.aggregate([{ $match: capturedFilter }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$capturedAt', timezone: 'Asia/Kolkata' } }, amount: { $sum: '$amountPaise' } } }, { $sort: { _id: 1 } }, { $limit: 90 }]),
+      Payment.aggregate([{ $match: capturedFilter }, { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$capturedAt', timezone: 'Asia/Kolkata' } }, amount: { $sum: '$amountPaise' } } }, { $sort: { _id: 1 } }, { $limit: 36 }]),
+      Payment.aggregate([{ $match: capturedFilter }, { $group: { _id: '$serviceType', amount: { $sum: '$amountPaise' } } }]),
+      Payment.aggregate([{ $match: capturedFilter }, { $group: { _id: { $ifNull: ['$paymentMethod','Unknown'] }, amount: { $sum: '$amountPaise' } } }]),
+      require('../models/DischargeRequest').aggregate([{ $match: hospitalFilter(req, req.query.hospitalId) }, { $group: { _id: null, amount: { $sum: '$billing.pendingAmount' } } }]),
+      require('../models/Admission').find({ ...hospitalFilter(req, req.query.hospitalId), estimatedChargesPaise: { $gt: 0 }, status: { $nin: ['rejected','cancelled','discharged'] } }).select('hospital estimatedChargesPaise advancePaidPaise').lean(),
+    ])
+    const totalCollections = captured[0]?.total || 0, totalRefunds = refunds[0]?.total || 0
+    const admissionHospitals = await Hospital.find({ _id: { $in: admissions.map(a=>a.hospital) } }).select('settings.payment.admissionAdvance').lean(); const policyByHospital = new Map(admissionHospitals.map(h=>[String(h._id),h.settings?.payment?.admissionAdvance]))
+    const admissionOutstanding = admissions.reduce((sum,a)=>{const p=policyByHospital.get(String(a.hospital));if(!p?.value)return sum;const due=p.type==='percentage'?Math.round(a.estimatedChargesPaise*p.value/100):paise(p.value);return sum+Math.max(0,due-a.advancePaidPaise)},0)
+    const expensePaise = expenses[0]?.total || 0
+    return res.json({ success: true, data: { currency: 'INR', grossCollections: totalCollections / 100, totalCollections: totalCollections / 100, todayCollections: (todayRows[0]?.total || 0) / 100, monthlyCollections: (monthRows[0]?.total || 0) / 100, pendingPayments: (pending[0]?.total || 0) / 100, pendingAmount: (pending[0]?.total || 0) / 100, failedPayments: failed, totalRefunds: totalRefunds / 100, netCollections: (totalCollections - totalRefunds) / 100, expenses: expensePaise / 100, netCashFlow: (totalCollections - totalRefunds - expensePaise) / 100, outstandingReceivables: (outstanding[0]?.amount || 0) + admissionOutstanding / 100, dailyRevenue: dailyRevenue.map(x=>({date:x._id,amount:x.amount/100})), monthlyRevenue:monthlyRevenue.map(x=>({month:x._id,amount:x.amount/100})), serviceRevenue:serviceRevenue.map(x=>({service:x._id,amount:x.amount/100})), departmentRevenue:departmentRevenue.map(x=>({department:x._id,amount:x.amount/100})), paymentMethods:paymentMethods.map(x=>({method:x._id,amount:x.amount/100})), ledger: ledger.map((row) => ({ type: row._id, amount: row.total / 100 })) } })
+  } catch (error) { return next(error) }
+})
+
+router.get('/settings', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try { const scope = await resolveHospital(req, req.query.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error }); const hospital = await Hospital.findById(scope.hospitalId).select('settings.payment'); return res.json({ success: true, data: { payment: hospital?.settings?.payment || { enabled: false, mode: 'test', currency: 'INR', invoicePrefix: 'INV', refundApprovalRequired: true } } }) } catch (error) { return next(error) }
+})
+router.put('/settings', protect, requirePermission('accounts:manage'), [body('enabled').isBoolean(), body('currency').optional().equals('INR'), body('invoicePrefix').optional().isString().trim().isLength({ min: 1, max: 12 }).matches(/^[A-Za-z0-9-]+$/), body('refundApprovalRequired').optional().isBoolean(), body('admissionAdvance.type').optional().isIn(['fixed','percentage']), body('admissionAdvance.value').optional().isFloat({ min: 0.01 })], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid payment settings' })
+    const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const hospital = await Hospital.findById(scope.hospitalId)
+    const policy = req.body.admissionAdvance
+    if (policy?.type === 'percentage' && Number(policy.value) > 100) return res.status(400).json({ success: false, message: 'Admission advance percentage cannot exceed 100' })
+    if (policy && (policy.type !== 'fixed' && policy.type !== 'percentage')) return res.status(400).json({ success: false, message: 'Admission advance policy type is required' })
+    hospital.settings.payment = { ...hospital.settings.payment?.toObject?.(), enabled: req.body.enabled, mode: 'test', currency: 'INR', invoicePrefix: req.body.invoicePrefix || hospital.settings.payment?.invoicePrefix || 'INV', refundApprovalRequired: req.body.refundApprovalRequired ?? true, ...(policy ? { admissionAdvance: policy } : {}) }
+    await hospital.save(); await recordAudit(req, { action: 'accounts.payment_settings.update', hospital: hospital._id, resource: 'HospitalPaymentSettings', resourceId: hospital._id })
+    return res.json({ success: true, data: { payment: hospital.settings.payment } })
+  } catch (error) { return next(error) }
+})
+
+router.patch('/admissions/:id/estimate', protect, requirePermission('accounts:edit'), [body('estimatedCharges').isFloat({ min: 0.01, max: 100000000 })], async (req, res, next) => {
+  try { if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid admission estimate' }); const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error }); const Admission = require('../models/Admission'); const admission = await Admission.findOne({ hospital: scope.hospitalId, $or: [{ admissionId: req.params.id.toUpperCase() }, ...(mongoose.isValidObjectId(req.params.id) ? [{ _id: req.params.id }] : [])] }); if (!admission) return res.status(404).json({ success: false, message: 'Admission not found' }); const estimate = paise(Number(req.body.estimatedCharges)); if (estimate < admission.advancePaidPaise) return res.status(400).json({ success:false,message:'Estimate cannot be lower than the advance already paid' }); admission.estimatedChargesPaise = estimate; await admission.save(); await recordAudit(req, { action: 'accounts.admission_estimate.update', hospital: admission.hospital, resource: 'Admission', resourceId: admission._id }); return res.json({ success: true, data: { admissionId: admission.admissionId, estimatedChargesPaise: admission.estimatedChargesPaise } }) } catch (error) { return next(error) }
+})
+
+router.post('/refunds', protect, requirePermission('accounts:create'), [body('paymentId').isMongoId(), body('amountPaise').isInt({ min: 1 }), body('reason').isString().trim().isLength({ min: 3, max: 500 })], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid refund request' })
+    const payment = await Payment.findOne({ _id: req.body.paymentId, ...hospitalFilter(req, req.body.hospitalId) }); if (!payment || !['captured','partially_refunded'].includes(payment.status)) return res.status(404).json({ success: false, message: 'Captured payment not found' })
+    const reserved = await Refund.aggregate([{ $match: { payment: payment._id, status: { $in: ['requested','approved','processing','processed'] } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]); const remaining = payment.amountPaise - (reserved[0]?.total || 0)
+    const amountPaise = Number(req.body.amountPaise); if (amountPaise > remaining) return res.status(400).json({ success: false, message: 'Refund exceeds remaining refundable amount' })
+    const duplicate = await Refund.findOne({ payment: payment._id, amountPaise, status: { $in: ['requested','approved','processing','processed'] } }); if (duplicate) return res.status(409).json({ success: false, message: 'A refund for this amount is already active or completed' })
+    const refund = await Refund.create({ refundId: `RFD-${crypto.randomUUID()}`, hospital: payment.hospital, payment: payment._id, amountPaise, reason: req.body.reason, requestedBy: req.user._id, timeline: [{ status: 'requested', actor: req.user._id, source: 'api' }] }); void notifyEvent({hospitalId:payment.hospital,patientId:payment.patient,eventType:'refund_initiated',idempotencyKey:'refund:'+refund._id+':initiated',variables:{amount:'INR '+(amountPaise/100).toFixed(2)}}); const setting=await Hospital.findById(payment.hospital).select('settings.payment.refundApprovalRequired'); if(setting?.settings?.payment?.refundApprovalRequired===false){try{await submitRefundToGateway(refund,req.user._id,'self_service_permission')}catch(error){await recordAudit(req,{action:'accounts.refund.auto_process_failed',hospital:payment.hospital,resource:'Refund',resourceId:refund._id});return res.status(502).json({success:false,message:error.message,data:{refund}})}} await recordAudit(req, { action: setting?.settings?.payment?.refundApprovalRequired===false?'accounts.refund.auto_process':'accounts.refund.request', hospital: payment.hospital, resource: 'Refund', resourceId: refund._id }); return res.status(201).json({ success: true, data: { refund } })
+  } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate refund request' }); return next(error) }
+})
+router.get('/refunds', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try { const filter = hospitalFilter(req, req.query.hospitalId); if (req.query.status) filter.status = req.query.status; const rows = await Refund.find(filter).populate('payment','paymentId amountPaise patient').populate('requestedBy','name').populate('approvedBy','name').sort({ createdAt: -1 }).limit(200).lean(); return res.json({ success: true, data: { refunds: rows } }) } catch (error) { return next(error) }
+})
+router.post('/refunds/:id/approve', protect, requireAnyPermission('accounts:approve','accounts:manage'), async (req, res, next) => {
+  try {
+    const refund = await Refund.findOne({ _id: req.params.id, ...hospitalFilter(req, req.body.hospitalId) }); if (!refund) return res.status(404).json({ success: false, message: 'Refund request not found' }); if (refund.status !== 'requested') return res.status(409).json({ success: false, message: 'Refund request is not awaiting approval' })
+    try { await submitRefundToGateway(refund,req.user._id,'approval') } catch(error) { return res.status(error.message==='Refund amount is no longer available'?409:502).json({success:false,message:error.message,data:{refund}}) }
+    await recordAudit(req, { action: 'accounts.refund.approve', hospital: refund.hospital, resource: 'Refund', resourceId: refund._id }); return res.json({ success: true, data: { refund } })
+  } catch (error) { return next(error) }
+})
+router.post('/refunds/:id/reject', protect, requireAnyPermission('accounts:approve','accounts:manage'), async (req, res, next) => {
+  try { const refund = await Refund.findOne({ _id: req.params.id, status: 'requested', ...hospitalFilter(req, req.body.hospitalId) }); if (!refund) return res.status(404).json({ success: false, message: 'Refund request not found' }); refund.status = 'rejected'; refund.approvedBy = req.user._id; refund.timeline.push({ status: 'rejected', actor: req.user._id, source: 'admin' }); await refund.save(); await recordAudit(req, { action: 'accounts.refund.reject', hospital: refund.hospital, resource: 'Refund', resourceId: refund._id }); return res.json({ success: true, data: { refund } }) } catch (error) { return next(error) }
+})
+
+router.get('/invoices', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try { const filter = hospitalFilter(req, req.query.hospitalId); if (req.query.patientId) filter.patient = req.query.patientId; const page = Math.max(1, Number(req.query.page) || 1), limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25)); if (req.query.search) { const safe = String(req.query.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0,50); filter.$or = [{ invoiceNumber: new RegExp(safe,'i') }, { serviceDescription: new RegExp(safe,'i') }] } const [invoices,total] = await Promise.all([Invoice.find(filter).populate('patient','patientId fullName').sort({ createdAt:-1 }).skip((page-1)*limit).limit(limit).lean(), Invoice.countDocuments(filter)]); return res.json({ success:true, data:{ invoices, pagination:{ page,limit,total,pages:Math.ceil(total/limit) } } }) } catch (error) { return next(error) }
+})
+router.get('/invoices/:id.pdf', protect, requirePermission('accounts:view'), async (req,res,next)=>{ try { const invoice=await Invoice.findOne({ _id:req.params.id, ...hospitalFilter(req,req.query.hospitalId) }).lean(); if(!invoice)return res.status(404).json({success:false,message:'Invoice not found'}); const logo=await loadReceiptLogo(invoice.hospitalSnapshot.logoUrl); const pdf=createTextPdf(invoice.hospitalSnapshot.name,[`Receipt ${invoice.invoiceNumber}`,invoice.hospitalSnapshot.address,`Patient: ${invoice.patientSnapshot.name} (${invoice.patientSnapshot.patientId})`,invoice.patientSnapshot.address,`Service: ${invoice.serviceDescription}`,`Amount paid: ${invoice.currency} ${(invoice.amountPaise/100).toFixed(2)}`,`Payment method: ${invoice.paymentMethod||'Razorpay'}`,`Gateway reference: ${invoice.gatewayPaymentId||'N/A'}`,`Date: ${invoice.paidAt.toISOString()}`],logo); res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`attachment; filename="${invoice.invoiceNumber.replace(/[^A-Za-z0-9-]/g,'_')}.pdf"`);return res.send(pdf) }catch(error){return next(error)} })
+router.get('/invoices/:id', protect, requirePermission('accounts:view'), async (req,res,next)=>{ try { const invoice=await Invoice.findOne({ _id:req.params.id, ...hospitalFilter(req,req.query.hospitalId) }).populate('patient','patientId fullName').lean(); if(!invoice)return res.status(404).json({success:false,message:'Invoice not found'}); return res.json({success:true,data:{invoice}}) } catch(error){return next(error)} })
+router.get('/ledger', protect, requirePermission('accounts:view'), async(req,res,next)=>{try{const filter=hospitalFilter(req,req.query.hospitalId);const entries=await LedgerEntry.find(filter).sort({createdAt:-1}).limit(500).lean();return res.json({success:true,data:{entries}})}catch(error){return next(error)}})
+router.post('/ledger/adjustments', protect, requirePermission('accounts:manage'), [body('paymentId').isMongoId(), body('amountPaise').isInt({min:1,max:100000000000}), body('direction').isIn(['debit','credit']), body('reason').isString().trim().isLength({min:5,max:500})], async(req,res,next)=>{
+  try {
+    if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Invalid ledger correction'})
+    const scope=await resolveHospital(req,req.body.hospitalId);if(scope.error)return res.status(scope.status).json({success:false,message:scope.error})
+    const payment=await Payment.findOne({_id:req.body.paymentId,hospital:scope.hospitalId,status:{$in:['captured','partially_refunded','refunded']}}).select('_id paymentId hospital amountPaise')
+    if(!payment)return res.status(404).json({success:false,message:'Captured transaction not found'})
+    const amountPaise=Number(req.body.amountPaise);if(!Number.isSafeInteger(amountPaise)||amountPaise>payment.amountPaise)return res.status(400).json({success:false,message:'Correction amount must be a positive paise amount no greater than the original capture'})
+    const adjustmentReference=`ADJ-${crypto.randomUUID()}`,session=await mongoose.startSession();let entry
+    try{await session.withTransaction(async()=>{[entry]=await LedgerEntry.create([{hospital:payment.hospital,entryId:`LED-${crypto.randomUUID()}`,entryType:'adjustment',referenceId:payment._id,originalTransactionReference:payment.paymentId,adjustmentReference,debitPaise:req.body.direction==='debit'?amountPaise:0,creditPaise:req.body.direction==='credit'?amountPaise:0,amountPaise,currency:'INR',description:req.body.reason.trim(),createdBy:req.user._id}],{session});await require('../models/AuditLog').create([{actor:req.user._id,hospital:payment.hospital,action:'accounts.ledger.adjustment',resource:'LedgerEntry',resourceId:String(entry._id),ip:req.ip}],{session})})}finally{await session.endSession()}
+    return res.status(201).json({success:true,data:{entry}})
+  }catch(error){if(error.code===11000)return res.status(409).json({success:false,message:'An adjustment already exists for this transaction'});return next(error)}
+})
+router.get('/reconciliation', protect, requirePermission('accounts:manage'), async(req,res,next)=>{try{
+  const filter=hospitalFilter(req,req.query.hospitalId),gatewayBacked=req.query.gateway==='true'||req.query.mode==='gateway'
+  const [payments,paymentLedger,refunds,refundLedger,invoices,missingPaymentRefs,missingRefundRefs]=await Promise.all([
+    Payment.aggregate([{$match:{...filter,status:{$in:['captured','partially_refunded','refunded']}}},{$group:{_id:null,total:{$sum:'$amountPaise'},count:{$sum:1}}}]),LedgerEntry.aggregate([{$match:{...filter,entryType:'payment_received'}},{$group:{_id:null,total:{$sum:'$creditPaise'},count:{$sum:1}}}]),Refund.aggregate([{$match:{...filter,status:'processed'}},{$group:{_id:null,total:{$sum:'$amountPaise'},count:{$sum:1}}}]),LedgerEntry.aggregate([{$match:{...filter,entryType:'refund_issued'}},{$group:{_id:null,total:{$sum:'$debitPaise'},count:{$sum:1}}}]),Invoice.aggregate([{$match:filter},{$group:{_id:null,total:{$sum:'$amountPaise'},count:{$sum:1}}}]),Payment.countDocuments({...filter,status:{$in:['captured','partially_refunded','refunded']},gatewayPaymentId:{$in:['',null]}}),Refund.countDocuments({...filter,status:'processed',gatewayRefundId:{$in:['',null]}})
+  ])
+  const p=payments[0]||{total:0,count:0},pl=paymentLedger[0]||{total:0,count:0},r=refunds[0]||{total:0,count:0},rl=refundLedger[0]||{total:0,count:0},i=invoices[0]||{total:0,count:0},discrepancies=[]
+  if(p.total!==pl.total||p.count!==pl.count)discrepancies.push({type:'payment_ledger',payments:p,ledger:pl});if(r.total!==rl.total||r.count!==rl.count)discrepancies.push({type:'refund_ledger',refunds:r,ledger:rl});if(p.total!==i.total||p.count!==i.count)discrepancies.push({type:'invoice_payment',payments:p,invoices:i});if(missingPaymentRefs)discrepancies.push({type:'captured_payment_missing_gateway_reference',count:missingPaymentRefs});if(missingRefundRefs)discrepancies.push({type:'processed_refund_missing_gateway_reference',count:missingRefundRefs})
+  if(!gatewayBacked)return res.json({success:true,data:{mode:'database_only',label:'Database-only reconciliation',status:discrepancies.length?'discrepancy':'reconciled',discrepancies}})
+  if(!gatewayConfigured())return res.status(503).json({success:false,message:'Razorpay Test Mode is not configured for gateway reconciliation',data:{mode:'gateway_backed',label:'Gateway-backed reconciliation'}})
+  const localPayments=await Payment.find({...filter,status:{$in:['captured','partially_refunded','refunded']}}).sort({capturedAt:1}).limit(100).lean(),localRefunds=await Refund.find({...filter,status:{$in:['processed','processing','approved']}}).limit(300).lean(),byPayment=new Map(localPayments.map(x=>[String(x._id),x])),gatewayFindings=[]
+  const auth=`Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}`
+  for(const payment of localPayments){
+    if(!payment.gatewayPaymentId){gatewayFindings.push({type:'missing_gateway_payment_id',paymentId:payment.paymentId});continue}
+    try{
+      const response=await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}`,{headers:{Authorization:auth},signal:AbortSignal.timeout(8000)});if(response.status===404){gatewayFindings.push({type:'gateway_payment_missing',paymentId:payment.paymentId});continue}if(!response.ok){gatewayFindings.push({type:'gateway_api_failure',paymentId:payment.paymentId,httpStatus:response.status});continue}
+      const remote=await response.json();const localEntry=await LedgerEntry.findOne({hospital:payment.hospital,referenceId:payment._id,entryType:'payment_received'}).select('creditPaise').lean();const invoice=await Invoice.findOne({payment:payment._id}).select('amountPaise gatewayPaymentId').lean()
+      if(remote.id!==payment.gatewayPaymentId||remote.order_id!==payment.gatewayOrderId)gatewayFindings.push({type:'gateway_payment_reference_mismatch',paymentId:payment.paymentId})
+      const orderResponse=await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(payment.gatewayOrderId)}`,{headers:{Authorization:auth},signal:AbortSignal.timeout(8000)});if(orderResponse.status===404)gatewayFindings.push({type:'gateway_order_missing',paymentId:payment.paymentId});else if(!orderResponse.ok)gatewayFindings.push({type:'gateway_api_failure',paymentId:payment.paymentId,httpStatus:orderResponse.status});else{const remoteOrder=await orderResponse.json();if(remoteOrder.id!==payment.gatewayOrderId||remoteOrder.receipt!==payment.paymentId)gatewayFindings.push({type:'gateway_local_payment_reference_mismatch',paymentId:payment.paymentId});if(remoteOrder.amount!==payment.amountPaise||remoteOrder.currency!==payment.currency)gatewayFindings.push({type:'gateway_order_amount_mismatch',paymentId:payment.paymentId})}
+      if(remote.amount!==payment.amountPaise||remote.currency!==payment.currency)gatewayFindings.push({type:'gateway_payment_amount_mismatch',paymentId:payment.paymentId,localAmountPaise:payment.amountPaise,gatewayAmountPaise:remote.amount})
+      const expectedStatus=payment.status==='captured'?'captured':payment.status==='refunded'?'captured':'captured';if(remote.status!==expectedStatus)gatewayFindings.push({type:'gateway_payment_status_mismatch',paymentId:payment.paymentId,localStatus:payment.status,gatewayStatus:remote.status})
+      if(!localEntry||localEntry.creditPaise!==payment.amountPaise)gatewayFindings.push({type:'gateway_payment_ledger_mismatch',paymentId:payment.paymentId})
+      if(!invoice||invoice.amountPaise!==payment.amountPaise||invoice.gatewayPaymentId!==payment.gatewayPaymentId)gatewayFindings.push({type:'gateway_payment_invoice_mismatch',paymentId:payment.paymentId})
+    }catch{gatewayFindings.push({type:'gateway_api_failure',paymentId:payment.paymentId})}
+  }
+  for(const refund of localRefunds){const payment=byPayment.get(String(refund.payment))||await Payment.findOne({_id:refund.payment,...filter}).lean();if(!payment?.gatewayPaymentId){gatewayFindings.push({type:'refund_missing_gateway_payment',refundId:refund.refundId});continue}try{const response=await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}/refunds`,{headers:{Authorization:auth},signal:AbortSignal.timeout(8000)});if(!response.ok){gatewayFindings.push({type:response.status===404?'gateway_refund_records_missing':'gateway_api_failure',refundId:refund.refundId,httpStatus:response.status});continue}const payload=await response.json(),items=payload.items||[],remote=items.find(x=>x.id===refund.gatewayRefundId);if(!remote){gatewayFindings.push({type:'gateway_refund_missing',refundId:refund.refundId});continue}if(remote.amount!==refund.amountPaise||remote.payment_id!==payment.gatewayPaymentId||remote.status!==(refund.status==='processed'?'processed':refund.status))gatewayFindings.push({type:'gateway_refund_mismatch',refundId:refund.refundId,localStatus:refund.status,gatewayStatus:remote.status});const entry=await LedgerEntry.findOne({hospital:refund.hospital,referenceId:refund._id,entryType:'refund_issued'}).select('debitPaise').lean();if(refund.status==='processed'&&(!entry||entry.debitPaise!==refund.amountPaise))gatewayFindings.push({type:'gateway_refund_ledger_mismatch',refundId:refund.refundId})}catch{gatewayFindings.push({type:'gateway_api_failure',refundId:refund.refundId})}}
+  return res.json({success:true,data:{mode:'gateway_backed',label:'Razorpay Test Mode gateway-backed reconciliation (read-only)',status:gatewayFindings.length||discrepancies.length?'discrepancy':'reconciled',databaseDiscrepancies:discrepancies,gatewayDiscrepancies:gatewayFindings,checkedPayments:localPayments.length,checkedRefunds:localRefunds.length,limit:100}})
+}catch(error){return next(error)}})
+
+router.post('/webhook', async (req, res) => {
+  const raw = req.body; const secret = process.env.RAZORPAY_WEBHOOK_SECRET
+  if (!Buffer.isBuffer(raw) || !secret) return res.status(400).json({ success: false, message: 'Webhook is not configured' })
+  const signature = req.get('x-razorpay-signature') || ''; const expected = crypto.createHmac('sha256', secret).update(raw).digest(); let supplied
+  try { supplied = Buffer.from(signature, 'hex') } catch { supplied = Buffer.alloc(0) }
+  if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) return res.status(400).json({ success: false, message: 'Invalid webhook signature' })
+  let event; try { event = JSON.parse(raw.toString('utf8')) } catch { return res.status(400).json({ success: false, message: 'Invalid webhook payload' }) }
+  const eventId = req.get('x-razorpay-event-id'); if (!eventId) return res.status(400).json({ success: false, message: 'Missing webhook event identifier' })
+  try {
+    const exists = await WebhookEvent.findOne({ eventId }); if (exists) return res.json({ success: true, duplicate: true })
+    if (event.event === 'payment.captured') {
+      const entity = event.payload?.payment?.entity
+      const payment = entity && await Payment.findOne({ gatewayOrderId: entity.order_id })
+      if (payment && entity.amount === payment.amountPaise && entity.currency === payment.currency) await capture(payment, entity.id, entity.method, 'webhook')
+    }
+    if (event.event === 'payment.failed') {
+      const entity = event.payload?.payment?.entity; const payment = entity && await Payment.findOne({ gatewayOrderId: entity.order_id, status: { $nin: ['captured','partially_refunded','refunded'] } })
+      const eventAt=entity?.created_at?new Date(entity.created_at*1000):new Date()
+      if (payment && entity.amount === payment.amountPaise && entity.currency === payment.currency && (!payment.gatewayStatusAt||eventAt>=payment.gatewayStatusAt)) { payment.status = 'failed'; payment.gatewayStatusAt=eventAt; payment.gatewayPaymentId = entity.id || payment.gatewayPaymentId; payment.activeServiceKey = undefined; payment.timeline.push({ status: 'failed', source: 'webhook' }); await payment.save();void notifyEvent({hospitalId:payment.hospital,patientId:payment.patient,eventType:'payment_failed',idempotencyKey:`payment:${payment._id}:failed:${eventId}`,variables:{amount:`INR ${(payment.amountPaise/100).toFixed(2)}`}}) }
+    }
+    if (event.event === 'payment.authorized') {
+      const entity=event.payload?.payment?.entity; const payment=entity&&await Payment.findOne({gatewayOrderId:entity.order_id,status:{$nin:['captured','partially_refunded','refunded']}})
+      const eventAt=entity?.created_at?new Date(entity.created_at*1000):new Date()
+      if(payment&&entity.amount===payment.amountPaise&&entity.currency===payment.currency&&(!payment.gatewayStatusAt||eventAt>=payment.gatewayStatusAt)){payment.status='authorized';payment.gatewayStatusAt=eventAt;payment.gatewayPaymentId=entity.id;payment.timeline.push({status:'authorized',source:'webhook'});await payment.save()}
+    }
+    if (event.event === 'refund.processed' || event.event === 'refund.failed') {
+      const entity = event.payload?.refund?.entity; const refund = entity && await Refund.findOne({ $or: [{ gatewayRefundId: entity.id }, { refundId: entity.notes?.refundId }] })
+      const refundPayment = refund && await Payment.findById(refund.payment)
+      if (refund && event.event === 'refund.processed' && refundPayment?.gatewayPaymentId === entity.payment_id && entity.amount === refund.amountPaise) await finalizeRefund(refund, entity.id)
+      if (refund && event.event === 'refund.failed' && ['processing','approved'].includes(refund.status)) { refund.status = 'failed'; refund.timeline.push({ status: 'failed', source: 'webhook' }); await refund.save() }
+    }
+    await WebhookEvent.create({ eventId, eventType: event.event })
+    return res.json({ success: true })
+  } catch (error) { if (error.code === 11000) return res.json({ success: true, duplicate: true }); console.error('Payment webhook processing failed'); return res.status(500).json({ success: false, message: 'Webhook processing failed' }) }
+})
+module.exports = router

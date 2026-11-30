@@ -1,0 +1,86 @@
+const crypto = require('node:crypto')
+const mongoose = require('mongoose')
+const Payment = require('../models/Payment')
+const LedgerEntry = require('../models/LedgerEntry')
+const Appointment = require('../models/Appointment')
+const TestBooking = require('../models/TestBooking')
+const Admission = require('../models/Admission')
+const Revisit = require('../models/Revisit')
+const DischargeRequest = require('../models/DischargeRequest')
+const Invoice = require('../models/Invoice')
+const Patient = require('../models/Patient')
+const Hospital = require('../models/Hospital')
+const Refund = require('../models/Refund')
+const { nextCounter } = require('./sequence')
+const { notifyEvent } = require('./notifications')
+
+const models = { appointment: Appointment, test_booking: TestBooking, admission: Admission, revisit: Revisit, discharge: DischargeRequest }
+function paise(amount) { if (!Number.isFinite(amount) || amount < 0) throw new Error('Invalid service amount'); const value = Math.round(amount * 100); if (!Number.isSafeInteger(value)) throw new Error('Service amount exceeds supported range'); return value }
+async function quote(type, id, hospitalId, patientId) {
+  const Model = models[type]; const publicId = { appointment: 'appointmentId', test_booking: 'bookingId', admission: 'admissionId', revisit: 'revisitId', discharge: 'dischargeId' }[type]; if (!Model || (typeof id !== 'string' || id.length > 80)) throw new Error('Unsupported service or invalid reference')
+  const refQuery = mongoose.isValidObjectId(id) ? { $or: [{ _id: id }, { [publicId]: id }] } : { [publicId]: id }
+  const service = await Model.findOne({ ...refQuery, hospital: hospitalId, patient: patientId })
+  if (!service) throw new Error('Service was not found for this patient and hospital')
+  let amount, description
+  if (type === 'appointment') { const Doctor = require('../models/Doctor'); const doctor = await Doctor.findOne({ _id: service.doctor, hospital: hospitalId, isActive: true }); if (!doctor || service.bookingStatus === 'cancelled' || service.paymentStatus === 'paid') throw new Error('Appointment is not payable'); amount = service.consultationFee ?? doctor.consultationFees; description = `Consultation with ${doctor.fullName}` }
+  if (type === 'test_booking') { if (['cancelled','rejected'].includes(service.bookingStatus) || service.paymentStatus === 'paid') throw new Error('Test booking is not payable'); amount = service.items.reduce((sum, item) => sum + Number(item.price), 0); description = `Medical tests (${service.bookingId})` }
+  if (type === 'admission') { if (['rejected','cancelled','discharged'].includes(service.status)) throw new Error('Admission is not payable'); const Hospital = require('../models/Hospital'); const hospital = await Hospital.findById(hospitalId).select('settings.payment.admissionAdvance'); const policy = hospital?.settings?.payment?.admissionAdvance; if (!service.estimatedChargesPaise || !policy?.value) throw new Error('Admission estimate and advance policy must be configured'); const target = policy.type === 'percentage' ? Math.round(service.estimatedChargesPaise * policy.value / 100) : paise(policy.value); if (target > service.estimatedChargesPaise) throw new Error('Admission advance cannot exceed estimated charges'); amount = Math.max(0, target - service.advancePaidPaise) / 100; if (!amount) throw new Error('Admission advance is already paid'); description = `Admission advance (${service.admissionId})` }
+  if (type === 'revisit') { if (service.paymentStatus === 'paid' || service.status === 'cancelled' || service.applicableFee <= 0) throw new Error('Revisit is not payable'); amount = service.applicableFee; description = `Revisit (${service.revisitId})` }
+  if (type === 'discharge') { if (service.status === 'rejected') throw new Error('Discharge bill is not payable'); amount = Math.max(0, Number(service.billing.totalAmount || 0) - Number(service.billing.amountPaid || 0)); description = `Discharge bill (${service.dischargeId})` }
+  const amountPaise = paise(amount); if (amountPaise <= 0) throw new Error('This service has no payable balance')
+  return { service, amountPaise, description }
+}
+function gatewayConfigured() { return Boolean(process.env.RAZORPAY_KEY_ID?.startsWith('rzp_test_') && process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_MODE === 'test') }
+async function createGatewayOrder(payment) {
+  if (!gatewayConfigured()) throw new Error('Razorpay test credentials are not configured')
+  const response = await fetch('https://api.razorpay.com/v1/orders', { method: 'POST', headers: { Authorization: `Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: payment.amountPaise, currency: payment.currency, receipt: payment.paymentId, notes: { hospitalId: String(payment.hospital), paymentId: payment.paymentId } }) })
+  const data = await response.json(); if (!response.ok) throw new Error('Payment gateway could not create an order'); return data
+}
+function validCheckoutSignature(orderId, paymentId, signature) { const expected = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '').update(`${orderId}|${paymentId}`).digest(); let supplied; try { supplied = Buffer.from(signature || '', 'hex') } catch { return false }; return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied) }
+async function capture(payment, gatewayPaymentId, method, source = 'verification') {
+  if (payment.status === 'refunded' || payment.status === 'partially_refunded') return payment
+  if (payment.status === 'captured') { await generateInvoice(payment); return payment }
+  const session = await mongoose.startSession()
+  try { await session.withTransaction(async () => {
+    const capturedAt = new Date()
+    const updated = await Payment.findOneAndUpdate({ _id: payment._id, status: { $nin: ['captured','refunded','partially_refunded'] } }, { $set: { status: 'captured', gatewayPaymentId, paymentMethod: method || '', capturedAt, gatewayStatusAt: capturedAt }, $unset: { activeServiceKey: 1 }, $push: { timeline: { status: 'captured', source } } }, { new: true, session })
+    if (!updated) return
+    let department = null
+    if (updated.serviceType === 'appointment') department = (await Appointment.findById(updated.serviceReference).select('department').session(session))?.department || null
+    if (updated.serviceType === 'test_booking') department = (await TestBooking.findById(updated.serviceReference).populate({ path: 'items.test', select: 'department' }).session(session))?.items?.map(item => item.test?.department).find(Boolean) || null
+    if (updated.serviceType === 'revisit') department = (await Revisit.findById(updated.serviceReference).populate({ path: 'appointment', select: 'department' }).session(session))?.appointment?.department || null
+    if (updated.serviceType === 'admission') { const admission = await Admission.findById(updated.serviceReference).select('assignedDoctor').session(session); if (admission?.assignedDoctor) department = (await require('../models/Doctor').findById(admission.assignedDoctor).select('department').session(session))?.department || null }
+    if (updated.serviceType === 'discharge') { const discharge = await DischargeRequest.findById(updated.serviceReference).select('doctor').session(session); if (discharge?.doctor) department = (await require('../models/Doctor').findById(discharge.doctor).select('department').session(session))?.department || null }
+    await LedgerEntry.create([{ hospital: updated.hospital, entryId: `LED-${crypto.randomUUID()}`, entryType: 'payment_received', referenceId: updated._id, patient: updated.patient, department, serviceType: updated.serviceType, serviceReference: String(updated.serviceReference), transactionReference: updated.gatewayPaymentId || updated.paymentId, paymentMethod: updated.paymentMethod || '', status: updated.status, creditPaise: updated.amountPaise, amountPaise: updated.amountPaise, currency: updated.currency, description: updated.description, createdBy: null }], { session })
+    if (updated.serviceType === 'appointment') await Appointment.updateOne({ _id: updated.serviceReference, hospital: updated.hospital }, { $set: { bookingStatus: 'confirmed', paymentStatus: 'paid' } }, { session })
+    if (updated.serviceType === 'test_booking') await TestBooking.updateOne({ _id: updated.serviceReference, hospital: updated.hospital }, { $set: { paymentStatus: 'paid', amountPaid: updated.amountPaise / 100, bookingStatus: 'confirmed' } }, { session })
+    if (updated.serviceType === 'revisit') await Revisit.updateOne({ _id: updated.serviceReference, hospital: updated.hospital }, { $set: { paymentStatus: 'paid' } }, { session })
+    if (updated.serviceType === 'admission') await Admission.updateOne({ _id: updated.serviceReference, hospital: updated.hospital }, { $inc: { advancePaidPaise: updated.amountPaise } }, { session })
+    if (updated.serviceType === 'discharge') { const discharge = await DischargeRequest.findOne({ _id: updated.serviceReference, hospital: updated.hospital }).session(session); if (discharge) { const paidPaise = paise(Number(discharge.billing.amountPaid || 0)) + updated.amountPaise; const totalPaise = paise(Number(discharge.billing.totalAmount || 0)); const pendingPaise = Math.max(0, totalPaise - paidPaise); discharge.billing.amountPaid = paidPaise / 100; discharge.billing.pendingAmount = pendingPaise / 100; discharge.billing.paymentStatus = pendingPaise === 0 ? 'paid' : paidPaise > 0 ? 'partially_paid' : 'pending'; await discharge.save({ session }) } }
+  }) } finally { await session.endSession() }
+  const captured = await Payment.findById(payment._id)
+  if (captured?.status === 'captured') { const invoice=await generateInvoice(captured);void notifyEvent({hospitalId:captured.hospital,patientId:captured.patient,eventType:'payment_success',idempotencyKey:`payment:${captured._id}:success`,variables:{amount:`${captured.currency} ${(captured.amountPaise/100).toFixed(2)}`,serviceName:captured.description}});if(invoice)void notifyEvent({hospitalId:captured.hospital,patientId:captured.patient,eventType:'invoice_available',idempotencyKey:`invoice:${invoice._id}:available`,variables:{invoiceNumber:invoice.invoiceNumber,portalLink:`${process.env.FRONTEND_URL||''}/portal`}}) }
+  return captured
+}
+async function generateInvoice(payment) {
+  if (payment.status !== 'captured') return null
+  const old = await Invoice.findOne({ payment: payment._id }); if (old) return old
+  const [patient, hospital] = await Promise.all([Patient.findById(payment.patient).select('patientId fullName address'), Hospital.findById(payment.hospital).select('name code address phone email logoUrl settings')])
+  if (!patient || !hospital) throw new Error('Invoice identity snapshot could not be loaded')
+  const at = payment.capturedAt || new Date(), month = at.getMonth() + 1, fy = month >= 4 ? `${at.getFullYear()}-${at.getFullYear()+1}` : `${at.getFullYear()-1}-${at.getFullYear()}`
+  const seq = await nextCounter(`invoice-${hospital._id}-${fy}`); const prefix = hospital.settings?.payment?.invoicePrefix || 'INV'
+  try { const branding=hospital.settings?.branding||{};return await Invoice.create({ hospital: hospital._id, patient: patient._id, payment: payment._id, invoiceNumber: `${prefix}/${fy}/${String(seq).padStart(6,'0')}`, financialYear: fy, currency: payment.currency, amountPaise: payment.amountPaise, taxPaise: 0, patientSnapshot: { name: patient.fullName, patientId: patient.patientId, address: patient.address || '' }, hospitalSnapshot: { name: branding.displayName||hospital.name, code: hospital.code, address: hospital.address || '', phone: hospital.phone || '', email: hospital.email || '', logoUrl: hospital.logoUrl || '', logoFile: branding.logoFile||'', primaryColor:branding.primaryColor||'#176c75',secondaryColor:branding.secondaryColor||'#56b6a5',gstin: '' }, serviceType: payment.serviceType, serviceReference: String(payment.serviceReference), serviceDescription: payment.description, paymentMethod: payment.paymentMethod || '', gatewayPaymentId: payment.gatewayPaymentId || '', paidAt: at }) }
+  catch (error) { if (error.code === 11000) return Invoice.findOne({ payment: payment._id }); throw error }
+}
+async function finalizeRefund(refund, gatewayRefundId, source = 'webhook') {
+  const session = await mongoose.startSession()
+  try { await session.withTransaction(async () => {
+    const updated = await Refund.findOneAndUpdate({ _id: refund._id, status: { $in: ['processing','approved'] } }, { $set: { status: 'processed', gatewayRefundId, processedAt: new Date() }, $push: { timeline: { status: 'processed', source } } }, { new: true, session })
+    if (!updated) return
+    const payment = await Payment.findById(updated.payment).session(session); if (!payment || payment.refundPaise + updated.amountPaise > payment.amountPaise) throw new Error('Refund exceeds captured balance')
+    payment.refundPaise += updated.amountPaise; payment.status = payment.refundPaise === payment.amountPaise ? 'refunded' : 'partially_refunded'; await payment.save({ session })
+    await LedgerEntry.create([{ hospital: payment.hospital, entryId: `LED-${crypto.randomUUID()}`, entryType: 'refund_issued', referenceId: updated._id, debitPaise: updated.amountPaise, amountPaise: updated.amountPaise, description: `Refund ${updated.refundId}: ${updated.reason}`, createdBy: updated.approvedBy }], { session })
+  }) } finally { await session.endSession() }
+  const completed=await Refund.findById(refund._id);if(completed?.status==='processed'){const payment=await Payment.findById(completed.payment).select('hospital patient');if(payment)void notifyEvent({hospitalId:payment.hospital,patientId:payment.patient,eventType:'refund_completed',idempotencyKey:`refund:${completed._id}:completed`,variables:{amount:`INR ${(completed.amountPaise/100).toFixed(2)}`}})}return completed
+}
+module.exports = { quote, paise, gatewayConfigured, createGatewayOrder, validCheckoutSignature, capture, generateInvoice, finalizeRefund }

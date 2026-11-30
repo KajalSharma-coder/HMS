@@ -1,0 +1,12 @@
+const {Router}=require('express')
+const {body,validationResult}=require('express-validator')
+const Revisit=require('../models/Revisit')
+const Appointment=require('../models/Appointment')
+const Hospital=require('../models/Hospital')
+const {protect,requirePermission}=require('../middleware/auth')
+const {hospitalFilter,resolveHospital}=require('../services/tenant')
+const AuditLog=require('../models/AuditLog')
+const router=Router();router.use(protect)
+router.patch('/policy',requirePermission('revisits:manage'),[body('freePeriodDays').isInt({min:0,max:365}).toInt()],async(req,res,next)=>{try{if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Free revisit period must be from 0 to 365 days'});const scope=await resolveHospital(req,req.body.hospital);if(scope.error)return res.status(scope.status).json({success:false,message:scope.error});const hospital=await Hospital.findById(scope.hospitalId);const previous=hospital.settings.revisitFreeDays;hospital.settings.revisitFreeDays=req.body.freePeriodDays;await hospital.save();await AuditLog.create({actor:req.user._id,hospital:hospital._id,action:'revisit.policy.update',resource:'Hospital',resourceId:String(hospital._id),ip:req.ip,metadata:{previousDays:previous,newDays:hospital.settings.revisitFreeDays}});return res.json({success:true,data:{freePeriodDays:hospital.settings.revisitFreeDays}})}catch(error){return next(error)}})
+router.get('/',requirePermission('revisits:view'),async(req,res,next)=>{try{const filter=hospitalFilter(req,req.query.hospital);if(req.user.role==='doctor'){const ids=await Appointment.distinct('_id',{hospital:req.user.hospital?._id,doctor:req.user.doctorProfileId});filter.appointment={$in:ids}}const visits=await Revisit.find(filter).populate('patient','patientId fullName').populate({path:'originalAppointment',select:'appointmentId appointmentDate',populate:{path:'doctor',select:'fullName'}}).populate({path:'appointment',select:'appointmentId appointmentDate slotStart doctor',populate:{path:'doctor',select:'fullName'}}).sort({createdAt:-1}).limit(100);return res.json({success:true,data:{revisits:visits}})}catch(error){return next(error)}})
+module.exports=router

@@ -1,0 +1,5 @@
+const mongoose=require('mongoose')
+const schema=new mongoose.Schema({_id:{type:String},hospital:{type:mongoose.Schema.Types.ObjectId,ref:'Hospital',required:true},patient:{type:mongoose.Schema.Types.ObjectId,ref:'Patient',required:true},phoneHash:{type:String,required:true,index:true},ipHash:{type:String,required:true,index:true},codeHash:{type:String,required:true,select:false},attempts:{type:Number,default:0},status:{type:String,enum:['pending','verified','expired','locked'],default:'pending',index:true},expiresAt:{type:Date,required:true,index:true},consumedAt:{type:Date,default:null},createdAt:{type:Date,default:Date.now,expires:86400}},{versionKey:false})
+schema.index({hospital:1,patient:1,status:1,createdAt:-1})
+schema.index({hospital:1,patient:1,status:1},{unique:true,partialFilterExpression:{status:'pending'},name:'one_pending_patient_otp'})
+module.exports=mongoose.models.NotificationOtp||mongoose.model('NotificationOtp',schema)

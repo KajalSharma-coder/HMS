@@ -1,0 +1,17 @@
+.date-filter-focus:focus-visible {
+  outline: 3px solid #075e64 !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 5px #fff !important;
+}
+
+[data-mode='dark'] .date-filter-focus:focus-visible {
+  outline-color: #a8fff1 !important;
+  box-shadow: 0 0 0 5px #1b2733 !important;
+}
+
+@media (forced-colors: active) {
+  .date-filter-focus:focus-visible {
+    outline-color: Highlight !important;
+    box-shadow: none !important;
+  }
+}

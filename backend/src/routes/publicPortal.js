@@ -1,0 +1,182 @@
+const { Router } = require('express')
+const { rateLimit } = require('express-rate-limit')
+const { body, validationResult } = require('express-validator')
+const jwt = require('jsonwebtoken')
+const crypto = require('node:crypto')
+const Hospital = require('../models/Hospital')
+const PlatformSettings = require('../models/PlatformSettings')
+const { presets, resolveAppearance } = require('../config/appearance')
+const Department = require('../models/Department')
+const Doctor = require('../models/Doctor')
+const Patient = require('../models/Patient')
+const Appointment = require('../models/Appointment')
+const AuditLog = require('../models/AuditLog')
+const { nextIdentifier, nextCounter } = require('../services/sequence')
+const { requirePatientPortal } = require('../middleware/patientPortal')
+const { requestOtp, verifyOtp } = require('../services/patientOtp')
+const { notifyEvent } = require('../services/notifications')
+const { readHospitalImage } = require('../utils/hospitalBrandingFiles')
+const router = Router()
+const publicLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false })
+const verifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, message: { success: false, message: 'Too many verification attempts. Try again later.' } })
+const otpLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false, message: { success: false, message: 'If the details match, a one-time code will be sent.' } })
+router.use(publicLimiter)
+const phoneRule = /^[+\d][\d\s().-]{6,22}$/
+const safeSlug = /^[A-Za-z0-9_-]{16,80}$/
+async function activeHospital(slug) {
+  if (!safeSlug.test(String(slug || ''))) return null
+  return Hospital.findOne({ publicSlug: slug, isActive: true })
+}
+function safeHospital(h, platform = {}) { const timezone=h.settings?.timezone||'Asia/Kolkata';const today=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const last=new Date(`${today}T00:00:00Z`);last.setUTCDate(last.getUTCDate()+90);const branding=h.settings?.branding||{};const saved=h.settings?.appearance||{};const patientAppearance=saved.patientPortal?.published||saved;const appearance=resolveAppearance(patientAppearance, {defaultTheme:platform.defaultTheme||presets.defaultTheme,defaultLayout:platform.defaultLayout||presets.defaultLayout,defaultLanguage:platform.defaultLanguage||'en',availableThemes:platform.availableThemes?.length?platform.availableThemes:presets.themes.map((item)=>item.id),availableLayouts:platform.availableLayouts?.length?platform.availableLayouts:presets.layouts.map((item)=>item.id)});return { name: branding.displayName||h.name, logoUrl: branding.logoFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/logo`:'', bannerUrl: branding.bannerFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/banner`:'', welcomeMessage:branding.welcomeMessage||'', primaryColor:branding.primaryColor||'#176c75',secondaryColor:branding.secondaryColor||'#56b6a5',theme:appearance.theme,layout:appearance.layout,defaultLanguage:appearance.language,email: h.email || '', phone: h.phone || '', address: h.address || '', timezone, today, lastBookingDate:last.toISOString().slice(0,10) } }
+function tokenFor(patient, hospital) {
+  return jwt.sign({ sub: String(patient._id), hospital: String(hospital._id) }, process.env.JWT_SECRET, { expiresIn: '20m', issuer: 'careflow-hms', audience: 'hms-patient-portal' })
+}
+function dayName(date) { return new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'Asia/Kolkata' }).format(date) }
+function localDateAt(date, time = '00:00') {
+  const [year, month, day] = date.split('-').map(Number); const [hour, minute] = time.split(':').map(Number)
+  return new Date(Date.UTC(year, month - 1, day, hour - 5, minute - 30))
+}
+function validDateString(value) { if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false; const [year,month,day]=value.split('-').map(Number); const parsed=new Date(Date.UTC(year,month-1,day)); return parsed.getUTCFullYear()===year&&parsed.getUTCMonth()===month-1&&parsed.getUTCDate()===day }
+
+router.get('/hospitals/:slug', async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    const platform = await PlatformSettings.findOne({ key: 'appearance' }).lean()
+    return res.json({ success: true, data: { hospital: safeHospital(hospital, platform || {}) } })
+  } catch (error) { return next(error) }
+})
+router.get('/hospitals/:slug/branding/:asset', async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital || !['logo','banner'].includes(req.params.asset)) return res.status(404).json({ success: false, message: 'Branding image not found' })
+    const filename = hospital.settings?.branding?.[`${req.params.asset}File`]
+    const file = filename && await readHospitalImage(filename)
+    if (!file) return res.status(404).json({ success: false, message: 'Branding image not found' })
+    res.set({ 'Content-Type': file.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=300' })
+    return res.send(file.data)
+  } catch (error) { return next(error) }
+})
+router.get('/hospitals/:slug/departments', async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    const departments = await Department.find({ hospital: hospital._id, isActive: true }).select('-_id name slug description').sort({ name: 1 }).lean()
+    return res.json({ success: true, data: { departments } })
+  } catch (error) { return next(error) }
+})
+router.get('/hospitals/:slug/doctors', async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    const query = { hospital: hospital._id, isActive: true }
+    if (req.query.department) {
+      const dept = await Department.findOne({ hospital: hospital._id, slug: String(req.query.department).slice(0, 80), isActive: true }).select('_id')
+      if (!dept) return res.json({ success: true, data: { doctors: [] } })
+      query.department = dept._id
+    }
+    const term = String(req.query.search || '').trim().slice(0, 80)
+    if (term) { const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); query.$or = [{ fullName: new RegExp(escaped, 'i') }, { specialization: new RegExp(escaped, 'i') }] }
+    const doctors = await Doctor.find(query).select('-_id doctorId fullName profilePhoto qualification specialization experience consultationFees mobile email mobilePublicApproved emailPublicApproved appointmentDurationMinutes availableDays availableFrom availableTo leaveDates blockedSlots').populate({ path: 'department', select: '-_id name slug', match: { isActive: true } }).sort({ fullName: 1 }).lean()
+    return res.json({ success: true, data: { doctors: doctors.filter((d) => d.department).map(({ mobile, email, mobilePublicApproved, emailPublicApproved, ...doctor }) => ({ ...doctor, publicMobile: mobilePublicApproved ? mobile : '', publicEmail: emailPublicApproved ? email : '' })) } })
+  } catch (error) { return next(error) }
+})
+router.get('/hospitals/:slug/doctors/:doctorId/slots', async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    const date = String(req.query.date || '')
+    if (!validDateString(date)) return res.status(400).json({ success: false, message: 'Choose a valid appointment date' })
+    const startDate = localDateAt(date)
+    const today = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }))
+    const dayStart = localDateAt(`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`)
+    if (startDate < dayStart || startDate > new Date(dayStart.getTime() + 90 * 86400000)) return res.status(400).json({ success: false, message: 'Choose a date within the next 90 days' })
+    const doctor = await Doctor.findOne({ hospital: hospital._id, doctorId: String(req.params.doctorId).toUpperCase(), isActive: true }).select('_id availableDays availableFrom availableTo appointmentDurationMinutes leaveDates blockedSlots')
+    if (!doctor) return res.status(404).json({ success: false, message: 'Doctor is unavailable' })
+    if (!doctor.availableDays.includes(dayName(startDate)) || !doctor.availableFrom || !doctor.availableTo || doctor.leaveDates.includes(date)) return res.json({ success: true, data: { slots: [] } })
+    const [fromH, fromM] = doctor.availableFrom.split(':').map(Number); const [toH, toM] = doctor.availableTo.split(':').map(Number)
+    const duration = doctor.appointmentDurationMinutes || 30
+    const reserved = await Appointment.find({ hospital: hospital._id, doctor: doctor._id, appointmentDate: startDate, slotReserved: true }).select('slotStart durationMinutes').lean()
+    const occupied = reserved.map((row) => { const [h,m] = row.slotStart.split(':').map(Number); return [h*60+m, h*60+m+(row.durationMinutes||30)] }); const slots = []
+    const blocked = new Set((doctor.blockedSlots || []).filter((row) => row.date === date).map((row) => row.slotStart))
+    for (let minutes = fromH * 60 + fromM; minutes + duration <= toH * 60 + toM; minutes += duration) {
+      const slot = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+      if (!blocked.has(slot) && !occupied.some(([from,to]) => minutes < to && minutes + duration > from) && localDateAt(date, slot) > new Date()) slots.push(slot)
+    }
+    return res.json({ success: true, data: { slots } })
+  } catch (error) { return next(error) }
+})
+router.post('/hospitals/:slug/patients', verifyLimiter, [body('fullName').trim().isLength({ min: 2, max: 120 }), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }).toInt(), body('gender').isIn(['female','male','other','prefer_not_to_say']), body('mobile').trim().matches(phoneRule), body('email').optional({ values: 'falsy' }).isEmail().normalizeEmail()], async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    if (!validationResult(req).isEmpty() || (!req.body.dateOfBirth && req.body.age === undefined)) return res.status(400).json({ success: false, message: 'Check the required patient information' })
+    if (req.body.dateOfBirth && new Date(req.body.dateOfBirth) > new Date()) return res.status(400).json({ success: false, message: 'Date of birth cannot be in the future' })
+    const patient = await Patient.create({ patientId: await nextIdentifier('HMS'), hospital: hospital._id, fullName: req.body.fullName, dateOfBirth: req.body.dateOfBirth || null, age: req.body.age ?? null, gender: req.body.gender, mobile: req.body.mobile, email: req.body.email || '' })
+    await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.register', resource: 'Patient', resourceId: patient._id.toString(), ip: req.ip })
+    return res.status(201).json({ success: true, data: { patientId: patient.patientId, accessToken: tokenFor(patient, hospital) } })
+  } catch (error) { return next(error) }
+})
+router.post('/hospitals/:slug/patient-access', verifyLimiter, [body('patientId').trim().matches(/^HMS-\d{4}-\d{6}$/i), body('mobile').trim().matches(phoneRule), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 })], async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!validationResult(req).isEmpty() || (!req.body.dateOfBirth && req.body.age === undefined)) return res.status(400).json({ success: false, message: 'Enter your Patient ID, registered mobile, and date of birth or age' })
+    const patient = hospital && await Patient.findOne({ hospital: hospital._id, patientId: req.body.patientId.toUpperCase(), mobile: req.body.mobile, isActive: true }).select('_id dateOfBirth age')
+    const matches = patient && (req.body.dateOfBirth ? patient.dateOfBirth && new Date(patient.dateOfBirth).toISOString().slice(0,10) === new Date(req.body.dateOfBirth).toISOString().slice(0,10) : patient.age === Number(req.body.age))
+    const challenge = matches ? await requestOtp({ hospitalId:hospital._id, patientId:req.body.patientId, mobile:req.body.mobile, dateOfBirth:req.body.dateOfBirth, age:req.body.age, ip:req.ip }) : { challengeId:crypto.randomUUID() }
+    return res.status(202).json({ success:true, message:'If the details match, a one-time code has been sent.', data:{ challengeId:challenge.challengeId, mockCode:challenge.mockCode } })
+  } catch (error) { return next(error) }
+})
+router.post('/hospitals/:slug/patient-otp',otpLimiter,[body('patientId').trim().matches(/^HMS-\d{4}-\d{6}$/i),body('mobile').trim().matches(phoneRule),body('dateOfBirth').optional({values:'falsy'}).isISO8601(),body('age').optional({values:'falsy'}).isInt({min:0,max:125})],async(req,res,next)=>{try{const hospital=await activeHospital(req.params.slug);const valid=validationResult(req).isEmpty()&&(req.body.dateOfBirth||req.body.age!==undefined);const result=hospital&&valid?await requestOtp({hospitalId:hospital._id,...req.body,ip:req.ip}):{challengeId:require('node:crypto').randomUUID()};return res.status(202).json({success:true,message:'If the details match, a one-time code has been sent.',data:{challengeId:result.challengeId,mockCode:result.mockCode}})}catch(e){return next(e)}})
+router.post('/hospitals/:slug/patient-otp/verify',otpLimiter,[body('challengeId').isUUID(),body('code').matches(/^\d{6}$/)],async(req,res,next)=>{try{if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Verification could not be completed'});const hospital=await activeHospital(req.params.slug);const verified=hospital&&await verifyOtp({...req.body,hospitalId:hospital._id});if(!verified)return res.status(401).json({success:false,message:'Verification could not be completed'});const patient=await Patient.findOne({_id:verified.patient,hospital:hospital._id,isActive:true}).select('_id');if(!patient)return res.status(401).json({success:false,message:'Verification could not be completed'});return res.json({success:true,data:{accessToken:tokenFor(patient,hospital)}})}catch(error){return next(error)}})
+router.get('/hospitals/:slug/my-appointments', requirePatientPortal, async (req, res, next) => {
+  try {
+    const { hospitalId, patientId } = req.patientPortal
+    const appointments = await Appointment.find({ hospital: hospitalId, patient: patientId })
+      .select('appointmentId appointmentDate slotStart tokenNumber bookingStatus paymentStatus slotReserved bookedAt cancelledAt doctor department')
+      .populate({ path: 'doctor', select: 'doctorId fullName specialization qualification consultationFees' })
+      .populate({ path: 'department', select: 'name' })
+      .sort({ appointmentDate: -1, slotStart: 1 }).limit(50).lean()
+    return res.json({ success: true, data: { appointments } })
+  } catch (error) { return next(error) }
+})
+router.post('/hospitals/:slug/appointments', requirePatientPortal, [body('doctorId').trim().isLength({ min: 4, max: 40 }), body('date').matches(/^\d{4}-\d{2}-\d{2}$/), body('slotStart').matches(/^([01]\d|2[0-3]):[0-5]\d$/)], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Choose a valid doctor, date, and time' })
+    const { hospitalId, patientId } = req.patientPortal
+    const doctor = await Doctor.findOne({ doctorId: req.body.doctorId.toUpperCase(), hospital: hospitalId, isActive: true }).populate({ path: 'department', match: { isActive: true } })
+    if (!doctor || !doctor.department) return res.status(404).json({ success: false, message: 'Doctor is unavailable' })
+    const date = localDateAt(req.body.date)
+    const todayIST = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })); const todayKey = `${todayIST.getFullYear()}-${String(todayIST.getMonth()+1).padStart(2,'0')}-${String(todayIST.getDate()).padStart(2,'0')}`
+    const dayDelta = (localDateAt(req.body.date) - localDateAt(todayKey)) / 86400000
+    const duration = doctor.appointmentDurationMinutes || 30
+    if (!validDateString(req.body.date) || dayDelta < 0 || dayDelta > 90 || doctor.leaveDates.includes(req.body.date) || !doctor.availableDays.includes(dayName(date)) || !doctor.availableFrom || !doctor.availableTo || req.body.slotStart < doctor.availableFrom || req.body.slotStart >= doctor.availableTo) return res.status(400).json({ success: false, message: 'This doctor does not have availability at that time' })
+    const slotMinute = Number(req.body.slotStart.slice(0,2)) * 60 + Number(req.body.slotStart.slice(3)); const fromMinute = Number(doctor.availableFrom.slice(0,2)) * 60 + Number(doctor.availableFrom.slice(3)); if ((slotMinute - fromMinute) % duration || slotMinute + duration > Number(doctor.availableTo.slice(0,2))*60 + Number(doctor.availableTo.slice(3)) || doctor.blockedSlots.some((row) => row.date === req.body.date && row.slotStart === req.body.slotStart)) return res.status(400).json({ success: false, message: 'Choose an available appointment slot' })
+    if (localDateAt(req.body.date, req.body.slotStart) <= new Date()) return res.status(400).json({ success: false, message: 'Appointment time must be in the future' })
+    const [year, month, day] = req.body.date.split('-'); const apptDate = localDateAt(`${year}-${month}-${day}`)
+    const reserved = await Appointment.find({ hospital: hospitalId, doctor: doctor._id, appointmentDate: apptDate, slotReserved: true }).select('slotStart durationMinutes').lean()
+    if (reserved.some((row) => { const [h,m]=row.slotStart.split(':').map(Number); const begin=h*60+m; return slotMinute < begin+(row.durationMinutes||30) && slotMinute+duration > begin })) return res.status(409).json({ success: false, message: 'That time was just booked. Choose another slot.' })
+    const serial = await nextCounter(`token-${hospitalId}-${doctor._id}-${req.body.date}`)
+    const appointment = await Appointment.create({ appointmentId: await nextIdentifier('APT'), hospital: hospitalId, patient: patientId, doctor: doctor._id, department: doctor.department._id, appointmentDate: apptDate, slotStart: req.body.slotStart, durationMinutes: duration, consultationFee: doctor.consultationFees, tokenNumber: serial })
+    await AuditLog.create({ hospital: hospitalId, action: 'portal.appointment.book', resource: 'Appointment', resourceId: appointment._id.toString(), ip: req.ip })
+    void notifyEvent({hospitalId,patientId,eventType:'appointment_booked',idempotencyKey:`appointment:${appointment._id}:booked`,variables:{doctorName:doctor.fullName,appointmentDate:req.body.date,appointmentTime:appointment.slotStart,tokenNumber:appointment.tokenNumber}})
+    return res.status(201).json({ success: true, data: { appointmentId: appointment.appointmentId, tokenNumber: appointment.tokenNumber, date: req.body.date, time: appointment.slotStart, status: appointment.bookingStatus, doctorName: doctor.fullName, departmentName: doctor.department.name } })
+  } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'That time was just booked. Choose another slot.' }); return next(error) }
+})
+router.post('/hospitals/:slug/appointments/:appointmentId/cancel', requirePatientPortal, async (req, res, next) => {
+  try {
+    const { hospitalId, patientId } = req.patientPortal
+    const hospital = await Hospital.findById(hospitalId).select('settings.appointmentCancellationCutoffHours')
+    const appointment = await Appointment.findOne({ appointmentId: req.params.appointmentId.toUpperCase(), hospital: hospitalId, patient: patientId, bookingStatus: { $in: ['pending','confirmed'] } })
+    if (!appointment) return res.status(404).json({ success: false, message: 'Appointment not found or already cancelled' })
+    const cutoff = hospital?.settings?.appointmentCancellationCutoffHours ?? 2
+    const visitTime = appointment.appointmentDate.getTime() + Number(appointment.slotStart.slice(0,2)) * 3600000 + Number(appointment.slotStart.slice(3)) * 60000
+    if (visitTime - Date.now() < cutoff * 3600000) return res.status(400).json({ success: false, message: `Appointments must be cancelled at least ${cutoff} hours before the visit` })
+    const updated = await Appointment.findOneAndUpdate({ _id: appointment._id, bookingStatus: { $in: ['pending','confirmed'] } }, { $set: { bookingStatus: 'cancelled', slotReserved: false, cancelledAt: new Date(), cancelledBy: 'patient' } }, { new: true })
+    if (!updated) return res.status(409).json({ success: false, message: 'Appointment status changed. Refresh and try again.' })
+    await AuditLog.create({ hospital: hospitalId, action: 'portal.appointment.cancel', resource: 'Appointment', resourceId: updated._id.toString(), ip: req.ip })
+    void notifyEvent({hospitalId,patientId,eventType:'appointment_cancelled',idempotencyKey:`appointment:${updated._id}:cancelled`,variables:{date:updated.appointmentDate.toISOString().slice(0,10),time:updated.slotStart}})
+    return res.json({ success: true, data: { appointmentId: updated.appointmentId, status: updated.bookingStatus } })
+  } catch (error) { return next(error) }
+})
+module.exports = router

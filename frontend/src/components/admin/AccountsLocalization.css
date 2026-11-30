@@ -1,0 +1,37 @@
+[data-mode=dark] .accounts-page .accounts-heading h1,
+[data-mode=dark] .accounts-page .accounts-charts h3,
+[data-mode=dark] .accounts-page .accounts-reconciliation h3,
+[data-mode=dark] .accounts-page .accounts-transactions h3 {
+  color: #e8eff5;
+}
+
+.accounts-page .stat-number { color: #1e3042; }
+[data-mode=dark] .accounts-page .stat-number { color: #f1f5f8; }
+[data-mode=dark] .accounts-page .stat-top { color: #c0ccd6; }
+[data-mode=dark] .accounts-page .stat-foot,
+[data-mode=dark] .accounts-page .accounts-heading p,
+[data-mode=dark] .accounts-page .accounts-filters label,
+[data-mode=dark] .accounts-page .page-footer { color: #b4c0ca; }
+[data-mode=dark] .accounts-page .accounts-search { border-color: #42515e; color: #c1ccd5; }
+[data-mode=dark] .accounts-page .accounts-search input,
+[data-mode=dark] .accounts-page .accounts-filters input,
+[data-mode=dark] .accounts-page .accounts-filters select {
+  background: #1b2733;
+  color: #e8eff5;
+  border-color: #42515e;
+}
+[data-mode=dark] .accounts-page .accounts-table th { background: #202e3b; color: #c0ccd6; }
+[data-mode=dark] .accounts-page .accounts-table td { color: #c0ccd6; border-color: #33414d; }
+[data-mode=dark] .accounts-page .accounts-table td b { color: #f1f5f8; }
+[data-mode=dark] .accounts-page .accounts-table td small { color: #aebac5; }
+[data-mode=dark] .accounts-page .accounts-error { background: #382b2b; border-color: #704b48; color: #ffd4ce; }
+[data-mode=dark] .accounts-page .recharts-cartesian-axis-tick text,
+[data-mode=dark] .accounts-page .recharts-pie-label-text { fill: #c0ccd6; }
+[data-mode=dark] .accounts-page .recharts-cartesian-grid line { stroke: #43515f; }
+.accounts-page .accounts-reconciliation p,
+.accounts-page .accounts-table td { overflow-wrap: anywhere; }
+.financial-report-page { display: grid; gap: 16px; }
+[data-mode=dark] .financial-report-page .stat-number { color: #f1f5f8; }
+[data-mode=dark] .financial-report-page .stat-top { color: #c0ccd6; }
+[data-mode=dark] .financial-report-page .recharts-cartesian-axis-tick text { fill: #c0ccd6; }
+[data-mode=dark] .financial-report-page .recharts-cartesian-grid line { stroke: #43515f; }
