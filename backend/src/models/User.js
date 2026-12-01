@@ -14,6 +14,7 @@ const userSchema = new mongoose.Schema({
   role: { type: String, required: true, enum: ['super_admin', 'hospital_admin', 'doctor', 'receptionist', 'accountant', 'lab_staff', 'pharmacist', 'ward_manager', 'inventory_manager', 'hr_manager'], index: true },
   hospital: { type: mongoose.Schema.Types.ObjectId, ref: 'Hospital', default: null, index: true },
   customPermissions: { type: [String], default: [] }, isActive: { type: Boolean, default: true, index: true },
+  mustChangePassword: { type: Boolean, default: false },
   failedLoginAttempts: { type: Number, default: 0, select: false }, lockUntil: { type: Date, default: null, select: false }, lastLoginAt: Date,
 }, { timestamps: true })
 userSchema.index({ hospital: 1, role: 1 })

@@ -5,6 +5,12 @@ import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import {
+  checkStartupConflicts,
+  removeRuntimeState,
+  terminatePidTree,
+  writeRuntimeState,
+} from './server-control.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -30,6 +36,16 @@ const LOG_FILE = path.join(DEMO_DIR, 'mongod.log')
 const MONGOD_BIN = process.env.MONGOD_PATH || 'C:\\Program Files\\MongoDB\\Server\\8.2\\bin\\mongod.exe'
 const PUBLIC_PORTAL_BASE = process.env.PUBLIC_PORTAL_URL || 'http://192.168.0.114:3000'
 const SEED_ONLY = process.argv.includes('--seed-only')
+const apiPort = Number(process.env.API_PORT || 5050)
+const webPort = Number(process.env.WEB_PORT || 3000)
+
+if (!SEED_ONLY) {
+  const conflict = await checkStartupConflicts({ mode: 'demo', apiPort, webPort, rootDir })
+  if (!conflict.ok) {
+    console.error(`[demo] ${conflict.reason}`)
+    process.exit(1)
+  }
+}
 
 function isPortOpen(port, host = '127.0.0.1') {
   return new Promise((resolve) => {
@@ -214,9 +230,19 @@ if (SEED_ONLY) {
 
 const frontendDir = path.join(rootDir, 'frontend')
 const viteBin = path.join(rootDir, 'node_modules', 'vite', 'bin', 'vite.js')
-const apiPort = process.env.API_PORT || '5050'
 const children = []
 let shuttingDown = false
+
+function syncRuntimeState() {
+  writeRuntimeState(rootDir, {
+    mode: 'demo',
+    pid: process.pid,
+    apiPort,
+    webPort,
+    startedAt: new Date().toISOString(),
+    children: children.map((c) => ({ name: c.name, pid: c.child.pid })),
+  })
+}
 
 function launch(name, args, { cwd = rootDir, env = {} } = {}) {
   const child = spawn(process.execPath, args, {
@@ -225,24 +251,26 @@ function launch(name, args, { cwd = rootDir, env = {} } = {}) {
     shell: false,
     env: { ...process.env, ...env },
   })
+  children.push({ name, child })
+  syncRuntimeState()
   child.on('exit', (code, signal) => {
     if (!shuttingDown && code !== 0) {
       console.error(`[${name}] exited with code ${code ?? 'null'} (signal ${signal ?? 'none'})`)
       shutdown(typeof code === 'number' ? code : 1)
     }
   })
-  children.push(child)
   return child
 }
 
 async function shutdown(code = 0) {
   if (shuttingDown) return
   shuttingDown = true
-  for (const child of children) {
-    if (!child.killed) {
-      try { child.kill('SIGTERM') } catch {}
+  for (const { child } of children) {
+    if (child.pid) {
+      terminatePidTree(child.pid)
     }
   }
+  removeRuntimeState(rootDir, process.pid)
   if (mongodChild) {
     await stopMongod(mongodChild)
   }
@@ -251,11 +279,20 @@ async function shutdown(code = 0) {
 
 process.on('SIGINT', () => shutdown(0))
 process.on('SIGTERM', () => shutdown(0))
+process.on('SIGBREAK', () => shutdown(0))
+process.on('exit', () => {
+  if (!shuttingDown) {
+    for (const { child } of children) {
+      if (child.pid) terminatePidTree(child.pid)
+    }
+    removeRuntimeState(rootDir, process.pid)
+  }
+})
 
 launch('api', ['backend/src/server.js'], {
   env: {
     NODE_ENV: 'development',
-    PORT: apiPort,
+    PORT: String(apiPort),
     HMS_ATLAS_URI: uri,
     MONGODB_URI: uri,
     NOTIFICATION_DELIVERY_MODE: 'mock',

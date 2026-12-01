@@ -183,14 +183,15 @@ app.get('*', (req, res, next) => {
 })
 
 app.use((err, req, res, next) => {
+  const disconnected = mongoose.connection.readyState !== 1
   if (
-    err.name === 'MongooseError' ||
+    disconnected ||
     err.name === 'MongoNetworkError' ||
     err.name === 'MongoServerSelectionError' ||
     (err.message && (err.message.includes('buffering timed out') || err.message.includes('Client must be connected')))
   ) {
-    console.warn('[AI Studio] Database offline — returning JSON error response')
-    return res.status(500).json({
+    console.warn('[AI Studio] Database offline — returning JSON error response:', err.name, err.message)
+    return res.status(503).json({
       success: false,
       message: 'Database connection is unavailable. Please verify MongoDB connectivity and IP allowlist, then try again.',
       error: 'Database connection unavailable',

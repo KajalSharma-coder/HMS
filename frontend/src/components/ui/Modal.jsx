@@ -38,15 +38,15 @@ export const Modal = ({ isOpen, onClose, title, children, footer, size = 'md' })
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className={classNames('relative bg-white rounded-2xl shadow-xl w-full', sizes[size])}>
-        <div className="flex items-center justify-between p-6 border-b border-gray-100">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className={classNames('relative bg-white rounded-2xl shadow-xl w-full max-h-[90vh] flex flex-col overflow-hidden', sizes[size])}>
+        <div className="flex items-center justify-between p-6 border-b border-gray-100 shrink-0">
           <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
           <button onClick={onClose} aria-label="Close dialog" className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors">
             <X size={18} className="text-gray-500" />
           </button>
         </div>
-        <div className="p-6">{children}</div>
-        {footer && <div className="px-6 pb-6 flex items-center justify-end gap-3">{footer}</div>}
+        <div className="p-6 overflow-y-auto flex-1">{children}</div>
+        {footer && <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-end gap-3 shrink-0 bg-white">{footer}</div>}
       </div>
     </div>
   );

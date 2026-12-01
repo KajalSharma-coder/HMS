@@ -1,7 +1,7 @@
 const express = require('express')
 const mongoose = require('mongoose')
 const { randomUUID } = require('node:crypto')
-const { protect, requirePermission } = require('../middleware/auth')
+const { protect, requirePermission, requireAnyPermission } = require('../middleware/auth')
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const { Medicine, Prescription, Dispensing, DispensingEvent, StockBatch, StockMovement } = require('../models/Operations')
@@ -65,7 +65,7 @@ async function normalizedItems(hospital, rawItems) {
   })
 }
 
-router.post('/prescriptions', requirePermission('pharmacy:manage'), async (req, res, next) => {
+router.post('/prescriptions', requireAnyPermission('pharmacy:create', 'pharmacy:manage'), async (req, res, next) => {
   try {
     const hospital = await hospitalFor(req, res)
     if (!hospital) return

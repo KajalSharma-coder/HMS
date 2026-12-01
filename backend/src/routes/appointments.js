@@ -8,10 +8,11 @@ const { protect, requirePermission } = require('../middleware/auth')
 const { hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const { notifyEvent } = require('../services/notifications')
+const { notifyStaff } = require('../services/staffNotifications')
 const { nextIdentifier, nextCounter } = require('../services/sequence')
 const router = Router()
 router.use(protect)
-const projection = 'appointmentId hospital patient doctor department appointmentDate slotStart tokenNumber bookingStatus notes bookedAt cancelledAt'
+const projection = 'appointmentId hospital patient doctor department appointmentDate slotStart tokenNumber bookingStatus notes symptoms clinicalNotes diagnosis followUpInstructions recommendedTests admissionRecommended admissionRecommendationReason bookedAt cancelledAt'
 function scoped(req) {
   const filter = hospitalFilter(req, req.query.hospital)
   if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId
@@ -91,4 +92,65 @@ router.patch('/:id/status', requirePermission('appointments:edit'), [body('statu
     return res.json({ success: true, data: { appointment: row } })
   } catch (error) { return next(error) }
 })
+
+router.patch('/:id/clinical', requirePermission('appointments:edit'), [
+  body('symptoms').optional().isString().trim().isLength({ max: 2000 }),
+  body('clinicalNotes').optional().isString().trim().isLength({ max: 4000 }),
+  body('diagnosis').optional().isString().trim().isLength({ max: 1000 }),
+  body('followUpInstructions').optional().isString().trim().isLength({ max: 2000 }),
+  body('recommendedTests').optional().isArray({ max: 30 }),
+  body('recommendedTests.*').optional().isString().trim().isLength({ min: 1, max: 120 }),
+  body('admissionRecommended').optional().isBoolean().toBoolean(),
+  body('admissionRecommendationReason').optional().isString().trim().isLength({ max: 1000 }),
+], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the clinical consultation fields' })
+    const filter = { appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital) }
+    if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
+    const updates = {}
+    for (const key of ['symptoms', 'clinicalNotes', 'diagnosis', 'followUpInstructions', 'recommendedTests', 'admissionRecommended', 'admissionRecommendationReason']) {
+      if (req.body[key] !== undefined) updates[key] = req.body[key]
+    }
+    const row = await Appointment.findOneAndUpdate(filter, { $set: updates }, { new: true, runValidators: true })
+      .select(projection)
+      .populate('patient', 'patientId fullName mobile')
+      .populate('doctor', 'doctorId fullName')
+    if (!row) return res.status(404).json({ success: false, message: 'Appointment not found' })
+    await recordAudit(req, { action: 'appointment.clinical.update', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
+    if (Array.isArray(updates.recommendedTests) && updates.recommendedTests.length) {
+      void notifyStaff({
+        hospitalId: row.hospital,
+        targetRoles: ['lab_staff'],
+        requiredPermission: 'tests:view',
+        serviceType: 'test_booking',
+        referenceId: row.appointmentId,
+        title: `Lab tests recommended (${row.appointmentId})`,
+        message: `${row.doctor?.fullName || 'Doctor'} recommended: ${updates.recommendedTests.join(', ')}`,
+        patientName: row.patient?.fullName || '',
+        patientId: row.patient?.patientId || '',
+        doctorName: row.doctor?.fullName || '',
+        nextAction: 'Review recommended tests',
+        targetNav: 'Laboratory',
+      })
+    }
+    if (updates.admissionRecommended) {
+      void notifyStaff({
+        hospitalId: row.hospital,
+        targetRoles: ['ward_manager'],
+        requiredPermission: 'admissions:view',
+        serviceType: 'admission',
+        referenceId: row.appointmentId,
+        title: `Admission recommended (${row.appointmentId})`,
+        message: updates.admissionRecommendationReason || `${row.doctor?.fullName || 'Doctor'} recommended inpatient admission`,
+        patientName: row.patient?.fullName || '',
+        patientId: row.patient?.patientId || '',
+        doctorName: row.doctor?.fullName || '',
+        nextAction: 'Review admission recommendation',
+        targetNav: 'Admissions',
+      })
+    }
+    return res.json({ success: true, data: { appointment: row } })
+  } catch (error) { return next(error) }
+})
+
 module.exports = router

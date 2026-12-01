@@ -3,7 +3,10 @@ const mongoose = require('mongoose')
 const { body, validationResult } = require('express-validator')
 const Doctor = require('../models/Doctor')
 const Department = require('../models/Department')
+const User = require('../models/User')
+const AuditLog = require('../models/AuditLog')
 const { protect, requirePermission } = require('../middleware/auth')
+const { ROLE_PERMISSIONS } = require('../config/constants')
 const { hospitalFilter, resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
@@ -31,6 +34,13 @@ const doctorFields = [
   body('availableFrom').optional({ values: 'falsy' }).matches(/^([01]\d|2[0-3]):[0-5]\d$/),
   body('availableTo').optional({ values: 'falsy' }).matches(/^([01]\d|2[0-3]):[0-5]\d$/),
   body('user').optional({ values: 'falsy' }).isMongoId(),
+  body('gender').optional({ values: 'falsy' }).isIn(['female', 'male', 'other', 'prefer_not_to_say']),
+  body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(),
+  body('registrationNumber').optional().trim().isLength({ max: 80 }),
+  body('designation').optional().trim().isLength({ max: 100 }),
+  body('revisitAllowed').optional().isBoolean().toBoolean(),
+  body('createLoginAccount').optional().isBoolean().toBoolean(),
+  body('temporaryPassword').optional({ values: 'falsy' }).isString().isLength({ min: 10, max: 128 }),
 ]
 const doctorUpdateFields = [
   body('fullName').optional().trim().isLength({ min: 2, max: 120 }),
@@ -51,6 +61,11 @@ const doctorUpdateFields = [
   body('availableFrom').optional({ values: 'falsy' }).matches(/^([01]\d|2[0-3]):[0-5]\d$/),
   body('availableTo').optional({ values: 'falsy' }).matches(/^([01]\d|2[0-3]):[0-5]\d$/),
   body('user').optional({ values: 'falsy' }).isMongoId(),
+  body('gender').optional({ values: 'falsy' }).isIn(['female', 'male', 'other', 'prefer_not_to_say']),
+  body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(),
+  body('registrationNumber').optional().trim().isLength({ max: 80 }),
+  body('designation').optional().trim().isLength({ max: 100 }),
+  body('revisitAllowed').optional().isBoolean().toBoolean(),
 ]
 const sendScopeError = (res, scope) => res.status(scope.status).json({ success: false, message: scope.error })
 function pagination(query) {
@@ -89,18 +104,61 @@ async function validateDepartment(departmentId, hospitalId) {
 }
 
 router.post('/', requirePermission('doctors:create'), doctorFields, async (req, res, next) => {
+  const session = await mongoose.startSession()
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the doctor details and try again' })
     const scope = await resolveHospital(req, req.body.hospital)
     if (scope.error) return sendScopeError(res, scope)
     if (!await validateDepartment(req.body.department, scope.hospitalId)) return res.status(400).json({ success: false, message: 'Select an active department in this hospital' })
-    if (req.body.user && !await require('../models/User').exists({ _id: req.body.user, hospital: scope.hospitalId, role: 'doctor', isActive: true })) return res.status(400).json({ success: false, message: 'Select an active doctor staff account in this hospital' })
+    if (req.body.user && !await User.exists({ _id: req.body.user, hospital: scope.hospitalId, role: 'doctor', isActive: true })) return res.status(400).json({ success: false, message: 'Select an active doctor staff account in this hospital' })
     if (req.body.availableFrom && req.body.availableTo && req.body.availableTo <= req.body.availableFrom) return res.status(400).json({ success: false, message: 'End time must be later than start time' })
-    const doctor = await Doctor.create({ ...req.body, doctorId: await nextIdentifier('DOC'), hospital: scope.hospitalId, email: req.body.email || '', user: req.body.user || null })
-    await recordAudit(req, { action: 'doctor.create', hospital: scope.hospitalId, resource: 'Doctor', resourceId: doctor._id })
-    await doctor.populate('department', 'name slug')
-    return res.status(201).json({ success: true, data: { doctor } })
-  } catch (error) { return next(error) }
+
+    const shouldCreateLogin = Boolean(req.body.createLoginAccount || req.body.temporaryPassword) && !req.body.user
+    if (shouldCreateLogin && (!req.body.email || !req.body.temporaryPassword)) {
+      return res.status(400).json({ success: false, message: 'Email and a temporary password (min 10 characters) are required to create a doctor login account' })
+    }
+
+    let createdDoctor
+    await session.withTransaction(async () => {
+      let linkedUserId = req.body.user || null
+      if (shouldCreateLogin) {
+        const employeeId = await nextIdentifier('EMP')
+        const [newUser] = await User.create([{
+          name: req.body.fullName,
+          email: req.body.email,
+          mobile: req.body.mobile || '',
+          jobTitle: req.body.designation || req.body.specialization || 'Doctor',
+          employeeId,
+          department: req.body.department,
+          password: await User.hashPassword(req.body.temporaryPassword),
+          mustChangePassword: true,
+          role: 'doctor',
+          hospital: scope.hospitalId,
+          customPermissions: ROLE_PERMISSIONS.doctor || [],
+        }], { session })
+        linkedUserId = newUser._id
+        await AuditLog.create([{ actor: req.user._id, hospital: scope.hospitalId, action: 'user.create', resource: 'User', resourceId: newUser._id.toString(), ip: req.ip, metadata: { role: 'doctor', employeeId } }], { session })
+      }
+      const { createLoginAccount, temporaryPassword, ...doctorPayload } = req.body
+      const [doc] = await Doctor.create([{
+        ...doctorPayload,
+        doctorId: await nextIdentifier('DOC'),
+        hospital: scope.hospitalId,
+        email: req.body.email || '',
+        dateOfBirth: req.body.dateOfBirth || null,
+        user: linkedUserId,
+      }], { session })
+      await AuditLog.create([{ actor: req.user._id, hospital: scope.hospitalId, action: 'doctor.create', resource: 'Doctor', resourceId: doc._id.toString(), ip: req.ip }], { session })
+      createdDoctor = doc
+    })
+    await createdDoctor.populate([{ path: 'department', select: 'name slug' }, { path: 'user', select: 'name email employeeId' }])
+    return res.status(201).json({ success: true, data: { doctor: createdDoctor } })
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ success: false, message: 'A doctor or staff login with this email or ID already exists' })
+    return next(error)
+  } finally {
+    await session.endSession()
+  }
 })
 
 router.get('/:id', requirePermission('doctors:view'), async (req, res, next) => {
@@ -121,7 +179,7 @@ router.put('/:id', requirePermission('doctors:edit'), doctorUpdateFields, async 
     if (req.body.user && !await require('../models/User').exists({ _id: req.body.user, hospital: scope.hospitalId, role: 'doctor', isActive: true })) return res.status(400).json({ success: false, message: 'Select an active doctor staff account in this hospital' })
     if (req.body.availableFrom && req.body.availableTo && req.body.availableTo <= req.body.availableFrom) return res.status(400).json({ success: false, message: 'End time must be later than start time' })
     const query = mongoose.isValidObjectId(req.params.id) ? { _id: req.params.id } : { doctorId: req.params.id.toUpperCase() }
-    const editable = ['fullName', 'department', 'profilePhoto', 'qualification', 'specialization', 'experience', 'mobile', 'email', 'consultationFees', 'appointmentDurationMinutes', 'mobilePublicApproved', 'emailPublicApproved', 'availableDays', 'availableFrom', 'availableTo', 'leaveDates', 'blockedSlots', 'user']
+    const editable = ['fullName', 'department', 'gender', 'dateOfBirth', 'profilePhoto', 'qualification', 'specialization', 'registrationNumber', 'designation', 'experience', 'mobile', 'email', 'consultationFees', 'revisitAllowed', 'appointmentDurationMinutes', 'mobilePublicApproved', 'emailPublicApproved', 'availableDays', 'availableFrom', 'availableTo', 'leaveDates', 'blockedSlots', 'user']
     const updates = Object.fromEntries(Object.entries(req.body).filter(([key]) => editable.includes(key)))
     const doctor = await Doctor.findOneAndUpdate({ ...query, hospital: scope.hospitalId }, { $set: updates }, { new: true, runValidators: true }).populate('department', 'name slug')
     if (!doctor) return res.status(404).json({ success: false, message: 'Doctor not found' })

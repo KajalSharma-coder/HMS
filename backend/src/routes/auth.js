@@ -87,7 +87,7 @@ router.put('/change-password', protect, [body('currentPassword').isString().notE
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'New password must be at least 10 characters' })
     const user = await User.findById(req.user._id).select('+password')
     if (!await user.verifyPassword(req.body.currentPassword)) return res.status(400).json({ success: false, message: 'Current password is incorrect' })
-    user.password = await User.hashPassword(req.body.newPassword); user.authVersion = (user.authVersion || 0) + 1; await user.save(); clearCookie(res, req)
+    user.password = await User.hashPassword(req.body.newPassword); user.mustChangePassword = false; user.authVersion = (user.authVersion || 0) + 1; await user.save(); clearCookie(res, req)
     return res.json({ success: true, message: 'Password changed. Please sign in again.' })
   } catch (error) { return next(error) }
 })

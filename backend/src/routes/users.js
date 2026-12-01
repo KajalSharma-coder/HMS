@@ -1,4 +1,5 @@
 const { Router } = require('express')
+const crypto = require('node:crypto')
 const { body, validationResult } = require('express-validator')
 const User = require('../models/User')
 const Hospital = require('../models/Hospital')
@@ -71,7 +72,7 @@ router.post('/', requirePermission('users:create'), [body('name').trim().isLengt
     const assigned = [...new Set([...roleBase, ...override.allow])].filter(permission => !override.deny.includes(permission))
     if (!mayAssignPermissions(req.user, permissions) || !mayAssignRole(req.user, req.body.role, customRole ? [] : permissions) || !mayAssignPermissions(req.user, roleBase) || !mayAssignPermissions(req.user, override.allow) || !mayAssignPermissions(req.user, assigned)) return res.status(403).json({ success: false, message: 'You cannot assign a role or permissions you do not have' })
     const employeeId = req.body.employeeId?.trim().toUpperCase() || await nextIdentifier('EMP')
-    const user = await User.create({ name: req.body.name, email: req.body.email, password: await User.hashPassword(req.body.password), mobile: req.body.mobile || '', jobTitle: req.body.jobTitle || '', employeeId, department: req.body.department || null, role: req.body.role, hospital: hospitalId, customPermissions: customRole ? [] : permissions, customRole: customRole?._id || null, permissionOverrides: override })
+    const user = await User.create({ name: req.body.name, email: req.body.email, password: await User.hashPassword(req.body.password), mustChangePassword: true, mobile: req.body.mobile || '', jobTitle: req.body.jobTitle || '', employeeId, department: req.body.department || null, role: req.body.role, hospital: hospitalId, customPermissions: customRole ? [] : permissions, customRole: customRole?._id || null, permissionOverrides: override })
     await AuditLog.create({ actor: req.user._id, hospital: user.hospital, action: 'user.create', resource: 'User', resourceId: user._id.toString(), ip: req.ip, metadata: { role: user.role, customRole: user.customRole, permissionOverrides: override } })
     await user.populate([{ path: 'department', select: 'name' }, { path: 'customRole', select: 'name permissions isActive hospital' }])
     return res.status(201).json({ success: true, data: { user: publicUser(user) } })
@@ -144,4 +145,31 @@ router.patch('/:id/toggle-status', requirePermission('users:manage'), async (req
   } catch (error) { return next(error) }
   finally { await session.endSession() }
 })
+
+router.post('/:id/reset-password', requirePermission('users:manage'), [body('password').optional({ values: 'falsy' }).isString().isLength({ min: 10, max: 128 })], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Temporary password must be between 10 and 128 characters' })
+    const user = await User.findOne(tenantFilter(req, req.params.id))
+    if (!user || ['super_admin', 'hospital_admin'].includes(user.role) || user._id.equals(req.user._id)) return res.status(404).json({ success: false, message: 'Staff account not found' })
+    const temporaryPassword = req.body.password ? String(req.body.password) : `Tmp${crypto.randomBytes(6).toString('hex')}!9`
+    user.password = await User.hashPassword(temporaryPassword)
+    user.mustChangePassword = true
+    user.authVersion = (user.authVersion || 0) + 1
+    user.failedLoginAttempts = 0
+    user.lockUntil = null
+    await user.save()
+    await AuditLog.create({ actor: req.user._id, hospital: user.hospital, action: 'user.password.reset', resource: 'User', resourceId: user._id.toString(), ip: req.ip })
+    return res.json({ success: true, data: { temporaryPassword } })
+  } catch (error) { return next(error) }
+})
+
+router.get('/:id/activity', requirePermission('users:view'), async (req, res, next) => {
+  try {
+    const user = await User.findOne(tenantFilter(req, req.params.id, req.query.hospital)).select('_id hospital role')
+    if (!user || user.role === 'super_admin') return res.status(404).json({ success: false, message: 'Staff account not found' })
+    const logs = await AuditLog.find({ hospital: user.hospital, actor: user._id }).select('action resource resourceId metadata createdAt').sort({ createdAt: -1 }).limit(30).lean()
+    return res.json({ success: true, data: { activity: logs } })
+  } catch (error) { return next(error) }
+})
+
 module.exports = router

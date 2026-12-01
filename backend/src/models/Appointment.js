@@ -18,6 +18,13 @@ const appointmentSchema = new mongoose.Schema({
   cancelledAt: { type: Date, default: null },
   cancelledBy: { type: String, enum: ['patient', 'staff', null], default: null },
   notes: { type: String, trim: true, maxlength: 300, default: '' },
+  symptoms: { type: String, trim: true, maxlength: 2000, default: '' },
+  clinicalNotes: { type: String, trim: true, maxlength: 4000, default: '' },
+  diagnosis: { type: String, trim: true, maxlength: 1000, default: '' },
+  followUpInstructions: { type: String, trim: true, maxlength: 2000, default: '' },
+  recommendedTests: { type: [String], default: [] },
+  admissionRecommended: { type: Boolean, default: false },
+  admissionRecommendationReason: { type: String, trim: true, maxlength: 1000, default: '' },
 }, { timestamps: true })
 
 appointmentSchema.index({ hospital: 1, doctor: 1, appointmentDate: 1, slotStart: 1 }, { unique: true, partialFilterExpression: { slotReserved: true } })

@@ -12,6 +12,7 @@ import { AuthProvider } from './contexts/AuthContext'
 import { useAuth } from './hooks/useAuth'
 import { dashboardService } from './services/dashboard.service'
 import { hospitalService } from './services/hospital.service'
+import { authService } from './services/auth.service'
 import api from './services/api'
 import { CustomizationProvider } from './customization/CustomizationContext'
 import { useCustomization } from './customization/useCustomization'
@@ -216,6 +217,24 @@ function Dashboard() {
   const [inboxOpen, setInboxOpen] = useState(false)
   const [inboxItems, setInboxItems] = useState([])
   const [unreadCount, setUnreadCount] = useState(0)
+  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
+  const [pwSaving, setPwSaving] = useState(false)
+
+  async function submitForcedPasswordChange(event) {
+    event.preventDefault()
+    if (pwForm.newPassword.length < 10) { toast.error(t('New password must be at least 10 characters')); return }
+    if (pwForm.newPassword !== pwForm.confirmPassword) { toast.error(t('Passwords do not match')); return }
+    setPwSaving(true)
+    try {
+      await authService.changePassword({ currentPassword: pwForm.currentPassword, newPassword: pwForm.newPassword })
+      toast.success(t('Password updated. Please sign in with your new password.'))
+      await logout()
+    } catch (error) {
+      toast.error(error.response?.data?.message || t('Could not update password'))
+    } finally {
+      setPwSaving(false)
+    }
+  }
 
   const loadInbox = () => {
     if (isSuperAdmin) return
@@ -560,6 +579,25 @@ function Dashboard() {
         <Suspense fallback={<div role="status">Loading QR code...</div>}>
           <HospitalQrDialog hospitalId={user.hospital.id} onClose={() => setQrOpen(false)} />
         </Suspense>
+      )}
+      {user?.mustChangePassword && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="force-pw-title">
+          <div className="modal-panel modal-sm">
+            <div className="modal-head"><h3 id="force-pw-title">{t('Update temporary password')}</h3></div>
+            <div className="modal-body">
+              <p className="form-note">{t('Your account was issued a temporary password. Set a new password (minimum 10 characters) to continue.')}</p>
+              <form id="force-pw-form" className="directory-form" onSubmit={submitForcedPasswordChange}>
+                <label>{t('Current temporary password')}<input type="password" required autoComplete="current-password" value={pwForm.currentPassword} onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })} /></label>
+                <label>{t('New password')}<input type="password" required minLength={10} autoComplete="new-password" value={pwForm.newPassword} onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })} /></label>
+                <label>{t('Confirm new password')}<input type="password" required minLength={10} autoComplete="new-password" value={pwForm.confirmPassword} onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })} /></label>
+              </form>
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn-secondary" onClick={signOut}>{t('Sign out')}</button>
+              <button type="submit" form="force-pw-form" className="primary-btn" disabled={pwSaving}>{pwSaving ? t('Saving...') : t('Update password')}</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
