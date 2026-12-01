@@ -7,9 +7,14 @@
     "frontend"
   ],
   "scripts": {
-    "dev": "npm run build --workspace=frontend && PORT=3000 node backend/src/server.js",
+    "dev": "node scripts/dev.mjs",
+    "demo": "node scripts/demo.mjs",
+    "demo:seed": "node scripts/demo.mjs --seed-only",
+    "dev:api": "node scripts/run-env.mjs NODE_ENV=development PORT=5000 -- node backend/src/server.js",
+    "dev:web": "npm run dev --workspace=frontend",
     "build": "npm run build --workspace=frontend",
-    "start": "PORT=3000 node backend/src/server.js",
-    "lint": "npm run lint --workspace=frontend"
+    "start": "node scripts/run-env.mjs PORT=3000 -- node backend/src/server.js",
+    "lint": "npm run lint --workspace=frontend",
+    "test": "npm test --workspace=backend && npm test --workspace=frontend"
   }
 }

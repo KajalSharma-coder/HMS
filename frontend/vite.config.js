@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => {
   if (testMode && env.VITE_API_URL !== requiredApiBase) {
     throw new Error('Phase 8B mode requires VITE_API_URL=http://127.0.0.1:5100/api/v1')
   }
+  const proxyTarget = env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:5050'
   return {
   plugins: [react(), tailwindcss()],
   server: {
@@ -18,7 +19,7 @@ export default defineConfig(({ mode }) => {
     strictPort: testMode,
     proxy: testMode ? undefined : {
       '/api': {
-        target: 'http://localhost:5000',
+        target: proxyTarget,
         changeOrigin: true,
       }
     }

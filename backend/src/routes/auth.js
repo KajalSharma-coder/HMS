@@ -13,12 +13,13 @@ function isAiStudioPreview(req) {
   const referer = String(req?.headers?.referer || '')
   const proto = String(req?.headers?.['x-forwarded-proto'] || (req?.secure ? 'https' : ''))
   const isHttps = proto === 'https' || Boolean(process.env.APP_URL && process.env.APP_URL.startsWith('https://'))
-  const isPreview = host.includes('.run.app') ||
-    origin.includes('.run.app') ||
+  const aisHostPattern = /^ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app/i
+  const isPreview = aisHostPattern.test(host) ||
     origin.includes('aistudio.google.com') ||
-    referer.includes('.run.app') ||
     referer.includes('aistudio.google.com') ||
-    Boolean(process.env.APP_URL && process.env.APP_URL.includes('.run.app')) ||
+    /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app/i.test(origin) ||
+    /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app/i.test(referer) ||
+    Boolean(process.env.APP_URL && /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app/i.test(process.env.APP_URL)) ||
     Boolean(process.env.K_SERVICE && process.env.K_SERVICE.startsWith('ais-'))
   return Boolean(isHttps && isPreview)
 }

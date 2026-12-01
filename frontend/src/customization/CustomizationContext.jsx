@@ -42,10 +42,14 @@ export function CustomizationProvider({ children, scope = 'platform', managed = 
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const apply = () => {
       const dark = config.mode === 'dark' || (config.mode === 'system' && media.matches)
-      const values = dark ? { ...theme.vars, bg: '#111a23', surface: '#1b2733', text: '#e8eff5', border: '#31404d' } : theme.id === 'midnight' ? { ...theme.vars, primary: '#176c75', secondary: '#56b6a5', accent: '#d88c57', bg: '#f4f7f9', surface: '#ffffff', text: '#172536', border: '#e5ebef' } : theme.vars
+      const values = dark ? { ...theme.vars, bg: '#111a23', surface: '#1b2733', text: '#e8eff5', border: '#31404d' } : theme.id === 'midnight' ? { ...theme.vars, primary: '#087E8B', secondary: '#149B9B', accent: '#0E6B75', bg: '#F7F9FC', surface: '#FFFFFF', text: '#182230', border: '#E2E8F0' } : theme.vars
       const root = document.documentElement
       Object.entries(values).forEach(([name, value]) => root.style.setProperty(`--hms-${name}`, value))
       root.style.setProperty('--hms-on-primary', readableText(values.primary))
+      root.style.setProperty('--hms-text-secondary', dark ? '#c0ccd6' : '#526174')
+      root.style.setProperty('--hms-success', '#15803D')
+      root.style.setProperty('--hms-warning', '#B45309')
+      root.style.setProperty('--hms-error', '#B91C1C')
       root.dataset.theme = theme.id
       root.dataset.mode = dark ? 'dark' : 'light'
       root.dataset.layout = config.layout
@@ -80,7 +84,7 @@ export function CustomizationProvider({ children, scope = 'platform', managed = 
   }
   const setTheme = (id) => { const themeId = safeId(id, themes, defaultTheme); if (availableThemes.includes(themeId)) updateAppearance({ theme: themeId }) }
   const setLayout = (id) => { const layoutId = safeId(id, layouts, defaultLayout); if (availableLayouts.includes(layoutId)) updateAppearance({ layout: layoutId }) }
-  const setMode = (mode) => setConfig((old) => ({ ...old, mode: ['light', 'dark', 'system'].includes(mode) ? mode : 'system' }))
+  const setMode = (mode) => setConfig((old) => ({ ...old, mode: ['light', 'dark', 'system'].includes(mode) ? mode : 'light' }))
   const setLanguage = (language) => setConfig((old) => ({ ...old, language: saveLanguagePreference(localStorage, scope, language) }))
   const setDefaultLanguage = (language) => updateAppearance({ defaultLanguage: ['en','hi'].includes(language) ? language : 'en' })
   const setAvailablePresets = async (nextThemes, nextLayouts) => {
@@ -97,7 +101,7 @@ export function CustomizationProvider({ children, scope = 'platform', managed = 
     if (!managed || scope === 'platform') return false
     try { await api.put(`/hospitals/${encodeURIComponent(scope)}/appearance`, { portal, action: 'publish', theme: config.theme, layout: config.layout, language: config.defaultLanguage || config.language }); setSaveError(''); return true } catch { setSaveError('Could not publish this draft.'); return false }
   }
-  const reset = () => updateAppearance({ theme: defaultTheme, layout: defaultLayout, mode: 'system', language: 'en', defaultLanguage: 'en' })
+  const reset = () => updateAppearance({ theme: defaultTheme, layout: defaultLayout, mode: 'light', language: 'en', defaultLanguage: 'en' })
   const t = useCallback((key) => translate(config.language, key), [config.language])
   const value = { config, theme, defaults, availableThemes, availableLayouts, saveError, portal, setPortal, t, setTheme, setLayout, setMode, setLanguage, setDefaultLanguage, setAvailablePresets, saveDraft, publishDraft, reset }
   return <CustomizationContext.Provider value={value}>{children}</CustomizationContext.Provider>

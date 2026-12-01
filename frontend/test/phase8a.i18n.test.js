@@ -71,7 +71,7 @@ test('theme, layout, mode and language persist with safe invalid-value fallback'
   const saved = writeCustomizationPreference(storage, 'scope-a', { theme: 'forest', layout: 'top-nav', mode: 'dark', language: 'hi', defaultLanguage: 'hi' })
   assert.equal(saved.theme, 'forest'); assert.equal(readCustomizationPreference(storage, 'scope-a').layout, 'top-nav')
   storage.setItem('scope-b', JSON.stringify({ theme: 'javascript:alert(1)', layout: 'exec', mode: 'other', language: 'fr' }))
-  assert.deepEqual(readCustomizationPreference(storage, 'scope-b'), { theme: defaultTheme, layout: defaultLayout, mode: 'system', language: 'en', defaultLanguage: 'en' })
+  assert.deepEqual(readCustomizationPreference(storage, 'scope-b'), { theme: defaultTheme, layout: defaultLayout, mode: 'light', language: 'en', defaultLanguage: 'en' })
 })
 
 test('all presets keep readable body text and choose a high-contrast button label', () => {
@@ -85,7 +85,7 @@ test('all existing layouts have responsive admin styling and portal theme variab
   const adminCss = readFileSync(new URL('../src/customization/customization.css', import.meta.url), 'utf8')
   const portalCss = readFileSync(new URL('../src/components/PatientPortal.css', import.meta.url), 'utf8')
   assert.ok(new Set(layouts.map(layout => layout.category)).size >= 5)
-  for (const family of new Set(layouts.map(layout => layout.category))) assert.ok(family === 'classic' || adminCss.includes(`data-layout-family=\"${family}\"`) || adminCss.includes(`layout-${family}`), `${family} layout styles`)
+  for (const family of new Set(layouts.map(layout => layout.category))) assert.ok(family === 'classic' || adminCss.includes(`data-layout-family="${family}"`) || adminCss.includes(`layout-${family}`), `${family} layout styles`)
   assert.match(adminCss, /@media\s*\(max-width:\s*1100px\)/)
   assert.match(adminCss, /@media\s*\(max-width:\s*760px\)/)
   for (const token of ['--portal-primary', '--portal-secondary', '--portal-bg', '--portal-surface', '--portal-text', '--portal-border']) assert.ok(portalCss.includes(token), `${token} is applied to patient portal`)

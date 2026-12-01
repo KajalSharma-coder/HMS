@@ -1,6 +1,6 @@
 {
   "themes": [
-    { "id": "care-teal", "name": "Care Teal", "description": "A calm, elegant clinical light theme.", "colors": ["#0d9488", "#14b8a6", "#f6f8fc"], "vars": { "primary": "#0d9488", "secondary": "#14b8a6", "accent": "#0f766e", "bg": "#f6f8fc", "surface": "#ffffff", "text": "#0f172a", "border": "#e2e8f0" } },
+    { "id": "care-teal", "name": "Care Teal", "description": "A calm, elegant clinical light theme.", "colors": ["#087E8B", "#149B9B", "#F7F9FC"], "vars": { "primary": "#087E8B", "secondary": "#149B9B", "accent": "#0E6B75", "bg": "#F7F9FC", "surface": "#FFFFFF", "text": "#182230", "border": "#E2E8F0" } },
     { "id": "ocean-blue", "name": "Ocean Blue", "description": "Clear blue with cool surfaces.", "colors": ["#245b9b", "#4b9ad1", "#eef5fc"], "vars": { "primary": "#245b9b", "secondary": "#4b9ad1", "accent": "#e39c52", "bg": "#f2f6fb", "surface": "#ffffff", "text": "#192a3c", "border": "#dce6f0" } },
     { "id": "forest", "name": "Forest", "description": "Grounded greens and warm neutrals.", "colors": ["#356b4b", "#79a66a", "#f2f6ef"], "vars": { "primary": "#356b4b", "secondary": "#79a66a", "accent": "#c58b50", "bg": "#f4f6f1", "surface": "#ffffff", "text": "#24352a", "border": "#e2e8dd" } },
     { "id": "lavender", "name": "Lavender", "description": "Soft violet for a gentle workspace.", "colors": ["#6657a6", "#9c8acb", "#f4f1fb"], "vars": { "primary": "#6657a6", "secondary": "#9c8acb", "accent": "#d78b8b", "bg": "#f7f5fb", "surface": "#ffffff", "text": "#28243a", "border": "#e8e3f1" } },

@@ -51,6 +51,14 @@ async function start() {
   reconnectTimer.unref()
   const port = Number(process.env.PORT) || 5000
   const server = app.listen(port, '0.0.0.0', () => console.log(`Careflow API listening on http://0.0.0.0:${port}`))
+  server.on('error', (error) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`[server] Port ${port} is already in use. Stop the existing process before starting Careflow API.`)
+    } else {
+      console.error('[server] HTTP server error:', error)
+    }
+    process.exit(1)
+  })
   const shutdown = () => {
     clearInterval(notificationWorker)
     clearInterval(reminderWorker)
@@ -61,5 +69,13 @@ async function start() {
   process.on('SIGTERM', shutdown)
 }
 
-if (require.main === module) start().catch((error) => { console.error(error.message); process.exit(1) })
+process.on('unhandledRejection', (reason) => {
+  console.error('[server] Unhandled promise rejection:', reason)
+})
+process.on('uncaughtException', (error) => {
+  console.error('[server] Uncaught exception:', error)
+  process.exit(1)
+})
+
+if (require.main === module) start().catch((error) => { console.error(error?.stack || error.message); process.exit(1) })
 module.exports = { start }

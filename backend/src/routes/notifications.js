@@ -7,6 +7,7 @@ const {eventCategory,renderTemplate,enqueueTestNotification,updateDelivery}=requ
 const Hospital=require('../models/Hospital')
 const Patient=require('../models/Patient')
 const Notification=require('../models/Notification')
+const StaffNotification=require('../models/StaffNotification')
 const Template=require('../models/NotificationTemplate')
 const Preference=require('../models/NotificationPreference')
 const WebhookEvent=require('../models/NotificationWebhookEvent')
@@ -26,6 +27,20 @@ patientRouter.put('/:slug/preferences',requirePatientPortal,[body('sms').isBoole
 patientRouter.get('/:slug/history',requirePatientPortal,async(req,res,next)=>{try{const items=await Notification.find({hospital:req.patientPortal.hospitalId,patient:req.patientPortal.patientId}).select('channel eventType status createdAt statusUpdatedAt failureReason isTest').sort({createdAt:-1}).limit(100).lean();return res.json({success:true,data:{notifications:items}})}catch(e){next(e)}})
 router.use('/portal',patientRouter)
 router.use(protect)
+function inboxQueryFor(req){
+  if(req.user.role==='super_admin'||!req.user.hospital?._id)return null
+  const hospital=req.user.hospital._id
+  if(req.user.role==='doctor')return {hospital,recipientUser:req.user._id}
+  const perms=req.user.effectivePermissions||[]
+  const orClauses=[{recipientUser:req.user._id},{recipientUser:null,targetRoles:req.user.role}]
+  if(req.user.role==='hospital_admin')orClauses.push({recipientUser:null})
+  if(perms.includes('*'))orClauses.push({recipientUser:null})
+  else if(perms.length)orClauses.push({recipientUser:null,requiredPermission:{$in:perms}})
+  return {hospital,$or:orClauses}
+}
+router.get('/inbox',async(req,res,next)=>{try{const q=inboxQueryFor(req);if(!q)return res.json({success:true,data:{notifications:[],unreadCount:0}});const rows=await StaffNotification.find(q).sort({createdAt:-1}).limit(40).lean();const uid=String(req.user._id);const notifications=rows.map(r=>({...r,read:(r.readBy||[]).some(id=>String(id)===uid)}));const unreadCount=notifications.filter(n=>!n.read).length;return res.json({success:true,data:{notifications,unreadCount}})}catch(e){next(e)}})
+router.patch('/inbox/read-all',async(req,res,next)=>{try{const q=inboxQueryFor(req);if(!q)return res.json({success:true});await StaffNotification.updateMany(q,{$addToSet:{readBy:req.user._id}});return res.json({success:true})}catch(e){next(e)}})
+router.patch('/inbox/:id/read',async(req,res,next)=>{try{const q=inboxQueryFor(req);if(!q)return res.status(403).json({success:false,message:'Hospital workspace required'});const updated=await StaffNotification.findOneAndUpdate({_id:req.params.id,...q},{$addToSet:{readBy:req.user._id}},{new:true});if(!updated)return res.status(404).json({success:false,message:'Notification not found'});return res.json({success:true,data:{id:updated._id,read:true}})}catch(e){next(e)}})
 router.get('/dashboard',requirePermission('notifications:view'),async(req,res,next)=>{try{const filter=hospitalFilter(req,req.query.hospitalId);const rows=await Notification.aggregate([{$match:filter},{$group:{_id:'$status',count:{$sum:1}}}]);const counts=Object.fromEntries(rows.map(r=>[r._id,r.count]));const total=Object.values(counts).reduce((a,b)=>a+b,0),delivered=counts.delivered||0;return res.json({success:true,data:{total,sent:counts.sent||0,delivered,failed:counts.failed||0,pending:(counts.queued||0)+(counts.processing||0),cancelled:counts.cancelled||0,deliveryRate:total?Math.round(delivered/total*100):0}})}catch(e){next(e)}})
 router.get('/',requirePermission('notifications:view'),async(req,res,next)=>{try{const filter=hospitalFilter(req,req.query.hospitalId);if(req.query.channel&&channels.includes(req.query.channel))filter.channel=req.query.channel;if(req.query.status&&['queued','processing','sent','delivered','failed','cancelled'].includes(req.query.status))filter.status=req.query.status;if(req.query.eventType)filter.eventType=String(req.query.eventType).slice(0,80);if(req.query.from||req.query.to){filter.createdAt={};if(req.query.from&&!Number.isNaN(Date.parse(req.query.from)))filter.createdAt.$gte=new Date(req.query.from);if(req.query.to&&!Number.isNaN(Date.parse(req.query.to)))filter.createdAt.$lte=new Date(req.query.to)}if(req.query.search){const s=String(req.query.search).trim().slice(0,50).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');const patients=await Patient.find({...hospitalFilter(req,req.query.hospitalId),patientId:new RegExp(s,'i')}).select('_id');filter.$or=[{_id:/^[a-f\d]{24}$/i.test(s)?s:null},{patient:{$in:patients.map(p=>p._id)}}]}const page=Math.max(1,Number(req.query.page)||1),limit=Math.min(100,Math.max(1,Number(req.query.limit)||25));const [items,total]=await Promise.all([Notification.find(filter).select('-renderedText -recipientPhone -templateParameters').populate('patient','patientId fullName').sort({createdAt:-1}).skip((page-1)*limit).limit(limit).lean(),Notification.countDocuments(filter)]);return res.json({success:true,data:{notifications:items,pagination:{page,limit,total,pages:Math.ceil(total/limit)}}})}catch(e){next(e)}})
 router.get('/detail/:id',requirePermission('notifications:view'),async(req,res,next)=>{try{const notification=await Notification.findOne({_id:req.params.id,...hospitalFilter(req,req.query.hospitalId)}).select('+renderedText -recipientPhone +templateParameters').populate('patient','patientId fullName').lean();if(!notification)return res.status(404).json({success:false,message:'Notification not found'});return res.json({success:true,data:{notification}})}catch(e){next(e)}})

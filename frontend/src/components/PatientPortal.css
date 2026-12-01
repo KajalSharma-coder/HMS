@@ -14,3 +14,212 @@ html:lang(hi),html:lang(hi) body{font-family:'Noto Sans Devanagari','Nirmala UI'
 @media(max-width:700px){.portal-registered-id{margin:0 12px 14px}.portal-registered-id>span{flex-basis:100%}}
 .portal-discharge-bill{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 14px;padding:10px 0}.portal-discharge-bill>*{min-width:0;overflow-wrap:anywhere}
 @media(max-width:520px){.portal-discharge-bill{grid-template-columns:minmax(0,1fr)}}
+
+
+/* Stage E2 — Mobile-First Accessible Patient Portal Refinements */
+.patient-portal {
+  --portal-bg: #F7F9FC;
+  --portal-surface: #FFFFFF;
+  --portal-text: #182230;
+  --portal-text-secondary: #526174;
+  --portal-primary: #087E8B;
+  --portal-border: #E2E8F0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.portal-service,
+.portal-cta,
+.portal-doctor > button,
+.portal-slots button,
+.portal-cancel button,
+.portal-language,
+.portal-logout,
+.portal-back,
+.portal-form input,
+.portal-form select,
+.portal-flow > select {
+  min-height: 44px;
+}
+
+.portal-service small,
+.portal-doctor-info p,
+.portal-doctor-info small,
+.portal-test-card small,
+.portal-contact a,
+.portal-contact span,
+.portal-flow label {
+  color: var(--portal-text-secondary);
+  font-size: 14px;
+}
+
+.portal-message {
+  color: #B91C1C;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.patient-portal.has-bottom-nav {
+  padding-bottom: 92px;
+}
+
+.portal-patient-banner {
+  max-width: 1040px;
+  margin: 20px auto 14px;
+  padding: 16px 20px;
+  background: var(--portal-surface, #FFFFFF);
+  border: 1px solid var(--portal-border, #E2E8F0);
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.portal-patient-banner > div {
+  display: grid;
+  gap: 3px;
+}
+
+.portal-patient-banner small {
+  font-size: 12px;
+  color: var(--portal-text-secondary, #526174);
+  font-weight: 600;
+}
+
+.portal-patient-banner strong {
+  font-size: 18px;
+  color: var(--portal-text, #182230);
+}
+
+.portal-patient-banner span {
+  font-size: 13px;
+  color: var(--portal-text-secondary, #526174);
+}
+
+.portal-upcoming-card,
+.portal-notif-strip {
+  max-width: 1040px;
+  margin: 0 auto 14px;
+  padding: 14px 18px;
+  background: var(--portal-surface, #FFFFFF);
+  border: 1px solid color-mix(in srgb, var(--portal-primary, #087E8B) 35%, var(--portal-border, #E2E8F0));
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.portal-upcoming-card svg,
+.portal-notif-strip svg {
+  color: var(--portal-primary, #087E8B);
+  flex-shrink: 0;
+}
+
+.portal-upcoming-card > div {
+  display: grid;
+  gap: 2px;
+}
+
+.portal-upcoming-card small {
+  font-size: 12px;
+  color: var(--portal-primary, #087E8B);
+  font-weight: 600;
+}
+
+.portal-upcoming-card strong {
+  font-size: 15px;
+  color: var(--portal-text, #182230);
+}
+
+.portal-upcoming-card span,
+.portal-notif-strip span {
+  font-size: 13px;
+  color: var(--portal-text-secondary, #526174);
+}
+
+.portal-bottom-nav {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 40;
+  height: 68px;
+  background: var(--portal-surface, #FFFFFF);
+  border-top: 1px solid var(--portal-border, #E2E8F0);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 4px max(8px, calc((100% - 760px) / 2));
+}
+
+.portal-bottom-nav button {
+  border: 0;
+  background: transparent;
+  color: var(--portal-text-secondary, #526174);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.portal-bottom-nav button.active {
+  color: var(--portal-primary, #087E8B);
+  font-weight: 700;
+}
+
+.portal-sim-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(15, 23, 42, 0.55);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.portal-sim-modal {
+  width: min(420px, 100%);
+  background: #FFFFFF;
+  color: #182230;
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.25);
+  display: grid;
+  gap: 10px;
+}
+
+.portal-sim-modal h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.portal-sim-modal p {
+  margin: 0;
+  color: #526174;
+  font-size: 14px;
+}
+
+.portal-sim-modal strong {
+  font-size: 24px;
+  color: #087E8B;
+}
+
+.portal-sim-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+@media (max-width: 700px) {
+  .portal-patient-banner,
+  .portal-upcoming-card,
+  .portal-notif-strip {
+    margin-left: 12px;
+    margin-right: 12px;
+  }
+}

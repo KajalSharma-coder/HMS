@@ -234,16 +234,79 @@ router.get('/:id', async (req, res, next) => {
   } catch (error) { return next(error) }
 })
 
+function classifyPortalHost(hostname) {
+  const host = String(hostname || '').toLowerCase()
+  if (!host) return 'local'
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return 'local'
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host.endsWith('.local')) return 'lan'
+  if (/^ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(host) || host.endsWith('.aistudio.google.com')) return 'preview'
+  return 'public'
+}
+
+function resolvePortalBaseUrl(req) {
+  const candidates = [process.env.PUBLIC_PORTAL_URL, process.env.FRONTEND_URL]
+  for (const raw of candidates) {
+    if (!raw) continue
+    try {
+      const parsed = new URL(String(raw).trim())
+      if (['http:', 'https:'].includes(parsed.protocol)) {
+        const accessibility = classifyPortalHost(parsed.hostname)
+        if (process.env.NODE_ENV === 'production' && accessibility === 'public' && parsed.protocol !== 'https:') {
+          continue
+        }
+        return {
+          baseUrl: parsed.origin,
+          accessibility,
+          isPubliclyAccessible: accessibility === 'public' && parsed.protocol === 'https:',
+        }
+      }
+    } catch {
+      // Ignore malformed configured URL
+    }
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    const rawHost = String(req.get('host') || '').trim()
+    const hostMatch = rawHost.match(/^([a-z0-9.-]+)(?::(\d{1,5}))?$/i)
+    if (hostMatch) {
+      const hostname = hostMatch[1]
+      const accessibility = classifyPortalHost(hostname)
+      if (['local', 'lan', 'preview'].includes(accessibility)) {
+        const proto = accessibility === 'preview' ? 'https' : req.protocol
+        return {
+          baseUrl: `${proto}://${rawHost}`,
+          accessibility,
+          isPubliclyAccessible: false,
+        }
+      }
+    }
+  }
+  return {
+    baseUrl: 'http://localhost:3000',
+    accessibility: 'local',
+    isPubliclyAccessible: false,
+  }
+}
+
 router.get('/:id/qr', async (req, res, next) => {
   try {
     if (!canAccessHospital(req, req.params.id)) return res.status(404).json({ success: false, message: 'Hospital not found' })
     const hospital = await Hospital.findById(req.params.id)
     if (!hospital || !hospital.isActive) return res.status(404).json({ success: false, message: 'Only active hospitals have a patient portal QR code' })
     if (!hospital.publicSlug) { hospital.publicSlug = require('node:crypto').randomBytes(18).toString('base64url'); await hospital.save() }
-    const host = req.get('host')
-    const base = String(process.env.PUBLIC_PORTAL_URL || (host ? `${req.protocol}://${host}` : process.env.FRONTEND_URL || 'http://localhost:5173')).replace(/\/$/, '')
+    const { baseUrl, accessibility, isPubliclyAccessible } = resolvePortalBaseUrl(req)
+    const slug = encodeURIComponent(hospital.publicSlug)
     const branding = hospital.settings?.branding || {}
-    return res.json({ success: true, data: { url: `${base}/portal/${hospital.publicSlug}`, hospitalName: branding.displayName || hospital.name, logoUrl: branding.logoFile ? `/api/v1/public/hospitals/${hospital.publicSlug}/branding/logo` : '' } })
+    return res.json({
+      success: true,
+      data: {
+        url: `${baseUrl}/portal/${slug}`,
+        slug: hospital.publicSlug,
+        accessibility,
+        isPubliclyAccessible,
+        hospitalName: branding.displayName || hospital.name,
+        logoUrl: branding.logoFile ? `/api/v1/public/hospitals/${slug}/branding/logo` : '',
+      },
+    })
   } catch (error) { return next(error) }
 })
 

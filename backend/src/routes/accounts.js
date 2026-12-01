@@ -24,15 +24,21 @@ const router = Router()
 const orderLimit = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false })
 function message(error) { return error.message || 'Payment request failed' }
 function zonedBoundary(date, timeZone, firstOfMonth = false) { const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(date).reduce((o,p)=>(o[p.type]=p.value,o),{}); const y=Number(parts.year),m=Number(parts.month),d=firstOfMonth?1:Number(parts.day); const localAsUtc=Date.UTC(y,Number(parts.month)-1,Number(parts.day),Number(parts.hour),Number(parts.minute),Number(parts.second)); const offset=localAsUtc-Math.floor(date.getTime()/1000)*1000; return new Date(Date.UTC(y,m-1,d)-offset) }
-async function createOrReusePayment(hospitalId, patient, serviceType, serviceReference) {
+async function createOrReusePayment(hospitalId, patient, serviceType, serviceReference, { allowSimulated = false } = {}) {
   const hospital = await Hospital.findById(hospitalId).select('name settings.payment')
-  if (!hospital?.settings?.payment?.enabled) throw new Error('Online payments are disabled for this hospital')
+  if (!hospital?.settings?.payment?.enabled && !allowSimulated) throw new Error('Online payments are disabled for this hospital')
   const quoteData = await quote(serviceType, serviceReference, hospitalId, patient._id)
   const activeServiceKey = `${hospitalId}:${serviceType}:${quoteData.service._id}`
   let payment = await Payment.findOne({ activeServiceKey })
-  if (payment?.gatewayOrderId) return { payment, hospital }
-  try { payment = await Payment.create({ paymentId: `PAY-${crypto.randomUUID()}`, hospital: hospitalId, patient: patient._id, serviceType, serviceReference: quoteData.service._id, amountPaise: quoteData.amountPaise, currency: hospital.settings.payment.currency || 'INR', description: quoteData.description, status: 'pending', activeServiceKey, timeline: [{ status: 'created', source: 'api' }] }) } catch (error) { if (error.code === 11000) { const concurrent = await Payment.findOne({ activeServiceKey }); if (concurrent?.gatewayOrderId) return { payment: concurrent, hospital }; } throw error }
-  try { const order = await createGatewayOrder(payment); payment.gatewayOrderId = order.id; payment.timeline.push({ status: 'pending', source: 'gateway_order' }); await payment.save(); return { payment, hospital } }
+  if (payment?.gatewayOrderId) return { payment, hospital, simulated: payment.gatewayOrderId.startsWith('order_sim_') }
+  try { payment = await Payment.create({ paymentId: `PAY-${crypto.randomUUID()}`, hospital: hospitalId, patient: patient._id, serviceType, serviceReference: quoteData.service._id, amountPaise: quoteData.amountPaise, currency: hospital?.settings?.payment?.currency || 'INR', description: quoteData.description, status: 'pending', activeServiceKey, timeline: [{ status: 'created', source: 'api' }] }) } catch (error) { if (error.code === 11000) { const concurrent = await Payment.findOne({ activeServiceKey }); if (concurrent?.gatewayOrderId) return { payment: concurrent, hospital, simulated: concurrent.gatewayOrderId.startsWith('order_sim_') }; } throw error }
+  if (allowSimulated) {
+    payment.gatewayOrderId = `order_sim_${crypto.randomUUID()}`
+    payment.timeline.push({ status: 'pending', source: 'simulated_order' })
+    await payment.save()
+    return { payment, hospital, simulated: true }
+  }
+  try { const order = await createGatewayOrder(payment); payment.gatewayOrderId = order.id; payment.timeline.push({ status: 'pending', source: 'gateway_order' }); await payment.save(); return { payment, hospital, simulated: false } }
   catch (error) { payment.status = 'failed'; payment.activeServiceKey = undefined; payment.timeline.push({ status: 'failed', source: 'gateway_order' }); await payment.save(); throw error }
 }
 async function submitRefundToGateway(refund, actorId, source) {
@@ -51,11 +57,37 @@ async function submitRefundToGateway(refund, actorId, source) {
 router.post('/portal/:slug/orders', requirePatientPortal, orderLimit, [body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge']), body('serviceReference').isString().isLength({ min: 3, max: 80 })], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid payment details' })
-    if (!gatewayConfigured()) return res.status(503).json({ success: false, message: 'Razorpay test mode is not configured' })
+    const canSimulate = process.env.NODE_ENV !== 'production' && !gatewayConfigured() && (process.env.RAZORPAY_MODE || 'test') === 'test'
+    if (!gatewayConfigured() && !canSimulate) return res.status(503).json({ success: false, message: 'Razorpay test mode is not configured' })
     const patient = await Patient.findById(req.patientPortal.patientId).select('_id patientId fullName')
-    const { payment, hospital } = await createOrReusePayment(req.patientPortal.hospitalId, patient, req.body.serviceType, req.body.serviceReference)
-    return res.status(201).json({ success: true, data: { paymentId: payment.paymentId, orderId: payment.gatewayOrderId, keyId: process.env.RAZORPAY_KEY_ID, amount: payment.amountPaise, currency: payment.currency, hospitalName: hospital.name, patientName: patient.fullName, serviceDescription: payment.description } })
+    const { payment, hospital, simulated } = await createOrReusePayment(req.patientPortal.hospitalId, patient, req.body.serviceType, req.body.serviceReference, { allowSimulated: canSimulate })
+    return res.status(201).json({ success: true, data: { paymentId: payment.paymentId, orderId: payment.gatewayOrderId, keyId: simulated ? 'rzp_test_simulated' : process.env.RAZORPAY_KEY_ID, amount: payment.amountPaise, currency: payment.currency, hospitalName: hospital?.name || 'Careflow Hospital', patientName: patient.fullName, serviceDescription: payment.description, simulated } })
   } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'A payment order is already being created. Retry shortly.' }); if (/not payable|not found|not configured|already paid|no payable|disabled|estimate/.test(error.message)) return res.status(400).json({ success: false, message: message(error) }); return next(error) }
+})
+
+router.post('/portal/:slug/verify-simulated', requirePatientPortal, [body('paymentId').isString().isLength({ min: 4, max: 80 }), body('outcome').isIn(['captured', 'failed', 'cancelled'])], async (req, res, next) => {
+  try {
+    if (process.env.NODE_ENV === 'production' || gatewayConfigured()) return res.status(403).json({ success: false, message: 'Simulated checkout is disabled when live/gateway mode is active' })
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid simulated payment request' })
+    const payment = await Payment.findOne({ paymentId: req.body.paymentId, hospital: req.patientPortal.hospitalId, patient: req.patientPortal.patientId })
+    if (!payment) return res.status(404).json({ success: false, message: 'Payment order not found' })
+    if (!payment.gatewayOrderId?.startsWith('order_sim_')) return res.status(400).json({ success: false, message: 'Not a simulated payment order' })
+    if (['captured', 'partially_refunded', 'refunded'].includes(payment.status)) return res.json({ success: true, data: { paymentId: payment.paymentId, status: payment.status } })
+    if (req.body.outcome === 'captured') {
+      const done = await capture(payment, `pay_sim_${crypto.randomUUID()}`, 'simulated_test', 'simulated_checkout')
+      return res.json({ success: true, data: { paymentId: done.paymentId, status: done.status } })
+    }
+    if (req.body.outcome === 'failed') {
+      payment.status = 'failed'
+      payment.activeServiceKey = undefined
+      payment.timeline.push({ status: 'failed', source: 'simulated_checkout' })
+      await payment.save()
+      return res.json({ success: true, data: { paymentId: payment.paymentId, status: 'failed' } })
+    }
+    payment.timeline.push({ status: 'cancelled', source: 'simulated_checkout' })
+    await payment.save()
+    return res.json({ success: true, data: { paymentId: payment.paymentId, status: 'pending' } })
+  } catch (error) { return next(error) }
 })
 
 router.post('/portal/:slug/verify', requirePatientPortal, [body('razorpay_order_id').isString(), body('razorpay_payment_id').isString(), body('razorpay_signature').isHexadecimal().isLength({ min: 64, max: 64 })], async (req, res, next) => {

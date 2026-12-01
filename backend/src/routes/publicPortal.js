@@ -13,8 +13,9 @@ const Appointment = require('../models/Appointment')
 const AuditLog = require('../models/AuditLog')
 const { nextIdentifier, nextCounter } = require('../services/sequence')
 const { requirePatientPortal } = require('../middleware/patientPortal')
-const { requestOtp, verifyOtp } = require('../services/patientOtp')
+const { requestOtp, requestRegistrationOtp, verifyOtp } = require('../services/patientOtp')
 const { notifyEvent } = require('../services/notifications')
+const { notifyStaff } = require('../services/staffNotifications')
 const { readHospitalImage } = require('../utils/hospitalBrandingFiles')
 const router = Router()
 const publicLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false })
@@ -27,7 +28,7 @@ async function activeHospital(slug) {
   if (!safeSlug.test(String(slug || ''))) return null
   return Hospital.findOne({ publicSlug: slug, isActive: true })
 }
-function safeHospital(h, platform = {}) { const timezone=h.settings?.timezone||'Asia/Kolkata';const today=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const last=new Date(`${today}T00:00:00Z`);last.setUTCDate(last.getUTCDate()+90);const branding=h.settings?.branding||{};const saved=h.settings?.appearance||{};const patientAppearance=saved.patientPortal?.published||saved;const appearance=resolveAppearance(patientAppearance, {defaultTheme:platform.defaultTheme||presets.defaultTheme,defaultLayout:platform.defaultLayout||presets.defaultLayout,defaultLanguage:platform.defaultLanguage||'en',availableThemes:platform.availableThemes?.length?platform.availableThemes:presets.themes.map((item)=>item.id),availableLayouts:platform.availableLayouts?.length?platform.availableLayouts:presets.layouts.map((item)=>item.id)});return { name: branding.displayName||h.name, logoUrl: branding.logoFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/logo`:'', bannerUrl: branding.bannerFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/banner`:'', welcomeMessage:branding.welcomeMessage||'', primaryColor:branding.primaryColor||'#176c75',secondaryColor:branding.secondaryColor||'#56b6a5',theme:appearance.theme,layout:appearance.layout,defaultLanguage:appearance.language,email: h.email || '', phone: h.phone || '', address: h.address || '', timezone, today, lastBookingDate:last.toISOString().slice(0,10) } }
+function safeHospital(h, platform = {}) { const timezone=h.settings?.timezone||'Asia/Kolkata';const today=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const last=new Date(`${today}T00:00:00Z`);last.setUTCDate(last.getUTCDate()+90);const branding=h.settings?.branding||{};const saved=h.settings?.appearance||{};const patientAppearance=saved.patientPortal?.published||saved;const appearance=resolveAppearance(patientAppearance, {defaultTheme:platform.defaultTheme||presets.defaultTheme,defaultLayout:platform.defaultLayout||presets.defaultLayout,defaultLanguage:platform.defaultLanguage||'en',availableThemes:platform.availableThemes?.length?platform.availableThemes:presets.themes.map((item)=>item.id),availableLayouts:platform.availableLayouts?.length?platform.availableLayouts:presets.layouts.map((item)=>item.id)});return { name: branding.displayName||h.name, logoUrl: branding.logoFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/logo`:'', bannerUrl: branding.bannerFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/banner`:'', welcomeMessage:branding.welcomeMessage||'', primaryColor:branding.primaryColor||'#176c75',secondaryColor:branding.secondaryColor||'#56b6a5',theme:appearance.theme,layout:appearance.layout,defaultLanguage:appearance.language,modules:h.settings?.modules||{},paymentEnabled:Boolean(h.settings?.payment?.enabled),email: h.email || '', phone: h.phone || '', address: h.address || '', timezone, today, lastBookingDate:last.toISOString().slice(0,10) } }
 function tokenFor(patient, hospital) {
   return jwt.sign({ sub: String(patient._id), hospital: String(hospital._id) }, process.env.JWT_SECRET, { expiresIn: '20m', issuer: 'careflow-hms', audience: 'hms-patient-portal' })
 }
@@ -106,12 +107,58 @@ router.get('/hospitals/:slug/doctors/:doctorId/slots', async (req, res, next) =>
     return res.json({ success: true, data: { slots } })
   } catch (error) { return next(error) }
 })
+router.post('/hospitals/:slug/patients/request-otp', otpLimiter, [body('fullName').trim().isLength({ min: 2, max: 120 }), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }).toInt(), body('gender').isIn(['female','male','other','prefer_not_to_say']), body('mobile').trim().matches(phoneRule), body('email').optional({ values: 'falsy' }).isEmail().normalizeEmail()], async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    if (!validationResult(req).isEmpty() || (!req.body.dateOfBirth && req.body.age === undefined)) return res.status(400).json({ success: false, message: 'Check the required patient information' })
+    if (req.body.dateOfBirth && new Date(req.body.dateOfBirth) > new Date()) return res.status(400).json({ success: false, message: 'Date of birth cannot be in the future' })
+    const escapedName = req.body.fullName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const duplicate = await Patient.exists({ hospital: hospital._id, mobile: req.body.mobile.trim(), fullName: new RegExp(`^${escapedName}$`, 'i'), isActive: true })
+    if (duplicate) return res.status(409).json({ success: false, message: 'A patient with this name and mobile number is already registered. Please sign in as an existing patient.' })
+    const challenge = await requestRegistrationOtp({ hospitalId: hospital._id, mobile: req.body.mobile.trim(), ip: req.ip })
+    if (challenge.deliveryFailed) return res.status(503).json({ success: false, message: 'OTP delivery is currently unavailable. Please try again.' })
+    return res.status(202).json({ success: true, message: 'A one-time verification code has been sent to your mobile.', data: { challengeId: challenge.challengeId, mockCode: challenge.mockCode } })
+  } catch (error) { return next(error) }
+})
+router.post('/hospitals/:slug/patients/verify-registration', verifyLimiter, [body('challengeId').isUUID(), body('code').matches(/^\d{6}$/), body('fullName').trim().isLength({ min: 2, max: 120 }), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }).toInt(), body('gender').isIn(['female','male','other','prefer_not_to_say']), body('mobile').trim().matches(phoneRule), body('email').optional({ values: 'falsy' }).isEmail().normalizeEmail()], async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    if (!validationResult(req).isEmpty() || (!req.body.dateOfBirth && req.body.age === undefined)) return res.status(400).json({ success: false, message: 'Check the required patient information' })
+    const verified = await verifyOtp({ challengeId: req.body.challengeId, code: req.body.code, hospitalId: hospital._id })
+    if (!verified) return res.status(401).json({ success: false, message: 'Invalid or expired verification code' })
+    const escapedName = req.body.fullName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const duplicate = await Patient.exists({ hospital: hospital._id, mobile: req.body.mobile.trim(), fullName: new RegExp(`^${escapedName}$`, 'i'), isActive: true })
+    if (duplicate) return res.status(409).json({ success: false, message: 'A patient with this name and mobile number is already registered. Please sign in as an existing patient.' })
+    const patient = await Patient.create({ patientId: await nextIdentifier('HMS'), hospital: hospital._id, fullName: req.body.fullName, dateOfBirth: req.body.dateOfBirth || null, age: req.body.age ?? null, gender: req.body.gender, mobile: req.body.mobile.trim(), email: req.body.email || '' })
+    await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.register', resource: 'Patient', resourceId: patient._id.toString(), ip: req.ip })
+    return res.status(201).json({ success: true, data: { patientId: patient.patientId, accessToken: tokenFor(patient, hospital) } })
+  } catch (error) { return next(error) }
+})
+router.get('/hospitals/:slug/portal-dashboard', requirePatientPortal, async (req, res, next) => {
+  try {
+    const { hospitalId, patientId } = req.patientPortal
+    const Admission = require('../models/Admission')
+    const Notification = require('../models/Notification')
+    const [patient, upcomingAppointment, activeAdmission, notifications] = await Promise.all([
+      Patient.findOne({ _id: patientId, hospital: hospitalId, isActive: true }).select('patientId fullName dateOfBirth age gender mobile email').lean(),
+      Appointment.findOne({ hospital: hospitalId, patient: patientId, bookingStatus: { $in: ['pending', 'confirmed'] }, appointmentDate: { $gte: new Date(Date.now() - 86400000) } }).select('appointmentId appointmentDate slotStart tokenNumber bookingStatus paymentStatus').populate('doctor', 'fullName specialization').populate('department', 'name').sort({ appointmentDate: 1, slotStart: 1 }).lean(),
+      Admission.findOne({ hospital: hospitalId, patient: patientId, status: { $in: ['requested', 'under_review', 'approved', 'admitted'] } }).select('admissionId status preferredCategory').lean(),
+      Notification.find({ hospital: hospitalId, patient: patientId }).select('eventType channel status createdAt').sort({ createdAt: -1 }).limit(5).lean(),
+    ])
+    return res.json({ success: true, data: { patient, upcomingAppointment, activeAdmission, notifications } })
+  } catch (error) { return next(error) }
+})
 router.post('/hospitals/:slug/patients', verifyLimiter, [body('fullName').trim().isLength({ min: 2, max: 120 }), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }).toInt(), body('gender').isIn(['female','male','other','prefer_not_to_say']), body('mobile').trim().matches(phoneRule), body('email').optional({ values: 'falsy' }).isEmail().normalizeEmail()], async (req, res, next) => {
   try {
     const hospital = await activeHospital(req.params.slug)
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
     if (!validationResult(req).isEmpty() || (!req.body.dateOfBirth && req.body.age === undefined)) return res.status(400).json({ success: false, message: 'Check the required patient information' })
     if (req.body.dateOfBirth && new Date(req.body.dateOfBirth) > new Date()) return res.status(400).json({ success: false, message: 'Date of birth cannot be in the future' })
+    const escapedName = req.body.fullName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const duplicate = await Patient.exists({ hospital: hospital._id, mobile: req.body.mobile.trim(), fullName: new RegExp(`^${escapedName}$`, 'i'), isActive: true })
+    if (duplicate) return res.status(409).json({ success: false, message: 'A patient with this name and mobile number is already registered. Please sign in as an existing patient.' })
     const patient = await Patient.create({ patientId: await nextIdentifier('HMS'), hospital: hospital._id, fullName: req.body.fullName, dateOfBirth: req.body.dateOfBirth || null, age: req.body.age ?? null, gender: req.body.gender, mobile: req.body.mobile, email: req.body.email || '' })
     await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.register', resource: 'Patient', resourceId: patient._id.toString(), ip: req.ip })
     return res.status(201).json({ success: true, data: { patientId: patient.patientId, accessToken: tokenFor(patient, hospital) } })
@@ -160,6 +207,11 @@ router.post('/hospitals/:slug/appointments', requirePatientPortal, [body('doctor
     const appointment = await Appointment.create({ appointmentId: await nextIdentifier('APT'), hospital: hospitalId, patient: patientId, doctor: doctor._id, department: doctor.department._id, appointmentDate: apptDate, slotStart: req.body.slotStart, durationMinutes: duration, consultationFee: doctor.consultationFees, tokenNumber: serial })
     await AuditLog.create({ hospital: hospitalId, action: 'portal.appointment.book', resource: 'Appointment', resourceId: appointment._id.toString(), ip: req.ip })
     void notifyEvent({hospitalId,patientId,eventType:'appointment_booked',idempotencyKey:`appointment:${appointment._id}:booked`,variables:{doctorName:doctor.fullName,appointmentDate:req.body.date,appointmentTime:appointment.slotStart,tokenNumber:appointment.tokenNumber}})
+    const pt = await Patient.findById(patientId).select('patientId fullName').lean()
+    if (doctor.user) {
+      void notifyStaff({ hospitalId, recipientUser: doctor.user, serviceType: 'appointment', referenceId: appointment.appointmentId, title: `New appointment (${appointment.appointmentId})`, message: `${pt?.fullName || 'Patient'} booked ${req.body.date} at ${appointment.slotStart} (Token #${appointment.tokenNumber})`, patientName: pt?.fullName || '', patientId: pt?.patientId || '', departmentName: doctor.department.name, doctorName: doctor.fullName, serviceStatus: appointment.bookingStatus, paymentStatus: appointment.paymentStatus, nextAction: 'Review consultation queue', targetNav: 'Appointments', targetTab: 'Appointments' })
+    }
+    void notifyStaff({ hospitalId, targetRoles: ['receptionist', 'hospital_admin'], requiredPermission: 'appointments:view', serviceType: 'appointment', referenceId: appointment.appointmentId, title: `New appointment (${appointment.appointmentId})`, message: `${pt?.fullName || 'Patient'} with ${doctor.fullName} on ${req.body.date} at ${appointment.slotStart}`, patientName: pt?.fullName || '', patientId: pt?.patientId || '', departmentName: doctor.department.name, doctorName: doctor.fullName, serviceStatus: appointment.bookingStatus, paymentStatus: appointment.paymentStatus, nextAction: 'Manage appointment queue', targetNav: 'Appointments', targetTab: 'Appointments' })
     return res.status(201).json({ success: true, data: { appointmentId: appointment.appointmentId, tokenNumber: appointment.tokenNumber, date: req.body.date, time: appointment.slotStart, status: appointment.bookingStatus, doctorName: doctor.fullName, departmentName: doctor.department.name } })
   } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'That time was just booked. Choose another slot.' }); return next(error) }
 })

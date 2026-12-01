@@ -1,6 +1,7 @@
 const fs = require('fs')
 const path = require('path')
 const express = require('express')
+const mongoose = require('mongoose')
 const helmet = require('helmet')
 const cors = require('cors')
 const cookieParser = require('cookie-parser')
@@ -49,10 +50,31 @@ app.use(helmet({
   },
 }))
 
+const configuredOrigins = new Set(
+  [
+    process.env.FRONTEND_URL,
+    process.env.PUBLIC_PORTAL_URL,
+    process.env.APP_URL,
+    ...(process.env.ALLOWED_ORIGINS || '').split(','),
+  ]
+    .map((value) => {
+      try {
+        return value ? new URL(value.trim()).origin : ''
+      } catch {
+        return ''
+      }
+    })
+    .filter(Boolean)
+)
+
+const isAiStudioOrigin = (origin) =>
+  /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(origin) ||
+  /^https:\/\/([a-z0-9-]+\.)?aistudio\.google\.com$/i.test(origin)
+
 const isOriginAllowed = (origin) => {
   if (!origin) return true
-  if (origin === process.env.FRONTEND_URL) return true
-  if (origin.endsWith('.run.app') || origin.endsWith('.aistudio.google.com')) return true
+  if (configuredOrigins.has(origin)) return true
+  if (process.env.ALLOW_AISTUDIO_PREVIEW !== 'false' && isAiStudioOrigin(origin)) return true
   if (process.env.NODE_ENV !== 'production' && (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))) return true
   return false
 }
@@ -67,6 +89,8 @@ app.use(cors({
   },
   credentials: true,
 }))
+
+app.use(cookieParser())
 
 app.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
@@ -89,7 +113,6 @@ app.post('/api/v1/accounts/webhook', express.raw({ type: 'application/json', lim
 app.post('/api/v1/notifications/webhooks/meta',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
 app.post('/api/v1/notifications/webhooks/msg91',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
 app.use(express.json({ limit: '32kb' }))
-app.use(cookieParser())
 if (process.env.NODE_ENV !== 'test') app.use(morgan('tiny'))
 app.use('/api/v1', (req, res, next) => {
   if (!req.path.includes('/branding/')) {
@@ -105,6 +128,25 @@ app.use('/api/v1', (req, res, next) => {
 })
 app.use('/api/v1/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false, message: { success: false, message: 'Too many sign-in attempts. Try again later.' } }))
 app.get('/api/v1/health', (req, res) => res.json({ success: true, service: 'careflow-hms-api', status: 'ok' }))
+app.get('/api/v1/health/ready', (req, res) => {
+  const readyState = mongoose.connection.readyState
+  const dbConnected = readyState === 1
+  if (!dbConnected) {
+    return res.status(503).json({
+      success: false,
+      service: 'careflow-hms-api',
+      status: 'unavailable',
+      message: 'Database connection is unavailable',
+      database: { connected: false, readyState },
+    })
+  }
+  return res.json({
+    success: true,
+    service: 'careflow-hms-api',
+    status: 'ready',
+    database: { connected: true, readyState },
+  })
+})
 app.use('/api/v1/auth', authRoutes)
 app.use('/api/v1/dashboard', dashboardRoutes)
 app.use('/api/v1/hospitals', hospitalRoutes)

@@ -12,3 +12,6 @@ dist/
 uploads/
 backend/uploads/
 tmp/
+.demo-mongo/
+DEMO_ACCOUNTS.md
+

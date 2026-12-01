@@ -21,7 +21,7 @@ function assertLoopback(value, label) {
   return url.origin
 }
 
-test('Existing Patient Directory reload, update and deactivate persistence', async t => {
+test('Existing Patient Directory reload, update and deactivate persistence', async () => {
   assert.equal(process.env.NODE_ENV, 'test', 'Set NODE_ENV=test in the isolated server environment')
   assert.equal(process.env.RAZORPAY_MODE, 'test')
   assert.equal(process.env.NOTIFICATION_DELIVERY_MODE, 'mock')

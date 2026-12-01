@@ -13,6 +13,7 @@ const Hospital = require('../models/Hospital')
 const Refund = require('../models/Refund')
 const { nextCounter } = require('./sequence')
 const { notifyEvent } = require('./notifications')
+const { notifyStaff } = require('./staffNotifications')
 
 const models = { appointment: Appointment, test_booking: TestBooking, admission: Admission, revisit: Revisit, discharge: DischargeRequest }
 function paise(amount) { if (!Number.isFinite(amount) || amount < 0) throw new Error('Invalid service amount'); const value = Math.round(amount * 100); if (!Number.isSafeInteger(value)) throw new Error('Service amount exceeds supported range'); return value }
@@ -59,7 +60,12 @@ async function capture(payment, gatewayPaymentId, method, source = 'verification
     if (updated.serviceType === 'discharge') { const discharge = await DischargeRequest.findOne({ _id: updated.serviceReference, hospital: updated.hospital }).session(session); if (discharge) { const paidPaise = paise(Number(discharge.billing.amountPaid || 0)) + updated.amountPaise; const totalPaise = paise(Number(discharge.billing.totalAmount || 0)); const pendingPaise = Math.max(0, totalPaise - paidPaise); discharge.billing.amountPaid = paidPaise / 100; discharge.billing.pendingAmount = pendingPaise / 100; discharge.billing.paymentStatus = pendingPaise === 0 ? 'paid' : paidPaise > 0 ? 'partially_paid' : 'pending'; await discharge.save({ session }) } }
   }) } finally { await session.endSession() }
   const captured = await Payment.findById(payment._id)
-  if (captured?.status === 'captured') { const invoice=await generateInvoice(captured);void notifyEvent({hospitalId:captured.hospital,patientId:captured.patient,eventType:'payment_success',idempotencyKey:`payment:${captured._id}:success`,variables:{amount:`${captured.currency} ${(captured.amountPaise/100).toFixed(2)}`,serviceName:captured.description}});if(invoice)void notifyEvent({hospitalId:captured.hospital,patientId:captured.patient,eventType:'invoice_available',idempotencyKey:`invoice:${invoice._id}:available`,variables:{invoiceNumber:invoice.invoiceNumber,portalLink:`${process.env.FRONTEND_URL||''}/portal`}}) }
+  if (captured?.status === 'captured') {
+    const invoice=await generateInvoice(captured)
+    void notifyEvent({hospitalId:captured.hospital,patientId:captured.patient,eventType:'payment_success',idempotencyKey:`payment:${captured._id}:success`,variables:{amount:`${captured.currency} ${(captured.amountPaise/100).toFixed(2)}`,serviceName:captured.description}})
+    if(invoice)void notifyEvent({hospitalId:captured.hospital,patientId:captured.patient,eventType:'invoice_available',idempotencyKey:`invoice:${invoice._id}:available`,variables:{invoiceNumber:invoice.invoiceNumber,portalLink:`${process.env.FRONTEND_URL||''}/portal`}})
+    void notifyStaff({hospitalId:captured.hospital,targetRoles:['accountant','hospital_admin'],requiredPermission:'accounts:view',serviceType:'payment',referenceId:captured.paymentId,title:`Payment received (${captured.paymentId})`,message:`${captured.currency} ${(captured.amountPaise/100).toFixed(2)} captured for ${captured.description}`,serviceStatus:'completed',paymentStatus:'captured',nextAction:'Review ledger & receipt',targetNav:'Accounts',targetTab:'Transactions'})
+  }
   return captured
 }
 async function generateInvoice(payment) {

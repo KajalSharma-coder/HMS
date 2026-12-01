@@ -8,9 +8,9 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "seed": "node src/scripts/seed.js",
-    "test": "NODE_ENV=test node test/guard.js && NODE_ENV=test node --test test/*.test.js",
-    "test:phase7": "NODE_ENV=test node test/guard.js && NODE_ENV=test node --test test/phase7.test.js",
-    "test:phase18": "NODE_ENV=test node test/guard.js && NODE_ENV=test node --test test/phase18.test.js"
+    "test": "node ../scripts/run-env.mjs NODE_ENV=test -- node test/guard.js && node ../scripts/run-env.mjs NODE_ENV=test -- node --test test/*.test.js",
+    "test:phase7": "node ../scripts/run-env.mjs NODE_ENV=test -- node test/guard.js && node ../scripts/run-env.mjs NODE_ENV=test -- node --test test/phase7.test.js",
+    "test:phase18": "node ../scripts/run-env.mjs NODE_ENV=test -- node test/guard.js && node ../scripts/run-env.mjs NODE_ENV=test -- node --test test/phase18.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
