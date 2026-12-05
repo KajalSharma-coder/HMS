@@ -10,6 +10,7 @@ const CustomRole = require('../models/CustomRole')
 const { protect, requirePermission, publicUser } = require('../middleware/auth')
 const { PERMISSIONS, ROLE_PERMISSIONS } = require('../config/constants')
 const { nextIdentifier } = require('../services/sequence')
+const { notifyEvent } = require('../services/notifications')
 const mongoose = require('mongoose')
 const router = Router()
 router.use(protect)
@@ -74,9 +75,29 @@ router.post('/', requirePermission('users:create'), [body('name').trim().isLengt
     const employeeId = req.body.employeeId?.trim().toUpperCase() || await nextIdentifier('EMP')
     const user = await User.create({ name: req.body.name, email: req.body.email, password: await User.hashPassword(req.body.password), mustChangePassword: true, mobile: req.body.mobile || '', jobTitle: req.body.jobTitle || '', employeeId, department: req.body.department || null, role: req.body.role, hospital: hospitalId, customPermissions: customRole ? [] : permissions, customRole: customRole?._id || null, permissionOverrides: override })
     await AuditLog.create({ actor: req.user._id, hospital: user.hospital, action: 'user.create', resource: 'User', resourceId: user._id.toString(), ip: req.ip, metadata: { role: user.role, customRole: user.customRole, permissionOverrides: override } })
+    if (user.email) {
+      void notifyEvent({
+        hospitalId: user.hospital,
+        staffUserId: user._id,
+        recipientEmail: user.email,
+        recipientPhone: user.mobile || '',
+        eventType: 'staff_activation',
+        referenceId: user.employeeId,
+        idempotencyKey: `staff:activation:${user._id}`,
+        variables: {
+          staffName: user.name,
+          employeeId: user.employeeId,
+          portalLink: `${String(process.env.FRONTEND_URL || '').replace(/\/$/, '')}/login`,
+        },
+      })
+    }
     await user.populate([{ path: 'department', select: 'name' }, { path: 'customRole', select: 'name permissions isActive hospital' }])
     return res.status(201).json({ success: true, data: { user: publicUser(user) } })
-  } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'An account with this email or employee ID already exists' }); return next(error) }
+  } catch (error) {
+    if (error.code === 11000 || error.errorResponse?.code === 11000) return res.status(409).json({ success: false, message: 'An account with this email or employee ID already exists' })
+    if (error.name === 'ValidationError') return res.status(400).json({ success: false, message: error.message || 'Check user details and try again' })
+    return next(error)
+  }
 })
 router.put('/:id', requirePermission('users:edit'), [body('name').optional().trim().isLength({ min: 2, max: 100 }), body('email').optional().isEmail().normalizeEmail(), body('mobile').optional({ values: 'falsy' }).matches(/^[+\d][\d\s().-]{6,22}$/), body('jobTitle').optional().trim().isLength({ max: 100 }), body('employeeId').optional({ values: 'falsy' }).trim().matches(/^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$/), body('department').optional({ values: 'falsy' }).isMongoId(), body('role').optional().isIn(staffRoles), body('customRole').optional({ values: 'falsy' }).isMongoId(), body('permissions').optional().isArray({ max: 100 }), body('permissions.*').optional().isIn(PERMISSIONS), body('permissionOverrides').optional().isObject(), body('permissionOverrides.allow').optional().isArray({ max: 100 }), body('permissionOverrides.allow.*').optional().isIn(PERMISSIONS), body('permissionOverrides.deny').optional().isArray({ max: 100 }), body('permissionOverrides.deny.*').optional().isIn(PERMISSIONS)], async (req, res, next) => {
   const session = await mongoose.startSession()
@@ -123,7 +144,11 @@ router.put('/:id', requirePermission('users:edit'), [body('name').optional().tri
     })
     await updated.populate([{ path: 'department', select: 'name isActive' }, { path: 'customRole', select: 'name permissions isActive hospital' }])
     return res.json({ success: true, data: { user: publicUser(updated) } })
-  } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'An account with this email or employee ID already exists' }); return next(error) }
+  } catch (error) {
+    if (error.code === 11000 || error.errorResponse?.code === 11000) return res.status(409).json({ success: false, message: 'An account with this email or employee ID already exists' })
+    if (error.name === 'ValidationError') return res.status(400).json({ success: false, message: error.message || 'Check user details and try again' })
+    return next(error)
+  }
   finally { await session.endSession() }
 })
 router.patch('/:id/toggle-status', requirePermission('users:manage'), async (req, res, next) => {

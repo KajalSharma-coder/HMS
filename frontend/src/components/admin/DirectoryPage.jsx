@@ -30,14 +30,14 @@ const configs = {
     ['guardianName', 'Guardian name', 'text'], ['guardianMobile', 'Guardian mobile', 'tel'],
   ] },
   doctors: { title: 'Doctors', singular: 'Doctor', icon: UserRound, service: doctorService, collection: 'doctors', idKey: 'doctorId', fields: [
-    ['fullName', 'Full name', 'text', true], ['department', 'Department', 'department', true], ['qualification', 'Qualification', 'text', true],
-    ['specialization', 'Specialization', 'text', true], ['registrationNumber', 'Medical registration number', 'text'], ['designation', 'Designation', 'text'],
-    ['experience', 'Experience (years)', 'number', true], ['gender', 'Gender', 'select', false, [['female', 'Female'], ['male', 'Male'], ['other', 'Other'], ['prefer_not_to_say', 'Prefer not to say']]], ['dateOfBirth', 'Date of birth', 'date'],
-    ['mobile', 'Mobile number', 'tel', true], ['email', 'Email address', 'email'],
-    ['mobilePublicApproved', 'Show phone number in Patient Portal', 'checkbox'], ['emailPublicApproved', 'Show email address in Patient Portal', 'checkbox'],
-    ['consultationFees', 'Consultation fees (INR)', 'number', true], ['appointmentDurationMinutes', 'Appointment duration (minutes)', 'number', true], ['revisitAllowed', 'Allow 30-day revisit policy', 'checkbox'], ['profilePhoto', 'Photograph URL', 'url'],
-    ['availableDays', 'Available days', 'days'], ['availableFrom', 'Available from', 'time'], ['availableTo', 'Available until', 'time'],
-    ['leaveDates', 'Leave dates (one YYYY-MM-DD per line)', 'dateList'], ['blockedSlots', 'Blocked slots (YYYY-MM-DD HH:MM per line)', 'blockedSlots'],
+    ['fullName', 'Full name', 'text', true], ['gender', 'Gender', 'select', false, [['female', 'Female'], ['male', 'Male'], ['other', 'Other'], ['prefer_not_to_say', 'Prefer not to say']]], ['dateOfBirth', 'Date of birth', 'date'],
+    ['mobile', 'Mobile number', 'tel', true], ['email', 'Email address', 'email'], ['profilePhoto', 'Photograph URL', 'url'],
+    ['department', 'Department', 'department', true], ['qualification', 'Qualification', 'text', true], ['specialization', 'Specialization', 'text', true],
+    ['registrationNumber', 'Medical registration number', 'text'], ['designation', 'Designation', 'text'], ['experience', 'Experience (years)', 'number', true],
+    ['consultationFees', 'Consultation fees (INR)', 'number', true], ['appointmentDurationMinutes', 'Appointment duration (minutes)', 'number', true],
+    ['availableDays', 'Available days', 'days'], ['availableFrom', 'Available from', 'time12'], ['availableTo', 'Available until', 'time12'],
+    ['revisitAllowed', 'Allow 30-day revisit policy', 'checkbox'], ['mobilePublicApproved', 'Show phone number in Patient Portal', 'checkbox'], ['emailPublicApproved', 'Show email address in Patient Portal', 'checkbox'],
+    ['leaveDates', 'Leave dates', 'dateList'], ['blockedSlots', 'Blocked slots', 'blockedSlots'],
     ['createLoginAccount', 'Create linked login account for this doctor', 'checkbox'],
     ['temporaryPassword', 'Temporary password', 'password'],
     ['confirmPassword', 'Confirm temporary password', 'password'],
@@ -53,6 +53,50 @@ const configs = {
 }
 
 const emptyPage = { page: 1, limit: 10, total: 0, pages: 0 }
+const phoneRegex = /^[+\d][\d\s().-]{6,22}$/
+const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const hours12 = Array.from({ length: 12 }, (_, idx) => String(idx + 1).padStart(2, '0'))
+const minutesOptions = ['00', '15', '30', '45']
+const doctorSectionOrder = [
+  ['Personal Details', ['fullName', 'gender', 'dateOfBirth', 'mobile', 'email', 'profilePhoto']],
+  ['Professional Details', ['department', 'qualification', 'specialization', 'registrationNumber', 'designation', 'experience']],
+  ['Consultation Schedule', ['consultationFees', 'appointmentDurationMinutes', 'availableDays', 'availableFrom', 'availableTo', 'revisitAllowed', 'mobilePublicApproved', 'emailPublicApproved', 'leaveDates', 'blockedSlots']],
+  ['Login Credentials', ['createLoginAccount', 'temporaryPassword', 'confirmPassword', 'user']],
+]
+
+function to24hMinutes(hhmm) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(hhmm || ''))) return null
+  const [h, m] = hhmm.split(':').map(Number)
+  return h * 60 + m
+}
+
+function parse24hTo12h(hhmm) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(hhmm || ''))) return { hour12: '', minute: '', period: 'AM' }
+  const [h, m] = hhmm.split(':').map(Number)
+  const period = h >= 12 ? 'PM' : 'AM'
+  const h12 = h % 12 === 0 ? 12 : h % 12
+  return { hour12: String(h12).padStart(2, '0'), minute: String(m).padStart(2, '0'), period }
+}
+
+function format12hTo24h(hour12, minute, period) {
+  if (!hour12 || !minute) return ''
+  let h = Number(hour12) % 12
+  if (period === 'PM') h += 12
+  return `${String(h).padStart(2, '0')}:${minute}`
+}
+
+function isValidIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false
+  const [y, m, d] = value.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+}
+
+function format24hTo12hLabel(hhmm) {
+  const { hour12, minute, period } = parse24hTo12h(hhmm)
+  return hour12 && minute ? `${hour12}:${minute} ${period}` : hhmm
+}
+
 function generateTempPassword() {
   const bytes = new Uint8Array(8)
   crypto.getRandomValues(bytes)
@@ -62,7 +106,7 @@ const cleanForm = (config, row) => Object.fromEntries(config.fields.filter(([key
   const value = row?.[key]
   if (!row && (key === 'createLoginAccount' || key === 'revisitAllowed')) return [key, true]
   if (type === 'checkbox') return [key, Boolean(value)]
-  return [key, (key === 'customRole' ? value?.id || value?._id : value?._id) ?? value ?? (['permissions', 'availableDays', 'allowOverrides', 'denyOverrides'].includes(key) ? [] : '')]
+  return [key, (key === 'customRole' ? value?.id || value?._id : value?._id) ?? value ?? (['permissions', 'availableDays', 'allowOverrides', 'denyOverrides', 'leaveDates', 'blockedSlots'].includes(key) ? [] : '')]
 }))
 
 export default function DirectoryPage({ module, initialDepartment = '', onViewDoctors, onViewStaff }) {
@@ -89,6 +133,9 @@ export default function DirectoryPage({ module, initialDepartment = '', onViewDo
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState({})
+  const [fieldErrors, setFieldErrors] = useState({})
+  const [leaveDateDraft, setLeaveDateDraft] = useState('')
+  const [blockedSlotDraft, setBlockedSlotDraft] = useState({ date: '', slotStart: '' })
   const [viewing, setViewing] = useState(null)
   const [pendingToggle, setPendingToggle] = useState(null)
   const [toggling, setToggling] = useState(false)
@@ -149,34 +196,103 @@ export default function DirectoryPage({ module, initialDepartment = '', onViewDo
   const hospitalParams = isSuperAdmin ? { hospital: hospitalId } : {}
   const activeCount = useMemo(() => rows.filter((row) => row.isActive !== false).length, [rows])
 
-  function openCreate() { setEditing(null); setForm(cleanForm(config)); setFormOpen(true) }
+  function openCreate() { setEditing(null); setFieldErrors({}); setLeaveDateDraft(''); setBlockedSlotDraft({ date: '', slotStart: '' }); setForm(cleanForm(config)); setFormOpen(true) }
   function openEdit(row) {
     setEditing(row)
+    setFieldErrors({})
+    setLeaveDateDraft('')
+    setBlockedSlotDraft({ date: '', slotStart: '' })
     const initial = cleanForm(config, row)
     if (module === 'staff') { initial.allowOverrides = row.permissionOverrides?.allow || []; initial.denyOverrides = row.permissionOverrides?.deny || [] }
     setForm(initial)
     setFormOpen(true)
   }
-  function setField(key, value) { setForm((current) => ({ ...current, [key]: value })) }
+  function setField(key, value) {
+    setForm((current) => ({ ...current, [key]: value }))
+    setFieldErrors((current) => {
+      if (!current[key] && !(['availableFrom', 'availableTo', 'appointmentDurationMinutes'].includes(key) && (current.availableFrom || current.availableTo || current.appointmentDurationMinutes))) return current
+      const next = { ...current }
+      delete next[key]
+      if (['availableFrom', 'availableTo', 'appointmentDurationMinutes'].includes(key)) {
+        delete next.availableFrom
+        delete next.availableTo
+      }
+      return next
+    })
+  }
   function submitSearch(event) { event.preventDefault(); setPage(1); setSearch(searchInput.trim()) }
+
+  function validateDoctorForm() {
+    const errors = {}
+    if (!String(form.fullName || '').trim() || String(form.fullName).trim().length < 2) errors.fullName = t('Enter full name (minimum 2 characters)')
+    if (!form.department) errors.department = t('Select a department')
+    if (!String(form.qualification || '').trim() || String(form.qualification).trim().length < 2) errors.qualification = t('Enter qualification (minimum 2 characters)')
+    if (!String(form.specialization || '').trim() || String(form.specialization).trim().length < 2) errors.specialization = t('Enter specialization (minimum 2 characters)')
+    const exp = Number(form.experience)
+    if (form.experience === '' || form.experience === undefined || !Number.isInteger(exp) || exp < 0 || exp > 80) errors.experience = t('Enter whole years of experience (0-80)')
+    const mob = String(form.mobile || '').trim()
+    if (!mob || !phoneRegex.test(mob)) errors.mobile = t('Enter a valid mobile number (7-23 digits)')
+    const emailVal = String(form.email || '').trim()
+    if (!editing && form.createLoginAccount && !emailVal) errors.email = t('Email address is required for doctor login account')
+    else if (emailVal && !emailRegex.test(emailVal)) errors.email = t('Enter a valid email address')
+    if (form.dateOfBirth) {
+      const dob = new Date(form.dateOfBirth)
+      const now = new Date()
+      if (Number.isNaN(dob.getTime()) || dob > now) errors.dateOfBirth = t('Date of birth cannot be in the future')
+    }
+    const fee = Number(form.consultationFees)
+    if (form.consultationFees === '' || form.consultationFees === undefined || !Number.isFinite(fee) || fee < 0 || fee > 10000000) errors.consultationFees = t('Enter a valid consultation fee (0 or higher)')
+    const dur = Number(form.appointmentDurationMinutes)
+    if (form.appointmentDurationMinutes === '' || form.appointmentDurationMinutes === undefined || !Number.isInteger(dur) || dur < 15 || dur > 240) errors.appointmentDurationMinutes = t('Duration must be between 15 and 240 minutes')
+    const hasFrom = Boolean(form.availableFrom)
+    const hasTo = Boolean(form.availableTo)
+    if (hasFrom !== hasTo) {
+      if (!hasFrom) errors.availableFrom = t('Select start time')
+      if (!hasTo) errors.availableTo = t('Select end time')
+    } else if (hasFrom && hasTo) {
+      const fromMin = to24hMinutes(form.availableFrom)
+      const toMin = to24hMinutes(form.availableTo)
+      if (fromMin === null) errors.availableFrom = t('Select a valid start time')
+      if (toMin === null) errors.availableTo = t('Select a valid end time')
+      if (fromMin !== null && toMin !== null) {
+        if (toMin <= fromMin) errors.availableTo = t('End time must be later than start time')
+        else if (Number.isInteger(dur) && dur >= 15 && (toMin - fromMin) < dur) errors.availableTo = t('Working hours must be at least as long as appointment duration')
+      }
+    }
+    if (!editing && form.createLoginAccount) {
+      if (!form.temporaryPassword || String(form.temporaryPassword).length < 10) errors.temporaryPassword = t('Temporary password must be at least 10 characters')
+      if (form.confirmPassword !== form.temporaryPassword) errors.confirmPassword = t('Temporary passwords do not match')
+    }
+    if (Array.isArray(form.leaveDates) && form.leaveDates.some((d) => !isValidIsoDate(d))) {
+      errors.leaveDates = t('Each leave date must be a valid calendar date')
+    }
+    if (Array.isArray(form.blockedSlots) && form.blockedSlots.some((s) => !s || !isValidIsoDate(s.date) || to24hMinutes(s.slotStart) === null)) {
+      errors.blockedSlots = t('Each blocked slot must have a valid date and time')
+    }
+    return errors
+  }
 
   async function submitForm(event) {
     event.preventDefault()
-    if (!hospitalId) { toast.error('Select a hospital first'); return }
-    if (module === 'patients' && !form.dateOfBirth && (form.age === '' || form.age === undefined)) { toast.error('Enter date of birth or age'); return }
+    if (saving) return
+    if (!hospitalId) { toast.error(t('Select a hospital first'), { id: 'form-validation-error' }); return }
+    if (module === 'patients' && !form.dateOfBirth && (form.age === '' || form.age === undefined)) { toast.error(t('Enter date of birth or age'), { id: 'form-validation-error' }); return }
+    if (module === 'doctors') {
+      const errors = validateDoctorForm()
+      if (Object.keys(errors).length) {
+        setFieldErrors(errors)
+        toast.error(t('Please fix the highlighted fields'), { id: 'form-validation-error' })
+        return
+      }
+    }
     const payload = { ...form }
     if (module === 'patients' && payload.age !== '') payload.age = Number(payload.age)
     if (module === 'doctors') {
       payload.experience = Number(payload.experience)
       payload.consultationFees = Number(payload.consultationFees)
       payload.appointmentDurationMinutes = Number(payload.appointmentDurationMinutes || 30)
-      payload.leaveDates = typeof payload.leaveDates === 'string' ? payload.leaveDates.split(/\s+/).filter(Boolean) : payload.leaveDates || []
-      payload.blockedSlots = typeof payload.blockedSlots === 'string' ? payload.blockedSlots.split(/\s*\n\s*/).filter(Boolean).map((line) => { const [date, slotStart] = line.trim().split(/\s+/); return { date, slotStart } }) : payload.blockedSlots || []
-      if (!editing && form.createLoginAccount) {
-        if (!form.email) { toast.error(t('Email address is required for doctor login account')); return }
-        if (!form.temporaryPassword || form.temporaryPassword.length < 10) { toast.error(t('Temporary password must be at least 10 characters')); return }
-        if (form.temporaryPassword !== form.confirmPassword) { toast.error(t('Temporary passwords do not match')); return }
-      }
+      payload.leaveDates = Array.isArray(payload.leaveDates) ? [...new Set(payload.leaveDates.filter(Boolean))] : []
+      payload.blockedSlots = Array.isArray(payload.blockedSlots) ? payload.blockedSlots.filter((row) => row?.date && row?.slotStart).map((row) => ({ date: row.date, slotStart: row.slotStart })) : []
       payload.user = !editing && form.createLoginAccount ? null : (payload.user || null)
       delete payload.confirmPassword
       if (editing || !form.createLoginAccount) { delete payload.createLoginAccount; delete payload.temporaryPassword }
@@ -185,7 +301,7 @@ export default function DirectoryPage({ module, initialDepartment = '', onViewDo
     if (module === 'staff') {
       payload.permissionOverrides = { allow: payload.allowOverrides || [], deny: payload.denyOverrides || [] }
       payload.customRole = payload.customRole || null
-      if (!editing && payload.password !== payload.confirmPassword) { toast.error(t('Temporary passwords do not match')); return }
+      if (!editing && payload.password !== payload.confirmPassword) { toast.error(t('Temporary passwords do not match'), { id: 'form-validation-error' }); return }
       delete payload.allowOverrides; delete payload.denyOverrides; delete payload.permissions; delete payload.confirmPassword
       if (editing) delete payload.password
       if (!hasPermission('users:manage') && editing) { delete payload.permissionOverrides; delete payload.customRole }
@@ -195,9 +311,14 @@ export default function DirectoryPage({ module, initialDepartment = '', onViewDo
       if (editing) await config.service.update(editing._id, payload, hospitalParams)
       else await config.service.create(payload)
       toast.success(`${config.singular} ${editing ? 'updated' : 'created'}`)
+      setFieldErrors({})
       setFormOpen(false)
       await loadRows()
-    } catch (requestError) { toast.error(requestError.response?.data?.message || `Could not save ${config.singular.toLowerCase()}`) }
+    } catch (requestError) {
+      const serverFieldErrors = requestError.response?.data?.fieldErrors
+      if (serverFieldErrors && typeof serverFieldErrors === 'object') setFieldErrors((current) => ({ ...current, ...serverFieldErrors }))
+      toast.error(requestError.response?.data?.message || `Could not save ${config.singular.toLowerCase()}`, { id: 'form-submit-error' })
+    }
     finally { setSaving(false) }
   }
 
@@ -276,14 +397,110 @@ export default function DirectoryPage({ module, initialDepartment = '', onViewDo
       if (['customRole', 'allowOverrides', 'denyOverrides'].includes(key) && !hasPermission('users:manage')) return null
     }
     const value = form[key] ?? ''
+    const isRequired = Boolean(required) || (module === 'doctors' && !editing && form.createLoginAccount && ['email', 'temporaryPassword', 'confirmPassword'].includes(key))
+    const errMsg = fieldErrors[key]
     if (['permissions','allowOverrides','denyOverrides'].includes(type)) { const selected = form[key] || []; const keys = type === 'denyOverrides' ? permissionKeys : permissionKeys.filter(hasPermission); const groups = [...new Set(keys.map(permission => permission.split(':')[0]))]; const matrix = <div className="role-permission-matrix">{groups.map(group => <fieldset className="permission-field" key={group}><legend>{t(permissionModuleLabels[group] || group)}</legend><div className="permission-grid">{keys.filter(permission => permission.startsWith(`${group}:`)).map(permission => <label key={permission}><input type="checkbox" checked={selected.includes(permission)} onChange={event => setField(key, event.target.checked ? [...new Set([...selected, permission])] : selected.filter(value => value !== permission))} />{t(permissionActionLabels[permission.split(':')[1]] || permission.split(':')[1])}</label>)}</div></fieldset>)}</div>; return type === 'permissions' ? <fieldset className="permission-field full-field" key={key}><legend>{t(label)}</legend>{matrix}</fieldset> : <details className="permission-overrides-details full-field" key={key}><summary>{t(label)} ({selected.length})</summary>{matrix}</details> }
     if (type === 'checkbox') return <label className="full-field" key={key}><input type="checkbox" checked={Boolean(form[key])} onChange={(event) => setField(key, event.target.checked)} />{t(label)}</label>
-    if (type === 'dateList' || type === 'blockedSlots') { const text = type === 'dateList' ? (Array.isArray(value) ? value.join('\n') : value) : (Array.isArray(value) ? value.map((row) => `${row.date} ${row.slotStart}`).join('\n') : value); return <label className="full-field" key={key}>{t(label)}<textarea rows="3" value={text || ''} placeholder={type === 'dateList' ? '2026-12-01' : '2026-12-01 09:30'} onChange={(event) => setField(key, event.target.value)} /></label> }
+    if (type === 'dateList') {
+      const items = Array.isArray(value) ? value : []
+      const addLeaveDate = () => {
+        if (!isValidIsoDate(leaveDateDraft)) {
+          setFieldErrors((c) => ({ ...c, leaveDates: t('Select a valid leave date') }))
+          return
+        }
+        if (items.includes(leaveDateDraft)) {
+          setFieldErrors((c) => ({ ...c, leaveDates: t('This leave date is already added') }))
+          return
+        }
+        setField('leaveDates', [...items, leaveDateDraft].sort())
+        setLeaveDateDraft('')
+      }
+      return <div className={`field-wrap full-field${errMsg ? ' has-error' : ''}`} key={key}>
+        <label>{t(label)}</label>
+        <div className="schedule-picker-row">
+          <input type="date" aria-label={t('Select leave date')} value={leaveDateDraft} onChange={(e) => { setLeaveDateDraft(e.target.value); setFieldErrors((c) => { const n = { ...c }; delete n.leaveDates; return n }) }} />
+          <button type="button" className="btn-secondary" onClick={addLeaveDate}><Plus size={14} /> {t('Add date')}</button>
+        </div>
+        {items.length > 0 ? <div className="schedule-chip-list">{items.map((d) => <span className="schedule-chip" key={d}><span>{formatDate(d, appearance.language)}</span><button type="button" className="schedule-chip-remove" aria-label={`${t('Remove leave date')} ${d}`} onClick={() => setField('leaveDates', items.filter((item) => item !== d))}><X size={12} /></button></span>)}</div> : <small className="schedule-empty-hint">{t('Optional. No leave dates added.')}</small>}
+        {errMsg && <span className="field-error" role="alert">{errMsg}</span>}
+      </div>
+    }
+    if (type === 'blockedSlots') {
+      const items = Array.isArray(value) ? value : []
+      const parsedDraft = parse24hTo12h(blockedSlotDraft.slotStart)
+      const updateDraftTime = (h12, min, per) => {
+        if (!h12 && !min) { setBlockedSlotDraft((c) => ({ ...c, slotStart: '' })); return }
+        setBlockedSlotDraft((c) => ({ ...c, slotStart: format12hTo24h(h12 || '09', min || '00', per || 'AM') }))
+        setFieldErrors((c) => { const n = { ...c }; delete n.blockedSlots; return n })
+      }
+      const addBlockedSlot = () => {
+        if (!isValidIsoDate(blockedSlotDraft.date) || to24hMinutes(blockedSlotDraft.slotStart) === null) {
+          setFieldErrors((c) => ({ ...c, blockedSlots: t('Select both a valid date and time') }))
+          return
+        }
+        if (items.some((s) => s.date === blockedSlotDraft.date && s.slotStart === blockedSlotDraft.slotStart)) {
+          setFieldErrors((c) => ({ ...c, blockedSlots: t('This blocked slot is already added') }))
+          return
+        }
+        setField('blockedSlots', [...items, { date: blockedSlotDraft.date, slotStart: blockedSlotDraft.slotStart }])
+        setBlockedSlotDraft({ date: '', slotStart: '' })
+      }
+      return <div className={`field-wrap full-field${errMsg ? ' has-error' : ''}`} key={key}>
+        <label>{t(label)}</label>
+        <div className="schedule-picker-row">
+          <input type="date" aria-label={t('Blocked slot date')} value={blockedSlotDraft.date} onChange={(e) => { setBlockedSlotDraft((c) => ({ ...c, date: e.target.value })); setFieldErrors((c) => { const n = { ...c }; delete n.blockedSlots; return n }) }} />
+          <div className="time12-group">
+            <select aria-label={t('Blocked slot hour')} value={parsedDraft.hour12} onChange={(e) => updateDraftTime(e.target.value, parsedDraft.minute, parsedDraft.period)}>
+              <option value="">{t('HH')}</option>
+              {hours12.map((h) => <option key={h} value={h}>{h}</option>)}
+            </select>
+            <select aria-label={t('Blocked slot minute')} value={parsedDraft.minute} onChange={(e) => updateDraftTime(parsedDraft.hour12, e.target.value, parsedDraft.period)}>
+              <option value="">{t('MM')}</option>
+              {minutesOptions.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+            <select aria-label={t('Blocked slot AM/PM')} value={parsedDraft.period} onChange={(e) => updateDraftTime(parsedDraft.hour12, parsedDraft.minute, e.target.value)}>
+              <option value="AM">AM</option>
+              <option value="PM">PM</option>
+            </select>
+          </div>
+          <button type="button" className="btn-secondary" onClick={addBlockedSlot}><Plus size={14} /> {t('Add slot')}</button>
+        </div>
+        {items.length > 0 ? <div className="schedule-chip-list">{items.map((row) => <span className="schedule-chip" key={`${row.date}-${row.slotStart}`}><span>{formatDate(row.date, appearance.language)} · {format24hTo12hLabel(row.slotStart)}</span><button type="button" className="schedule-chip-remove" aria-label={`${t('Remove blocked slot')} ${row.date} ${row.slotStart}`} onClick={() => setField('blockedSlots', items.filter((item) => !(item.date === row.date && item.slotStart === row.slotStart)))}><X size={12} /></button></span>)}</div> : <small className="schedule-empty-hint">{t('Optional. No blocked slots added.')}</small>}
+        {errMsg && <span className="field-error" role="alert">{errMsg}</span>}
+      </div>
+    }
     if (type === 'days') return <fieldset className="permission-field full-field" key={key}><legend>{t(label)}</legend><div className="days-grid">{days.map((day) => <label key={day}><input type="checkbox" checked={(form.availableDays || []).includes(day)} onChange={(event) => setField('availableDays', event.target.checked ? [...(form.availableDays || []), day] : (form.availableDays || []).filter((item) => item !== day))} />{t(day).slice(0, 3)}</label>)}</div></fieldset>
-    return <label className={type === 'textarea' ? 'full-field' : ''} key={key}>{t(label)}{module === 'patients' && (key === 'age' || key === 'dateOfBirth') && <span className="field-hint"> ({t('enter either one')})</span>}
-      {type === 'textarea' ? <textarea rows="2" maxLength={500} value={value} onChange={(event) => setField(key, event.target.value)} required={required} />
-        : type === 'select' || type === 'department' || type === 'role' || type === 'doctorUser' || type === 'staffUser' || type === 'customRole' ? <select required={required} value={value || ''} onChange={(event) => setField(key, event.target.value)}><option value="">{['doctorUser','staffUser','customRole'].includes(type) ? t(type === 'doctorUser' ? 'Not linked' : type === 'customRole' ? 'No custom role' : 'No department head') : t('Select an option')}</option>{(type === 'department' ? departments.filter((item) => item.isActive || item._id === value).map((item) => [item._id, `${item.name}${item.isActive ? '' : ` (${t('Inactive')})`}`]) : type === 'role' ? staffRoles : type === 'doctorUser' ? doctorUsers : type === 'staffUser' ? doctorUsers : type === 'customRole' ? roleOptions : options).map(([option, text]) => <option key={option} value={option}>{type === 'department' ? text : t(text)}</option>)}</select>
-          : <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input style={{ flex: 1 }} type={type} value={value instanceof Date ? value.toISOString().slice(0, 10) : value} required={type === 'password' ? !editing : required && !(module === 'patients' && (key === 'age' || key === 'dateOfBirth'))} min={type === 'number' ? 0 : undefined} max={key === 'age' ? 125 : undefined} maxLength={type === 'number' ? undefined : 254} autoComplete={type === 'password' ? 'new-password' : undefined} onChange={(event) => setField(key, event.target.value)} />{(key === 'password' || key === 'temporaryPassword') && !editing && <button type="button" className="btn-secondary" onClick={() => { const pwd = generateTempPassword(); setForm((c) => ({ ...c, [key]: pwd, confirmPassword: pwd })) }}>{t('Generate')}</button>}</div>}
+    if (type === 'time12') {
+      const parsed = parse24hTo12h(value)
+      const minuteChoices = parsed.minute && !minutesOptions.includes(parsed.minute) ? [parsed.minute, ...minutesOptions].sort() : minutesOptions
+      const updateTime = (h12, min, per) => {
+        if (!h12 && !min) { setField(key, ''); return }
+        setField(key, format12hTo24h(h12 || '09', min || '00', per || 'AM'))
+      }
+      return <div className={`field-wrap${errMsg ? ' has-error' : ''}`} key={key}>
+        <label>{t(label)}{isRequired && <span className="required-star" aria-hidden="true"> *</span>}</label>
+        <div className="time12-group" aria-invalid={Boolean(errMsg)}>
+          <select aria-label={`${t(label)} ${t('hour')}`} value={parsed.hour12} onChange={(e) => updateTime(e.target.value, parsed.minute, parsed.period)}>
+            <option value="">{t('HH')}</option>
+            {hours12.map((h) => <option key={h} value={h}>{h}</option>)}
+          </select>
+          <select aria-label={`${t(label)} ${t('minute')}`} value={parsed.minute} onChange={(e) => updateTime(parsed.hour12, e.target.value, parsed.period)}>
+            <option value="">{t('MM')}</option>
+            {minuteChoices.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+          <select aria-label={`${t(label)} ${t('AM/PM')}`} value={parsed.period} onChange={(e) => updateTime(parsed.hour12, parsed.minute, e.target.value)}>
+            <option value="AM">AM</option>
+            <option value="PM">PM</option>
+          </select>
+        </div>
+        {errMsg && <span className="field-error" role="alert">{errMsg}</span>}
+      </div>
+    }
+    return <label className={`${type === 'textarea' ? 'full-field' : ''}${errMsg ? ' has-error' : ''}`.trim()} key={key}>{t(label)}{isRequired && <span className="required-star" aria-hidden="true"> *</span>}{module === 'patients' && (key === 'age' || key === 'dateOfBirth') && <span className="field-hint"> ({t('enter either one')})</span>}
+      {type === 'textarea' ? <textarea rows="2" maxLength={500} value={value} onChange={(event) => setField(key, event.target.value)} required={isRequired} aria-invalid={Boolean(errMsg)} />
+        : type === 'select' || type === 'department' || type === 'role' || type === 'doctorUser' || type === 'staffUser' || type === 'customRole' ? <select required={isRequired} aria-invalid={Boolean(errMsg)} value={value || ''} onChange={(event) => setField(key, event.target.value)}><option value="">{['doctorUser','staffUser','customRole'].includes(type) ? t(type === 'doctorUser' ? 'Not linked' : type === 'customRole' ? 'No custom role' : 'No department head') : t('Select an option')}</option>{(type === 'department' ? departments.filter((item) => item.isActive || item._id === value).map((item) => [item._id, `${item.name}${item.isActive ? '' : ` (${t('Inactive')})`}`]) : type === 'role' ? staffRoles : type === 'doctorUser' ? doctorUsers : type === 'staffUser' ? doctorUsers : type === 'customRole' ? roleOptions : options).map(([option, text]) => <option key={option} value={option}>{type === 'department' ? text : t(text)}</option>)}</select>
+          : <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input style={{ flex: 1 }} type={type} aria-invalid={Boolean(errMsg)} value={value instanceof Date ? value.toISOString().slice(0, 10) : value} required={type === 'password' ? !editing && isRequired : isRequired && !(module === 'patients' && (key === 'age' || key === 'dateOfBirth'))} min={type === 'number' ? 0 : undefined} max={key === 'age' ? 125 : undefined} maxLength={type === 'number' ? undefined : 254} autoComplete={type === 'password' ? 'new-password' : undefined} onChange={(event) => setField(key, event.target.value)} />{(key === 'password' || key === 'temporaryPassword') && !editing && <button type="button" className="btn-secondary" onClick={() => { const pwd = generateTempPassword(); setForm((c) => ({ ...c, [key]: pwd, confirmPassword: pwd })); setFieldErrors((c) => { const next = { ...c }; delete next[key]; delete next.confirmPassword; return next }) }}>{t('Generate')}</button>}</div>}
+      {errMsg && <span className="field-error" role="alert">{errMsg}</span>}
     </label>
   }
 
@@ -295,7 +512,13 @@ export default function DirectoryPage({ module, initialDepartment = '', onViewDo
       <div className="directory-footer"><span>{pagination.total ? `${t('Showing')} ${formatNumber((page - 1) * pagination.limit + 1, appearance.language)}-${formatNumber(Math.min(page * pagination.limit, pagination.total), appearance.language)} ${t('of')} ${formatNumber(pagination.total, appearance.language)}` : t('No results')}</span><div><button disabled={page <= 1 || loading} aria-label={t('Previous page')} onClick={() => setPage((current) => current - 1)}><ChevronLeft size={15} /></button><span>{t('Page')} {formatNumber(page, appearance.language)} {t('of')} {formatNumber(Math.max(1, pagination.pages), appearance.language)}</span><button disabled={page >= pagination.pages || loading} aria-label={t('Next page')} onClick={() => setPage((current) => current + 1)}><ChevronRight size={15} /></button></div></div>
     </section>
     <Modal isOpen={formOpen} onClose={() => !saving && setFormOpen(false)} title={`${t(editing ? 'Edit' : 'Add')} ${t(config.singular).toLowerCase()}`} size="xl" footer={<><button className="btn-secondary" onClick={() => setFormOpen(false)} disabled={saving}>{t('Cancel')}</button><button className="primary-btn modal-submit" form="directory-form" disabled={saving}>{saving ? t('Saving...') : editing ? t('Save changes') : `${t('Create')} ${t(config.singular).toLowerCase()}`}</button></>}>
-      <form id="directory-form" className="directory-form" onSubmit={submitForm}><div className="directory-form-grid">{config.fields.map(renderField)}</div>{module === 'patients' && <p className="form-note"><Shield size={14} /> {t('Medical diagnoses belong in a future encounter record, not this demographic profile.')}</p>}{module === 'doctors' && <p className="form-note"><Shield size={14} /> {t('The selected department must be active in this hospital.')}</p>}{module === 'staff' && !editing && <p className="form-note"><Shield size={14} /> {t('Temporary password must be at least 10 characters.')}</p>}</form>
+      <form id="directory-form" className="directory-form" noValidate={module === 'doctors'} onSubmit={submitForm}>
+        {module === 'doctors' ? <div className="doctor-sections">{doctorSectionOrder.map(([sectionTitle, keys]) => {
+          const sectionFields = keys.map((k) => config.fields.find(([fk]) => fk === k)).filter(Boolean)
+          return <fieldset className="doctor-form-section" key={sectionTitle}><legend>{t(sectionTitle)}</legend><div className="directory-form-grid">{sectionFields.map(renderField)}</div></fieldset>
+        })}</div> : <div className="directory-form-grid">{config.fields.map(renderField)}</div>}
+        {module === 'patients' && <p className="form-note"><Shield size={14} /> {t('Medical diagnoses belong in a future encounter record, not this demographic profile.')}</p>}{module === 'doctors' && <p className="form-note"><Shield size={14} /> {t('The selected department must be active in this hospital.')}</p>}{module === 'staff' && !editing && <p className="form-note"><Shield size={14} /> {t('Temporary password must be at least 10 characters.')}</p>}
+      </form>
     </Modal>
     <Modal isOpen={!!viewing} onClose={() => setViewing(null)} title={`${t(config.singular)} ${t('profile')}`} size="lg">{viewing && <ProfileDetails module={module} record={viewing} />}</Modal>
     <ConfirmDialog isOpen={!!pendingToggle} onClose={() => !toggling && setPendingToggle(null)} onConfirm={confirmToggle} loading={toggling} title={`${t(pendingToggle?.isActive ? 'Deactivate' : 'Activate')} ${t(config.singular).toLowerCase()}?`} confirmLabel={t(pendingToggle?.isActive ? 'Deactivate' : 'Activate')} message={t(pendingToggle?.isActive ? 'This record will be hidden from active lists. Existing audit history is retained.' : 'This record will become available in active lists again.')} />

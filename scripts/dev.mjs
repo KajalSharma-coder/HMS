@@ -1,12 +1,16 @@
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 import {
   checkStartupConflicts,
   removeRuntimeState,
   terminatePidTree,
   writeRuntimeState,
 } from './server-control.mjs'
+
+const require = createRequire(import.meta.url)
+const { detectActiveLanIPv4 } = require('../backend/src/config/network.js')
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -77,10 +81,14 @@ process.on('exit', () => {
   }
 })
 
+const detectedLanIp = detectActiveLanIPv4()
+
 launch('api', ['--watch', '--watch-path=backend/src', 'backend/src/server.js'], {
   env: {
     NODE_ENV: process.env.NODE_ENV || 'development',
     PORT: String(apiPort),
+    HMS_WEB_PORT: String(webPort),
+    ...(detectedLanIp ? { HMS_DETECTED_LAN_IP: detectedLanIp } : {}),
   },
 })
 

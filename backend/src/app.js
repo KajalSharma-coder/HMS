@@ -67,15 +67,33 @@ const configuredOrigins = new Set(
     .filter(Boolean)
 )
 
+const { detectActiveLanIPv4, isPrivateLanIPv4 } = require('./config/network')
+
 const isAiStudioOrigin = (origin) =>
   /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(origin) ||
   /^https:\/\/([a-z0-9-]+\.)?aistudio\.google\.com$/i.test(origin)
+
+const isDevLanOrigin = (origin) => {
+  if (process.env.NODE_ENV === 'production') return false
+  try {
+    const parsed = new URL(origin)
+    if (parsed.protocol !== 'http:') return false
+    const allowedPort = String(process.env.HMS_WEB_PORT || 3000)
+    const port = parsed.port || '80'
+    if (port !== allowedPort) return false
+    const activeLan = process.env.HMS_DETECTED_LAN_IP || detectActiveLanIPv4()
+    if (activeLan && parsed.hostname === activeLan) return true
+    return isPrivateLanIPv4(parsed.hostname)
+  } catch {
+    return false
+  }
+}
 
 const isOriginAllowed = (origin) => {
   if (!origin) return true
   if (configuredOrigins.has(origin)) return true
   if (process.env.ALLOW_AISTUDIO_PREVIEW !== 'false' && isAiStudioOrigin(origin)) return true
-  if (process.env.NODE_ENV !== 'production' && (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))) return true
+  if (process.env.NODE_ENV !== 'production' && (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:') || isDevLanOrigin(origin))) return true
   return false
 }
 
@@ -132,11 +150,19 @@ app.get('/api/v1/health/ready', (req, res) => {
   const readyState = mongoose.connection.readyState
   const dbConnected = readyState === 1
   if (!dbConnected) {
+    const { getLastDbDiag } = require('./config/db')
+    const diag = getLastDbDiag()
+    const hints = {
+      atlas_ip_allowlist_or_timeout: 'MongoDB Atlas could not be reached. Verify your current public IP is on the Atlas IP Access List.',
+      dns_srv_resolution: 'DNS SRV resolution for MongoDB Atlas failed. Verify HMS_DNS_SERVERS or network DNS.',
+      incorrect_username_or_password: 'MongoDB authentication failed. Verify database credentials.',
+    }
     return res.status(503).json({
       success: false,
       service: 'careflow-hms-api',
       status: 'unavailable',
-      message: 'Database connection is unavailable',
+      message: hints[diag?.failureCategory] || 'Database connection is unavailable',
+      failureCategory: diag?.failureCategory || null,
       database: { connected: false, readyState },
     })
   }

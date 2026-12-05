@@ -68,9 +68,26 @@ function formatPortalPaymentStatus(status, language) {
   return translate(language, status || 'pending')
 }
 
+function calculateAgeFromDob(dobString, referenceDate = new Date()) {
+  if (!dobString) return null
+  const match = String(dobString).trim().match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!match) return null
+  const birthYear = Number(match[1])
+  const birthMonth = Number(match[2])
+  const birthDay = Number(match[3])
+  const todayYear = referenceDate.getFullYear()
+  const todayMonth = referenceDate.getMonth() + 1
+  const todayDay = referenceDate.getDate()
+  let age = todayYear - birthYear
+  if (todayMonth < birthMonth || (todayMonth === birthMonth && todayDay < birthDay)) {
+    age -= 1
+  }
+  return age >= 0 && age <= 125 ? age : null
+}
+
 function notificationHistoryLabel(value, language, channel = false, messages = {}) {
   if (channel && value === 'email') return messages.emailChannel || 'Email'
-  const channelLabels = { sms: 'SMS', whatsapp: 'WhatsApp' }
+  const channelLabels = { email: 'Email', whatsapp: 'WhatsApp' }
   return translate(language, channel ? (channelLabels[value] || value) : (value || ''))
 }
 
@@ -98,7 +115,12 @@ export default function PatientPortal() {
   const [form, setForm] = useState({})
   const [otpChallenge, setOtpChallenge] = useState('')
   const [otpMode, setOtpMode] = useState('login')
+  const [otpChannel, setOtpChannel] = useState('email')
   const [otpCode, setOtpCode] = useState('')
+  const [recoveryForm, setRecoveryForm] = useState({ mobile: '', email: '' })
+  const [recoveryChallenge, setRecoveryChallenge] = useState('')
+  const [recoveryCode, setRecoveryCode] = useState('')
+  const [recoveredIds, setRecoveredIds] = useState([])
   const [resendCooldown, setResendCooldown] = useState(0)
   const [registeredId, setRegisteredId] = useState('')
 
@@ -106,6 +128,8 @@ export default function PatientPortal() {
   const [confirmation, setConfirmation] = useState(null)
   const [cancelId, setCancelId] = useState('')
   const [message, setMessage] = useState('')
+  const [messageTone, setMessageTone] = useState('error')
+  const [rateLimitCooldown, setRateLimitCooldown] = useState(0)
   const [busy, setBusy] = useState(false)
   const [doctorsLoading, setDoctorsLoading] = useState(false)
 
@@ -144,7 +168,7 @@ export default function PatientPortal() {
   const [myPayments, setMyPayments] = useState([])
   const [activeDischargeBilling, setActiveDischargeBilling] = useState(null)
   const [notificationPrefs, setNotificationPrefs] = useState({
-    sms: false,
+    email: false,
     whatsapp: false,
     language: 'en',
     categories: { appointments: false, tests: false, admission: false, discharge: false, payments: false, revisits: false },
@@ -174,6 +198,12 @@ export default function PatientPortal() {
     const timer = setTimeout(() => setResendCooldown((s) => Math.max(0, s - 1)), 1000)
     return () => clearTimeout(timer)
   }, [resendCooldown])
+
+  useEffect(() => {
+    if (rateLimitCooldown <= 0) return undefined
+    const timer = setTimeout(() => setRateLimitCooldown((s) => Math.max(0, s - 1)), 1000)
+    return () => clearTimeout(timer)
+  }, [rateLimitCooldown])
 
   useEffect(() => {
     setHospital(null)
@@ -590,11 +620,20 @@ export default function PatientPortal() {
     setStep('home')
   }
 
+  const calculatedRegistrationAge = calculateAgeFromDob(form.dateOfBirth)
+
   async function submitAuth(event) {
     event.preventDefault()
-    if (busy) return
-    if (!form.dateOfBirth && !form.age) {
-      setMessage(lang === 'hi' ? 'जन्मतिथि या उम्र में से एक दर्ज करें।' : 'Enter either date of birth or age.')
+    if (busy || rateLimitCooldown > 0) return
+    if (existing) {
+      if (!String(form.patientId || '').trim() || !String(form.mobile || '').trim()) {
+        setMessageTone('error')
+        setMessage(lang === 'hi' ? 'रोगी ID और पंजीकृत मोबाइल नंबर दर्ज करें।' : 'Enter your Patient ID and registered mobile number.')
+        return
+      }
+    } else if (calculatedRegistrationAge === null) {
+      setMessageTone('error')
+      setMessage(lang === 'hi' ? 'कृपया वैध जन्मतिथि दर्ज करें।' : 'Please enter a valid date of birth.')
       return
     }
     setBusy(true)
@@ -604,42 +643,40 @@ export default function PatientPortal() {
         const { data } = await api.post(`/public/hospitals/${slug}/patient-access`, {
           patientId: form.patientId,
           mobile: form.mobile,
-          dateOfBirth: form.dateOfBirth || undefined,
-          age: form.age || undefined,
+          channel: 'email',
         })
         setOtpMode('login')
         setOtpChallenge(data.data.challengeId)
         setResendCooldown(60)
-        if (data.data.mockCode) {
-          setOtpCode(data.data.mockCode)
-          setMessage(`${data.message} [Test OTP: ${data.data.mockCode}]`)
-        } else {
-          setOtpCode('')
-          setMessage(data.message)
-        }
+        setOtpCode('')
+        setMessage(data.message)
         setStep('patient-otp')
+        setMessageTone('success')
       } else {
         const { data } = await api.post(`/public/hospitals/${slug}/patients/request-otp`, {
           fullName: form.fullName,
-          dateOfBirth: form.dateOfBirth || undefined,
-          age: form.age || undefined,
+          dateOfBirth: form.dateOfBirth,
+          age: calculatedRegistrationAge,
           gender: form.gender,
           mobile: form.mobile,
           email: form.email || undefined,
+          channel: otpChannel,
         })
         setOtpMode('register')
         setOtpChallenge(data.data.challengeId)
         setResendCooldown(60)
-        if (data.data.mockCode) {
-          setOtpCode(data.data.mockCode)
-          setMessage(`${data.message} [Test OTP: ${data.data.mockCode}]`)
-        } else {
-          setOtpCode('')
-          setMessage(data.message)
-        }
+        setOtpCode('')
+        setMessage(data.message)
         setStep('patient-otp')
+        setMessageTone('success')
       }
     } catch (e) {
+      if (e.response?.status === 429) {
+        const retryAfter = Math.max(1, Number(e.response?.data?.retryAfterSeconds || e.response?.headers?.['retry-after'] || 60))
+        setRateLimitCooldown(retryAfter)
+        setResendCooldown((prev) => Math.max(prev, retryAfter))
+      }
+      setMessageTone('error')
       setMessage(errorMessage(e, lang, t))
     } finally {
       setBusy(false)
@@ -657,8 +694,8 @@ export default function PatientPortal() {
           challengeId: otpChallenge,
           code: otpCode,
           fullName: form.fullName,
-          dateOfBirth: form.dateOfBirth || undefined,
-          age: form.age || undefined,
+          dateOfBirth: form.dateOfBirth,
+          age: calculatedRegistrationAge ?? undefined,
           gender: form.gender,
           mobile: form.mobile,
           email: form.email || undefined,
@@ -670,9 +707,10 @@ export default function PatientPortal() {
           challengeId: otpChallenge,
           code: otpCode,
         })
-        continueAfterPatientAuth(data.data.accessToken, String(form.patientId || '').trim().toUpperCase())
+        continueAfterPatientAuth(data.data.accessToken, data.data.patientId || String(form.patientId || '').trim().toUpperCase())
       }
     } catch (e) {
+      setMessageTone('error')
       setMessage(e.response?.data?.message || 'Verification could not be completed.')
     } finally {
       setBusy(false)
@@ -680,26 +718,77 @@ export default function PatientPortal() {
   }
 
   async function resendPatientOtp() {
-    if (busy || resendCooldown > 0) return
+    if (busy || resendCooldown > 0 || rateLimitCooldown > 0) return
     setBusy(true)
     setMessage('')
     try {
       const endpoint = otpMode === 'register' ? 'patients/request-otp' : 'patient-access'
       const payload = otpMode === 'register'
-        ? { fullName: form.fullName, dateOfBirth: form.dateOfBirth || undefined, age: form.age || undefined, gender: form.gender, mobile: form.mobile, email: form.email || undefined }
-        : { patientId: form.patientId, mobile: form.mobile, dateOfBirth: form.dateOfBirth || undefined, age: form.age || undefined }
+        ? { fullName: form.fullName, dateOfBirth: form.dateOfBirth, age: calculatedRegistrationAge ?? undefined, gender: form.gender, mobile: form.mobile, email: form.email || undefined, channel: otpChannel }
+        : { patientId: form.patientId, mobile: form.mobile, channel: 'email' }
       const { data } = await api.post(`/public/hospitals/${slug}/${endpoint}`, payload)
       setOtpChallenge(data.data.challengeId)
       setResendCooldown(60)
-      if (data.data.mockCode) {
-        setOtpCode(data.data.mockCode)
-        setMessage(`${data.message} [Test OTP: ${data.data.mockCode}]`)
-      } else {
-        setOtpCode('')
-        setMessage(data.message)
-      }
+      setOtpCode('')
+      setMessage(data.message)
+      setMessageTone('success')
     } catch (e) {
-      setMessage(e.response?.data?.message || 'If the details match, a one-time code will be sent.')
+      if (e.response?.status === 429) {
+        const retryAfter = Math.max(1, Number(e.response?.data?.retryAfterSeconds || e.response?.headers?.['retry-after'] || 60))
+        setRateLimitCooldown(retryAfter)
+        setResendCooldown(retryAfter)
+      }
+      setMessageTone('error')
+      setMessage(errorMessage(e, lang, t))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function requestRecoveryOtp(event) {
+    event.preventDefault()
+    if (busy || rateLimitCooldown > 0) return
+    setBusy(true)
+    setMessage('')
+    setRecoveredIds([])
+    try {
+      const { data } = await api.post(`/public/hospitals/${slug}/patient-id/recover/request-otp`, {
+        mobile: recoveryForm.mobile,
+        email: recoveryForm.email,
+      })
+      setRecoveryChallenge(data.data.challengeId)
+      setRecoveryCode('')
+      setMessageTone('success')
+      setMessage(data.message)
+    } catch (e) {
+      if (e.response?.status === 429) {
+        const retryAfter = Math.max(1, Number(e.response?.data?.retryAfterSeconds || e.response?.headers?.['retry-after'] || 60))
+        setRateLimitCooldown(retryAfter)
+      }
+      setMessageTone('error')
+      setMessage(errorMessage(e, lang, t))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function verifyRecoveryOtp(event) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const { data } = await api.post(`/public/hospitals/${slug}/patient-id/recover/verify`, {
+        challengeId: recoveryChallenge,
+        code: recoveryCode,
+      })
+      const ids = data.data.patientIds || []
+      setRecoveredIds(ids)
+      setMessageTone('success')
+      setMessage(ids.length ? (lang === 'hi' ? 'आपकी रोगी ID नीचे दी गई है।' : 'Your Patient ID is shown below.') : (lang === 'hi' ? 'कोई रोगी ID नहीं मिली।' : 'No Patient ID found.'))
+    } catch (e) {
+      setMessageTone('error')
+      setMessage(errorMessage(e, lang, t))
     } finally {
       setBusy(false)
     }
@@ -894,12 +983,11 @@ export default function PatientPortal() {
         )}
       </header>
 
-      {!token && step !== 'patient-otp' && (
+      {!token && step === 'auth' && (
         <>
           <section className="portal-hero">
             <span className="portal-eyebrow">{hospital.name}</span>
             <h1>{t.welcome}</h1>
-            <p>{hospital.welcomeMessage || t.tagline}</p>
           </section>
           <section className="portal-flow">
             <h2>{t.patient}</h2>
@@ -912,16 +1000,16 @@ export default function PatientPortal() {
                 <>
                   <label>{t.patientId}<input required placeholder="HMS-2026-000001" value={form.patientId || ''} onChange={(e) => setForm({ ...form, patientId: e.target.value.toUpperCase() })} /></label>
                   <label>{t.mobile}<input required type="tel" placeholder="9876543210" value={form.mobile || ''} onChange={(e) => setForm({ ...form, mobile: e.target.value })} /></label>
-                  <label>{t.dob}<input type="date" value={form.dateOfBirth || ''} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></label>
-                  <label>{t.age}<input type="number" min={0} max={125} value={form.age || ''} onChange={(e) => setForm({ ...form, age: e.target.value })} /></label>
-                  <small className="portal-hint">{lang === 'hi' ? 'जन्मतिथि या उम्र में से एक दें।' : 'Enter either date of birth or age.'}</small>
                 </>
               ) : (
                 <>
                   <label>{t.name}<input required minLength={2} value={form.fullName || ''} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></label>
                   <label>{t.mobile}<input required type="tel" value={form.mobile || ''} onChange={(e) => setForm({ ...form, mobile: e.target.value })} /></label>
-                  <label>{t.dob}<input type="date" value={form.dateOfBirth || ''} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></label>
-                  <label>{t.age}<input type="number" min={0} max={120} value={form.age || ''} onChange={(e) => setForm({ ...form, age: e.target.value })} /></label>
+                  <label>{lang === 'hi' ? 'ईमेल पता' : 'Email address'}<input required type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+                  <label>{t.dob}<input required type="date" max={hospital.today || new Date().toISOString().slice(0, 10)} value={form.dateOfBirth || ''} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></label>
+                  {calculatedRegistrationAge !== null && (
+                    <small className="portal-hint">{lang === 'hi' ? `गणित उम्र: ${calculatedRegistrationAge} वर्ष` : `Calculated age: ${calculatedRegistrationAge} years`}</small>
+                  )}
                   <label>{t.gender}
                     <select required value={form.gender || ''} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
                       <option value="">{t.choose}</option>
@@ -930,12 +1018,31 @@ export default function PatientPortal() {
                       <option value="other">{t.other}</option>
                     </select>
                   </label>
+                  {(hospital?.otpChannels?.email !== false || hospital?.otpChannels?.whatsapp) && (
+                    <label>
+                      {lang === 'hi' ? 'सत्यापन चैनल (OTP)' : 'OTP delivery channel'}
+                      <select value={otpChannel} onChange={(e) => setOtpChannel(e.target.value)}>
+                        {hospital?.otpChannels?.email !== false && <option value="email">{lang === 'hi' ? 'ईमेल (Email)' : 'Email'}</option>}
+                        {hospital?.otpChannels?.whatsapp !== false && <option value="whatsapp">WhatsApp</option>}
+                      </select>
+                    </label>
+                  )}
                 </>
               )}
-              {message && <p className="portal-message" role="alert">{message}</p>}
-              <button className="portal-cta" disabled={busy}>
-                <ShieldCheck size={16} /> {busy ? t.loading : existing ? t.verify : t.register}
+              {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="alert">{message}</p>}
+              {rateLimitCooldown > 0 && (
+                <small className="portal-hint" role="status">
+                  {lang === 'hi' ? `कृपया ${rateLimitCooldown} सेकंड प्रतीक्षा करें।` : `Retry available in ${rateLimitCooldown}s`}
+                </small>
+              )}
+              <button className="portal-cta" disabled={busy || rateLimitCooldown > 0}>
+                <ShieldCheck size={16} /> {busy ? t.loading : rateLimitCooldown > 0 ? `${existing ? (lang === 'hi' ? 'पंजीकृत ईमेल पर OTP भेजें' : 'Send OTP to registered email') : t.register} (${rateLimitCooldown}s)` : existing ? (lang === 'hi' ? 'पंजीकृत ईमेल पर OTP भेजें' : 'Send OTP to registered email') : t.register}
               </button>
+              {existing && (
+                <button type="button" className="portal-receipt-link" onClick={() => { setStep('recover-id'); setMessage(''); setRecoveryChallenge(''); setRecoveryCode(''); setRecoveredIds([]) }}>
+                  {lang === 'hi' ? 'रोगी ID भूल गए?' : 'Forgot Patient ID?'}
+                </button>
+              )}
             </form>
           </section>
           <section className="portal-contact">
@@ -947,17 +1054,49 @@ export default function PatientPortal() {
         </>
       )}
 
+      {!token && step === 'recover-id' && (
+        <section className="portal-flow">
+          <button className="portal-back" onClick={() => { setStep('auth'); setMessage('') }}><ArrowLeft size={16} />{lang === 'hi' ? 'वापस' : 'Back'}</button>
+          <h2>{lang === 'hi' ? 'रोगी ID पुनः प्राप्त करें' : 'Recover Patient ID'}</h2>
+          {!recoveryChallenge ? (
+            <form className="portal-form" onSubmit={requestRecoveryOtp}>
+              <label>{t.mobile}<input required type="tel" placeholder="9876543210" value={recoveryForm.mobile} onChange={(e) => setRecoveryForm({ ...recoveryForm, mobile: e.target.value })} /></label>
+              <label>{lang === 'hi' ? 'पंजीकृत ईमेल' : 'Registered email'}<input required type="email" value={recoveryForm.email} onChange={(e) => setRecoveryForm({ ...recoveryForm, email: e.target.value })} /></label>
+              {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="alert">{message}</p>}
+              <button className="portal-cta" disabled={busy || rateLimitCooldown > 0}>{busy ? t.loading : (lang === 'hi' ? 'सत्यापन कोड भेजें' : 'Send verification code')}</button>
+            </form>
+          ) : (
+            <form className="portal-form" onSubmit={verifyRecoveryOtp}>
+              <label>{lang === 'hi' ? 'एक बार का कोड' : 'One-time code'}<input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={recoveryCode} onChange={(e) => setRecoveryCode(e.target.value.replace(/\D/g, '').slice(0, 6))} required /></label>
+              {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="status">{message}</p>}
+              {recoveredIds.length > 0 && (
+                <div className="portal-registered-id" role="status">
+                  {recoveredIds.map((id) => (
+                    <div key={id}>
+                      <span>{t.patientId}: <b>{id}</b></span>
+                      <button type="button" onClick={() => { setForm({ ...form, patientId: id, mobile: recoveryForm.mobile }); setExisting(true); setStep('auth'); setMessage('') }}>
+                        {lang === 'hi' ? 'इस ID से साइन इन करें' : 'Use to sign in'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button className="portal-cta" disabled={busy || recoveryCode.length !== 6}>{busy ? t.loading : (lang === 'hi' ? 'सत्यापित करें' : 'Verify code')}</button>
+            </form>
+          )}
+        </section>
+      )}
+
       {step === 'patient-otp' && (
         <section className="portal-flow">
           <button className="portal-back" onClick={() => setStep('auth')}><ArrowLeft size={16} />{lang === 'hi' ? 'वापस' : 'Back'}</button>
-          <h2>{lang === 'hi' ? 'फोन सत्यापन' : 'Verify your phone'}</h2>
-          <p>{lang === 'hi' ? 'पंजीकृत मोबाइल पर 6 अंकों का कोड भेजा गया है।' : 'A 6-digit verification code was sent to your mobile.'}</p>
+          <h2>{lang === 'hi' ? 'सत्यापन कोड दर्ज करें' : 'Verify your code'}</h2>
           <form className="portal-form" onSubmit={verifyPatientOtp}>
             <label>
               {lang === 'hi' ? 'एक बार का कोड' : 'One-time code'}
               <input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={otpCode} onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))} required />
             </label>
-            {message && <p className="portal-message" role="status">{message}</p>}
+            {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="status">{message}</p>}
             <button className="portal-cta" disabled={busy || otpCode.length !== 6}>{busy ? t.loading : (lang === 'hi' ? 'सत्यापित करें' : 'Verify code')}</button>
             <button type="button" className="portal-receipt-link" onClick={resendPatientOtp} disabled={busy || resendCooldown > 0}>
               {resendCooldown > 0 ? `${lang === 'hi' ? 'पुनः भेजें' : 'Resend code'} (${resendCooldown}s)` : (lang === 'hi' ? 'कोड फिर भेजें' : 'Resend code')}
@@ -1272,8 +1411,8 @@ export default function PatientPortal() {
           {communicationsLoading ? <p className="portal-message" role="status">{t.loadingPreferences}</p> : communicationsFeedback?.reason === 'load' ? <p className="portal-message" role="alert">{t.preferencesLoadFailed}</p> : (
             <>
               <form className="portal-form portal-communications-form" onSubmit={saveNotificationPreferences}>
-                <label className="portal-consent-row"><input type="checkbox" checked={notificationPrefs.sms} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, sms: e.target.checked })} />{t.smsNotifications}</label>
-                <label className="portal-consent-row"><input type="checkbox" checked={notificationPrefs.whatsapp} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsapp: e.target.checked })} />{t.whatsappNotifications}</label>
+                <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.email)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, email: e.target.checked })} />{lang === 'hi' ? 'ईमेल सूचनाएं' : 'Email notifications'}</label>
+                <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.whatsapp)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsapp: e.target.checked })} />{t.whatsappNotifications}</label>
                 <label>{t.language}<select value={notificationPrefs.language || 'en'} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, language: e.target.value })}><option value="en">{t.english}</option><option value="hi">{t.hindi}</option></select></label>
                 <h3>{t.optionalCategories}</h3>
                 {Object.entries({ appointments: t.appointmentUpdates, tests: t.testUpdates, admission: t.admissionUpdates, discharge: t.dischargeUpdates, payments: t.paymentUpdates, revisits: t.revisitUpdates }).map(([key, label]) => (

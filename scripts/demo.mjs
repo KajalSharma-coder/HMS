@@ -33,11 +33,14 @@ const DEMO_DIR = path.join(rootDir, '.demo-mongo')
 const URI_FILE = path.join(DEMO_DIR, '.demo-uri')
 const KEY_FILE = path.join(DEMO_DIR, 'hmsDemo.key')
 const LOG_FILE = path.join(DEMO_DIR, 'mongod.log')
+const { detectActiveLanIPv4 } = require('../backend/src/config/network.js')
 const MONGOD_BIN = process.env.MONGOD_PATH || 'C:\\Program Files\\MongoDB\\Server\\8.2\\bin\\mongod.exe'
-const PUBLIC_PORTAL_BASE = process.env.PUBLIC_PORTAL_URL || 'http://192.168.0.114:3000'
 const SEED_ONLY = process.argv.includes('--seed-only')
 const apiPort = Number(process.env.API_PORT || 5050)
 const webPort = Number(process.env.WEB_PORT || 3000)
+const detectedLanIp = detectActiveLanIPv4()
+const isPublicHttpsPortal = /^https:\/\//i.test(String(process.env.PUBLIC_PORTAL_URL || '')) && !/^https:\/\/(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(String(process.env.PUBLIC_PORTAL_URL || ''))
+const PUBLIC_PORTAL_BASE = isPublicHttpsPortal ? process.env.PUBLIC_PORTAL_URL : (detectedLanIp ? `http://${detectedLanIp}:${webPort}` : `http://localhost:${webPort}`)
 
 if (!SEED_ONLY) {
   const conflict = await checkStartupConflicts({ mode: 'demo', apiPort, webPort, rootDir })
@@ -296,8 +299,12 @@ launch('api', ['backend/src/server.js'], {
     HMS_ATLAS_URI: uri,
     MONGODB_URI: uri,
     NOTIFICATION_DELIVERY_MODE: 'mock',
+    PATIENT_OTP_DELIVERY_MODE: 'mock',
+    HMS_DEMO_MODE: 'true',
     RAZORPAY_MODE: 'test',
     PUBLIC_PORTAL_URL: PUBLIC_PORTAL_BASE,
+    HMS_WEB_PORT: String(webPort),
+    ...(detectedLanIp ? { HMS_DETECTED_LAN_IP: detectedLanIp } : {}),
   },
 })
 

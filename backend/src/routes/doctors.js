@@ -68,6 +68,44 @@ const doctorUpdateFields = [
   body('revisitAllowed').optional().isBoolean().toBoolean(),
 ]
 const sendScopeError = (res, scope) => res.status(scope.status).json({ success: false, message: scope.error })
+function isValidIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false
+  const [y, m, d] = value.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+}
+function collectDoctorValidationErrors(req) {
+  const result = validationResult(req)
+  const fieldErrors = {}
+  for (const err of result.array({ onlyFirstError: true })) {
+    const rawPath = String(err.path || err.param || '')
+    const baseField = rawPath.split('.')[0].replace(/\[\d+\]$/, '')
+    if (baseField === 'leaveDates') fieldErrors.leaveDates = 'Each leave date must be a valid calendar date (YYYY-MM-DD)'
+    else if (baseField === 'blockedSlots') fieldErrors.blockedSlots = 'Each blocked slot must include a valid date and time'
+    else if (baseField && !fieldErrors[baseField]) fieldErrors[baseField] = err.msg && err.msg !== 'Invalid value' ? err.msg : `Invalid ${baseField}`
+  }
+  if (Array.isArray(req.body.leaveDates) && req.body.leaveDates.some((d) => !isValidIsoDate(d))) {
+    fieldErrors.leaveDates = 'Each leave date must be a valid calendar date (YYYY-MM-DD)'
+  }
+  if (Array.isArray(req.body.blockedSlots)) {
+    const invalidSlot = req.body.blockedSlots.some((s) => !s || typeof s !== 'object' || !isValidIsoDate(s.date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(s.slotStart || '')))
+    if (invalidSlot) fieldErrors.blockedSlots = 'Each blocked slot must include a valid date and time'
+  }
+  if (req.body.availableFrom && req.body.availableTo) {
+    if (req.body.availableTo <= req.body.availableFrom) {
+      fieldErrors.availableTo = 'End time must be later than start time'
+    } else {
+      const [fh, fm] = req.body.availableFrom.split(':').map(Number)
+      const [th, tm] = req.body.availableTo.split(':').map(Number)
+      const dur = Number(req.body.appointmentDurationMinutes) || 30
+      if ((th * 60 + tm) - (fh * 60 + fm) < dur) {
+        fieldErrors.availableTo = 'Working hours must be at least as long as one appointment duration'
+      }
+    }
+  }
+  const firstMessage = Object.values(fieldErrors)[0]
+  return firstMessage ? { message: firstMessage, fieldErrors } : null
+}
 function pagination(query) {
   const page = Math.max(Number.parseInt(query.page, 10) || 1, 1)
   const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 20, 1), 100)
@@ -106,19 +144,27 @@ async function validateDepartment(departmentId, hospitalId) {
 router.post('/', requirePermission('doctors:create'), doctorFields, async (req, res, next) => {
   const session = await mongoose.startSession()
   try {
-    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the doctor details and try again' })
+    const validationErr = collectDoctorValidationErrors(req)
+    if (validationErr) return res.status(400).json({ success: false, message: validationErr.message, fieldErrors: validationErr.fieldErrors })
     const scope = await resolveHospital(req, req.body.hospital)
     if (scope.error) return sendScopeError(res, scope)
-    if (!await validateDepartment(req.body.department, scope.hospitalId)) return res.status(400).json({ success: false, message: 'Select an active department in this hospital' })
-    if (req.body.user && !await User.exists({ _id: req.body.user, hospital: scope.hospitalId, role: 'doctor', isActive: true })) return res.status(400).json({ success: false, message: 'Select an active doctor staff account in this hospital' })
-    if (req.body.availableFrom && req.body.availableTo && req.body.availableTo <= req.body.availableFrom) return res.status(400).json({ success: false, message: 'End time must be later than start time' })
+    if (!await validateDepartment(req.body.department, scope.hospitalId)) return res.status(400).json({ success: false, message: 'Select an active department in this hospital', fieldErrors: { department: 'Select an active department in this hospital' } })
+    if (req.body.user && !await User.exists({ _id: req.body.user, hospital: scope.hospitalId, role: 'doctor', isActive: true })) return res.status(400).json({ success: false, message: 'Select an active doctor staff account in this hospital', fieldErrors: { user: 'Select an active doctor staff account in this hospital' } })
 
     const shouldCreateLogin = Boolean(req.body.createLoginAccount || req.body.temporaryPassword) && !req.body.user
-    if (shouldCreateLogin && (!req.body.email || !req.body.temporaryPassword)) {
-      return res.status(400).json({ success: false, message: 'Email and a temporary password (min 10 characters) are required to create a doctor login account' })
+    if (shouldCreateLogin) {
+      if (!req.body.email || !req.body.temporaryPassword || String(req.body.temporaryPassword).length < 10) {
+        return res.status(400).json({ success: false, message: 'Email and a temporary password (min 10 characters) are required to create a doctor login account' })
+      }
+      if (await User.exists({ email: String(req.body.email).toLowerCase().trim() })) {
+        return res.status(409).json({ success: false, message: 'A staff or doctor login with this email already exists' })
+      }
     }
 
-    let createdDoctor
+    const allowedCreateFields = ['fullName', 'department', 'gender', 'dateOfBirth', 'profilePhoto', 'qualification', 'specialization', 'registrationNumber', 'designation', 'experience', 'mobile', 'email', 'consultationFees', 'revisitAllowed', 'appointmentDurationMinutes', 'mobilePublicApproved', 'emailPublicApproved', 'availableDays', 'availableFrom', 'availableTo', 'leaveDates', 'blockedSlots']
+    const doctorData = Object.fromEntries(Object.entries(req.body).filter(([key]) => allowedCreateFields.includes(key)))
+
+    let createdDoctorId
     await session.withTransaction(async () => {
       let linkedUserId = req.body.user || null
       if (shouldCreateLogin) {
@@ -139,9 +185,8 @@ router.post('/', requirePermission('doctors:create'), doctorFields, async (req, 
         linkedUserId = newUser._id
         await AuditLog.create([{ actor: req.user._id, hospital: scope.hospitalId, action: 'user.create', resource: 'User', resourceId: newUser._id.toString(), ip: req.ip, metadata: { role: 'doctor', employeeId } }], { session })
       }
-      const { createLoginAccount, temporaryPassword, ...doctorPayload } = req.body
       const [doc] = await Doctor.create([{
-        ...doctorPayload,
+        ...doctorData,
         doctorId: await nextIdentifier('DOC'),
         hospital: scope.hospitalId,
         email: req.body.email || '',
@@ -149,12 +194,14 @@ router.post('/', requirePermission('doctors:create'), doctorFields, async (req, 
         user: linkedUserId,
       }], { session })
       await AuditLog.create([{ actor: req.user._id, hospital: scope.hospitalId, action: 'doctor.create', resource: 'Doctor', resourceId: doc._id.toString(), ip: req.ip }], { session })
-      createdDoctor = doc
+      createdDoctorId = doc._id
     })
-    await createdDoctor.populate([{ path: 'department', select: 'name slug' }, { path: 'user', select: 'name email employeeId' }])
-    return res.status(201).json({ success: true, data: { doctor: createdDoctor } })
+    const populatedDoctor = await Doctor.findById(createdDoctorId).populate('department', 'name slug').populate('user', 'name email employeeId')
+    return res.status(201).json({ success: true, data: { doctor: populatedDoctor } })
   } catch (error) {
-    if (error.code === 11000) return res.status(409).json({ success: false, message: 'A doctor or staff login with this email or ID already exists' })
+    console.error('[doctors.create] failed:', error?.stack || error?.message || error)
+    if (error.code === 11000 || error.errorResponse?.code === 11000) return res.status(409).json({ success: false, message: 'A doctor or staff login with this email or ID already exists' })
+    if (error.name === 'ValidationError') return res.status(400).json({ success: false, message: error.message || 'Check the doctor details and try again' })
     return next(error)
   } finally {
     await session.endSession()
@@ -172,12 +219,12 @@ router.get('/:id', requirePermission('doctors:view'), async (req, res, next) => 
 
 router.put('/:id', requirePermission('doctors:edit'), doctorUpdateFields, async (req, res, next) => {
   try {
-    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the doctor details and try again' })
+    const validationErr = collectDoctorValidationErrors(req)
+    if (validationErr) return res.status(400).json({ success: false, message: validationErr.message, fieldErrors: validationErr.fieldErrors })
     const scope = await resolveHospital(req, req.body.hospital || req.query.hospital)
     if (scope.error) return sendScopeError(res, scope)
-    if (req.body.department && !await validateDepartment(req.body.department, scope.hospitalId)) return res.status(400).json({ success: false, message: 'Select an active department in this hospital' })
-    if (req.body.user && !await require('../models/User').exists({ _id: req.body.user, hospital: scope.hospitalId, role: 'doctor', isActive: true })) return res.status(400).json({ success: false, message: 'Select an active doctor staff account in this hospital' })
-    if (req.body.availableFrom && req.body.availableTo && req.body.availableTo <= req.body.availableFrom) return res.status(400).json({ success: false, message: 'End time must be later than start time' })
+    if (req.body.department && !await validateDepartment(req.body.department, scope.hospitalId)) return res.status(400).json({ success: false, message: 'Select an active department in this hospital', fieldErrors: { department: 'Select an active department in this hospital' } })
+    if (req.body.user && !await require('../models/User').exists({ _id: req.body.user, hospital: scope.hospitalId, role: 'doctor', isActive: true })) return res.status(400).json({ success: false, message: 'Select an active doctor staff account in this hospital', fieldErrors: { user: 'Select an active doctor staff account in this hospital' } })
     const query = mongoose.isValidObjectId(req.params.id) ? { _id: req.params.id } : { doctorId: req.params.id.toUpperCase() }
     const editable = ['fullName', 'department', 'gender', 'dateOfBirth', 'profilePhoto', 'qualification', 'specialization', 'registrationNumber', 'designation', 'experience', 'mobile', 'email', 'consultationFees', 'revisitAllowed', 'appointmentDurationMinutes', 'mobilePublicApproved', 'emailPublicApproved', 'availableDays', 'availableFrom', 'availableTo', 'leaveDates', 'blockedSlots', 'user']
     const updates = Object.fromEntries(Object.entries(req.body).filter(([key]) => editable.includes(key)))
@@ -185,7 +232,11 @@ router.put('/:id', requirePermission('doctors:edit'), doctorUpdateFields, async 
     if (!doctor) return res.status(404).json({ success: false, message: 'Doctor not found' })
     await recordAudit(req, { action: 'doctor.update', hospital: scope.hospitalId, resource: 'Doctor', resourceId: doctor._id })
     return res.json({ success: true, data: { doctor } })
-  } catch (error) { return next(error) }
+  } catch (error) {
+    if (error.code === 11000 || error.errorResponse?.code === 11000) return res.status(409).json({ success: false, message: 'A doctor or staff login with this email or ID already exists' })
+    if (error.name === 'ValidationError') return res.status(400).json({ success: false, message: error.message || 'Check the doctor details and try again' })
+    return next(error)
+  }
 })
 
 router.patch('/:id/toggle-status', requirePermission('doctors:manage'), async (req, res, next) => {

@@ -58,6 +58,13 @@ html:lang(hi),html:lang(hi) body{font-family:'Noto Sans Devanagari','Nirmala UI'
   font-size: 14px;
   font-weight: 500;
 }
+.portal-message.is-success {
+  color: #0F766E;
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
 
 .patient-portal.has-bottom-nav {
   padding-bottom: 92px;

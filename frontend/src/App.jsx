@@ -147,18 +147,23 @@ function Login() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [dbUnavailable, setDbUnavailable] = useState('')
 
   if (isAuthenticated) return <Navigate to="/dashboard" replace />
 
   async function submit(event) {
     event.preventDefault()
+    if (busy) return
     setBusy(true)
+    setDbUnavailable('')
     try {
       await login({ email, password })
-      toast.success(t('Welcome back'))
+      toast.success(t('Welcome back'), { id: 'login-success' })
       navigate('/dashboard')
     } catch (error) {
-      toast.error(error.response?.data?.message || error.message || 'Unable to sign in. Check your details and try again.')
+      const msg = error.response?.data?.message || error.message || 'Unable to sign in. Check your details and try again.'
+      if (error.response?.status === 503) setDbUnavailable(msg)
+      toast.error(msg, { id: 'login-error' })
     } finally {
       setBusy(false)
     }
@@ -185,8 +190,9 @@ function Login() {
           <h2>{t('Welcome back')}</h2>
           <p className="muted">{t('Sign in to continue to your workspace.')}</p>
           <label>{t('Email address')}<input type="email" autoComplete="username" placeholder="you@hospital.com" required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-          <label>{t('Password')}<input type="password" autoComplete="current-password" placeholder="Enter your password" required value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-          <button className="primary-btn" disabled={busy}>{busy ? t('Signing in...') : t('Sign in')}<ChevronRight size={17} /></button>
+          <label>{t('Password')}<input type="password" autoComplete="current-password" placeholder="Enter your password" required value={password} onChange={(event) => { setPassword(event.target.value); if (dbUnavailable) setDbUnavailable('') }} /></label>
+          {dbUnavailable && <p className="field-error" role="alert" style={{ marginBottom: 10 }}>{dbUnavailable}</p>}
+          <button className="primary-btn" disabled={busy || Boolean(dbUnavailable)}>{busy ? t('Signing in...') : t('Sign in')}<ChevronRight size={17} /></button>
           <div className="secure-note"><ShieldCheck size={15} /> Your account is protected with secure authentication</div>
         </form>
         <footer className="login-legal">Copyright {YEAR} Careflow <span>|</span> Privacy <span>|</span> Help center</footer>

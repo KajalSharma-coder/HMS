@@ -9,18 +9,37 @@ const { presets, resolveAppearance } = require('../config/appearance')
 const Department = require('../models/Department')
 const Doctor = require('../models/Doctor')
 const Patient = require('../models/Patient')
+const NotificationPreference = require('../models/NotificationPreference')
 const Appointment = require('../models/Appointment')
 const AuditLog = require('../models/AuditLog')
 const { nextIdentifier, nextCounter } = require('../services/sequence')
 const { requirePatientPortal } = require('../middleware/patientPortal')
-const { requestOtp, requestRegistrationOtp, verifyOtp } = require('../services/patientOtp')
-const { notifyEvent } = require('../services/notifications')
+const { requestOtp, requestRegistrationOtp, requestPatientIdRecoveryOtp, verifyOtp, hmac, mobileCandidates } = require('../services/patientOtp')
+const { notifyEvent, cancelPendingReminders } = require('../services/notifications')
+const { getProviderCapabilities } = require('../services/notificationProviders')
 const { notifyStaff } = require('../services/staffNotifications')
 const { readHospitalImage } = require('../utils/hospitalBrandingFiles')
 const router = Router()
 const publicLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false })
 const verifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, message: { success: false, message: 'Too many verification attempts. Try again later.' } })
-const otpLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false, message: { success: false, message: 'If the details match, a one-time code will be sent.' } })
+const otpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  skipFailedRequests: true,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: (req, res) => {
+    const resetTime = req.rateLimit?.resetTime ? new Date(req.rateLimit.resetTime).getTime() : Date.now() + 60_000
+    const retryAfterSeconds = Math.max(1, Math.ceil((resetTime - Date.now()) / 1000))
+    res.set('Retry-After', String(retryAfterSeconds))
+    return res.status(429).json({
+      success: false,
+      code: 'RATE_LIMITED',
+      retryAfterSeconds,
+      message: `Too many verification requests. Please wait ${retryAfterSeconds} seconds before trying again.`,
+    })
+  },
+})
 router.use(publicLimiter)
 const phoneRule = /^[+\d][\d\s().-]{6,22}$/
 const safeSlug = /^[A-Za-z0-9_-]{16,80}$/
@@ -38,13 +57,33 @@ function localDateAt(date, time = '00:00') {
   return new Date(Date.UTC(year, month - 1, day, hour - 5, minute - 30))
 }
 function validDateString(value) { if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false; const [year,month,day]=value.split('-').map(Number); const parsed=new Date(Date.UTC(year,month-1,day)); return parsed.getUTCFullYear()===year&&parsed.getUTCMonth()===month-1&&parsed.getUTCDate()===day }
+function calculateAgeFromDob(dobString, referenceDate = new Date()) {
+  if (!dobString) return null
+  const match = String(dobString).trim().match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!match) return null
+  const birthYear = Number(match[1])
+  const birthMonth = Number(match[2])
+  const birthDay = Number(match[3])
+  const todayYear = referenceDate.getFullYear()
+  const todayMonth = referenceDate.getMonth() + 1
+  const todayDay = referenceDate.getDate()
+  let age = todayYear - birthYear
+  if (todayMonth < birthMonth || (todayMonth === birthMonth && todayDay < birthDay)) age -= 1
+  return age >= 0 && age <= 125 ? age : null
+}
 
 router.get('/hospitals/:slug', async (req, res, next) => {
   try {
     const hospital = await activeHospital(req.params.slug)
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
     const platform = await PlatformSettings.findOne({ key: 'appearance' }).lean()
-    return res.json({ success: true, data: { hospital: safeHospital(hospital, platform || {}) } })
+    const caps = getProviderCapabilities()
+    const allowMockOtp = caps.otpMode === 'mock' && process.env.HMS_DEMO_MODE === 'true'
+    const otpChannels = {
+      email: allowMockOtp || caps.email.otpConfigured,
+      whatsapp: allowMockOtp || caps.meta.otpConfigured,
+    }
+    return res.json({ success: true, data: { hospital: { ...safeHospital(hospital, platform || {}), otpChannels } } })
   } catch (error) { return next(error) }
 })
 router.get('/hospitals/:slug/branding/:asset', async (req, res, next) => {
@@ -107,7 +146,7 @@ router.get('/hospitals/:slug/doctors/:doctorId/slots', async (req, res, next) =>
     return res.json({ success: true, data: { slots } })
   } catch (error) { return next(error) }
 })
-router.post('/hospitals/:slug/patients/request-otp', otpLimiter, [body('fullName').trim().isLength({ min: 2, max: 120 }), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }).toInt(), body('gender').isIn(['female','male','other','prefer_not_to_say']), body('mobile').trim().matches(phoneRule), body('email').optional({ values: 'falsy' }).isEmail().normalizeEmail()], async (req, res, next) => {
+router.post('/hospitals/:slug/patients/request-otp', otpLimiter, [body('fullName').trim().isLength({ min: 2, max: 120 }), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }).toInt(), body('gender').isIn(['female','male','other','prefer_not_to_say']), body('mobile').trim().matches(phoneRule), body('email').trim().isEmail().normalizeEmail(), body('channel').optional().isIn(['whatsapp', 'email'])], async (req, res, next) => {
   try {
     const hospital = await activeHospital(req.params.slug)
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
@@ -116,9 +155,14 @@ router.post('/hospitals/:slug/patients/request-otp', otpLimiter, [body('fullName
     const escapedName = req.body.fullName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const duplicate = await Patient.exists({ hospital: hospital._id, mobile: req.body.mobile.trim(), fullName: new RegExp(`^${escapedName}$`, 'i'), isActive: true })
     if (duplicate) return res.status(409).json({ success: false, message: 'A patient with this name and mobile number is already registered. Please sign in as an existing patient.' })
-    const challenge = await requestRegistrationOtp({ hospitalId: hospital._id, mobile: req.body.mobile.trim(), ip: req.ip })
-    if (challenge.deliveryFailed) return res.status(503).json({ success: false, message: 'OTP delivery is currently unavailable. Please try again.' })
-    return res.status(202).json({ success: true, message: 'A one-time verification code has been sent to your mobile.', data: { challengeId: challenge.challengeId, mockCode: challenge.mockCode } })
+    const challenge = await requestRegistrationOtp({ hospitalId: hospital._id, mobile: req.body.mobile.trim(), email: req.body.email, channel: req.body.channel, ip: req.ip })
+    if (challenge.limited) {
+      const retryAfterSeconds = challenge.retryAfterSeconds || 60
+      res.set('Retry-After', String(retryAfterSeconds))
+      return res.status(429).json({ success: false, code: 'RATE_LIMITED', retryAfterSeconds, message: `Please wait ${retryAfterSeconds} seconds before requesting another verification code.` })
+    }
+    if (challenge.deliveryFailed || !challenge.issued) return res.status(503).json({ success: false, message: 'OTP delivery is currently unavailable. Please verify your email and try again.' })
+    return res.status(202).json({ success: true, message: 'A one-time verification code has been sent.', data: { challengeId: challenge.challengeId, channel: challenge.channel || 'email', mockCode: challenge.mockCode } })
   } catch (error) { return next(error) }
 })
 router.post('/hospitals/:slug/patients/verify-registration', verifyLimiter, [body('challengeId').isUUID(), body('code').matches(/^\d{6}$/), body('fullName').trim().isLength({ min: 2, max: 120 }), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }).toInt(), body('gender').isIn(['female','male','other','prefer_not_to_say']), body('mobile').trim().matches(phoneRule), body('email').optional({ values: 'falsy' }).isEmail().normalizeEmail()], async (req, res, next) => {
@@ -126,13 +170,33 @@ router.post('/hospitals/:slug/patients/verify-registration', verifyLimiter, [bod
     const hospital = await activeHospital(req.params.slug)
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
     if (!validationResult(req).isEmpty() || (!req.body.dateOfBirth && req.body.age === undefined)) return res.status(400).json({ success: false, message: 'Check the required patient information' })
-    const verified = await verifyOtp({ challengeId: req.body.challengeId, code: req.body.code, hospitalId: hospital._id })
+    const verified = await verifyOtp({ challengeId: req.body.challengeId, code: req.body.code, hospitalId: hospital._id, purpose: 'registration' })
     if (!verified) return res.status(401).json({ success: false, message: 'Invalid or expired verification code' })
     const escapedName = req.body.fullName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const duplicate = await Patient.exists({ hospital: hospital._id, mobile: req.body.mobile.trim(), fullName: new RegExp(`^${escapedName}$`, 'i'), isActive: true })
     if (duplicate) return res.status(409).json({ success: false, message: 'A patient with this name and mobile number is already registered. Please sign in as an existing patient.' })
-    const patient = await Patient.create({ patientId: await nextIdentifier('HMS'), hospital: hospital._id, fullName: req.body.fullName, dateOfBirth: req.body.dateOfBirth || null, age: req.body.age ?? null, gender: req.body.gender, mobile: req.body.mobile.trim(), email: req.body.email || '' })
+    const computedAge = req.body.dateOfBirth ? calculateAgeFromDob(req.body.dateOfBirth) : null
+    const patient = await Patient.create({ patientId: await nextIdentifier('HMS'), hospital: hospital._id, fullName: req.body.fullName, dateOfBirth: req.body.dateOfBirth || null, age: computedAge ?? req.body.age ?? null, gender: req.body.gender, mobile: req.body.mobile.trim(), email: req.body.email || '' })
+    if (verified.channel === 'email' && req.body.email) {
+      await NotificationPreference.findOneAndUpdate(
+        { hospital: hospital._id, patient: patient._id },
+        {
+          $set: {
+            email: true,
+            consentSource: 'patient_portal',
+            consentedAt: new Date(),
+            updatedByPatientAt: new Date(),
+          },
+          $setOnInsert: {
+            language: hospital.settings?.appearance?.defaultLanguage || hospital.settings?.notifications?.defaultLanguage || 'en',
+            categories: { appointments: true, tests: true, admission: true, discharge: true, payments: true, revisits: true },
+          },
+        },
+        { upsert: true, setDefaultsOnInsert: true },
+      )
+    }
     await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.register', resource: 'Patient', resourceId: patient._id.toString(), ip: req.ip })
+    void notifyEvent({ hospitalId: hospital._id, patientId: patient._id, eventType: 'patient_registered', referenceId: patient.patientId, idempotencyKey: `patient:${patient._id}:registered` })
     return res.status(201).json({ success: true, data: { patientId: patient.patientId, accessToken: tokenFor(patient, hospital) } })
   } catch (error) { return next(error) }
 })
@@ -164,18 +228,131 @@ router.post('/hospitals/:slug/patients', verifyLimiter, [body('fullName').trim()
     return res.status(201).json({ success: true, data: { patientId: patient.patientId, accessToken: tokenFor(patient, hospital) } })
   } catch (error) { return next(error) }
 })
-router.post('/hospitals/:slug/patient-access', verifyLimiter, [body('patientId').trim().matches(/^HMS-\d{4}-\d{6}$/i), body('mobile').trim().matches(phoneRule), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 })], async (req, res, next) => {
+router.post('/hospitals/:slug/patient-access', verifyLimiter, [body('patientId').trim().matches(/^HMS-\d{4}-\d{6}$/i), body('mobile').trim().matches(phoneRule), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }), body('channel').optional().isIn(['whatsapp', 'email'])], async (req, res, next) => {
   try {
     const hospital = await activeHospital(req.params.slug)
-    if (!validationResult(req).isEmpty() || (!req.body.dateOfBirth && req.body.age === undefined)) return res.status(400).json({ success: false, message: 'Enter your Patient ID, registered mobile, and date of birth or age' })
-    const patient = hospital && await Patient.findOne({ hospital: hospital._id, patientId: req.body.patientId.toUpperCase(), mobile: req.body.mobile, isActive: true }).select('_id dateOfBirth age')
-    const matches = patient && (req.body.dateOfBirth ? patient.dateOfBirth && new Date(patient.dateOfBirth).toISOString().slice(0,10) === new Date(req.body.dateOfBirth).toISOString().slice(0,10) : patient.age === Number(req.body.age))
-    const challenge = matches ? await requestOtp({ hospitalId:hospital._id, patientId:req.body.patientId, mobile:req.body.mobile, dateOfBirth:req.body.dateOfBirth, age:req.body.age, ip:req.ip }) : { challengeId:crypto.randomUUID() }
-    return res.status(202).json({ success:true, message:'If the details match, a one-time code has been sent.', data:{ challengeId:challenge.challengeId, mockCode:challenge.mockCode } })
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Enter your Patient ID and registered mobile number' })
+    const mobiles = mobileCandidates(req.body.mobile)
+    const patient = hospital && await Patient.findOne({ hospital: hospital._id, patientId: req.body.patientId.trim().toUpperCase(), mobile: mobiles.length > 1 ? { $in: mobiles } : mobiles[0], isActive: true }).select('_id patientId mobile dateOfBirth age email')
+    const dobOk = !req.body.dateOfBirth || (patient?.dateOfBirth && new Date(patient.dateOfBirth).toISOString().slice(0,10) === new Date(req.body.dateOfBirth).toISOString().slice(0,10))
+    const ageOk = (req.body.age === undefined || req.body.age === null || req.body.age === '') || (patient?.age === Number(req.body.age))
+    const matches = Boolean(patient && dobOk && ageOk)
+    const challenge = matches ? await requestOtp({ hospitalId: hospital._id, patientId: patient.patientId, mobile: patient.mobile, dateOfBirth: req.body.dateOfBirth, age: req.body.age, channel: req.body.channel, purpose: 'login', ip: req.ip }) : { challengeId: crypto.randomUUID() }
+    if (challenge.emailEnrollmentRequired) {
+      return res.status(409).json({ success: false, code: 'EMAIL_ENROLLMENT_REQUIRED', message: 'No verified email is on file for this Patient ID. Please contact the hospital reception desk to verify your identity and enroll your email address.' })
+    }
+    if (challenge.limited) {
+      const retryAfterSeconds = challenge.retryAfterSeconds || 60
+      res.set('Retry-After', String(retryAfterSeconds))
+      return res.status(429).json({ success: false, code: 'RATE_LIMITED', retryAfterSeconds, message: `Please wait ${retryAfterSeconds} seconds before requesting another verification code.` })
+    }
+    if (challenge.deliveryFailed) return res.status(503).json({ success: false, message: 'OTP delivery is currently unavailable on the selected channel. Please try again.' })
+    return res.status(202).json({ success: true, message: 'If the details match, a one-time code has been sent.', data: { challengeId: challenge.challengeId, channel: challenge.channel || 'email', purpose: challenge.purpose || 'login', mockCode: challenge.mockCode } })
   } catch (error) { return next(error) }
 })
-router.post('/hospitals/:slug/patient-otp',otpLimiter,[body('patientId').trim().matches(/^HMS-\d{4}-\d{6}$/i),body('mobile').trim().matches(phoneRule),body('dateOfBirth').optional({values:'falsy'}).isISO8601(),body('age').optional({values:'falsy'}).isInt({min:0,max:125})],async(req,res,next)=>{try{const hospital=await activeHospital(req.params.slug);const valid=validationResult(req).isEmpty()&&(req.body.dateOfBirth||req.body.age!==undefined);const result=hospital&&valid?await requestOtp({hospitalId:hospital._id,...req.body,ip:req.ip}):{challengeId:require('node:crypto').randomUUID()};return res.status(202).json({success:true,message:'If the details match, a one-time code has been sent.',data:{challengeId:result.challengeId,mockCode:result.mockCode}})}catch(e){return next(e)}})
-router.post('/hospitals/:slug/patient-otp/verify',otpLimiter,[body('challengeId').isUUID(),body('code').matches(/^\d{6}$/)],async(req,res,next)=>{try{if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Verification could not be completed'});const hospital=await activeHospital(req.params.slug);const verified=hospital&&await verifyOtp({...req.body,hospitalId:hospital._id});if(!verified)return res.status(401).json({success:false,message:'Verification could not be completed'});const patient=await Patient.findOne({_id:verified.patient,hospital:hospital._id,isActive:true}).select('_id');if(!patient)return res.status(401).json({success:false,message:'Verification could not be completed'});return res.json({success:true,data:{accessToken:tokenFor(patient,hospital)}})}catch(error){return next(error)}})
+router.post('/hospitals/:slug/patient-otp', otpLimiter, [body('patientId').trim().matches(/^HMS-\d{4}-\d{6}$/i), body('mobile').trim().matches(phoneRule), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }), body('channel').optional().isIn(['whatsapp', 'email'])], async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    const valid = validationResult(req).isEmpty()
+    const result = hospital && valid
+      ? await requestOtp({ hospitalId: hospital._id, ...req.body, channel: req.body.channel, purpose: 'login', ip: req.ip })
+      : { challengeId: crypto.randomUUID() }
+    if (result.emailEnrollmentRequired) {
+      return res.status(409).json({ success: false, code: 'EMAIL_ENROLLMENT_REQUIRED', message: 'No verified email is on file for this Patient ID. Please contact the hospital reception desk to verify your identity and enroll your email address.' })
+    }
+    if (result.limited) {
+      const retryAfterSeconds = result.retryAfterSeconds || 60
+      res.set('Retry-After', String(retryAfterSeconds))
+      return res.status(429).json({ success: false, code: 'RATE_LIMITED', retryAfterSeconds, message: `Please wait ${retryAfterSeconds} seconds before requesting another verification code.` })
+    }
+    if (result.deliveryFailed) {
+      return res.status(503).json({ success: false, message: 'OTP delivery is currently unavailable on the selected channel. Please try again.' })
+    }
+    return res.status(202).json({
+      success: true,
+      message: 'If the details match, a one-time code has been sent.',
+      data: { challengeId: result.challengeId, channel: result.channel || 'email', mockCode: result.mockCode },
+    })
+  } catch (e) { return next(e) }
+})
+router.post('/hospitals/:slug/patient-otp/verify', otpLimiter, [body('challengeId').isUUID(), body('code').matches(/^\d{6}$/)], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Verification could not be completed' })
+    const hospital = await activeHospital(req.params.slug)
+    const verified = hospital && await verifyOtp({ challengeId: req.body.challengeId, code: req.body.code, hospitalId: hospital._id, purpose: 'login' })
+    if (!verified) return res.status(401).json({ success: false, message: 'Verification could not be completed' })
+    const patient = await Patient.findOne({ _id: verified.patient, hospital: hospital._id, isActive: true }).select('_id patientId email')
+    if (!patient) return res.status(401).json({ success: false, message: 'Verification could not be completed' })
+    const loginWindow = Math.floor(Date.now() / (15 * 60_000))
+    const tz = hospital.settings?.timezone || 'Asia/Kolkata'
+    const nowDate = new Date()
+    const loginDate = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(nowDate)
+    const loginTime = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: true }).format(nowDate)
+    void notifyEvent({ hospitalId: hospital._id, patientId: patient._id, eventType: 'patient_login', referenceId: patient.patientId, idempotencyKey: `patient:${patient._id}:login:${loginWindow}`, variables: { date: loginDate, time: loginTime } })
+    return res.json({ success: true, data: { accessToken: tokenFor(patient, hospital), patientId: patient.patientId } })
+  } catch (error) { return next(error) }
+})
+router.post('/hospitals/:slug/patient-id/recover/request-otp', verifyLimiter, [body('mobile').trim().matches(phoneRule), body('email').trim().isEmail().normalizeEmail()], async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Enter your registered mobile number and email address' })
+    const challenge = await requestPatientIdRecoveryOtp({ hospitalId: hospital._id, mobile: req.body.mobile, email: req.body.email, ip: req.ip })
+    if (challenge.limited) {
+      const retryAfterSeconds = challenge.retryAfterSeconds || 60
+      res.set('Retry-After', String(retryAfterSeconds))
+      return res.status(429).json({ success: false, code: 'RATE_LIMITED', retryAfterSeconds, message: `Please wait ${retryAfterSeconds} seconds before requesting another verification code.` })
+    }
+    if (challenge.deliveryFailed) {
+      return res.status(503).json({ success: false, message: 'OTP delivery is currently unavailable. Please try again.' })
+    }
+    return res.status(202).json({
+      success: true,
+      message: 'If matching patient records exist, a verification code has been sent to the registered email.',
+      data: { challengeId: challenge.challengeId, mockCode: challenge.mockCode },
+    })
+  } catch (error) { return next(error) }
+})
+router.post('/hospitals/:slug/patient-id/recover/verify', verifyLimiter, [body('challengeId').isUUID(), body('code').matches(/^\d{6}$/)], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Verification could not be completed' })
+    const hospital = await activeHospital(req.params.slug)
+    const verified = hospital && await verifyOtp({ challengeId: req.body.challengeId, code: req.body.code, hospitalId: hospital._id, purpose: 'patient_id_recovery' })
+    if (!verified) return res.status(401).json({ success: false, message: 'Invalid or expired verification code' })
+    const matchedPatient = await Patient.findOne({ _id: verified.patient, hospital: hospital._id, isActive: true }).select('_id patientId mobile email').lean()
+    if (!matchedPatient) return res.status(401).json({ success: false, message: 'Verification could not be completed' })
+    const mobiles = mobileCandidates(matchedPatient.mobile)
+    const matches = await Patient.find({
+      hospital: hospital._id,
+      mobile: mobiles.length > 1 ? { $in: mobiles } : mobiles[0],
+      email: matchedPatient.email,
+      isActive: true,
+    }).select('patientId -_id').sort({ createdAt: -1 }).lean()
+    await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.recover_id', resource: 'Patient', resourceId: String(matchedPatient._id), ip: req.ip })
+    return res.json({ success: true, data: { patientIds: matches.map((p) => p.patientId) } })
+  } catch (error) { return next(error) }
+})
+router.post('/hospitals/:slug/patient-mobile/request-otp', requirePatientPortal, otpLimiter, [body('mobile').trim().matches(phoneRule), body('channel').optional().isIn(['sms', 'whatsapp'])], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Enter a valid mobile number' })
+    const { hospitalId, patientId } = req.patientPortal
+    const challenge = await requestRegistrationOtp({ hospitalId, mobile: req.body.mobile.trim(), channel: req.body.channel || 'sms', purpose: 'mobile_change', patientId, ip: req.ip })
+    if (challenge.deliveryFailed) return res.status(503).json({ success: false, message: 'OTP delivery is currently unavailable. Please try again.' })
+    return res.status(202).json({ success: true, message: 'A verification code has been sent to the new mobile number.', data: { challengeId: challenge.challengeId, mockCode: challenge.mockCode } })
+  } catch (error) { return next(error) }
+})
+router.post('/hospitals/:slug/patient-mobile/verify', requirePatientPortal, verifyLimiter, [body('challengeId').isUUID(), body('code').matches(/^\d{6}$/), body('mobile').trim().matches(phoneRule)], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Verification could not be completed' })
+    const { hospitalId, patientId } = req.patientPortal
+    const verified = await verifyOtp({ challengeId: req.body.challengeId, code: req.body.code, hospitalId, purpose: 'mobile_change' })
+    if (!verified || String(verified.patient) !== String(patientId)) return res.status(401).json({ success: false, message: 'Invalid or expired verification code' })
+    const updated = await Patient.findOneAndUpdate({ _id: patientId, hospital: hospitalId, isActive: true }, { $set: { mobile: req.body.mobile.trim() } }, { new: true }).select('patientId mobile')
+    if (!updated) return res.status(404).json({ success: false, message: 'Patient not found' })
+    await AuditLog.create({ hospital: hospitalId, action: 'portal.patient.mobile_change', resource: 'Patient', resourceId: String(patientId), ip: req.ip })
+    return res.json({ success: true, data: { patientId: updated.patientId, mobile: updated.mobile } })
+  } catch (error) { return next(error) }
+})
 router.get('/hospitals/:slug/my-appointments', requirePatientPortal, async (req, res, next) => {
   try {
     const { hospitalId, patientId } = req.patientPortal
@@ -210,6 +387,8 @@ router.post('/hospitals/:slug/appointments', requirePatientPortal, [body('doctor
     const pt = await Patient.findById(patientId).select('patientId fullName').lean()
     if (doctor.user) {
       void notifyStaff({ hospitalId, recipientUser: doctor.user, serviceType: 'appointment', referenceId: appointment.appointmentId, title: `New appointment (${appointment.appointmentId})`, message: `${pt?.fullName || 'Patient'} booked ${req.body.date} at ${appointment.slotStart} (Token #${appointment.tokenNumber})`, patientName: pt?.fullName || '', patientId: pt?.patientId || '', departmentName: doctor.department.name, doctorName: doctor.fullName, serviceStatus: appointment.bookingStatus, paymentStatus: appointment.paymentStatus, nextAction: 'Review consultation queue', targetNav: 'Appointments', targetTab: 'Appointments' })
+    } else if (doctor.email && doctor.emailPublicApproved) {
+      void notifyEvent({ hospitalId, recipientEmail: doctor.email, eventType: 'staff_appointment', referenceId: appointment.appointmentId, idempotencyKey: `staff:staff_appointment:${appointment._id}:doctor:${doctor._id}`, variables: { staffName: doctor.fullName, employeeId: doctor.doctorId, serviceName: appointment.appointmentId, patientName: pt?.fullName || 'Patient', status: appointment.bookingStatus } })
     }
     void notifyStaff({ hospitalId, targetRoles: ['receptionist', 'hospital_admin'], requiredPermission: 'appointments:view', serviceType: 'appointment', referenceId: appointment.appointmentId, title: `New appointment (${appointment.appointmentId})`, message: `${pt?.fullName || 'Patient'} with ${doctor.fullName} on ${req.body.date} at ${appointment.slotStart}`, patientName: pt?.fullName || '', patientId: pt?.patientId || '', departmentName: doctor.department.name, doctorName: doctor.fullName, serviceStatus: appointment.bookingStatus, paymentStatus: appointment.paymentStatus, nextAction: 'Manage appointment queue', targetNav: 'Appointments', targetTab: 'Appointments' })
     return res.status(201).json({ success: true, data: { appointmentId: appointment.appointmentId, tokenNumber: appointment.tokenNumber, date: req.body.date, time: appointment.slotStart, status: appointment.bookingStatus, doctorName: doctor.fullName, departmentName: doctor.department.name } })
@@ -227,7 +406,12 @@ router.post('/hospitals/:slug/appointments/:appointmentId/cancel', requirePatien
     const updated = await Appointment.findOneAndUpdate({ _id: appointment._id, bookingStatus: { $in: ['pending','confirmed'] } }, { $set: { bookingStatus: 'cancelled', slotReserved: false, cancelledAt: new Date(), cancelledBy: 'patient' } }, { new: true })
     if (!updated) return res.status(409).json({ success: false, message: 'Appointment status changed. Refresh and try again.' })
     await AuditLog.create({ hospital: hospitalId, action: 'portal.appointment.cancel', resource: 'Appointment', resourceId: updated._id.toString(), ip: req.ip })
-    void notifyEvent({hospitalId,patientId,eventType:'appointment_cancelled',idempotencyKey:`appointment:${updated._id}:cancelled`,variables:{date:updated.appointmentDate.toISOString().slice(0,10),time:updated.slotStart}})
+    void cancelPendingReminders(`appointment:${updated._id}:reminder:`)
+    void notifyEvent({hospitalId,patientId,eventType:'appointment_cancelled',referenceId:updated.appointmentId,idempotencyKey:`appointment:${updated._id}:cancelled`,variables:{date:updated.appointmentDate.toISOString().slice(0,10),time:updated.slotStart}})
+    const doc = await Doctor.findById(updated.doctor).select('user fullName').lean()
+    if (doc?.user) {
+      void notifyStaff({ hospitalId, recipientUser: doc.user, serviceType: 'appointment', referenceId: updated.appointmentId, title: `Appointment cancelled (${updated.appointmentId})`, message: `Appointment on ${updated.appointmentDate.toISOString().slice(0,10)} at ${updated.slotStart} was cancelled by patient`, patientId: String(patientId), doctorName: doc.fullName, serviceStatus: 'cancelled', nextAction: 'Schedule updated', targetNav: 'Appointments', targetTab: 'Appointments' })
+    }
     return res.json({ success: true, data: { appointmentId: updated.appointmentId, status: updated.bookingStatus } })
   } catch (error) { return next(error) }
 })

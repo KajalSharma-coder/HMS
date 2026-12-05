@@ -7,7 +7,7 @@ const Patient = require('../models/Patient')
 const { protect, requirePermission } = require('../middleware/auth')
 const { hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
-const { notifyEvent } = require('../services/notifications')
+const { notifyEvent, cancelPendingReminders } = require('../services/notifications')
 const { notifyStaff } = require('../services/staffNotifications')
 const { nextIdentifier, nextCounter } = require('../services/sequence')
 const router = Router()
@@ -67,7 +67,11 @@ router.patch('/:id/reschedule', requirePermission('appointments:edit'), [body('d
     if (reserved.some((item) => { const [h,m]=item.slotStart.split(':').map(Number); const start=h*60+m; return minutes < start+(item.durationMinutes||30) && minutes+duration > start })) return res.status(409).json({ success: false, message: 'That appointment time is already booked' })
     row.appointmentDate = date; row.slotStart = req.body.slotStart; row.tokenNumber = await nextCounter(`token-${row.hospital}-${row.doctor}-${req.body.date}`); await row.save()
     await recordAudit(req, { action: 'appointment.rescheduled', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
-    void notifyEvent({ hospitalId: row.hospital, patientId: row.patient, eventType: 'appointment_rescheduled', idempotencyKey: `appointment:${row._id}:rescheduled:${date.toISOString().slice(0,10)}:${row.slotStart}`, variables: { date: req.body.date, time: row.slotStart } })
+    void cancelPendingReminders(`appointment:${row._id}:reminder:`)
+    void notifyEvent({ hospitalId: row.hospital, patientId: row.patient, eventType: 'appointment_rescheduled', referenceId: row.appointmentId, idempotencyKey: `appointment:${row._id}:rescheduled:${date.toISOString().slice(0,10)}:${row.slotStart}`, variables: { date: req.body.date, time: row.slotStart } })
+    if (doctor.user) {
+      void notifyStaff({ hospitalId: row.hospital, recipientUser: doctor.user, serviceType: 'appointment', referenceId: row.appointmentId, title: `Appointment rescheduled (${row.appointmentId})`, message: `Appointment moved to ${req.body.date} at ${row.slotStart}`, doctorName: doctor.fullName, serviceStatus: 'rescheduled', nextAction: 'Review updated schedule', targetNav: 'Appointments', targetTab: 'Appointments' })
+    }
     return res.json({ success: true, data: { appointment: row } })
   } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'That appointment time is already booked' }); return next(error) }
 })
@@ -87,8 +91,13 @@ router.patch('/:id/status', requirePermission('appointments:edit'), [body('statu
     const row = await Appointment.findOneAndUpdate({ ...filter, bookingStatus: { $in: currentStatuses } }, { $set: values }, { new: true }).select(projection)
     if (!row) return res.status(404).json({ success: false, message: 'Appointment not found or status cannot be changed' })
     await recordAudit(req, { action: `appointment.${req.body.status}`, hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
+    if (req.body.status === 'cancelled') void cancelPendingReminders(`appointment:${row._id}:reminder:`)
     const event=req.body.status==='confirmed'?'appointment_confirmed':req.body.status==='cancelled'?'appointment_cancelled':req.body.status==='completed'?'appointment_completed':null
-    if(event)void notifyEvent({hospitalId:row.hospital,patientId:row.patient,eventType:event,idempotencyKey:`appointment:${row._id}:${event}`,variables:{date:row.appointmentDate.toISOString().slice(0,10),time:row.slotStart}})
+    if(event)void notifyEvent({hospitalId:row.hospital,patientId:row.patient,eventType:event,referenceId:row.appointmentId,idempotencyKey:`appointment:${row._id}:${event}`,variables:{date:row.appointmentDate.toISOString().slice(0,10),time:row.slotStart}})
+    if (req.body.status === 'cancelled') {
+      const doc = await Doctor.findById(row.doctor).select('user fullName').lean()
+      if (doc?.user) void notifyStaff({ hospitalId: row.hospital, recipientUser: doc.user, serviceType: 'appointment', referenceId: row.appointmentId, title: `Appointment cancelled (${row.appointmentId})`, message: `Appointment on ${row.appointmentDate.toISOString().slice(0,10)} at ${row.slotStart} was cancelled`, doctorName: doc.fullName, serviceStatus: 'cancelled', nextAction: 'Schedule updated', targetNav: 'Appointments', targetTab: 'Appointments' })
+    }
     return res.json({ success: true, data: { appointment: row } })
   } catch (error) { return next(error) }
 })

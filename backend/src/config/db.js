@@ -1,6 +1,9 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const dns = require('node:dns')
+const dnsPromises = require('node:dns/promises')
+const net = require('node:net')
 const mongoose = require('mongoose')
 
 const { isPlaceholderUri, resolveTestTarget } = require('./testTarget')
@@ -32,14 +35,14 @@ function classifyFailure(err) {
     failureCategory = 'invalid_uri_or_encoding'
   } else if (combined.includes('querysrv') || combined.includes('enotfound') || combined.includes('eservfail') || combined.includes('getaddrinfo')) {
     failureCategory = 'dns_srv_resolution'
+  } else if (combined.includes('tlsv1 alert internal error') || combined.includes('ssl alert number 80') || combined.includes('whitelist') || combined.includes('ip address') || combined.includes('could not connect to any servers in your mongodb atlas cluster') || name === 'MongoServerSelectionError') {
+    failureCategory = 'atlas_ip_allowlist_or_timeout'
   } else if (combined.includes('ssl') || combined.includes('tls') || combined.includes('cert_') || combined.includes('err_ssl')) {
     failureCategory = 'tls_handshake'
   } else if (code === 8000 || code === 18 || combined.includes('authentication failed') || combined.includes('bad auth')) {
     failureCategory = 'incorrect_username_or_password'
   } else if (code === 13 || combined.includes('not authorized') || combined.includes('unauthorized')) {
     failureCategory = 'database_permissions'
-  } else if (combined.includes('whitelist') || combined.includes('ip address') || combined.includes('could not connect to any servers in your mongodb atlas cluster') || name === 'MongoServerSelectionError') {
-    failureCategory = 'atlas_ip_allowlist_or_timeout'
   } else if (combined.includes('timed out') || combined.includes('timeout')) {
     failureCategory = 'connection_timeout'
   }
@@ -69,13 +72,16 @@ function classifyFailure(err) {
   }
 }
 
+let lastDiag = null
 function writeInternalDiag(payload) {
+  lastDiag = payload
   try {
     fs.writeFileSync(DIAG_FILE, JSON.stringify(payload, null, 2), { mode: 0o600 })
   } catch {
     // Ignore internal diag write issues
   }
 }
+function getLastDbDiag() { return lastDiag }
 
 async function checkTransactionSupport() {
   let txSupported = false
@@ -111,8 +117,25 @@ function resolveMongoUri(explicitUri) {
   return explicitUri || process.env.MONGODB_URI
 }
 
+function configureDnsResolver(rawServers = process.env.HMS_DNS_SERVERS) {
+  const value = String(rawServers || '').trim()
+  if (!value) return null
+  const servers = value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry && net.isIP(entry) !== 0)
+  if (!servers.length) {
+    console.warn('[db] HMS_DNS_SERVERS is set but contains no valid IP addresses; using default DNS')
+    return null
+  }
+  dns.setServers(servers)
+  dnsPromises.setServers(servers)
+  return servers
+}
+
 async function connectDatabase(uri, { allowOffline = false, recordDiagnostics = false } = {}) {
   if (isTestRuntime()) allowOffline = false
+  configureDnsResolver()
   const targetUri = resolveMongoUri(uri)
   if (!targetUri) {
     if (allowOffline) {
@@ -188,4 +211,4 @@ async function connectDatabase(uri, { allowOffline = false, recordDiagnostics = 
   }
 }
 
-module.exports = { connectDatabase, resolveMongoUri, writeInternalDiag, sanitizeMessage }
+module.exports = { connectDatabase, resolveMongoUri, writeInternalDiag, getLastDbDiag, sanitizeMessage, configureDnsResolver }

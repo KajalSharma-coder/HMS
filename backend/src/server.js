@@ -39,16 +39,40 @@ async function start() {
     void queueDueReminders().catch(() => console.error('Notification reminder scan failed'))
   }
   let reconnecting = false
-  const reconnectTimer = setInterval(() => {
-    if (!isDbConnected() && !reconnecting) {
+  let reconnectDelayMs = 5_000
+  let reconnectTimer = null
+  const scheduleReconnect = () => {
+    if (reconnectTimer) clearTimeout(reconnectTimer)
+    reconnectTimer = setTimeout(async () => {
+      if (isDbConnected()) {
+        reconnectDelayMs = 5_000
+        scheduleReconnect()
+        return
+      }
+      if (reconnecting) {
+        scheduleReconnect()
+        return
+      }
       reconnecting = true
-      void connectDatabase(undefined, {
-        allowOffline: process.env.NODE_ENV !== 'production',
-        recordDiagnostics: process.env.NODE_ENV !== 'production',
-      }).finally(() => { reconnecting = false })
-    }
-  }, 15_000)
-  reconnectTimer.unref()
+      try {
+        const conn = await connectDatabase(undefined, {
+          allowOffline: process.env.NODE_ENV !== 'production',
+          recordDiagnostics: process.env.NODE_ENV !== 'production',
+        })
+        if (conn && isDbConnected()) {
+          reconnectDelayMs = 5_000
+          console.log(`[server] MongoDB connected (${conn.name || 'default'})`)
+        } else {
+          reconnectDelayMs = Math.min(120_000, reconnectDelayMs * 2)
+        }
+      } finally {
+        reconnecting = false
+        scheduleReconnect()
+      }
+    }, reconnectDelayMs)
+    reconnectTimer.unref()
+  }
+  scheduleReconnect()
   const port = Number(process.env.PORT) || 5000
   const server = app.listen(port, '0.0.0.0', () => console.log(`Careflow API listening on http://0.0.0.0:${port}`))
   server.on('error', (error) => {
@@ -62,7 +86,7 @@ async function start() {
   const shutdown = () => {
     clearInterval(notificationWorker)
     clearInterval(reminderWorker)
-    clearInterval(reconnectTimer)
+    if (reconnectTimer) clearTimeout(reconnectTimer)
     server.close(() => process.exit(0))
   }
   process.on('SIGINT', shutdown)

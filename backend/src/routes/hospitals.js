@@ -243,7 +243,15 @@ function classifyPortalHost(hostname) {
   return 'public'
 }
 
+const { detectActiveLanIPv4 } = require('../config/network')
+
 function resolvePortalBaseUrl(req) {
+  const webPort = Number(process.env.HMS_WEB_PORT) || 3000
+  const detectedLanIp = process.env.HMS_DETECTED_LAN_IP || detectActiveLanIPv4()
+  const localBaseUrl = `http://localhost:${webPort}`
+  const lanBaseUrl = detectedLanIp ? `http://${detectedLanIp}:${webPort}` : null
+  let outdatedConfiguredUrl = ''
+
   const candidates = [process.env.PUBLIC_PORTAL_URL, process.env.FRONTEND_URL]
   for (const raw of candidates) {
     if (!raw) continue
@@ -254,14 +262,47 @@ function resolvePortalBaseUrl(req) {
         if (process.env.NODE_ENV === 'production' && accessibility === 'public' && parsed.protocol !== 'https:') {
           continue
         }
+        if (accessibility === 'public' && parsed.protocol === 'https:') {
+          return {
+            baseUrl: parsed.origin,
+            localBaseUrl,
+            lanBaseUrl,
+            detectedLanIp,
+            outdatedConfiguredUrl: '',
+            accessibility,
+            isPubliclyAccessible: true,
+          }
+        }
+        if (process.env.NODE_ENV !== 'production' && accessibility === 'lan' && detectedLanIp && parsed.hostname !== detectedLanIp) {
+          outdatedConfiguredUrl = parsed.origin
+          continue
+        }
+        if (process.env.NODE_ENV !== 'production' && accessibility === 'local' && lanBaseUrl) {
+          continue
+        }
         return {
           baseUrl: parsed.origin,
+          localBaseUrl,
+          lanBaseUrl,
+          detectedLanIp,
+          outdatedConfiguredUrl,
           accessibility,
-          isPubliclyAccessible: accessibility === 'public' && parsed.protocol === 'https:',
+          isPubliclyAccessible: false,
         }
       }
     } catch {
       // Ignore malformed configured URL
+    }
+  }
+  if (process.env.NODE_ENV !== 'production' && lanBaseUrl) {
+    return {
+      baseUrl: lanBaseUrl,
+      localBaseUrl,
+      lanBaseUrl,
+      detectedLanIp,
+      outdatedConfiguredUrl,
+      accessibility: 'lan',
+      isPubliclyAccessible: false,
     }
   }
   if (process.env.NODE_ENV !== 'production') {
@@ -274,6 +315,10 @@ function resolvePortalBaseUrl(req) {
         const proto = accessibility === 'preview' ? 'https' : req.protocol
         return {
           baseUrl: `${proto}://${rawHost}`,
+          localBaseUrl,
+          lanBaseUrl,
+          detectedLanIp,
+          outdatedConfiguredUrl,
           accessibility,
           isPubliclyAccessible: false,
         }
@@ -281,7 +326,11 @@ function resolvePortalBaseUrl(req) {
     }
   }
   return {
-    baseUrl: 'http://localhost:3000',
+    baseUrl: localBaseUrl,
+    localBaseUrl,
+    lanBaseUrl,
+    detectedLanIp,
+    outdatedConfiguredUrl,
     accessibility: 'local',
     isPubliclyAccessible: false,
   }
@@ -293,13 +342,17 @@ router.get('/:id/qr', async (req, res, next) => {
     const hospital = await Hospital.findById(req.params.id)
     if (!hospital || !hospital.isActive) return res.status(404).json({ success: false, message: 'Only active hospitals have a patient portal QR code' })
     if (!hospital.publicSlug) { hospital.publicSlug = require('node:crypto').randomBytes(18).toString('base64url'); await hospital.save() }
-    const { baseUrl, accessibility, isPubliclyAccessible } = resolvePortalBaseUrl(req)
+    const { baseUrl, localBaseUrl, lanBaseUrl, detectedLanIp, outdatedConfiguredUrl, accessibility, isPubliclyAccessible } = resolvePortalBaseUrl(req)
     const slug = encodeURIComponent(hospital.publicSlug)
     const branding = hospital.settings?.branding || {}
     return res.json({
       success: true,
       data: {
         url: `${baseUrl}/portal/${slug}`,
+        localUrl: `${localBaseUrl}/portal/${slug}`,
+        lanUrl: lanBaseUrl ? `${lanBaseUrl}/portal/${slug}` : '',
+        detectedLanIp: detectedLanIp || '',
+        outdatedConfiguredUrl: outdatedConfiguredUrl ? `${outdatedConfiguredUrl}/portal/${slug}` : '',
         slug: hospital.publicSlug,
         accessibility,
         isPubliclyAccessible,

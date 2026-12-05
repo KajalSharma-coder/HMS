@@ -16,7 +16,7 @@ export default function HospitalQrDialog({ hospitalId, onClose }) {
   const { t } = useCustomization()
   const [qr, setQr] = useState(null)
   const [error, setError] = useState('')
-  const [copied, setCopied] = useState(false)
+  const [copiedKey, setCopiedKey] = useState('')
 
   useEffect(() => {
     let live = true
@@ -39,12 +39,12 @@ export default function HospitalQrDialog({ hospitalId, onClose }) {
     }
   }, [hospitalId, t])
 
-  async function copyLink() {
-    if (!qr?.url) return
+  async function copyLink(value, key = 'primary') {
+    if (!value) return
     try {
-      await navigator.clipboard?.writeText(qr.url)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      await navigator.clipboard?.writeText(value)
+      setCopiedKey(key)
+      setTimeout(() => setCopiedKey(''), 2000)
     } catch {
       // Clipboard may be unavailable in non-secure contexts
     }
@@ -65,11 +65,29 @@ export default function HospitalQrDialog({ hospitalId, onClose }) {
                 <ExternalLink size={15} />
                 <span>{qr.url}</span>
               </a>
-              <button type="button" className="btn-secondary" onClick={copyLink}>
-                {copied ? <Check size={14} /> : <Copy size={14} />}
-                <span>{copied ? t('Copied') : t('Copy')}</span>
+              <button type="button" className="btn-secondary" onClick={() => copyLink(qr.url, 'primary')}>
+                {copiedKey === 'primary' ? <Check size={14} /> : <Copy size={14} />}
+                <span>{copiedKey === 'primary' ? t('Copied') : t('Copy')}</span>
               </button>
             </div>
+            {qr.localUrl && qr.localUrl !== qr.url && (
+              <div className="qr-url-row">
+                <a href={qr.localUrl} target="_blank" rel="noreferrer">
+                  <ExternalLink size={15} />
+                  <span>{t('Localhost')}: {qr.localUrl}</span>
+                </a>
+                <button type="button" className="btn-secondary" onClick={() => copyLink(qr.localUrl, 'local')}>
+                  {copiedKey === 'local' ? <Check size={14} /> : <Copy size={14} />}
+                  <span>{copiedKey === 'local' ? t('Copied') : t('Copy')}</span>
+                </button>
+              </div>
+            )}
+            {qr.outdatedConfiguredUrl && (
+              <p className="qr-accessibility-note is-non-public" role="status">
+                <Info size={14} />
+                <span>{t('Configured portal URL had an outdated IP; using active LAN IP instead.')}</span>
+              </p>
+            )}
             <p className={`qr-accessibility-note ${qr.isPubliclyAccessible ? 'is-public' : 'is-non-public'}`}>
               <Info size={14} />
               <span>{t(accessibilityNotice[qr.accessibility] || accessibilityNotice.local)}</span>
