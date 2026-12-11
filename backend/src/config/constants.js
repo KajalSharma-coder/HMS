@@ -15,6 +15,8 @@ const PERMISSIONS = Object.freeze([
   'purchase:view','purchase:manage','purchase:approve','analytics:view','audit:view','audit:export',
   'roles:view','roles:create','roles:edit','roles:manage',
   'tests:approve','admissions:approve','discharges:approve','accounts:approve',
+  'nursing:view','nursing:vitals','nursing:observations','nursing:mar','nursing:tasks','nursing:handover','nursing:manage',
+  'hr:view','hr:manage','shifts:view','shifts:manage','attendance:view','attendance:manage','leaves:view','leaves:approve','tasks:view','tasks:manage','announcements:manage',
   'patients:export','doctors:export','appointments:export','tests:export','admissions:export','discharges:export','accounts:export','notifications:export',
 ])
 const ROLE_PERMISSIONS = Object.freeze({
@@ -25,6 +27,11 @@ const ROLE_PERMISSIONS = Object.freeze({
     'tests:view', 'tests:create', 'admissions:view', 'admissions:create', 'admissions:approve',
     'discharges:view', 'discharges:create', 'discharges:edit', 'discharges:approve',
     'pharmacy:view', 'pharmacy:create', 'pharmacy:manage',
+    'nursing:view', 'nursing:vitals', 'nursing:observations', 'nursing:mar', 'nursing:tasks',
+  ],
+  nursing_staff: [
+    'dashboard:view', 'patients:view', 'admissions:view', 'tests:view', 'pharmacy:view',
+    'nursing:view', 'nursing:vitals', 'nursing:observations', 'nursing:mar', 'nursing:tasks', 'nursing:handover',
   ],
   receptionist: [
     'dashboard:view', 'patients:view', 'patients:create', 'patients:edit',
@@ -36,7 +43,7 @@ const ROLE_PERMISSIONS = Object.freeze({
   ],
   ward_manager: [
     'dashboard:view', 'patients:view', 'doctors:view', 'admissions:view', 'admissions:create', 'admissions:edit', 'admissions:manage',
-    'discharges:view', 'discharges:create', 'discharges:edit',
+    'discharges:view', 'discharges:create', 'discharges:edit', 'nursing:view', 'nursing:manage',
   ],
   pharmacist: [
     'dashboard:view', 'patients:view', 'pharmacy:view', 'pharmacy:create', 'pharmacy:edit', 'pharmacy:manage', 'pharmacy:dispense', 'pharmacy:approve',
@@ -52,6 +59,7 @@ const ROLE_PERMISSIONS = Object.freeze({
   ],
   hr_manager: [
     'dashboard:view', 'users:view', 'users:create', 'users:edit', 'users:manage', 'departments:view', 'doctors:view', 'roles:view',
+    'hr:view', 'hr:manage', 'shifts:view', 'shifts:manage', 'attendance:view', 'attendance:manage', 'leaves:view', 'leaves:approve', 'tasks:view', 'tasks:manage', 'announcements:manage',
   ],
 })
 module.exports = { ROLES, PERMISSIONS, ROLE_PERMISSIONS }

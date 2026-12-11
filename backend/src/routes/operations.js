@@ -5,7 +5,7 @@ const { protect, requirePermission } = require('../middleware/auth')
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const { createTextPdf } = require('../utils/pdf')
-const { Medicine, InventoryItem, InventoryStock, Warehouse, Supplier, StockBatch, PurchaseOrder, StockMovement, Prescription, Dispensing, StockTransfer } = require('../models/Operations')
+const { Medicine, InventoryItem, InventoryStock, Warehouse, Supplier, StockBatch, PurchaseOrder, StockMovement, Prescription, Dispensing, StockTransfer, StockRequest } = require('../models/Operations')
 
 const router = express.Router()
 router.use(protect)
@@ -47,5 +47,37 @@ router.post('/transfers',requirePermission('inventory:transfer'),async(req,res,n
 router.get('/transfers',requirePermission('inventory:view'),async(req,res,next)=>{try{const h=await scope(req,res);if(!h)return;const items=await StockTransfer.find(hospitalFilter(req,h)).populate('source destination','name').populate('medicine','name code').sort({createdAt:-1}).limit(100).lean();return res.json({success:true,items})}catch(e){next(e)}})
 for(const stage of ['approve','dispatch','receive'])router.post(`/transfers/:id/${stage}`,requirePermission(stage==='approve'?'inventory:approve':'inventory:transfer'),async(req,res,next)=>{try{const h=await scope(req,res);if(!h)return;const key=idempotency(req)||`${req.params.id}:${stage}`;const item=await txn(async session=>{const t=await StockTransfer.findOne({_id:req.params.id,hospital:h}).session(session);if(!t)throw Object.assign(new Error('Transfer not found'),{status:404});const target={approve:'requested',dispatch:'approved',receive:'dispatched'}[stage];const next={approve:'approved',dispatch:'dispatched',receive:'received'}[stage];if(t.status===next)return t;if(t.status!==target)throw Object.assign(new Error('Transfer is not in the required state'),{status:409});if(stage==='approve'){t.approvedBy=req.user._id}else if(stage==='dispatch'){const b=await StockBatch.findOne({_id:t.batch,hospital:h,warehouse:t.source,availableQuantity:{$gte:t.quantity},expiryDate:{$gt:new Date()},recalled:false}).session(session);if(!b)throw Object.assign(new Error('Source stock is unavailable'),{status:409});b.availableQuantity-=t.quantity;await b.save({session});await StockMovement.create([{hospital:h,medicine:t.medicine,batch:b._id,warehouse:t.source,kind:'transfer_out',quantityDelta:-t.quantity,reason:'Stock transfer dispatched',actor:req.user._id,reference:String(t._id),idempotencyKey:`${key}:out`}],{session});t.dispatchedBy=req.user._id}else{const sourceBatch=await StockBatch.findOne({_id:t.batch,hospital:h}).session(session);const destBatch=(await StockBatch.create([{hospital:h,medicine:t.medicine,warehouse:t.destination,supplier:sourceBatch.supplier,batchNumber:sourceBatch.batchNumber,manufacturingDate:sourceBatch.manufacturingDate,expiryDate:sourceBatch.expiryDate,purchaseQuantity:t.quantity,availableQuantity:t.quantity,purchasePrice:sourceBatch.purchasePrice,sellingPrice:sourceBatch.sellingPrice,recalled:false}],{session}))[0];await StockMovement.create([{hospital:h,medicine:t.medicine,batch:destBatch._id,warehouse:t.destination,kind:'transfer_in',quantityDelta:t.quantity,reason:'Stock transfer received',actor:req.user._id,reference:String(t._id),idempotencyKey:`${key}:in`}],{session});t.receivedBy=req.user._id}t.status=next;await t.save({session});return t});await recordAudit(req,{action:`inventory.transfer.${stage}d`,hospital:h,resource:'StockTransfer',resourceId:item._id});return res.json({success:true,item})}catch(e){if(e.status)return fail(res,e.status,e.message);next(e)}})
 router.post('/transfers/:id/cancel',requirePermission('inventory:approve'),async(req,res,next)=>{try{const h=await scope(req,res);if(!h)return;const item=await StockTransfer.findOne({_id:req.params.id,hospital:h});if(!item)return fail(res,404,'Transfer not found');if(!['requested','approved'].includes(item.status))return fail(res,409,'Only undispatched transfers can be cancelled');item.status='cancelled';await item.save();await recordAudit(req,{action:'inventory.transfer.cancelled',hospital:h,resource:'StockTransfer',resourceId:item._id});return res.json({success:true,item})}catch(e){next(e)}})
+
+router.get('/stock-requests', requirePermission('inventory:view'), async (req, res, next) => {
+  try {
+    const h = await scope(req, res); if (!h) return
+    const items = await StockRequest.find(hospitalFilter(req, h)).populate('medicine', 'name code strength').populate('requestedBy', 'name').sort({ createdAt: -1 }).limit(100).lean()
+    return res.json({ success: true, items })
+  } catch (e) { return next(e) }
+})
+router.post('/stock-requests', requirePermission('pharmacy:view'), async (req, res, next) => {
+  try {
+    const h = await scope(req, res); if (!h) return
+    const { medicine, requestedQuantity, reason } = req.body
+    if (!validId(medicine) || !Number.isInteger(requestedQuantity) || requestedQuantity < 1) return fail(res, 400, 'Valid medicine and positive quantity are required')
+    const med = await Medicine.findOne({ _id: medicine, hospital: h, isActive: true }).select('name code').lean()
+    if (!med) return fail(res, 404, 'Active medicine not found')
+    const item = await StockRequest.create({ hospital: h, requestNumber: `REQ-${Date.now()}-${randomUUID().slice(0, 6)}`, medicine: med._id, requestedQuantity, reason: String(reason || '').trim().slice(0, 500), requestedBy: req.user._id })
+    await recordAudit(req, { action: 'pharmacy.stock_request.created', hospital: h, resource: 'StockRequest', resourceId: item._id })
+    const { notifyStaff } = require('../services/staffNotifications')
+    void notifyStaff({ hospitalId: h, targetRoles: ['inventory_manager', 'hospital_admin'], requiredPermission: 'inventory:view', serviceType: 'pharmacy', referenceId: item.requestNumber, title: `Stock request (${item.requestNumber})`, message: `${med.name} (${med.code}) — Qty ${requestedQuantity}`, nextAction: 'Review & create purchase order', targetNav: 'Pharmacy & Inventory', targetTab: 'Purchase Orders' })
+    return res.status(201).json({ success: true, item })
+  } catch (e) { return next(e) }
+})
+router.patch('/stock-requests/:id/status', requirePermission('purchase:manage'), async (req, res, next) => {
+  try {
+    const h = await scope(req, res); if (!h) return
+    if (!validId(req.params.id) || !['approved', 'ordered', 'rejected'].includes(req.body.status)) return fail(res, 400, 'Invalid stock request status')
+    const item = await StockRequest.findOneAndUpdate({ _id: req.params.id, hospital: h }, { $set: { status: req.body.status, approvedBy: req.user._id } }, { new: true })
+    if (!item) return fail(res, 404, 'Stock request not found')
+    await recordAudit(req, { action: `pharmacy.stock_request.${req.body.status}`, hospital: h, resource: 'StockRequest', resourceId: item._id })
+    return res.json({ success: true, item })
+  } catch (e) { return next(e) }
+})
 
 module.exports=router

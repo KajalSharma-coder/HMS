@@ -8,6 +8,13 @@ const schema = new mongoose.Schema({
   description: { type: String, trim: true, maxlength: 1000, default: '' },
   price: { type: Number, required: true, min: 0, max: 10000000 },
   preparationInstructions: { type: String, trim: true, maxlength: 2000, default: '' },
+  sampleType: { type: String, trim: true, maxlength: 60, default: '' },
+  parameters: [{
+    name: { type: String, trim: true, maxlength: 100 },
+    unit: { type: String, trim: true, maxlength: 60, default: '' },
+    referenceRange: { type: String, trim: true, maxlength: 120, default: '' },
+    resultType: { type: String, enum: ['numeric', 'qualitative', 'descriptive'], default: 'numeric' },
+  }],
   department: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
   laboratorySection: { type: String, trim: true, maxlength: 100, default: '' },
   isActive: { type: Boolean, default: true, index: true },

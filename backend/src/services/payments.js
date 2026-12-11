@@ -7,6 +7,7 @@ const TestBooking = require('../models/TestBooking')
 const Admission = require('../models/Admission')
 const Revisit = require('../models/Revisit')
 const DischargeRequest = require('../models/DischargeRequest')
+const { DispensingEvent } = require('../models/Operations')
 const Invoice = require('../models/Invoice')
 const Patient = require('../models/Patient')
 const Hospital = require('../models/Hospital')
@@ -15,10 +16,10 @@ const { nextCounter } = require('./sequence')
 const { notifyEvent } = require('./notifications')
 const { notifyStaff } = require('./staffNotifications')
 
-const models = { appointment: Appointment, test_booking: TestBooking, admission: Admission, revisit: Revisit, discharge: DischargeRequest }
+const models = { appointment: Appointment, test_booking: TestBooking, admission: Admission, revisit: Revisit, discharge: DischargeRequest, pharmacy_sale: DispensingEvent }
 function paise(amount) { if (!Number.isFinite(amount) || amount < 0) throw new Error('Invalid service amount'); const value = Math.round(amount * 100); if (!Number.isSafeInteger(value)) throw new Error('Service amount exceeds supported range'); return value }
 async function quote(type, id, hospitalId, patientId) {
-  const Model = models[type]; const publicId = { appointment: 'appointmentId', test_booking: 'bookingId', admission: 'admissionId', revisit: 'revisitId', discharge: 'dischargeId' }[type]; if (!Model || (typeof id !== 'string' || id.length > 80)) throw new Error('Unsupported service or invalid reference')
+  const Model = models[type]; const publicId = { appointment: 'appointmentId', test_booking: 'bookingId', admission: 'admissionId', revisit: 'revisitId', discharge: 'dischargeId', pharmacy_sale: 'receiptNumber' }[type]; if (!Model || (typeof id !== 'string' || id.length > 80)) throw new Error('Unsupported service or invalid reference')
   const refQuery = mongoose.isValidObjectId(id) ? { $or: [{ _id: id }, { [publicId]: id }] } : { [publicId]: id }
   const service = await Model.findOne({ ...refQuery, hospital: hospitalId, patient: patientId })
   if (!service) throw new Error('Service was not found for this patient and hospital')
@@ -27,7 +28,33 @@ async function quote(type, id, hospitalId, patientId) {
   if (type === 'test_booking') { if (['cancelled','rejected'].includes(service.bookingStatus) || service.paymentStatus === 'paid') throw new Error('Test booking is not payable'); amount = service.items.reduce((sum, item) => sum + Number(item.price), 0); description = `Medical tests (${service.bookingId})` }
   if (type === 'admission') { if (['rejected','cancelled','discharged'].includes(service.status)) throw new Error('Admission is not payable'); const Hospital = require('../models/Hospital'); const hospital = await Hospital.findById(hospitalId).select('settings.payment.admissionAdvance'); const policy = hospital?.settings?.payment?.admissionAdvance; if (!service.estimatedChargesPaise || !policy?.value) throw new Error('Admission estimate and advance policy must be configured'); const target = policy.type === 'percentage' ? Math.round(service.estimatedChargesPaise * policy.value / 100) : paise(policy.value); if (target > service.estimatedChargesPaise) throw new Error('Admission advance cannot exceed estimated charges'); amount = Math.max(0, target - service.advancePaidPaise) / 100; if (!amount) throw new Error('Admission advance is already paid'); description = `Admission advance (${service.admissionId})` }
   if (type === 'revisit') { if (service.paymentStatus === 'paid' || service.status === 'cancelled' || service.applicableFee <= 0) throw new Error('Revisit is not payable'); amount = service.applicableFee; description = `Revisit (${service.revisitId})` }
-  if (type === 'discharge') { if (service.status === 'rejected') throw new Error('Discharge bill is not payable'); amount = Math.max(0, Number(service.billing.totalAmount || 0) - Number(service.billing.amountPaid || 0)); description = `Discharge bill (${service.dischargeId})` }
+  if (type === 'discharge') {
+    if (service.status === 'rejected') throw new Error('Discharge bill is not payable')
+    if (service.admission) {
+      const openPharmacy = await DispensingEvent.find({ hospital: hospitalId, admission: service.admission, settledByDischarge: null, paymentStatus: { $in: ['pending', 'partially_paid'] } }).select('totalAmount totalPaise returnedPaise amountPaidPaise').lean()
+      const livePharmacyCharges = openPharmacy.reduce((sum, d) => {
+        const tp = d.totalPaise > 0 ? d.totalPaise : paise(Number(d.totalAmount || 0))
+        return sum + Math.max(0, tp - Number(d.returnedPaise || 0) - Number(d.amountPaidPaise || 0))
+      }, 0) / 100
+      if (livePharmacyCharges !== Number(service.billing.pharmacyCharges || 0)) {
+        service.billing.pharmacyCharges = livePharmacyCharges
+        service.billing.totalAmount = Math.max(0, Number(service.billing.roomCharges || 0) + Number(service.billing.testCharges || 0) + Number(service.billing.consultationCharges || 0) + livePharmacyCharges + Number(service.billing.otherCharges || 0) - Number(service.billing.discounts || 0))
+        service.billing.pendingAmount = Math.max(0, service.billing.totalAmount - Number(service.billing.amountPaid || 0))
+        await service.save()
+      }
+    }
+    amount = Math.max(0, Number(service.billing.totalAmount || 0) - Number(service.billing.amountPaid || 0))
+    description = `Discharge bill (${service.dischargeId})`
+  }
+  if (type === 'pharmacy_sale') {
+    if (service.settledByDischarge) throw new Error('Pharmacy bill is settled under discharge billing')
+    if (service.paymentStatus === 'paid' || service.paymentStatus === 'refunded') throw new Error('Pharmacy bill is already paid or refunded')
+    const totalP = service.totalPaise > 0 ? service.totalPaise : paise(Number(service.totalAmount || 0))
+    const effectiveP = Math.max(0, totalP - Number(service.returnedPaise || 0))
+    const remP = Math.max(0, effectiveP - Number(service.amountPaidPaise || 0))
+    amount = remP / 100
+    description = `Pharmacy bill (${service.receiptNumber})`
+  }
   const amountPaise = paise(amount); if (amountPaise <= 0) throw new Error('This service has no payable balance')
   return { service, amountPaise, description }
 }
@@ -57,7 +84,60 @@ async function capture(payment, gatewayPaymentId, method, source = 'verification
     if (updated.serviceType === 'test_booking') await TestBooking.updateOne({ _id: updated.serviceReference, hospital: updated.hospital }, { $set: { paymentStatus: 'paid', amountPaid: updated.amountPaise / 100, bookingStatus: 'confirmed' } }, { session })
     if (updated.serviceType === 'revisit') await Revisit.updateOne({ _id: updated.serviceReference, hospital: updated.hospital }, { $set: { paymentStatus: 'paid' } }, { session })
     if (updated.serviceType === 'admission') await Admission.updateOne({ _id: updated.serviceReference, hospital: updated.hospital }, { $inc: { advancePaidPaise: updated.amountPaise } }, { session })
-    if (updated.serviceType === 'discharge') { const discharge = await DischargeRequest.findOne({ _id: updated.serviceReference, hospital: updated.hospital }).session(session); if (discharge) { const paidPaise = paise(Number(discharge.billing.amountPaid || 0)) + updated.amountPaise; const totalPaise = paise(Number(discharge.billing.totalAmount || 0)); const pendingPaise = Math.max(0, totalPaise - paidPaise); discharge.billing.amountPaid = paidPaise / 100; discharge.billing.pendingAmount = pendingPaise / 100; discharge.billing.paymentStatus = pendingPaise === 0 ? 'paid' : paidPaise > 0 ? 'partially_paid' : 'pending'; await discharge.save({ session }) } }
+    if (updated.serviceType === 'discharge') {
+      const discharge = await DischargeRequest.findOne({ _id: updated.serviceReference, hospital: updated.hospital }).session(session)
+      if (discharge) {
+        if (discharge.admission) {
+          const openPharmacy = await DispensingEvent.find({ hospital: updated.hospital, admission: discharge.admission, settledByDischarge: null, paymentStatus: { $in: ['pending', 'partially_paid'] } }).session(session)
+          const livePharmacyCharges = openPharmacy.reduce((sum, d) => {
+            const tp = d.totalPaise > 0 ? d.totalPaise : paise(Number(d.totalAmount || 0))
+            return sum + Math.max(0, tp - Number(d.returnedPaise || 0) - Number(d.amountPaidPaise || 0))
+          }, 0) / 100
+          discharge.billing.pharmacyCharges = livePharmacyCharges
+          discharge.billing.totalAmount = Math.max(0, Number(discharge.billing.roomCharges || 0) + Number(discharge.billing.testCharges || 0) + Number(discharge.billing.consultationCharges || 0) + livePharmacyCharges + Number(discharge.billing.otherCharges || 0) - Number(discharge.billing.discounts || 0))
+        }
+        const paidPaise = paise(Number(discharge.billing.amountPaid || 0)) + updated.amountPaise
+        const totalPaise = paise(Number(discharge.billing.totalAmount || 0))
+        const pendingPaise = Math.max(0, totalPaise - paidPaise)
+        discharge.billing.amountPaid = paidPaise / 100
+        discharge.billing.pendingAmount = pendingPaise / 100
+        discharge.billing.paymentStatus = pendingPaise === 0 ? 'paid' : paidPaise > 0 ? 'partially_paid' : 'pending'
+        await discharge.save({ session })
+        if (discharge.billing.paymentStatus === 'paid' && discharge.admission) {
+          await DispensingEvent.updateMany({ hospital: updated.hospital, admission: discharge.admission, settledByDischarge: null, paymentStatus: { $in: ['pending', 'partially_paid'] } }, { $set: { settledByDischarge: discharge._id, paymentStatus: 'paid' } }, { session })
+        }
+      }
+    }
+    if (updated.serviceType === 'pharmacy_sale') {
+      const sale = await DispensingEvent.findOne({ _id: updated.serviceReference, hospital: updated.hospital }).session(session)
+      if (sale) {
+        const totalP = sale.totalPaise > 0 ? sale.totalPaise : paise(Number(sale.totalAmount || 0))
+        const effectiveP = Math.max(0, totalP - Number(sale.returnedPaise || 0))
+        if (sale.settledByDischarge || Number(sale.amountPaidPaise || 0) >= effectiveP) {
+          await Payment.updateOne({ _id: updated._id }, { $push: { timeline: { status: 'reconciliation_exception', source, note: 'Late capture after independent settlement — eligible for refund/credit' } } }, { session })
+        } else {
+          sale.amountPaidPaise = Math.min(effectiveP, Number(sale.amountPaidPaise || 0) + updated.amountPaise)
+          sale.paymentStatus = sale.amountPaidPaise >= effectiveP ? 'paid' : 'partially_paid'
+          await sale.save({ session })
+          if (sale.admission) {
+            const openDischarge = await DischargeRequest.findOne({ hospital: updated.hospital, admission: sale.admission, status: { $in: ['requested', 'approved'] } }).session(session)
+            if (openDischarge) {
+              const openPharmacy = await DispensingEvent.find({ hospital: updated.hospital, admission: sale.admission, settledByDischarge: null, paymentStatus: { $in: ['pending', 'partially_paid'] } }).select('totalAmount totalPaise returnedPaise amountPaidPaise').session(session).lean()
+              const livePharmacyCharges = openPharmacy.reduce((sum, d) => {
+                const tp = d.totalPaise > 0 ? d.totalPaise : paise(Number(d.totalAmount || 0))
+                return sum + Math.max(0, tp - Number(d.returnedPaise || 0) - Number(d.amountPaidPaise || 0))
+              }, 0) / 100
+              const b = openDischarge.billing
+              b.pharmacyCharges = livePharmacyCharges
+              b.totalAmount = Math.max(0, Number(b.roomCharges || 0) + Number(b.testCharges || 0) + Number(b.consultationCharges || 0) + livePharmacyCharges + Number(b.otherCharges || 0) - Number(b.discounts || 0))
+              b.pendingAmount = Math.max(0, b.totalAmount - Number(b.amountPaid || 0))
+              b.paymentStatus = Number(b.amountPaid || 0) === 0 ? (b.pendingAmount === 0 ? 'paid' : 'pending') : b.pendingAmount === 0 ? 'paid' : 'partially_paid'
+              await openDischarge.save({ session })
+            }
+          }
+        }
+      }
+    }
   }) } finally { await session.endSession() }
   const captured = await Payment.findById(payment._id)
   if (captured?.status === 'captured') {

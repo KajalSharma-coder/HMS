@@ -4,7 +4,7 @@ const schema = new mongoose.Schema({
   paymentId: { type: String, required: true, unique: true, immutable: true, index: true },
   hospital: { type: mongoose.Schema.Types.ObjectId, ref: 'Hospital', required: true, index: true, immutable: true },
   patient: { type: mongoose.Schema.Types.ObjectId, ref: 'Patient', required: true, index: true, immutable: true },
-  serviceType: { type: String, enum: ['appointment','test_booking','admission','revisit','discharge'], required: true, immutable: true },
+  serviceType: { type: String, enum: ['appointment','test_booking','admission','revisit','discharge','pharmacy_sale'], required: true, immutable: true },
   serviceReference: { type: mongoose.Schema.Types.ObjectId, required: true, immutable: true },
   amountPaise: { type: Number, required: true, min: 1, immutable: true }, currency: { type: String, required: true, default: 'INR', immutable: true },
   status: { type: String, enum: ['created','pending','authorized','captured','failed','partially_refunded','refunded'], default: 'created', index: true },

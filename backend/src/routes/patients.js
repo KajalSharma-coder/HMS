@@ -40,6 +40,10 @@ router.get('/', requirePermission('patients:view'), async (req, res, next) => {
   try {
     if (req.user.role === 'super_admin' && req.query.hospital && !mongoose.isValidObjectId(req.query.hospital)) return res.status(400).json({ success: false, message: 'Invalid hospital id' })
     const filter = hospitalFilter(req, req.query.hospital)
+    if (req.user.role === 'nursing_staff') {
+      const { assignedPatientIdsForNurse } = require('../services/nursingScope')
+      filter._id = { $in: await assignedPatientIdsForNurse(filter.hospital, req.user) }
+    }
     const search = String(req.query.search || '').trim().slice(0, 80)
     if (search) {
       const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -65,6 +69,23 @@ router.post('/', requirePermission('patients:create'), patientFields, async (req
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the patient details and try again' })
     const scope = await resolveHospital(req, req.body.hospital)
     if (scope.error) return sendScopeError(res, scope)
+    const normalizedMobile = String(req.body.mobile || '').replace(/\D/g, '').slice(-10)
+    const normalizedName = String(req.body.fullName || '').trim().toLowerCase()
+    if (normalizedMobile && normalizedName && !req.body.allowDuplicate) {
+      const candidates = await Patient.find({
+        hospital: scope.hospitalId,
+        isActive: true,
+        mobile: new RegExp(`${normalizedMobile}$`),
+      }).select('fullName patientId').lean()
+      const dup = candidates.find(c => String(c.fullName || '').trim().toLowerCase() === normalizedName)
+      if (dup) {
+        return res.status(409).json({
+          success: false,
+          message: `A patient with this name and mobile number is already registered (${dup.patientId})`,
+          existingPatientId: dup.patientId,
+        })
+      }
+    }
     const patientId = await nextIdentifier('HMS')
     const patient = await Patient.create({
       ...req.body,

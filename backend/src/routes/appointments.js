@@ -12,29 +12,58 @@ const { notifyStaff } = require('../services/staffNotifications')
 const { nextIdentifier, nextCounter } = require('../services/sequence')
 const router = Router()
 router.use(protect)
-const projection = 'appointmentId hospital patient doctor department appointmentDate slotStart tokenNumber bookingStatus checkedInAt vitals notes symptoms clinicalNotes diagnosis followUpDate followUpInstructions recommendedTests admissionRecommended admissionRecommendationReason bookedAt cancelledAt'
+const projection = 'appointmentId hospital patient doctor department appointmentDate slotStart appointmentType tokenNumber bookingStatus queueStatus paymentStatus checkedInAt calledAt consultationStartedAt completedAt vitals notes chiefComplaints symptoms examinationFindings clinicalNotes diagnosis clinicalStatus clinicalFinalizedAt clinicalAmendments followUpDate followUpInstructions recommendedTests structuredRecommendedTests admissionRecommended admissionRecommendationReason admissionRecommendationRef bookedAt cancelledAt'
+const operationalProjection = 'appointmentId hospital patient doctor department appointmentDate slotStart appointmentType tokenNumber bookingStatus queueStatus paymentStatus clinicalStatus checkedInAt calledAt consultationStartedAt completedAt vitals followUpDate admissionRecommended admissionRecommendationRef bookedAt cancelledAt'
+const isClinicalRole = (user) => ['doctor', 'hospital_admin', 'super_admin'].includes(user?.role)
 function scoped(req) {
   const filter = hospitalFilter(req, req.query.hospital)
   if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId
   return filter
 }
-function populate(query) { return query.populate('patient', 'patientId fullName mobile').populate('doctor', 'doctorId fullName').populate('department', 'name').populate('hospital', 'name') }
-router.post('/', requirePermission('appointments:create'), [body('patientId').isString().trim().matches(/^HMS-\d{4}-\d{6}$/i), body('doctorId').isString().trim().isLength({ min: 4, max: 40 }), body('date').matches(/^\d{4}-\d{2}-\d{2}$/), body('slotStart').matches(/^([01]\d|2[0-3]):[0-5]\d$/)], async (req, res, next) => {
+function populate(query) { return query.populate('patient', 'patientId fullName mobile gender age allergies').populate('doctor', 'doctorId fullName').populate('department', 'name').populate('hospital', 'name') }
+router.post('/', requirePermission('appointments:create'), [body('patientId').isString().trim().matches(/^HMS-\d{4}-\d{6}$/i), body('doctorId').isString().trim().isLength({ min: 4, max: 40 }), body('date').matches(/^\d{4}-\d{2}-\d{2}$/), body('slotStart').matches(/^([01]\d|2[0-3]):[0-5]\d$/), body('appointmentType').optional().isIn(['scheduled', 'walk_in']), body('autoCheckIn').optional().isBoolean()], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Choose a patient, doctor, date, and time' })
-    const hospital = hospitalFilter(req, req.body.hospital); const patient = await Patient.findOne({ patientId: req.body.patientId.toUpperCase(), ...hospital }).select('_id')
+    const hospital = hospitalFilter(req, req.body.hospital); const patient = await Patient.findOne({ patientId: req.body.patientId.toUpperCase(), ...hospital }).select('_id patientId fullName')
     const doctor = await Doctor.findOne({ $or: [{ doctorId: req.body.doctorId.toUpperCase() }, ...(mongoose.isValidObjectId(req.body.doctorId) ? [{ _id: req.body.doctorId }] : [])], ...hospital, isActive: true }).populate({ path: 'department', match: { isActive: true } })
     if (req.user.role === 'doctor' && String(doctor?._id) !== String(req.user.doctorProfileId)) return res.status(403).json({ success: false, message: 'Doctors may only book appointments for their own schedule' })
     if (!patient || !doctor?.department) return res.status(404).json({ success: false, message: 'Patient or available doctor not found' })
+    const appointmentType = req.body.appointmentType === 'walk_in' ? 'walk_in' : 'scheduled'
+    const autoCheckIn = appointmentType === 'walk_in' ? req.body.autoCheckIn !== false : Boolean(req.body.autoCheckIn)
     const date = new Date(`${req.body.date}T00:00:00+05:30`); const instant = new Date(`${req.body.date}T${req.body.slotStart}:00+05:30`); const duration = doctor.appointmentDurationMinutes || 30
     const day = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'Asia/Kolkata' }).format(date)
+    const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
     const slot = Number(req.body.slotStart.slice(0,2))*60+Number(req.body.slotStart.slice(3)); const from = doctor.availableFrom ? Number(doctor.availableFrom.slice(0,2))*60+Number(doctor.availableFrom.slice(3)) : -1; const to = doctor.availableTo ? Number(doctor.availableTo.slice(0,2))*60+Number(doctor.availableTo.slice(3)) : -1
-    if (instant <= new Date() || !doctor.availableDays.includes(day) || doctor.leaveDates.includes(req.body.date) || slot < from || slot + duration > to || (slot-from)%duration || doctor.blockedSlots.some((row) => row.date === req.body.date && row.slotStart === req.body.slotStart)) return res.status(400).json({ success: false, message: 'Doctor is unavailable at that time' })
+    if (appointmentType === 'scheduled') {
+      if (instant <= new Date() || !doctor.availableDays.includes(day) || doctor.leaveDates.includes(req.body.date) || slot < from || slot + duration > to || (slot-from)%duration || doctor.blockedSlots.some((row) => row.date === req.body.date && row.slotStart === req.body.slotStart)) return res.status(400).json({ success: false, message: 'Doctor is unavailable at that time' })
+    } else if (req.body.date < todayKey || doctor.leaveDates.includes(req.body.date)) {
+      return res.status(400).json({ success: false, message: 'Doctor is unavailable on that date' })
+    }
     const occupied = await Appointment.find({ hospital: doctor.hospital, doctor: doctor._id, appointmentDate: date, slotReserved: true }).select('slotStart durationMinutes').lean()
-    if (occupied.some((row) => { const [h,m]=row.slotStart.split(':').map(Number); const start=h*60+m; return slot < start+(row.durationMinutes||30) && slot+duration > start })) return res.status(409).json({ success: false, message: 'That appointment time is already booked' })
+    const slotTaken = occupied.some((row) => { const [h,m]=row.slotStart.split(':').map(Number); const start=h*60+m; return slot < start+(row.durationMinutes||30) && slot+duration > start })
+    if (appointmentType === 'scheduled' && slotTaken) return res.status(409).json({ success: false, message: 'That appointment time is already booked' })
     const tokenNumber = await nextCounter(`token-${doctor.hospital}-${doctor._id}-${req.body.date}`)
-    const appointment = await Appointment.create({ appointmentId: await nextIdentifier('APT'), hospital: doctor.hospital, patient: patient._id, doctor: doctor._id, department: doctor.department._id, appointmentDate: date, slotStart: req.body.slotStart, durationMinutes: duration, consultationFee: doctor.consultationFees, tokenNumber, bookingStatus: 'confirmed' })
-    await recordAudit(req, { action: 'appointment.manual_book', hospital: doctor.hospital, resource: 'Appointment', resourceId: appointment._id })
+    const appointment = await Appointment.create({
+      appointmentId: await nextIdentifier('APT'),
+      hospital: doctor.hospital,
+      patient: patient._id,
+      doctor: doctor._id,
+      department: doctor.department._id,
+      appointmentDate: date,
+      slotStart: req.body.slotStart,
+      durationMinutes: duration,
+      consultationFee: doctor.consultationFees,
+      tokenNumber,
+      appointmentType,
+      bookingStatus: 'confirmed',
+      slotReserved: !slotTaken,
+      checkedInAt: autoCheckIn ? new Date() : null,
+      queueStatus: autoCheckIn ? 'waiting' : null,
+    })
+    await recordAudit(req, { action: appointmentType === 'walk_in' ? 'appointment.walk_in_book' : 'appointment.manual_book', hospital: doctor.hospital, resource: 'Appointment', resourceId: appointment._id })
+    if (doctor.user) {
+      void notifyStaff({ hospitalId: doctor.hospital, recipientUser: doctor.user, serviceType: 'appointment', referenceId: appointment.appointmentId, title: `${appointmentType === 'walk_in' ? 'Walk-in' : 'New'} appointment (${appointment.appointmentId})`, message: `${patient.fullName} (${patient.patientId}) · Token #${tokenNumber} at ${req.body.slotStart}`, patientName: patient.fullName, patientId: patient.patientId, doctorName: doctor.fullName, serviceStatus: autoCheckIn ? 'waiting' : 'confirmed', nextAction: autoCheckIn ? 'Start consultation' : 'Review schedule', targetNav: 'Appointments', targetTab: 'Appointments' })
+    }
     return res.status(201).json({ success: true, data: { appointment } })
   } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'That appointment time is already booked' }); return next(error) }
 })
@@ -44,10 +73,13 @@ router.get('/', requirePermission('appointments:view'), [query('page').optional(
     if (req.user.role === 'super_admin' && req.query.hospital && !mongoose.isValidObjectId(req.query.hospital)) return res.status(400).json({ success: false, message: 'Invalid hospital id' })
     const filter = scoped(req); const page = Math.max(Number(req.query.page) || 1, 1); const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100)
     if (req.query.status && ['pending','confirmed','cancelled','completed','no_show'].includes(req.query.status)) filter.bookingStatus = req.query.status
+    if (req.query.queueStatus && ['waiting','called','in_consultation','completed','cancelled','no_show'].includes(req.query.queueStatus)) filter.queueStatus = req.query.queueStatus
+    if (req.query.department && mongoose.isValidObjectId(req.query.department)) filter.department = req.query.department
     if (req.query.doctor) { const d = await Doctor.findOne({ $or: [{ doctorId: req.query.doctor.toUpperCase() }, ...(mongoose.isValidObjectId(req.query.doctor) ? [{ _id: req.query.doctor }] : [])], ...hospitalFilter(req, req.query.hospital) }).select('_id'); if (!d || (req.user.role === 'doctor' && String(d._id) !== String(req.user.doctorProfileId))) return res.json({ success: true, data: { appointments: [], pagination: { page, limit, total: 0, pages: 0 } } }); filter.doctor = d._id }
     if (req.query.date) { if (!/^\d{4}-\d{2}-\d{2}$/.test(req.query.date)) return res.status(400).json({ success: false, message: 'Invalid appointment date' }); const start = new Date(`${req.query.date}T00:00:00+05:30`); filter.appointmentDate = { $gte: start, $lt: new Date(start.getTime() + 86400000) } }
     if (req.query.search) { const term = String(req.query.search).trim().slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); const patients = await Patient.find({ ...hospitalFilter(req, req.query.hospital), $or: [{ patientId: new RegExp(`^${term}$`, 'i') }, { fullName: new RegExp(term, 'i') }, { mobile: new RegExp(term, 'i') }] }).select('_id'); filter.patient = { $in: patients.map((p) => p._id) } }
-    const [appointments, total] = await Promise.all([populate(Appointment.find(filter).select(projection).sort({ appointmentDate: -1, slotStart: 1 }).skip((page - 1) * limit).limit(limit)), Appointment.countDocuments(filter)])
+    const selectFields = isClinicalRole(req.user) ? projection : operationalProjection
+    const [appointments, total] = await Promise.all([populate(Appointment.find(filter).select(selectFields).sort({ appointmentDate: -1, tokenNumber: 1, slotStart: 1 }).skip((page - 1) * limit).limit(limit)), Appointment.countDocuments(filter)])
     return res.json({ success: true, data: { appointments, pagination: { page, limit, total, pages: Math.ceil(total / limit) } } })
   } catch (error) { return next(error) }
 })
@@ -57,28 +89,46 @@ router.get('/patient/:patientId/history', requirePermission('appointments:view')
       return res.status(403).json({ success: false, message: 'Authorized clinical role is required to view medical history' })
     }
     const filter = hospitalFilter(req, req.query.hospital)
-    const patient = await Patient.findOne({ patientId: String(req.params.patientId).toUpperCase(), ...filter, isActive: true }).select('_id patientId fullName dateOfBirth age gender bloodGroup').lean()
+    const patient = await Patient.findOne({ patientId: String(req.params.patientId).toUpperCase(), ...filter, isActive: true }).select('_id patientId fullName dateOfBirth age gender bloodGroup allergies').lean()
     if (!patient) return res.status(404).json({ success: false, message: 'Patient not found' })
     const { Prescription } = require('../models/Operations')
-    const [visits, prescriptions] = await Promise.all([
+    const TestBooking = require('../models/TestBooking')
+    const [visits, prescriptions, labReports] = await Promise.all([
       Appointment.find({ hospital: filter.hospital || patient.hospital, patient: patient._id })
-        .select('appointmentId appointmentDate slotStart bookingStatus vitals symptoms diagnosis clinicalNotes followUpDate followUpInstructions recommendedTests admissionRecommended doctor')
+        .select('appointmentId appointmentDate slotStart bookingStatus clinicalStatus vitals chiefComplaints symptoms examinationFindings diagnosis clinicalNotes followUpDate followUpInstructions recommendedTests admissionRecommended doctor')
         .populate('doctor', 'fullName specialization')
         .sort({ appointmentDate: -1 })
         .limit(20)
         .lean(),
-      Prescription.find({ hospital: filter.hospital || patient.hospital, patient: patient._id })
+      Prescription.find({ hospital: filter.hospital || patient.hospital, patient: patient._id, status: { $ne: 'cancelled' } })
         .select('consultationReference status finalizedAt revisionNumber items createdAt doctor')
         .populate('doctor', 'fullName')
         .sort({ createdAt: -1 })
         .limit(20)
         .lean(),
+      TestBooking.find({ hospital: filter.hospital || patient.hospital, patient: patient._id, bookingStatus: 'completed' })
+        .select('bookingId preferredDate bookingStatus items results reportRevisions createdAt')
+        .sort({ createdAt: -1 })
+        .limit(15)
+        .lean(),
     ])
-    return res.json({ success: true, data: { patient, visits, prescriptions } })
+    const verifiedLabReports = labReports.map(b => ({
+      bookingId: b.bookingId,
+      preferredDate: b.preferredDate,
+      items: (b.items || []).map(i => i.name),
+      results: (b.results || []).filter(r => r.verificationStatus === 'verified').map(r => ({ testName: r.testName, value: r.value, unit: r.unit, referenceRange: r.referenceRange })),
+      hasVerifiedReport: (b.reportRevisions || []).some(r => r.status === 'verified'),
+    }))
+    return res.json({ success: true, data: { patient, visits, prescriptions, labReports: verifiedLabReports } })
   } catch (error) { return next(error) }
 })
 router.get('/:id', requirePermission('appointments:view'), async (req, res, next) => {
-  try { const row = await populate(Appointment.findOne({ appointmentId: String(req.params.id).toUpperCase(), ...scoped(req) }).select(projection)); if (!row) return res.status(404).json({ success: false, message: 'Appointment not found' }); return res.json({ success: true, data: { appointment: row } }) } catch (error) { return next(error) }
+  try {
+    const selectFields = isClinicalRole(req.user) ? projection : operationalProjection
+    const row = await populate(Appointment.findOne({ appointmentId: String(req.params.id).toUpperCase(), ...scoped(req) }).select(selectFields))
+    if (!row) return res.status(404).json({ success: false, message: 'Appointment not found' })
+    return res.json({ success: true, data: { appointment: row } })
+  } catch (error) { return next(error) }
 })
 router.patch('/:id/reschedule', requirePermission('appointments:edit'), [body('date').matches(/^\d{4}-\d{2}-\d{2}$/), body('slotStart').matches(/^([01]\d|2[0-3]):[0-5]\d$/)], async (req, res, next) => {
   try {
@@ -106,7 +156,7 @@ router.patch('/:id/status', requirePermission('appointments:edit'), [body('statu
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid appointment status' })
     const filter = { appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital) }
     if (req.user.role === 'doctor') { const doctor = await Doctor.findOne({ user: req.user._id }).select('_id'); filter.doctor = doctor?._id || null }
-    const values = { bookingStatus: req.body.status, slotReserved: false }; if (req.body.status === 'cancelled') { values.cancelledAt = new Date(); values.cancelledBy = 'staff' }
+    const values = { bookingStatus: req.body.status, slotReserved: false }; if (req.body.status === 'cancelled') { values.cancelledAt = new Date(); values.cancelledBy = 'staff'; values.queueStatus = 'cancelled' } else if (req.body.status === 'no_show') { values.queueStatus = 'no_show' } else if (req.body.status === 'completed') { values.queueStatus = 'completed'; values.completedAt = new Date() }
     if (req.body.status === 'completed') {
       const current = await Appointment.findOne({ ...filter, bookingStatus: { $in: ['pending', 'confirmed'] } }).select('appointmentDate slotStart')
       if (!current) return res.status(404).json({ success: false, message: 'Appointment not found or status cannot be changed' })
@@ -132,15 +182,82 @@ router.patch('/:id/check-in', requirePermission('appointments:edit'), async (req
   try {
     const filter = { appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital), bookingStatus: { $in: ['pending', 'confirmed'] } }
     if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
-    const row = await Appointment.findOneAndUpdate(filter, { $set: { checkedInAt: new Date(), bookingStatus: 'confirmed' } }, { new: true }).select(projection)
-    if (!row) return res.status(404).json({ success: false, message: 'Active appointment not found for check-in' })
+    const existing = await Appointment.findOne(filter).select('checkedInAt queueStatus')
+    if (!existing) return res.status(404).json({ success: false, message: 'Active appointment not found for check-in' })
+    if (existing.checkedInAt) return res.status(409).json({ success: false, message: 'Patient is already checked in for this appointment' })
+    const row = await Appointment.findOneAndUpdate(
+      { ...filter, checkedInAt: null },
+      { $set: { checkedInAt: new Date(), bookingStatus: 'confirmed', queueStatus: 'waiting' } },
+      { new: true },
+    ).select(isClinicalRole(req.user) ? projection : operationalProjection).populate('patient', 'patientId fullName').populate('doctor', 'user fullName')
+    if (!row) return res.status(409).json({ success: false, message: 'Patient is already checked in for this appointment' })
     await recordAudit(req, { action: 'appointment.checked_in', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
+    if (row.doctor?.user) {
+      void notifyStaff({ hospitalId: row.hospital, recipientUser: row.doctor.user, serviceType: 'appointment', referenceId: row.appointmentId, title: `Patient checked in (${row.appointmentId})`, message: `${row.patient?.fullName || 'Patient'} checked in · Token #${row.tokenNumber}`, patientName: row.patient?.fullName || '', patientId: row.patient?.patientId || '', doctorName: row.doctor.fullName, serviceStatus: 'waiting', nextAction: 'Start consultation', targetNav: 'Appointments', targetTab: 'Appointments' })
+    }
+    return res.json({ success: true, data: { appointment: row } })
+  } catch (error) { return next(error) }
+})
+
+router.patch('/:id/queue-status', requirePermission('appointments:edit'), [body('queueStatus').isIn(['waiting', 'called', 'in_consultation', 'completed', 'no_show'])], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid queue status' })
+    const nextQueue = req.body.queueStatus
+    if (['in_consultation', 'completed'].includes(nextQueue) && !isClinicalRole(req.user)) {
+      return res.status(403).json({ success: false, message: 'Only an authorized clinician may update consultation state' })
+    }
+    const filter = { appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital) }
+    if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
+    const existing = await Appointment.findOne(filter).select('bookingStatus queueStatus checkedInAt')
+    if (!existing) return res.status(404).json({ success: false, message: 'Appointment not found' })
+    if (['cancelled', 'completed', 'no_show'].includes(existing.bookingStatus)) {
+      return res.status(409).json({ success: false, message: 'Queue status cannot be updated for a closed appointment' })
+    }
+    const updates = { queueStatus: nextQueue }
+    if (!existing.checkedInAt && ['waiting', 'called', 'in_consultation'].includes(nextQueue)) updates.checkedInAt = new Date()
+    if (nextQueue === 'called') updates.calledAt = new Date()
+    if (nextQueue === 'in_consultation') updates.consultationStartedAt = new Date()
+    if (nextQueue === 'completed') { updates.completedAt = new Date(); updates.bookingStatus = 'completed'; updates.slotReserved = false }
+    if (nextQueue === 'no_show') { updates.bookingStatus = 'no_show'; updates.slotReserved = false }
+    const row = await populate(Appointment.findOneAndUpdate(filter, { $set: updates }, { new: true }).select(isClinicalRole(req.user) ? projection : operationalProjection))
+    await recordAudit(req, { action: `appointment.queue.${nextQueue}`, hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
+    return res.json({ success: true, data: { appointment: row } })
+  } catch (error) { return next(error) }
+})
+
+router.patch('/:id/vitals', requirePermission('appointments:edit'), [
+  body('vitals').isObject(),
+  body('vitals.bloodPressure').optional().isString().trim().isLength({ max: 30 }),
+  body('vitals.pulseRate').optional({ values: 'falsy' }).isFloat({ min: 20, max: 250 }),
+  body('vitals.temperatureC').optional({ values: 'falsy' }).isFloat({ min: 30, max: 45 }),
+  body('vitals.spo2').optional({ values: 'falsy' }).isFloat({ min: 40, max: 100 }),
+  body('vitals.weightKg').optional({ values: 'falsy' }).isFloat({ min: 0.5, max: 500 }),
+], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the vitals values' })
+    const filter = { appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital) }
+    if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
+    const v = req.body.vitals || {}
+    const vitals = {
+      bloodPressure: String(v.bloodPressure || '').trim().slice(0, 30),
+      pulseRate: v.pulseRate !== '' && v.pulseRate != null ? Number(v.pulseRate) : null,
+      temperatureC: v.temperatureC !== '' && v.temperatureC != null ? Number(v.temperatureC) : null,
+      spo2: v.spo2 !== '' && v.spo2 != null ? Number(v.spo2) : null,
+      weightKg: v.weightKg !== '' && v.weightKg != null ? Number(v.weightKg) : null,
+    }
+    const row = await populate(Appointment.findOneAndUpdate(filter, { $set: { vitals } }, { new: true, runValidators: true }).select(isClinicalRole(req.user) ? projection : operationalProjection))
+    if (!row) return res.status(404).json({ success: false, message: 'Appointment not found' })
+    await recordAudit(req, { action: 'appointment.vitals.update', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
     return res.json({ success: true, data: { appointment: row } })
   } catch (error) { return next(error) }
 })
 
 router.patch('/:id/clinical', requirePermission('appointments:edit'), [
+  body('action').optional().isIn(['draft', 'finalize', 'amend']),
+  body('amendmentReason').optional().isString().trim().isLength({ max: 500 }),
+  body('chiefComplaints').optional().isString().trim().isLength({ max: 1000 }),
   body('symptoms').optional().isString().trim().isLength({ max: 2000 }),
+  body('examinationFindings').optional().isString().trim().isLength({ max: 2000 }),
   body('clinicalNotes').optional().isString().trim().isLength({ max: 4000 }),
   body('diagnosis').optional().isString().trim().isLength({ max: 1000 }),
   body('followUpDate').optional({ values: 'falsy' }).isISO8601(),
@@ -163,8 +280,28 @@ router.patch('/:id/clinical', requirePermission('appointments:edit'), [
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the clinical consultation fields' })
     const filter = { appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital) }
     if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
+    const existing = await Appointment.findOne(filter)
+    if (!existing) return res.status(404).json({ success: false, message: 'Appointment not found' })
+    if (existing.bookingStatus === 'cancelled') return res.status(409).json({ success: false, message: 'Cannot record clinical notes for a cancelled appointment' })
+
+    const action = req.body.action || 'draft'
+    if (existing.clinicalStatus === 'finalized' && action !== 'amend') {
+      return res.status(409).json({ success: false, message: 'Finalized consultation cannot be overwritten. Submit an authorized amendment with a reason.' })
+    }
+    if (action === 'amend') {
+      if (existing.clinicalStatus !== 'finalized') return res.status(400).json({ success: false, message: 'Only finalized consultations require an amendment' })
+      if (!String(req.body.amendmentReason || '').trim() || String(req.body.amendmentReason).trim().length < 3) {
+        return res.status(400).json({ success: false, message: 'An amendment reason is required' })
+      }
+    }
+    const nextDiagnosis = req.body.diagnosis !== undefined ? req.body.diagnosis : existing.diagnosis
+    const nextNotes = req.body.clinicalNotes !== undefined ? req.body.clinicalNotes : existing.clinicalNotes
+    if (action === 'finalize' && !String(nextDiagnosis || '').trim() && !String(nextNotes || '').trim()) {
+      return res.status(400).json({ success: false, message: 'Enter a diagnosis or clinical notes before finalizing the consultation' })
+    }
+
     const updates = {}
-    for (const key of ['symptoms', 'clinicalNotes', 'diagnosis', 'followUpInstructions', 'recommendedTests', 'admissionRecommended', 'admissionRecommendationReason']) {
+    for (const key of ['chiefComplaints', 'symptoms', 'examinationFindings', 'clinicalNotes', 'diagnosis', 'followUpInstructions', 'recommendedTests', 'admissionRecommended', 'admissionRecommendationReason']) {
       if (req.body[key] !== undefined) updates[key] = req.body[key]
     }
     if (req.body.followUpDate !== undefined) {
@@ -179,12 +316,43 @@ router.patch('/:id/clinical', requirePermission('appointments:edit'), [
         weightKg: req.body.vitals.weightKg !== '' && req.body.vitals.weightKg != null ? Number(req.body.vitals.weightKg) : null,
       }
     }
-    const row = await Appointment.findOneAndUpdate(filter, { $set: updates }, { new: true, runValidators: true })
-      .select(projection)
-      .populate('patient', 'patientId fullName mobile')
-      .populate('doctor', 'doctorId fullName')
-    if (!row) return res.status(404).json({ success: false, message: 'Appointment not found' })
-    await recordAudit(req, { action: 'appointment.clinical.update', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
+
+    if (action === 'finalize') {
+      updates.clinicalStatus = 'finalized'
+      updates.clinicalFinalizedAt = new Date()
+      updates.clinicalFinalizedBy = req.user._id
+      updates.bookingStatus = 'completed'
+      updates.queueStatus = 'completed'
+      updates.completedAt = new Date()
+      updates.slotReserved = false
+      if (!existing.consultationStartedAt) updates.consultationStartedAt = new Date()
+    } else if (action === 'draft') {
+      updates.clinicalStatus = 'draft'
+      if (!existing.queueStatus || ['waiting', 'called'].includes(existing.queueStatus)) {
+        updates.queueStatus = 'in_consultation'
+        updates.consultationStartedAt = existing.consultationStartedAt || new Date()
+      }
+    }
+
+    const mongoUpdate = { $set: updates }
+    if (action === 'amend') {
+      mongoUpdate.$push = {
+        clinicalAmendments: {
+          version: (existing.clinicalAmendments?.length || 0) + 1,
+          amendedAt: new Date(),
+          amendedBy: req.user._id,
+          reason: String(req.body.amendmentReason).trim(),
+          previousDiagnosis: existing.diagnosis || '',
+          previousClinicalNotes: existing.clinicalNotes || '',
+        },
+      }
+    }
+
+    const row = await populate(Appointment.findOneAndUpdate({ _id: existing._id }, mongoUpdate, { new: true, runValidators: true }).select(projection))
+    await recordAudit(req, { action: action === 'amend' ? 'appointment.clinical.amended' : action === 'finalize' ? 'appointment.clinical.finalized' : 'appointment.clinical.draft', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
+    if (action === 'finalize') {
+      void notifyEvent({ hospitalId: row.hospital, patientId: row.patient._id, eventType: 'appointment_completed', referenceId: row.appointmentId, idempotencyKey: `appointment:${row._id}:completed`, variables: { date: row.appointmentDate.toISOString().slice(0, 10), time: row.slotStart } })
+    }
     if (Array.isArray(updates.recommendedTests) && updates.recommendedTests.length) {
       void notifyStaff({
         hospitalId: row.hospital,
@@ -214,10 +382,128 @@ router.patch('/:id/clinical', requirePermission('appointments:edit'), [
         patientId: row.patient?.patientId || '',
         doctorName: row.doctor?.fullName || '',
         nextAction: 'Review admission recommendation',
-        targetNav: 'Admissions',
+        targetNav: 'Admission & Discharge',
       })
     }
     return res.json({ success: true, data: { appointment: row } })
+  } catch (error) { return next(error) }
+})
+
+router.post('/:id/order-tests', requirePermission('appointments:edit'), [
+  body('testCodes').isArray({ min: 1, max: 20 }),
+  body('testCodes.*').isString().trim().isLength({ min: 2, max: 40 }),
+], async (req, res, next) => {
+  try {
+    if (req.user.role !== 'doctor' || !req.user.doctorProfileId) {
+      return res.status(403).json({ success: false, message: 'Only an authorized doctor can order laboratory tests' })
+    }
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Select at least one laboratory test' })
+    const appt = await Appointment.findOne({ appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital), doctor: req.user.doctorProfileId }).populate('patient', '_id patientId fullName').populate('doctor', 'fullName')
+    if (!appt) return res.status(404).json({ success: false, message: 'Assigned appointment not found' })
+    if (appt.bookingStatus === 'cancelled') return res.status(409).json({ success: false, message: 'Cannot order tests for a cancelled appointment' })
+
+    const MedicalTest = require('../models/MedicalTest')
+    const TestBooking = require('../models/TestBooking')
+    const codes = [...new Set(req.body.testCodes.map(c => c.toUpperCase()))]
+    const alreadyOrdered = new Set((appt.structuredRecommendedTests || []).filter(t => t.ordered).map(t => t.code))
+    const newCodes = codes.filter(c => !alreadyOrdered.has(c))
+    if (!newCodes.length) return res.status(409).json({ success: false, message: 'Selected laboratory tests are already ordered for this consultation' })
+
+    const tests = await MedicalTest.find({ hospital: appt.hospital, isActive: true, code: { $in: newCodes } }).lean()
+    if (tests.length !== newCodes.length) return res.status(400).json({ success: false, message: 'One or more selected tests are unavailable' })
+
+    const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    const preferredDate = new Date(`${todayKey}T00:00:00+05:30`)
+    const labs = [...new Set(tests.map(t => t.laboratorySection).filter(Boolean))]
+    const booking = await TestBooking.create({
+      bookingId: await nextIdentifier('LAB'),
+      hospital: appt.hospital,
+      patient: appt.patient._id,
+      orderSource: 'doctor',
+      referringDoctor: req.user.doctorProfileId,
+      sourceAppointment: appt._id,
+      items: tests.map(t => ({ test: t._id, name: t.name, category: t.category, price: t.price, requiresSample: t.category !== 'Imaging Tests' })),
+      totalAmount: tests.reduce((s, t) => s + t.price, 0),
+      paymentStatus: 'pending',
+      bookingStatus: 'pending',
+      preferredDate,
+      slotStart: appt.slotStart || '09:00',
+      slotReserved: false,
+      assignedLab: labs.length === 1 ? labs[0] : '',
+    })
+
+    const addedStructured = tests.map(t => ({ test: t._id, code: t.code, name: t.name, category: t.category, price: t.price, ordered: true, testBookingId: booking.bookingId }))
+    appt.structuredRecommendedTests = [...(appt.structuredRecommendedTests || []), ...addedStructured]
+    appt.recommendedTests = [...new Set([...(appt.recommendedTests || []), ...tests.map(t => t.name)])]
+    await appt.save()
+
+    await recordAudit(req, { action: 'appointment.tests.ordered', hospital: appt.hospital, resource: 'TestBooking', resourceId: booking._id })
+    void notifyStaff({
+      hospitalId: appt.hospital,
+      targetRoles: ['lab_staff'],
+      requiredPermission: 'tests:view',
+      serviceType: 'test_booking',
+      referenceId: booking.bookingId,
+      title: `Doctor ordered tests (${booking.bookingId})`,
+      message: `${appt.doctor?.fullName || 'Doctor'} ordered ${tests.map(t => t.name).join(', ')} for ${appt.patient.fullName}`,
+      patientName: appt.patient.fullName,
+      patientId: appt.patient.patientId,
+      doctorName: appt.doctor?.fullName || '',
+      nextAction: 'Process laboratory order',
+      targetNav: 'Laboratory',
+    })
+    return res.status(201).json({ success: true, data: { booking, appointment: appt } })
+  } catch (error) { return next(error) }
+})
+
+router.post('/:id/recommend-admission', requirePermission('appointments:edit'), [
+  body('preferredCategory').optional().matches(/^[a-z][a-z0-9_]{1,39}$/),
+  body('reason').isString().trim().isLength({ min: 5, max: 1000 }),
+  body('diagnosis').optional().isString().trim().isLength({ max: 1000 }),
+], async (req, res, next) => {
+  try {
+    if (req.user.role !== 'doctor' || !req.user.doctorProfileId) {
+      return res.status(403).json({ success: false, message: 'Only an authorized doctor can submit an admission recommendation' })
+    }
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Provide a clear admission reason (at least 5 characters)' })
+    const appt = await Appointment.findOne({ appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital), doctor: req.user.doctorProfileId }).populate('patient', '_id patientId fullName').populate('doctor', 'fullName')
+    if (!appt) return res.status(404).json({ success: false, message: 'Assigned appointment not found' })
+    if (appt.admissionRecommendationRef) return res.status(409).json({ success: false, message: `Admission request ${appt.admissionRecommendationRef} is already created for this consultation` })
+
+    const Admission = require('../models/Admission')
+    const admission = await Admission.create({
+      admissionId: await nextIdentifier('ADM'),
+      hospital: appt.hospital,
+      patient: appt.patient._id,
+      assignedDoctor: req.user.doctorProfileId,
+      preferredCategory: req.body.preferredCategory || 'general_ward',
+      diagnosis: req.body.diagnosis || appt.diagnosis || '',
+      reason: req.body.reason,
+      status: 'requested',
+      requestedBy: 'staff',
+    })
+    appt.admissionRecommended = true
+    appt.admissionRecommendationReason = req.body.reason
+    appt.admissionRecommendationRef = admission.admissionId
+    await appt.save()
+
+    await recordAudit(req, { action: 'appointment.admission.recommended', hospital: appt.hospital, resource: 'Admission', resourceId: admission._id })
+    void notifyStaff({
+      hospitalId: appt.hospital,
+      targetRoles: ['ward_manager', 'hospital_admin'],
+      requiredPermission: 'admissions:view',
+      serviceType: 'admission',
+      referenceId: admission.admissionId,
+      title: `Admission request (${admission.admissionId})`,
+      message: `${appt.doctor?.fullName || 'Doctor'} recommended admission for ${appt.patient.fullName}: ${req.body.reason}`,
+      patientName: appt.patient.fullName,
+      patientId: appt.patient.patientId,
+      doctorName: appt.doctor?.fullName || '',
+      nextAction: 'Allocate bed and process admission',
+      targetNav: 'Admission & Discharge',
+      targetTab: 'Admissions',
+    })
+    return res.status(201).json({ success: true, data: { admission, appointment: appt } })
   } catch (error) { return next(error) }
 })
 

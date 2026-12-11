@@ -2,10 +2,10 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import {
   Activity, Bell, Building2, CalendarDays, ChevronLeft, ChevronRight,
-  Clock3, DollarSign, LayoutDashboard, LogOut, Menu, Settings,
-  ShieldCheck, Stethoscope, Users, X, QrCode, ClipboardList,
-  BedDouble, FileCheck2, WalletCards, ReceiptText, Pill, ScrollText,
-  UserPlus, Languages, Plus,
+  Clock3, LayoutDashboard, LogOut, Menu, Settings,
+  ShieldCheck, ScrollText, Stethoscope, Users, X, QrCode, ClipboardList,
+  BedDouble, WalletCards, Pill,
+  Languages, Plus,
 } from 'lucide-react'
 import toast, { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './contexts/AuthContext'
@@ -16,7 +16,7 @@ import { authService } from './services/auth.service'
 import api from './services/api'
 import { CustomizationProvider } from './customization/CustomizationContext'
 import { useCustomization } from './customization/useCustomization'
-import { formatDate, formatDateTime, formatNumber, formatCurrency, formatPercent } from './i18n/messages'
+import { formatDate, formatDateTime, formatNumber } from './i18n/messages'
 import { ConfirmDialog } from './components/ui/ConfirmDialog'
 import './App.css'
 import './customization/customization.css'
@@ -30,6 +30,8 @@ const OperationsPage = lazy(() => import('./components/admin/OperationsPage'))
 const HospitalsPage = lazy(() => import('./components/admin/HospitalsPage'))
 const AdministratorsPage = lazy(() => import('./components/admin/AdministratorsPage'))
 const AdmissionDischargePage = lazy(() => import('./components/admin/AdmissionDischargePage'))
+const InpatientCareWorkspace = lazy(() => import('./components/admin/InpatientCareWorkspace'))
+const HrOperationsPage = lazy(() => import('./components/admin/HrOperationsPage'))
 const DashboardHome = lazy(() => import('./components/admin/DashboardHome'))
 const DirectoryPage = lazy(() => import('./components/admin/DirectoryPage'))
 const RoleManagementPage = lazy(() => import('./components/admin/RoleManagementPage'))
@@ -84,6 +86,9 @@ const HOSPITAL_NAV = [
       { id: 'Discharges', label: 'Discharges', permission: 'discharges:view', moduleKey: 'discharges' },
     ],
   },
+  { id: 'Nursing', label: 'Nursing & Inpatient Care', icon: Activity, permissions: ['nursing:view'], moduleKey: 'admissions' },
+  { id: 'HR & Duty Roster', label: 'HR & Duty Roster', icon: ClipboardList, permissions: ['hr:view', 'shifts:view', 'attendance:view', 'leaves:view'] },
+  { id: 'My Workspace', label: 'My Workspace', icon: Clock3, permissions: ['dashboard:view'] },
   {
     id: 'Pharmacy & Inventory',
     label: 'Pharmacy & Inventory',
@@ -388,7 +393,7 @@ function Dashboard() {
       return <DirectoryPage key={`patients-${navIntent?.openCreate ? 'new' : 'list'}`} module="patients" initialOpenCreate={Boolean(navIntent?.openCreate)} />
     }
     if (view === 'Appointments') {
-      return <AppointmentsPage key={`appt-${navIntent?.openCreate ? 'new' : navIntent?.status || 'all'}`} initialOpenCreate={Boolean(navIntent?.openCreate)} initialStatus={navIntent?.status || ''} />
+      return <AppointmentsPage key={`appt-${navIntent?.openCreate ? 'new' : navIntent?.appointmentId || navIntent?.queueStatus || navIntent?.status || 'all'}`} initialOpenCreate={Boolean(navIntent?.openCreate)} initialStatus={navIntent?.status || ''} initialQueueStatus={navIntent?.queueStatus || ''} initialAppointmentId={navIntent?.appointmentId || ''} />
     }
     if (view === 'Revisits') return <Phase4AdminPage module="revisits" />
     if (view === 'Doctors') {
@@ -403,9 +408,10 @@ function Dashboard() {
     if (view === 'Staff') {
       return (
         <DirectoryPage
-          key={`Staff-${selectedDepartment}`}
+          key={`Staff-${selectedDepartment}-${navIntent?.openCreate ? 'new' : 'list'}`}
           module="staff"
           initialDepartment={selectedDepartment}
+          initialOpenCreate={Boolean(navIntent?.openCreate)}
         />
       )
     }
@@ -420,9 +426,12 @@ function Dashboard() {
       )
     }
     if (view === 'Roles & Permissions') return <RoleManagementPage />
-    if (currentNavItem?.id === 'Laboratory') return <Phase4AdminPage module="tests" />
+    if (currentNavItem?.id === 'Laboratory') return <Phase4AdminPage key={`lab-${navIntent?.bookingId || navIntent?.status || 'all'}`} module="tests" initialBookingId={navIntent?.bookingId || ''} initialStatus={navIntent?.status || ''} />
     if (view === 'Admissions') return <AdmissionDischargePage key={`adm-${navIntent?.openCreate ? 'new' : navIntent?.status || 'ov'}`} initialTab={navIntent?.openCreate || navIntent?.status ? 'admissions' : 'overview'} initialOpenWizard={Boolean(navIntent?.openCreate)} initialStatus={navIntent?.status || ''} />
     if (view === 'Discharges') return <AdmissionDischargePage initialTab="discharges" />
+    if (view === 'Nursing') return <InpatientCareWorkspace key={`nurse-${navIntent?.admissionId || 'all'}-${navIntent?.tab || 'vitals'}`} initialAdmissionId={navIntent?.admissionId || ''} initialTab={navIntent?.tab || 'vitals'} onNavigate={navigateTo} />
+    if (view === 'HR & Duty Roster') return <HrOperationsPage key={`hr-${navIntent?.tab || 'roster'}`} initialTab={navIntent?.tab || 'roster'} />
+    if (view === 'My Workspace') return <HrOperationsPage key="hr-my" initialTab="my" />
 
     if (['Pharmacy', 'Medicine Directory', 'Dispensing', 'Suppliers', 'Purchase Orders', 'Warehouses', 'Inventory', 'General Inventory', 'Stock Transfers', 'Financial Reports', 'Hospital Analytics', 'Audit Logs'].includes(view)) {
       return <OperationsPage view={view} />

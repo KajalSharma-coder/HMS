@@ -16,6 +16,7 @@ const patientSchema = new mongoose.Schema({
   emergencyContactMobile: { type: String, trim: true, maxlength: 24, default: '' },
   guardianName: { type: String, trim: true, maxlength: 100, default: '' },
   guardianMobile: { type: String, trim: true, maxlength: 24, default: '' },
+  allergies: { type: [String], default: [] },
   isActive: { type: Boolean, default: true, index: true },
   registrationDate: { type: Date, required: true, default: Date.now, immutable: true },
 }, { timestamps: true })

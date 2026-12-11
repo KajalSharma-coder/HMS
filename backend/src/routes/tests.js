@@ -14,6 +14,7 @@ const { nextIdentifier } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
 const { createTextPdf } = require('../utils/pdf')
 const { notifyEvent } = require('../services/notifications')
+const { notifyStaff } = require('../services/staffNotifications')
 
 const router = Router(); router.use(protect)
 const categories = ['Blood Tests','Urine Tests','Imaging Tests','Heart Tests','Hormone Tests','Other Tests']
@@ -26,8 +27,38 @@ const sampleTests = [
 async function ensureSampleCatalog(hospital) {
   await MedicalTest.bulkWrite(sampleTests.map(([code,name,category])=>({updateOne:{filter:{hospital,code},update:{$setOnInsert:{hospital,code,name,category,price:0,isActive:false,description:'Sample catalog entry. Set the hospital price and activate before offering to patients.'}},upsert:true}})))
 }
-async function bookingFilter(req) { const filter = hospitalFilter(req, req.query.hospital); if(req.user.role==='lab_staff')filter.assignedLab={$in:[req.user.jobTitle||'','']}; if(req.user.role==='doctor'){const patientIds=await Appointment.distinct('patient',{hospital:req.user.hospital?._id,doctor:req.user.doctorProfileId});filter.patient={$in:patientIds}} return filter }
-function populateBooking(query) { return query.populate('patient','patientId fullName mobile').populate('hospital','name logoUrl address phone').populate('items.test','code name').populate('results.verifiedBy','name').populate('resultRevisions.results.verifiedBy','name') }
+async function bookingFilter(req) {
+  const filter = hospitalFilter(req, req.query.hospital)
+  if (req.user.role === 'nursing_staff') {
+    const { assignedPatientIdsForNurse } = require('../services/nursingScope')
+    filter.patient = { $in: await assignedPatientIdsForNurse(filter.hospital, req.user) }
+  }
+  if (req.user.role === 'lab_staff') filter.assignedLab = { $in: [req.user.jobTitle || '', ''] }
+  if (req.user.role === 'doctor') {
+    const patientIds = await Appointment.distinct('patient', { hospital: req.user.hospital?._id, doctor: req.user.doctorProfileId })
+    filter.$or = [{ patient: { $in: patientIds } }, { referringDoctor: req.user.doctorProfileId }]
+  }
+  return filter
+}
+function populateBooking(query) {
+  return query
+    .populate('patient', 'patientId fullName mobile')
+    .populate('hospital', 'name logoUrl address phone')
+    .populate('referringDoctor', 'doctorId fullName user')
+    .populate('items.test', 'code name sampleType preparationInstructions')
+    .populate('results.verifiedBy', 'name')
+    .populate('resultRevisions.results.verifiedBy', 'name')
+}
+function computeAbnormal(value, referenceRange) {
+  const num = Number(value)
+  if (!Number.isFinite(num) || !referenceRange) return { isAbnormal: false, abnormalFlag: '' }
+  const match = String(referenceRange).match(/(-?\d+(?:\.\d+)?)\s*[-–to]+\s*(-?\d+(?:\.\d+)?)/i)
+  if (!match) return { isAbnormal: false, abnormalFlag: '' }
+  const min = Number(match[1]); const max = Number(match[2])
+  if (num < min) return { isAbnormal: true, abnormalFlag: 'low' }
+  if (num > max) return { isAbnormal: true, abnormalFlag: 'high' }
+  return { isAbnormal: false, abnormalFlag: '' }
+}
 function verifiedResults(row) { const candidates = [row.results, ...(row.resultRevisions || []).slice().reverse().map(revision => revision.results)]; return candidates.find(results => results?.length && results.every(result => result.verificationStatus === 'verified' && result.value)) || [] }
 function latestVerifiedReport(row) { return (row.reportRevisions || []).filter(revision => revision.status === 'verified').sort((a,b) => b.version-a.version)[0] || null }
 function safeBooking(row) { const booking=row.toObject?row.toObject():{...row};delete booking.resultRevisions;booking.reportRevisions=(booking.reportRevisions||[]).map(({file,...revision})=>revision);return booking }
@@ -67,7 +98,7 @@ router.post('/bookings',requirePermission('tests:create'),[body('patientId').tri
   const hospital=await Hospital.findById(scope.hospitalId).select('settings.timezone');const timezone=hospital?.settings?.timezone||'Asia/Kolkata';const day=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const offset=Math.round((new Date(`${req.body.date}T00:00:00Z`)-new Date(`${day}T00:00:00Z`))/86400000);const minute=Number(req.body.slotStart.slice(0,2))*60+Number(req.body.slotStart.slice(3));const instant=localInstant(req.body.date,req.body.slotStart,timezone)
   if(!validDate(req.body.date)||offset<0||offset>90||minute<480||minute>=1020||minute%30||instant<=new Date())return res.status(400).json({success:false,message:'Choose an available future laboratory time slot'})
   const preferredDate=localInstant(req.body.date,'00:00',timezone);const occupied=await TestBooking.exists({hospital:scope.hospitalId,preferredDate,slotStart:req.body.slotStart,slotReserved:true});if(occupied)return res.status(409).json({success:false,message:'This laboratory slot was just booked. Select another time.'})
-  const labs=[...new Set(tests.map(test=>test.laboratorySection).filter(Boolean))];const booking=await TestBooking.create({bookingId:await nextIdentifier('LAB'),hospital:scope.hospitalId,patient:patient._id,items:tests.map(test=>({test:test._id,name:test.name,category:test.category,price:test.price,requiresSample:test.category!=='Imaging Tests'})),totalAmount:tests.reduce((sum,test)=>sum+test.price,0),paymentStatus:'pending',preferredDate,slotStart:req.body.slotStart,assignedLab:labs.length===1?labs[0]:''})
+  const labs=[...new Set(tests.map(test=>test.laboratorySection).filter(Boolean))];const orderSource=['doctor','receptionist','portal','inpatient'].includes(req.body.orderSource)?req.body.orderSource:(req.user.role==='doctor'?'doctor':'receptionist');const referringDoctor=req.user.role==='doctor'?req.user.doctorProfileId:(mongoose.isValidObjectId(req.body.referringDoctor)?req.body.referringDoctor:null);const booking=await TestBooking.create({bookingId:await nextIdentifier('LAB'),hospital:scope.hospitalId,patient:patient._id,orderSource,referringDoctor,sourceAppointment:mongoose.isValidObjectId(req.body.sourceAppointment)?req.body.sourceAppointment:null,sourceAdmission:mongoose.isValidObjectId(req.body.sourceAdmission)?req.body.sourceAdmission:null,sampleType:String(req.body.sampleType||tests.find(t=>t.sampleType)?.sampleType||'').trim().slice(0,60),items:tests.map(test=>({test:test._id,name:test.name,category:test.category,price:test.price,requiresSample:test.category!=='Imaging Tests'})),totalAmount:tests.reduce((sum,test)=>sum+test.price,0),paymentStatus:'pending',preferredDate,slotStart:req.body.slotStart,assignedLab:labs.length===1?labs[0]:''})
   await recordAudit(req,{action:'test_booking.manual_create',hospital:scope.hospitalId,resource:'TestBooking',resourceId:booking._id});void notifyEvent({hospitalId:scope.hospitalId,patientId:patient._id,eventType:'test_booking_confirmation',idempotencyKey:`test-booking:${booking._id}:confirmed`,variables:{serviceName:booking.bookingId,date:req.body.date,time:booking.slotStart}})
   return res.status(201).json({success:true,data:{booking}})
 }catch(error){if(error.code===11000)return res.status(409).json({success:false,message:'This laboratory slot was just booked. Select another time.'});return next(error)}})
@@ -82,30 +113,73 @@ router.get('/bookings',requirePermission('tests:view'),async(req,res,next)=>{try
 }catch(error){return next(error)}})
 router.get('/bookings/:id',requirePermission('tests:view'),resultAccess,async(req,res,next)=>{try{const row=await populateBooking(TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)}).select('-resultRevisions -reportRevisions.file'));if(!row)return res.status(404).json({success:false,message:'Test booking not found'});return res.json({success:true,data:{booking:row}})}catch(error){return next(error)}})
 router.patch('/bookings/:id/status',requirePermission('tests:edit'),requireRoles('super_admin','hospital_admin','lab_staff'),async(req,res,next)=>{try{
-  const allowedByStatus={pending:['confirmed','cancelled','rejected'],confirmed:['sample_collected','processing','cancelled','rejected'],sample_collected:['processing','cancelled'],processing:['completed']};if(!statuses.includes(req.body.status))return res.status(400).json({success:false,message:'Invalid test booking status'})
-  const row=await TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)});if(!row)return res.status(404).json({success:false,message:'Test booking not found'});if(!allowedByStatus[row.bookingStatus]?.includes(req.body.status))return res.status(409).json({success:false,message:'Invalid test booking status transition'})
+  const allowedByStatus={pending:['confirmed','sample_collected','processing','cancelled','rejected'],confirmed:['sample_collected','processing','cancelled','rejected'],sample_collected:['processing','cancelled','rejected'],processing:['completed','rejected'],rejected:['sample_collected']};if(!statuses.includes(req.body.status))return res.status(400).json({success:false,message:'Invalid test booking status'})
+  const row=await TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)}).populate('referringDoctor','user fullName').populate('patient','patientId fullName');if(!row)return res.status(404).json({success:false,message:'Test booking not found'});if(!allowedByStatus[row.bookingStatus]?.includes(req.body.status))return res.status(409).json({success:false,message:'Invalid test booking status transition'})
   const needsSample=row.items.some(item=>item.requiresSample!==false&&item.category!=='Imaging Tests')
   if(req.body.status==='sample_collected'&&!needsSample)return res.status(400).json({success:false,message:'Imaging bookings do not require physical sample collection'})
   if(req.body.status==='processing'&&needsSample&&row.bookingStatus!=='sample_collected')return res.status(409).json({success:false,message:'Collect the required physical sample first'})
   if(req.body.status==='rejected'&&req.body.reason!==undefined&&(typeof req.body.reason!=='string'||req.body.reason.trim().length<3||req.body.reason.length>500))return res.status(400).json({success:false,message:'Provide a valid rejection reason'})
   if(req.body.status==='completed'&&!verifiedResults(row).length&&!latestVerifiedReport(row))return res.status(409).json({success:false,message:'Verified results or an approved uploaded report are required before completion'})
-  const update={bookingStatus:req.body.status};if(['cancelled','rejected'].includes(req.body.status)){update.slotReserved=false;update.statusReason=req.body.reason?.trim()||''}if(req.body.status==='sample_collected'){update.sampleId=await nextIdentifier('SMP');update.sampleCollectedAt=new Date();update.sampleCollectedBy=req.user._id}
-  const updated=await TestBooking.findOneAndUpdate({_id:row._id,bookingStatus:row.bookingStatus},{$set:update},{new:true});if(!updated)return res.status(409).json({success:false,message:'Booking status changed. Refresh and try again.'})
-  await recordAudit(req,{action:`test_booking.${updated.bookingStatus}`,hospital:updated.hospital,resource:'TestBooking',resourceId:updated._id,details:{sampleId:updated.sampleId||undefined,reason:updated.statusReason||undefined}});if(['sample_collected','processing','rejected'].includes(updated.bookingStatus))void notifyEvent({hospitalId:updated.hospital,patientId:updated.patient,eventType:'test_status_update',idempotencyKey:`test-booking:${updated._id}:${updated.bookingStatus}`,variables:{serviceName:updated.bookingId,status:updated.bookingStatus}});if(updated.bookingStatus==='completed')void notifyEvent({hospitalId:updated.hospital,patientId:updated.patient,eventType:'test_results_available',idempotencyKey:`test-booking:${updated._id}:results`,variables:{serviceName:updated.bookingId,portalLink:`${process.env.PUBLIC_PORTAL_URL||process.env.FRONTEND_URL||''}/portal`}});return res.json({success:true,data:{booking:safeBooking(updated)}})
+  const update={bookingStatus:req.body.status};const mongoOp={$set:update}
+  if(['cancelled','rejected'].includes(req.body.status)){
+    update.slotReserved=false;update.statusReason=req.body.reason?.trim()||''
+    if(req.body.status==='rejected'&&row.sampleId){mongoOp.$push={sampleHistory:{sampleId:row.sampleId,collectedAt:row.sampleCollectedAt,collectedBy:row.sampleCollectedBy,status:'rejected',reason:update.statusReason,rejectedAt:new Date(),rejectedBy:req.user._id}}}
+  }
+  if(req.body.status==='sample_collected'){
+    update.sampleId=await nextIdentifier('SMP');update.sampleCollectedAt=new Date();update.sampleCollectedBy=req.user._id;update.statusReason=''
+    if(req.body.sampleType)update.sampleType=String(req.body.sampleType).trim().slice(0,60)
+  }
+  const updated=await TestBooking.findOneAndUpdate({_id:row._id,bookingStatus:row.bookingStatus},mongoOp,{new:true});if(!updated)return res.status(409).json({success:false,message:'Booking status changed. Refresh and try again.'})
+  await recordAudit(req,{action:`test_booking.${updated.bookingStatus}`,hospital:updated.hospital,resource:'TestBooking',resourceId:updated._id,details:{sampleId:updated.sampleId||undefined,reason:updated.statusReason||undefined}});if(['sample_collected','processing','rejected'].includes(updated.bookingStatus))void notifyEvent({hospitalId:updated.hospital,patientId:updated.patient._id||updated.patient,eventType:'test_status_update',idempotencyKey:`test-booking:${updated._id}:${updated.bookingStatus}:${updated.sampleId||''}`,variables:{serviceName:updated.bookingId,status:updated.bookingStatus}});if(updated.bookingStatus==='completed'){void notifyEvent({hospitalId:updated.hospital,patientId:updated.patient._id||updated.patient,eventType:'test_results_available',idempotencyKey:`test-booking:${updated._id}:results`,variables:{serviceName:updated.bookingId,portalLink:`${process.env.PUBLIC_PORTAL_URL||process.env.FRONTEND_URL||''}/portal`}});if(row.referringDoctor?.user){void notifyStaff({hospitalId:updated.hospital,recipientUser:row.referringDoctor.user,serviceType:'test_booking',referenceId:updated.bookingId,title:`Verified lab report (${updated.bookingId})`,message:`Verified report ready for ${row.patient?.fullName||'Patient'} (${row.patient?.patientId||''})`,patientName:row.patient?.fullName||'',patientId:row.patient?.patientId||'',doctorName:row.referringDoctor.fullName,serviceStatus:'completed',nextAction:'Review verified report',targetNav:'Laboratory'})}}return res.json({success:true,data:{booking:safeBooking(updated)}})
 }catch(error){return next(error)}})
-router.patch('/bookings/:id/results',requirePermission('tests:edit'),requireRoles('lab_staff'),[body('results').isArray({min:1,max:30}),body('results.*.test').isMongoId(),body('results.*.value').trim().isLength({min:1,max:500}),body('results.*.unit').optional().trim().isLength({max:60}),body('results.*.referenceRange').optional().trim().isLength({max:120}),body('results.*.remarks').optional().trim().isLength({max:1000})],async(req,res,next)=>{try{
+
+router.get('/bookings/:id/sample-label',requirePermission('tests:view'),requireRoles('super_admin','hospital_admin','lab_staff'),async(req,res,next)=>{try{
+  const row=await populateBooking(TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)}).select('bookingId sampleId sampleType sampleCollectedAt patient items hospital'));if(!row)return res.status(404).json({success:false,message:'Test booking not found'});if(!row.sampleId)return res.status(409).json({success:false,message:'Collect sample before printing label'})
+  return res.json({success:true,data:{label:{bookingId:row.bookingId,sampleId:row.sampleId,sampleType:row.sampleType||row.items.find(i=>i.test?.sampleType)?.test?.sampleType||'Specimen',patientName:row.patient?.fullName||'',patientId:row.patient?.patientId||'',tests:row.items.map(i=>i.name),collectedAt:row.sampleCollectedAt}}})
+}catch(error){return next(error)}})
+
+router.patch('/bookings/:id/results',requirePermission('tests:edit'),requireRoles('lab_staff'),[body('results').isArray({min:1,max:30}),body('results.*.test').isMongoId(),body('results.*.value').trim().isLength({min:1,max:500}),body('results.*.unit').optional().trim().isLength({max:60}),body('results.*.referenceRange').optional().trim().isLength({max:120}),body('results.*.remarks').optional().trim().isLength({max:1000}),body('results.*.isCritical').optional().isBoolean(),body('correctionReason').optional().trim().isLength({min:3,max:500})],async(req,res,next)=>{try{
   if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Enter valid result values'})
-  const row=await TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)});if(!row)return res.status(404).json({success:false,message:'Test booking not found'});if(!['sample_collected','processing'].includes(row.bookingStatus))return res.status(409).json({success:false,message:'Results can only be entered while testing is in progress'})
-  if(row.results.length)row.resultRevisions.push({version:(row.resultRevisions.at(-1)?.version||0)+1,results:row.results.map(result=>result.toObject()),savedBy:req.user._id,savedAt:new Date()})
-  const resultMap=new Map(row.results.map(r=>[String(r.test),r]));for(const input of req.body.results){const item=row.items.find(i=>String(i.test)===String(input.test));if(!item)return res.status(400).json({success:false,message:'Result test is not part of this booking'});const old=resultMap.get(String(input.test));resultMap.set(String(input.test),{test:item.test,testName:item.name,value:input.value,unit:input.unit||'',referenceRange:input.referenceRange||'',remarks:input.remarks||'',reportDate:new Date(),verificationStatus:'pending',verifiedBy:null,verifiedAt:null})}
-  row.results=[...resultMap.values()];if(row.bookingStatus==='sample_collected')row.bookingStatus='processing';await row.save();await recordAudit(req,{action:'test_booking.results.enter',hospital:row.hospital,resource:'TestBooking',resourceId:row._id});return res.json({success:true,data:{booking:safeBooking(row)}})
+  const row=await TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)});if(!row)return res.status(404).json({success:false,message:'Test booking not found'});if(!['sample_collected','processing','completed'].includes(row.bookingStatus))return res.status(409).json({success:false,message:'Results can only be entered while testing is in progress'})
+  if(row.bookingStatus==='completed'&&!String(req.body.correctionReason||'').trim())return res.status(409).json({success:false,message:'A correction reason is required to amend a finalized report'})
+  if(row.results.length)row.resultRevisions.push({version:(row.resultRevisions.at(-1)?.version||0)+1,reason:String(req.body.correctionReason||'').trim(),results:row.results.map(result=>result.toObject()),savedBy:req.user._id,savedAt:new Date()})
+  const resultMap=new Map(row.results.map(r=>[String(r.test),r]));for(const input of req.body.results){const item=row.items.find(i=>String(i.test)===String(input.test));if(!item)return res.status(400).json({success:false,message:'Result test is not part of this booking'});const ab=computeAbnormal(input.value,input.referenceRange||'');const isCrit=Boolean(input.isCritical);resultMap.set(String(input.test),{test:item.test,testName:item.name,value:input.value,unit:input.unit||'',referenceRange:input.referenceRange||'',remarks:input.remarks||'',isAbnormal:isCrit||ab.isAbnormal,abnormalFlag:isCrit?'critical':ab.abnormalFlag,isCritical:isCrit,enteredBy:req.user._id,reportDate:new Date(),verificationStatus:'pending',verifiedBy:null,verifiedAt:null})}
+  row.results=[...resultMap.values()];if(row.bookingStatus==='sample_collected'||row.bookingStatus==='completed')row.bookingStatus='processing';await row.save();await recordAudit(req,{action:req.body.correctionReason?'test_booking.results.correct':'test_booking.results.enter',hospital:row.hospital,resource:'TestBooking',resourceId:row._id});return res.json({success:true,data:{booking:safeBooking(row)}})
 }catch(error){return next(error)}})
+
 router.put('/bookings/:id/report',requirePermission('tests:edit'),requireRoles('lab_staff'),reportUpload,async(req,res,next)=>{try{
   if(!Buffer.isBuffer(req.body)||req.body.length<8||req.body.subarray(0,5).toString('ascii')!=='%PDF-')return res.status(400).json({success:false,message:'Upload a valid PDF report'})
   const row=await TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)});if(!row)return res.status(404).json({success:false,message:'Test booking not found'});if(!['sample_collected','processing'].includes(row.bookingStatus))return res.status(409).json({success:false,message:'Reports can only be uploaded while testing is in progress'})
   const version=(row.reportRevisions.at(-1)?.version||0)+1;row.reportRevisions.push({version,fileName:`${row.bookingId}-report-v${version}.pdf`,contentType:'application/pdf',file:req.body,size:req.body.length,sha256:crypto.createHash('sha256').update(req.body).digest('hex'),status:'pending',uploadedBy:req.user._id,uploadedAt:new Date()});await row.save();await recordAudit(req,{action:'test_booking.report.upload',hospital:row.hospital,resource:'TestBooking',resourceId:row._id,details:{version,size:req.body.length,sha256:row.reportRevisions.at(-1).sha256}});return res.status(201).json({success:true,data:{version,status:'pending'}})
 }catch(error){if(error.type==='entity.too.large')return res.status(413).json({success:false,message:'Report PDF must be smaller than 4 MB'});return next(error)}})
-router.patch('/bookings/:id/verify-results',requirePermission('tests:approve'),requireRoles('lab_staff'),async(req,res,next)=>{try{const row=await TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)});if(!row)return res.status(404).json({success:false,message:'Test booking not found'});const pendingReports=row.reportRevisions.filter(revision=>revision.status==='pending');if((row.results.length&&row.results.some(r=>!r.value))||(!row.results.length&&!pendingReports.length))return res.status(409).json({success:false,message:'Enter every result or upload a report before verification'});row.results.forEach(r=>{r.verificationStatus='verified';r.verifiedBy=req.user._id;r.verifiedAt=new Date()});pendingReports.forEach(revision=>{revision.status='verified';revision.verifiedBy=req.user._id;revision.verifiedAt=new Date()});await row.save();await recordAudit(req,{action:'test_booking.results.verify',hospital:row.hospital,resource:'TestBooking',resourceId:row._id,details:{reportRevisions:pendingReports.map(revision=>revision.version)}});return res.json({success:true,data:{booking:safeBooking(row)}})}catch(error){return next(error)}})
+
+router.patch('/bookings/:id/verify-results',requirePermission('tests:approve'),requireRoles('lab_staff'),async(req,res,next)=>{try{
+  const row=await TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)}).populate('referringDoctor','user fullName').populate('patient','patientId fullName');if(!row)return res.status(404).json({success:false,message:'Test booking not found'})
+  const hospital=await Hospital.findById(row.hospital).select('settings.labMakerChecker').lean()
+  if(hospital?.settings?.labMakerChecker&&row.results.some(r=>r.enteredBy&&String(r.enteredBy)===String(req.user._id)))return res.status(403).json({success:false,message:'Maker-checker policy requires a different verifier'})
+  const pendingReports=row.reportRevisions.filter(revision=>revision.status==='pending');if((row.results.length&&row.results.some(r=>!r.value))||(!row.results.length&&!pendingReports.length))return res.status(409).json({success:false,message:'Enter every result or upload a report before verification'})
+  row.results.forEach(r=>{r.verificationStatus='verified';r.verifiedBy=req.user._id;r.verifiedAt=new Date()});pendingReports.forEach(revision=>{revision.status='verified';revision.verifiedBy=req.user._id;revision.verifiedAt=new Date()})
+  if(req.body?.publish&&row.bookingStatus==='processing'){row.bookingStatus='completed'}
+  await row.save();await recordAudit(req,{action:'test_booking.results.verify',hospital:row.hospital,resource:'TestBooking',resourceId:row._id,details:{reportRevisions:pendingReports.map(revision=>revision.version),published:row.bookingStatus==='completed'}})
+  if(row.bookingStatus==='completed'){
+    void notifyEvent({hospitalId:row.hospital,patientId:row.patient._id||row.patient,eventType:'test_results_available',idempotencyKey:`test-booking:${row._id}:results`,variables:{serviceName:row.bookingId,portalLink:`${process.env.PUBLIC_PORTAL_URL||process.env.FRONTEND_URL||''}/portal`}})
+    if(row.referringDoctor?.user){void notifyStaff({hospitalId:row.hospital,recipientUser:row.referringDoctor.user,serviceType:'test_booking',referenceId:row.bookingId,title:`Verified lab report (${row.bookingId})`,message:`Verified report ready for ${row.patient?.fullName||'Patient'} (${row.patient?.patientId||''})`,patientName:row.patient?.fullName||'',patientId:row.patient?.patientId||'',doctorName:row.referringDoctor.fullName,serviceStatus:'completed',nextAction:'Review verified report',targetNav:'Laboratory'})}
+  }
+  if(row.results.some(r=>r.isCritical)){
+    if(row.referringDoctor?.user){void notifyStaff({hospitalId:row.hospital,recipientUser:row.referringDoctor.user,serviceType:'test_booking',referenceId:row.bookingId,title:`Critical lab alert (${row.bookingId})`,message:`Critical value flagged for ${row.patient?.fullName||'Patient'} (${row.patient?.patientId||''})`,patientName:row.patient?.fullName||'',patientId:row.patient?.patientId||'',doctorName:row.referringDoctor.fullName,serviceStatus:'critical',nextAction:'Immediate clinical review',targetNav:'Laboratory'})}
+    void notifyStaff({hospitalId:row.hospital,targetRoles:['hospital_admin'],requiredPermission:'tests:view',serviceType:'test_booking',referenceId:row.bookingId,title:`Critical lab alert (${row.bookingId})`,message:`Critical lab result flagged for ${row.patient?.fullName||'Patient'}`,patientName:row.patient?.fullName||'',patientId:row.patient?.patientId||'',nextAction:'Escalate to treating doctor',targetNav:'Laboratory'})
+  }
+  return res.json({success:true,data:{booking:safeBooking(row)}})
+}catch(error){return next(error)}})
+
+router.patch('/bookings/:id/doctor-review',requirePermission('tests:view'),requireRoles('doctor'),[body('note').optional().trim().isLength({max:500})],async(req,res,next)=>{try{
+  if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Review note must be 500 characters or fewer'})
+  const row=await TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)});if(!row)return res.status(404).json({success:false,message:'Test booking not found'})
+  if(row.bookingStatus!=='completed')return res.status(409).json({success:false,message:'Only completed verified reports can be acknowledged'})
+  row.doctorReviewedAt=new Date();row.doctorReviewedBy=req.user._id;row.doctorReviewNote=String(req.body.note||'').trim()
+  await row.save();await recordAudit(req,{action:'test_booking.doctor_reviewed',hospital:row.hospital,resource:'TestBooking',resourceId:row._id})
+  return res.json({success:true,data:{booking:safeBooking(row)}})
+}catch(error){return next(error)}})
 router.get('/bookings/:id/report',requirePermission('tests:view'),resultAccess,async(req,res,next)=>{try{
   const row=await populateBooking(TestBooking.findOne({bookingId:String(req.params.id).toUpperCase(),...await bookingFilter(req)}));if(!row)return res.status(404).json({success:false,message:'Test booking not found'})
   if(row.bookingStatus!=='completed')return res.status(409).json({success:false,message:'Completed testing is required for a report'})

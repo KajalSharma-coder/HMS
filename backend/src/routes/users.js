@@ -14,7 +14,7 @@ const { notifyEvent } = require('../services/notifications')
 const mongoose = require('mongoose')
 const router = Router()
 router.use(protect)
-const staffRoles = ['doctor', 'receptionist', 'accountant', 'lab_staff', 'pharmacist', 'ward_manager', 'inventory_manager', 'hr_manager']
+const staffRoles = ['doctor', 'receptionist', 'accountant', 'lab_staff', 'pharmacist', 'ward_manager', 'inventory_manager', 'hr_manager', 'nursing_staff']
 function tenantFilter(req, userId = undefined, requestedHospital = undefined) {
   if (req.user.role === 'super_admin') return { ...(userId ? { _id: userId } : { role: { $ne: 'super_admin' } }), ...(requestedHospital ? { hospital: requestedHospital } : {}) }
   return { hospital: req.user.hospital?._id, role: { $nin: ['hospital_admin', 'super_admin'] }, ...(userId ? { _id: userId } : {}) }
@@ -126,8 +126,17 @@ router.put('/:id', requirePermission('users:edit'), [body('name').optional().tri
       const nextDepartment = req.body.department === undefined ? previousDepartment : req.body.department || ''
       if (nextDepartment && !await activeDepartment(user.hospital, nextDepartment, session)) throw Object.assign(new Error('Select an active department from this hospital'), { status: 400 })
       if (user.role === 'doctor' && !nextDepartment && await Doctor.exists({ hospital: user.hospital, user: user._id }).session(session)) throw Object.assign(new Error('A linked doctor must remain assigned to an active department'), { status: 400 })
+      const prevRole = user.role
+      const prevJob = user.jobTitle || ''
       for (const key of ['name', 'email', 'mobile', 'jobTitle', 'employeeId', 'role']) if (req.body[key] !== undefined) user[key] = key === 'employeeId' ? req.body[key].trim().toUpperCase() : req.body[key]
       if (req.body.department !== undefined) user.department = nextDepartment || null
+      if (req.body.reportingManager !== undefined) {
+        if (req.body.reportingManager && String(req.body.reportingManager) === String(user._id)) throw Object.assign(new Error('An employee cannot report to themselves'), { status: 400 })
+        user.reportingManager = req.body.reportingManager || null
+      }
+      if (previousDepartment !== nextDepartment || prevRole !== user.role || prevJob !== (user.jobTitle || '')) {
+        user.departmentHistory.push({ fromDepartment: previousDepartment || null, toDepartment: nextDepartment || null, fromRole: prevRole, toRole: user.role, fromJobTitle: prevJob, toJobTitle: user.jobTitle || '', changedBy: req.user._id, reason: String(req.body.transferReason || 'Profile updated').trim(), changedAt: new Date() })
+      }
       if (requestedPermissions !== null) user.customPermissions = requestedPermissions
       if (customRoleChanged) user.customRole = selectedRole?._id || null
       if (requestedOverrides) user.permissionOverrides = requestedOverrides

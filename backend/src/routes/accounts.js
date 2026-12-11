@@ -30,7 +30,16 @@ async function createOrReusePayment(hospitalId, patient, serviceType, serviceRef
   const quoteData = await quote(serviceType, serviceReference, hospitalId, patient._id)
   const activeServiceKey = `${hospitalId}:${serviceType}:${quoteData.service._id}`
   let payment = await Payment.findOne({ activeServiceKey })
-  if (payment?.gatewayOrderId) return { payment, hospital, simulated: payment.gatewayOrderId.startsWith('order_sim_') }
+  if (payment?.gatewayOrderId && payment.amountPaise === quoteData.amountPaise) {
+    return { payment, hospital, simulated: payment.gatewayOrderId.startsWith('order_sim_') }
+  }
+  if (payment && payment.amountPaise !== quoteData.amountPaise) {
+    payment.status = 'failed'
+    payment.activeServiceKey = undefined
+    payment.timeline.push({ status: 'failed', source: 'stale_quote', note: 'Superseded by updated service balance' })
+    await payment.save()
+    payment = null
+  }
   try { payment = await Payment.create({ paymentId: `PAY-${crypto.randomUUID()}`, hospital: hospitalId, patient: patient._id, serviceType, serviceReference: quoteData.service._id, amountPaise: quoteData.amountPaise, currency: hospital?.settings?.payment?.currency || 'INR', description: quoteData.description, status: 'pending', activeServiceKey, timeline: [{ status: 'created', source: 'api' }] }) } catch (error) { if (error.code === 11000) { const concurrent = await Payment.findOne({ activeServiceKey }); if (concurrent?.gatewayOrderId) return { payment: concurrent, hospital, simulated: concurrent.gatewayOrderId.startsWith('order_sim_') }; } throw error }
   if (allowSimulated) {
     payment.gatewayOrderId = `order_sim_${crypto.randomUUID()}`
@@ -45,6 +54,10 @@ async function submitRefundToGateway(refund, actorId, source) {
   const payment=await Payment.findById(refund.payment);if(!payment?.gatewayPaymentId)throw new Error('Captured gateway payment reference is unavailable')
   const reserved=await Refund.aggregate([{$match:{payment:payment._id,_id:{$ne:refund._id},status:{$in:['approved','processing']}}},{$group:{_id:null,total:{$sum:'$amountPaise'}}}]);if((reserved[0]?.total||0)+refund.amountPaise>payment.amountPaise-payment.refundPaise)throw new Error('Refund amount is no longer available')
   refund.status='approved';refund.approvedBy=actorId;refund.timeline.push({status:'approved',actor:actorId,source});await refund.save();refund.status='processing';refund.timeline.push({status:'processing',actor:actorId,source});await refund.save()
+  if (payment.gatewayPaymentId.startsWith('OFFLINE-') || (process.env.NODE_ENV !== 'production' && payment.gatewayPaymentId.startsWith('pay_sim_'))) {
+    const modeSource = payment.gatewayPaymentId.startsWith('OFFLINE-') ? 'offline_refund' : 'simulated_refund'
+    return finalizeRefund(refund, `RFD-${refund.refundId}`, modeSource)
+  }
   let response,gateway
   try{response=await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}/refund`,{method:'POST',headers:{Authorization:`Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}`,'Content-Type':'application/json'},body:JSON.stringify({amount:refund.amountPaise,notes:{refundId:refund.refundId,reason:refund.reason}})});gateway=await response.json()}catch(error){refund.status='failed';refund.timeline.push({status:'failed',actor:actorId,source:'gateway_transport'});await refund.save();throw error}
   if(!response.ok||!gateway.id||gateway.amount!==refund.amountPaise){refund.status='failed';refund.timeline.push({status:'failed',actor:actorId,source:'gateway'});await refund.save();throw new Error('Gateway did not accept the refund')}
@@ -54,7 +67,7 @@ async function submitRefundToGateway(refund, actorId, source) {
   await refund.save();return refund
 }
 
-router.post('/portal/:slug/orders', requirePatientPortal, orderLimit, [body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge']), body('serviceReference').isString().isLength({ min: 3, max: 80 })], async (req, res, next) => {
+router.post('/portal/:slug/orders', requirePatientPortal, orderLimit, [body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale']), body('serviceReference').isString().isLength({ min: 3, max: 80 })], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid payment details' })
     const canSimulate = process.env.NODE_ENV !== 'production' && !gatewayConfigured() && (process.env.RAZORPAY_MODE || 'test') === 'test'
@@ -114,7 +127,7 @@ router.get('/portal/:slug/invoices/:invoiceId.pdf', requirePatientPortal, async 
   try { const invoice = await Invoice.findOne({ _id: req.params.invoiceId, hospital: req.patientPortal.hospitalId, patient: req.patientPortal.patientId }).lean(); if (!invoice) return res.status(404).json({ success: false, message: 'Receipt not found' }); const logo=await loadReceiptLogo(invoice.hospitalSnapshot.logoUrl); const pdf = createTextPdf(invoice.hospitalSnapshot.name, [`Receipt ${invoice.invoiceNumber}`, invoice.hospitalSnapshot.address, `Patient: ${invoice.patientSnapshot.name} (${invoice.patientSnapshot.patientId})`, `Service: ${invoice.serviceDescription}`, `Amount paid: ${invoice.currency} ${(invoice.amountPaise / 100).toFixed(2)}`, `Payment: ${invoice.gatewayPaymentId || invoice.payment}`, `Date: ${invoice.paidAt.toISOString()}`],logo); res.setHeader('Content-Type','application/pdf'); res.setHeader('Content-Disposition',`attachment; filename="${invoice.invoiceNumber.replace(/[^A-Za-z0-9-]/g,'_')}.pdf"`); return res.send(pdf) } catch (error) { return next(error) }
 })
 
-router.post('/orders', protect, requirePermission('accounts:create'), orderLimit, [body('patientId').isMongoId(), body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge']), body('serviceReference').isMongoId()], async (req, res, next) => {
+router.post('/orders', protect, requirePermission('accounts:create'), orderLimit, [body('patientId').isMongoId(), body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale']), body('serviceReference').isMongoId()], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid payment details' })
     if (!gatewayConfigured()) return res.status(503).json({ success: false, message: 'Razorpay test mode is not configured' })
@@ -142,7 +155,7 @@ router.post('/verify', protect, requirePermission('accounts:create'), [body('raz
   } catch (error) { return next(error) }
 })
 
-router.post('/offline-payments', protect, requirePermission('accounts:create'), [body('patientId').isMongoId(), body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge']), body('serviceReference').isString().isLength({ min: 3, max: 80 }), body('amountPaise').isInt({ min: 1 }), body('paymentMethod').isIn(['cash','bank_transfer','card','upi']), body('referenceNumber').isString().trim().isLength({ min: 3, max: 100 })], async (req, res, next) => {
+router.post('/offline-payments', protect, requirePermission('accounts:create'), [body('patientId').isMongoId(), body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale']), body('serviceReference').isString().isLength({ min: 3, max: 80 }), body('amountPaise').isInt({ min: 1 }), body('paymentMethod').isIn(['cash','bank_transfer','card','upi']), body('referenceNumber').isString().trim().isLength({ min: 3, max: 100 })], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid offline payment details' })
     const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
@@ -180,7 +193,7 @@ router.get('/summary', protect, requirePermission('accounts:view'), async (req, 
   try {
     const filter = hospitalFilter(req, req.query.hospitalId), now = new Date(); const timezoneHospitalId=req.user.role==='super_admin'?req.query.hospitalId:req.user.hospital?._id; const timezoneHospital=timezoneHospitalId?await Hospital.findById(timezoneHospitalId).select('settings.timezone'):null; const timezone=timezoneHospital?.settings?.timezone||'Asia/Kolkata'; const today=zonedBoundary(now,timezone); const month=zonedBoundary(now,timezone,true)
     if (req.query.from || req.query.to) { filter.capturedAt = {}; if (req.query.from && Number.isNaN(Date.parse(req.query.from))) return res.status(400).json({ success:false,message:'Invalid start date' }); if (req.query.to && Number.isNaN(Date.parse(req.query.to))) return res.status(400).json({ success:false,message:'Invalid end date' }); if(req.query.from)filter.capturedAt.$gte=new Date(req.query.from);if(req.query.to)filter.capturedAt.$lte=new Date(req.query.to) }
-    if (req.query.serviceType && ['appointment','test_booking','admission','revisit','discharge'].includes(req.query.serviceType)) filter.serviceType = req.query.serviceType
+    if (req.query.serviceType && ['appointment','test_booking','admission','revisit','discharge','pharmacy_sale'].includes(req.query.serviceType)) filter.serviceType = req.query.serviceType
     const capturedFilter = { ...filter, status: { $in: ['captured','partially_refunded','refunded'] } }
     const expenseFilter = { ...hospitalFilter(req, req.query.hospitalId), status: 'approved' }; if (filter.capturedAt) expenseFilter.createdAt = filter.capturedAt
     const ledgerFilter = hospitalFilter(req, req.query.hospitalId); if (filter.capturedAt) ledgerFilter.createdAt = filter.capturedAt
@@ -248,8 +261,9 @@ router.get('/refunds', protect, requirePermission('accounts:view'), async (req, 
 router.post('/refunds/:id/approve', protect, requireAnyPermission('accounts:approve','accounts:manage'), async (req, res, next) => {
   try {
     const refund = await Refund.findOne({ _id: req.params.id, ...hospitalFilter(req, req.body.hospitalId) }); if (!refund) return res.status(404).json({ success: false, message: 'Refund request not found' }); if (refund.status !== 'requested') return res.status(409).json({ success: false, message: 'Refund request is not awaiting approval' })
-    try { await submitRefundToGateway(refund,req.user._id,'approval') } catch(error) { return res.status(error.message==='Refund amount is no longer available'?409:502).json({success:false,message:error.message,data:{refund}}) }
-    await recordAudit(req, { action: 'accounts.refund.approve', hospital: refund.hospital, resource: 'Refund', resourceId: refund._id }); return res.json({ success: true, data: { refund } })
+    let resultRefund = refund
+    try { resultRefund = await submitRefundToGateway(refund,req.user._id,'approval') } catch(error) { return res.status(error.message==='Refund amount is no longer available'?409:502).json({success:false,message:error.message,data:{refund}}) }
+    await recordAudit(req, { action: 'accounts.refund.approve', hospital: refund.hospital, resource: 'Refund', resourceId: refund._id }); return res.json({ success: true, data: { refund: resultRefund } })
   } catch (error) { return next(error) }
 })
 router.post('/refunds/:id/reject', protect, requireAnyPermission('accounts:approve','accounts:manage'), async (req, res, next) => {
@@ -301,6 +315,37 @@ router.get('/reconciliation', protect, requirePermission('accounts:manage'), asy
   for(const refund of localRefunds){const payment=byPayment.get(String(refund.payment))||await Payment.findOne({_id:refund.payment,...filter}).lean();if(!payment?.gatewayPaymentId){gatewayFindings.push({type:'refund_missing_gateway_payment',refundId:refund.refundId});continue}try{const response=await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}/refunds`,{headers:{Authorization:auth},signal:AbortSignal.timeout(8000)});if(!response.ok){gatewayFindings.push({type:response.status===404?'gateway_refund_records_missing':'gateway_api_failure',refundId:refund.refundId,httpStatus:response.status});continue}const payload=await response.json(),items=payload.items||[],remote=items.find(x=>x.id===refund.gatewayRefundId);if(!remote){gatewayFindings.push({type:'gateway_refund_missing',refundId:refund.refundId});continue}if(remote.amount!==refund.amountPaise||remote.payment_id!==payment.gatewayPaymentId||remote.status!==(refund.status==='processed'?'processed':refund.status))gatewayFindings.push({type:'gateway_refund_mismatch',refundId:refund.refundId,localStatus:refund.status,gatewayStatus:remote.status});const entry=await LedgerEntry.findOne({hospital:refund.hospital,referenceId:refund._id,entryType:'refund_issued'}).select('debitPaise').lean();if(refund.status==='processed'&&(!entry||entry.debitPaise!==refund.amountPaise))gatewayFindings.push({type:'gateway_refund_ledger_mismatch',refundId:refund.refundId})}catch{gatewayFindings.push({type:'gateway_api_failure',refundId:refund.refundId})}}
   return res.json({success:true,data:{mode:'gateway_backed',label:'Razorpay Test Mode gateway-backed reconciliation (read-only)',status:gatewayFindings.length||discrepancies.length?'discrepancy':'reconciled',databaseDiscrepancies:discrepancies,gatewayDiscrepancies:gatewayFindings,checkedPayments:localPayments.length,checkedRefunds:localRefunds.length,limit:100}})
 }catch(error){return next(error)}})
+
+router.get('/reconciliation/exceptions', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try {
+    const filter = { ...hospitalFilter(req, req.query.hospitalId), 'timeline.status': 'reconciliation_exception' }
+    const rows = await Payment.find(filter).populate('patient', 'patientId fullName').sort({ updatedAt: -1 }).limit(100).lean()
+    const exceptions = rows.map((p) => ({
+      ...p,
+      resolved: (p.timeline || []).some((e) => e.status === 'reconciliation_resolved'),
+    }))
+    return res.json({ success: true, data: { exceptions } })
+  } catch (error) { return next(error) }
+})
+
+router.post('/reconciliation/exceptions/:paymentId/resolve', protect, requirePermission('accounts:manage'), [
+  body('resolution').isIn(['refunded', 'credited', 'adjusted']),
+  body('note').trim().isLength({ min: 3, max: 500 }),
+], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Resolution and note are required' })
+    const ref = mongoose.isValidObjectId(req.params.paymentId) ? [{ _id: req.params.paymentId }] : []
+    const payment = await Payment.findOne({ $or: [...ref, { paymentId: req.params.paymentId }], ...hospitalFilter(req, req.body.hospitalId), 'timeline.status': 'reconciliation_exception' })
+    if (!payment) return res.status(404).json({ success: false, message: 'Reconciliation exception not found' })
+    if ((payment.timeline || []).some((e) => e.status === 'reconciliation_resolved')) {
+      return res.status(409).json({ success: false, message: 'Reconciliation exception is already resolved' })
+    }
+    payment.timeline.push({ status: 'reconciliation_resolved', source: 'accounts_review', note: `${req.body.resolution}: ${req.body.note.trim()}` })
+    await payment.save()
+    await recordAudit(req, { action: 'accounts.reconciliation.resolved', hospital: payment.hospital, resource: 'Payment', resourceId: payment._id })
+    return res.json({ success: true, data: { payment } })
+  } catch (error) { return next(error) }
+})
 
 router.post('/webhook', async (req, res) => {
   const raw = req.body; const secret = process.env.RAZORPAY_WEBHOOK_SECRET

@@ -356,25 +356,59 @@ router.post('/hospitals/:slug/patient-mobile/verify', requirePatientPortal, veri
 router.get('/hospitals/:slug/my-appointments', requirePatientPortal, async (req, res, next) => {
   try {
     const { hospitalId, patientId } = req.patientPortal
-    const appointments = await Appointment.find({ hospital: hospitalId, patient: patientId })
-      .select('appointmentId appointmentDate slotStart tokenNumber bookingStatus paymentStatus checkedInAt followUpDate followUpInstructions recommendedTests admissionRecommended slotReserved bookedAt cancelledAt doctor department')
+    const rows = await Appointment.find({ hospital: hospitalId, patient: patientId })
+      .select('appointmentId appointmentDate slotStart appointmentType tokenNumber bookingStatus queueStatus paymentStatus clinicalStatus clinicalFinalizedAt checkedInAt diagnosis followUpDate followUpInstructions recommendedTests admissionRecommended admissionRecommendationRef slotReserved bookedAt cancelledAt doctor department')
       .populate({ path: 'doctor', select: 'doctorId fullName specialization qualification consultationFees' })
       .populate({ path: 'department', select: 'name' })
       .sort({ appointmentDate: -1, slotStart: 1 }).limit(50).lean()
+    const appointments = rows.map(row => {
+      const finalized = row.clinicalStatus === 'finalized' || row.bookingStatus === 'completed'
+      return {
+        ...row,
+        diagnosis: finalized ? (row.diagnosis || '') : '',
+        followUpDate: finalized ? row.followUpDate : null,
+        followUpInstructions: finalized ? (row.followUpInstructions || '') : '',
+        recommendedTests: finalized ? (row.recommendedTests || []) : [],
+        admissionRecommended: finalized ? Boolean(row.admissionRecommended) : false,
+        admissionRecommendationRef: finalized ? (row.admissionRecommendationRef || '') : '',
+      }
+    })
     return res.json({ success: true, data: { appointments } })
   } catch (error) { return next(error) }
 })
 router.get('/hospitals/:slug/my-prescriptions', requirePatientPortal, async (req, res, next) => {
   try {
     const { hospitalId, patientId } = req.patientPortal
-    const { Prescription } = require('../models/Operations')
-    const prescriptions = await Prescription.find({ hospital: hospitalId, patient: patientId, status: 'active' })
-      .select('consultationReference status finalizedAt revisionNumber items createdAt doctor')
-      .populate({ path: 'doctor', select: 'doctorId fullName specialization' })
-      .sort({ finalizedAt: -1, createdAt: -1 })
-      .limit(50)
-      .lean()
-    return res.json({ success: true, data: { prescriptions } })
+    const { Prescription, DispensingEvent } = require('../models/Operations')
+    const [prescriptions, dispensings] = await Promise.all([
+      Prescription.find({ hospital: hospitalId, patient: patientId, status: 'active' })
+        .select('consultationReference status finalizedAt revisionNumber items createdAt doctor')
+        .populate({ path: 'doctor', select: 'doctorId fullName specialization' })
+        .sort({ finalizedAt: -1, createdAt: -1 })
+        .limit(50)
+        .lean(),
+      DispensingEvent.find({ hospital: hospitalId, patient: patientId })
+        .select('prescription receiptNumber totalAmount totalPaise amountPaidPaise paymentStatus items.medicine items.medicineName items.quantity items.unitPrice occurredAt')
+        .sort({ occurredAt: -1 })
+        .limit(50)
+        .lean(),
+    ])
+    const dispensedByRxMed = new Map()
+    for (const d of dispensings) {
+      for (const it of d.items || []) {
+        const key = `${d.prescription}:${it.medicine}`
+        dispensedByRxMed.set(key, (dispensedByRxMed.get(key) || 0) + it.quantity)
+      }
+    }
+    const enriched = prescriptions.map(rx => ({
+      ...rx,
+      items: (rx.items || []).map(it => {
+        const dispensed = dispensedByRxMed.get(`${rx._id}:${it.medicine}`) || 0
+        return { ...it, dispensedQuantity: dispensed, remainingQuantity: Math.max(0, it.quantity - dispensed) }
+      }),
+      dispensings: dispensings.filter(d => String(d.prescription) === String(rx._id)),
+    }))
+    return res.json({ success: true, data: { prescriptions: enriched, pharmacyBills: dispensings } })
   } catch (error) { return next(error) }
 })
 router.post('/hospitals/:slug/appointments', requirePatientPortal, [body('doctorId').trim().isLength({ min: 4, max: 40 }), body('date').matches(/^\d{4}-\d{2}-\d{2}$/), body('slotStart').matches(/^([01]\d|2[0-3]):[0-5]\d$/)], async (req, res, next) => {

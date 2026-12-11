@@ -106,14 +106,20 @@ async function seedDemo({ uri, publicPortalBase = 'http://192.168.0.114:3000' } 
       }
 
       const staffAccounts = [
-        { role: 'receptionist', email: `reception@${hSpec.domain}`, name: `${hSpec.code} Reception`, perms: ['dashboard:view', 'patients:view', 'patients:create', 'patients:edit', 'appointments:view', 'appointments:create', 'appointments:edit', 'revisits:view', 'doctors:view', 'departments:view'] },
+        { role: 'receptionist', email: `reception@${hSpec.domain}`, name: `${hSpec.code} Reception`, perms: ['dashboard:view', 'patients:view', 'patients:create', 'patients:edit', 'appointments:view', 'appointments:create', 'appointments:edit', 'revisits:view', 'doctors:view', 'departments:view', 'tests:view', 'tests:create'] },
         { role: 'lab_staff', email: `lab@${hSpec.domain}`, name: `${hSpec.code} Lab Staff`, perms: ['dashboard:view', 'tests:view', 'tests:edit', 'tests:manage', 'tests:approve'] },
-        { role: 'ward_manager', email: `ward@${hSpec.domain}`, name: `${hSpec.code} Admission & Discharge`, perms: ['dashboard:view', 'admissions:view', 'admissions:edit', 'admissions:manage', 'discharges:view', 'discharges:edit', 'discharges:manage'] },
-        { role: 'accountant', email: `accounts@${hSpec.domain}`, name: `${hSpec.code} Accounts`, perms: ['dashboard:view', 'accounts:view', 'accounts:edit', 'accounts:manage', 'reports:view', 'discharges:view'] },
+        { role: 'ward_manager', email: `ward@${hSpec.domain}`, name: `${hSpec.code} Admission & Discharge`, perms: ['dashboard:view', 'admissions:view', 'admissions:edit', 'admissions:manage', 'discharges:view', 'discharges:edit', 'discharges:manage', 'nursing:view', 'nursing:manage'] },
+        { role: 'nursing_staff', email: `nurse@${hSpec.domain}`, name: `${hSpec.code} Nursing Staff`, perms: [], assignedWardCategories: ['general_ward'] },
+        { role: 'hr_manager', email: `hr@${hSpec.domain}`, name: `${hSpec.code} HR Manager`, perms: [] },
+        { role: 'accountant', email: `accounts@${hSpec.domain}`, name: `${hSpec.code} Accounts`, perms: ['dashboard:view', 'accounts:view', 'accounts:create', 'accounts:edit', 'accounts:manage', 'reports:view', 'discharges:view'] },
       ]
       for (const s of staffAccounts) {
-        if (!await User.exists({ email: s.email })) {
-          await User.create({ name: s.name, email: s.email, password: hashPass, role: s.role, hospital: hospital._id, customPermissions: s.perms })
+        const existingStaff = await User.findOne({ email: s.email })
+        if (!existingStaff) {
+          await User.create({ name: s.name, email: s.email, password: hashPass, role: s.role, hospital: hospital._id, customPermissions: s.perms, ...(s.assignedWardCategories ? { assignedWardCategories: s.assignedWardCategories } : {}) })
+        } else if ((s.role === 'receptionist' && !existingStaff.customPermissions?.includes('tests:create')) || (s.role === 'accountant' && !existingStaff.customPermissions?.includes('accounts:create')) || (s.role === 'ward_manager' && !existingStaff.customPermissions?.includes('nursing:manage'))) {
+          existingStaff.customPermissions = s.perms
+          await existingStaff.save()
         }
       }
 
@@ -126,6 +132,7 @@ async function seedDemo({ uri, publicPortalBase = 'http://192.168.0.114:3000' } 
           dept = await Department.create({ hospital: hospital._id, name: d.dept, slug: deptSlug, description: d.desc })
         }
         const docEmail = `doctor${i + 1}@${hSpec.domain}`
+        const docPerms = ['dashboard:view', 'appointments:view', 'appointments:edit', 'revisits:view', 'tests:view', 'tests:create', 'admissions:view', 'admissions:approve', 'discharges:view', 'discharges:edit', 'discharges:approve', 'patients:view', 'pharmacy:view', 'pharmacy:create', 'pharmacy:manage']
         let docUser = await User.findOne({ email: docEmail })
         if (!docUser) {
           docUser = await User.create({
@@ -135,8 +142,11 @@ async function seedDemo({ uri, publicPortalBase = 'http://192.168.0.114:3000' } 
             role: 'doctor',
             hospital: hospital._id,
             department: dept._id,
-            customPermissions: ['dashboard:view', 'appointments:view', 'appointments:edit', 'revisits:view', 'tests:view', 'tests:create', 'admissions:view', 'admissions:approve', 'discharges:view', 'discharges:edit', 'discharges:approve', 'patients:view', 'pharmacy:view', 'pharmacy:create', 'pharmacy:manage'],
+            customPermissions: docPerms,
           })
+        } else if (!docUser.customPermissions?.includes('pharmacy:view') || !docUser.customPermissions?.includes('tests:view')) {
+          docUser.customPermissions = docPerms
+          await docUser.save()
         }
         let doc = await Doctor.findOne({ hospital: hospital._id, user: docUser._id })
         if (!doc) {

@@ -18,7 +18,7 @@ const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'
 const staffRoles = [
   ['doctor', 'Doctor'], ['receptionist', 'Receptionist'], ['accountant', 'Accountant'],
   ['lab_staff', 'Laboratory staff'], ['pharmacist', 'Pharmacist'], ['ward_manager', 'Ward manager'],
-  ['inventory_manager', 'Inventory manager'], ['hr_manager', 'HR manager'],
+  ['nursing_staff', 'Nursing staff'], ['inventory_manager', 'Inventory manager'], ['hr_manager', 'HR manager'],
 ]
 const configs = {
   patients: { title: 'Patients', singular: 'Patient', icon: Users, service: patientService, collection: 'patients', idKey: 'patientId', fields: [
@@ -539,7 +539,7 @@ function DirectoryTable({ module, rows, onView, onEdit, onToggle, onViewDoctors,
   const timezone = user?.hospital?.settings?.timezone || 'Asia/Kolkata'
   const columns = module === 'patients' ? ['Patient', 'Mobile', 'Gender', 'Registered', 'Status'] : module === 'doctors' ? ['Doctor', 'Department', 'Contact', 'Fees', 'Status'] : module === 'departments' ? ['Department', 'Doctors', 'Members', 'Department head', 'Description', 'Status'] : ['Staff member', 'Role', 'Department', 'Contact', 'Permissions', 'Status']
   const can = (permission) => user?.role === 'super_admin' || user?.permissions?.includes('*') || user?.permissions?.includes(permission)
-  return <div className="directory-table-wrap"><table className="directory-table"><thead><tr>{columns.map((column) => <th key={column}>{t(column)}</th>)}<th><span className="sr-only-fixed">{t('Actions')}</span></th></tr></thead><tbody>{rows.map((row) => <tr key={row._id}>
+  return <div className="directory-table-wrap"><table className="directory-table"><thead><tr>{columns.map((column) => <th key={column}>{t(column)}</th>)}<th><span className="sr-only-fixed">{t('Actions')}</span></th></tr></thead><tbody>{rows.map((row) => <tr key={row._id || row.id || row.employeeId || row.patientId || row.doctorId}>
     {module === 'patients' && <><td><div className="directory-person"><span className="directory-avatar patient-avatar"><Users size={15} /></span><span><b>{row.fullName}</b><small>{row.patientId}</small></span></div></td><td>{row.mobile}</td><td className="capitalize">{t(row.gender?.replaceAll('_', ' '))}</td><td>{row.registrationDate ? formatDate(row.registrationDate, config.language, { timeZone: timezone }) : '-'}</td></>}
     {module === 'doctors' && <><td><div className="directory-person">{row.profilePhoto ? <img className="doctor-avatar" src={row.profilePhoto} alt="" /> : <span className="directory-avatar"><UserRound size={15} /></span>}<span><b>{row.fullName}</b><small>{row.doctorId}</small></span></div></td><td>{row.department?.name || '-'}</td><td>{row.mobile}<small className="table-secondary">{row.email}</small></td><td>{formatCurrency(Number(row.consultationFees), config.language, 'INR', { maximumFractionDigits: 0 })}</td></>}
     {module === 'departments' && <><td><div className="directory-person"><span className="directory-avatar department-avatar"><Building2 size={15} /></span><span><b>{row.name}</b><small>{row.slug}</small></span></div></td><td><button className="doctor-count-link" onClick={() => onViewDoctors(row)}>{formatNumber(row.doctorCount || 0, config.language)} {t('doctors')}</button></td><td><button className="doctor-count-link" onClick={() => onViewStaff(row)}>{formatNumber(row.memberCount || 0, config.language)} {t('members')}</button></td><td>{row.head?.name || '-'}</td><td className="description-cell">{row.description || '-'}</td></>}

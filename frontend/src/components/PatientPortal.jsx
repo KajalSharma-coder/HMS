@@ -1457,10 +1457,15 @@ export default function PatientPortal() {
                   <span>{t.appointmentId}: {a.appointmentId} · {t.token}: {a.tokenNumber}</span>
                   <span>{t.consultationFee}: {formatAmount(a.doctor?.consultationFees)}</span>
                   <span>{t.bookingStatus}: {translate(lang, a.bookingStatus)} · {t.paymentStatus}: {translate(lang, payment?.status || a.paymentStatus)}</span>
+                  {a.queueStatus && <span>{lang === 'hi' ? 'कतार स्थिति' : 'Queue'}: {translate(lang, a.queueStatus)}</span>}
+                  {a.diagnosis && <span>{lang === 'hi' ? 'निदान' : 'Diagnosis'}: {a.diagnosis}</span>}
                   {a.followUpDate && <span>{lang === 'hi' ? 'अगली विज़िट' : 'Follow-up'}: {formatPortalDate(a.followUpDate)}</span>}
                   {a.followUpInstructions && <span>{lang === 'hi' ? 'निर्देश' : 'Instructions'}: {a.followUpInstructions}</span>}
                   {Array.isArray(a.recommendedTests) && a.recommendedTests.length > 0 && (
                     <span>{lang === 'hi' ? 'सुझाए गए टेस्ट' : 'Recommended tests'}: {a.recommendedTests.join(', ')}</span>
+                  )}
+                  {a.admissionRecommended && (
+                    <span>{lang === 'hi' ? 'भर्ती अनुशंसा' : 'Admission recommended'}{a.admissionRecommendationRef ? ` (${a.admissionRecommendationRef})` : ''}</span>
                   )}
                   {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
                   {a.bookingStatus !== 'cancelled' && a.paymentStatus !== 'paid' && payment?.status !== 'authorized' && (
@@ -1485,9 +1490,23 @@ export default function PatientPortal() {
                 <span>{formatPortalDate(rx.finalizedAt || rx.createdAt)} · {lang === 'hi' ? `संस्करण ${rx.revisionNumber || 1}` : `Rev ${rx.revisionNumber || 1}`}</span>
                 {(rx.items || []).map((it, idx) => (
                   <span key={idx}>
-                    {it.medicineName}{it.strength ? ` (${it.strength})` : ''} · {it.dosage}{it.frequency ? ` · ${it.frequency}` : ''}{it.duration ? ` · ${it.duration}` : ''} ({lang === 'hi' ? 'मात्रा' : 'Qty'}: {it.quantity}){it.instructions ? ` — ${it.instructions}` : ''}
+                    {it.medicineName}{it.strength ? ` (${it.strength})` : ''} · {it.dosage}{it.frequency ? ` · ${it.frequency}` : ''}{it.duration ? ` · ${it.duration}` : ''} ({lang === 'hi' ? 'मात्रा' : 'Qty'}: {it.quantity}{it.remainingQuantity !== undefined ? ` · ${lang === 'hi' ? 'शेष' : 'Remaining'}: ${it.remainingQuantity}` : ''}){it.instructions ? ` — ${it.instructions}` : ''}
                   </span>
                 ))}
+                {(rx.dispensings || []).map((d) => {
+                  const payment = myPayments.find((p) => p.serviceType === 'pharmacy_sale' && String(p.serviceReference) === String(d._id))
+                  return (
+                    <div key={d._id} style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid #e2e8f0', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span>{d.receiptNumber} · {formatAmount(d.totalAmount)} · {translate(lang, payment?.status || d.paymentStatus || 'pending')}</span>
+                      {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
+                      {d.paymentStatus !== 'paid' && payment?.status !== 'authorized' && (
+                        <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('pharmacy_sale', d.receiptNumber)}>
+                          <CreditCard size={13} />{lang === 'hi' ? 'बिल भुगतान करें' : 'Pay pharmacy bill'}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
               </article>
             )) : <p className="portal-care-empty">{lang === 'hi' ? 'कोई अंतिम प्रिस्क्रिप्शन उपलब्ध नहीं है।' : 'No finalized prescriptions available yet.'}</p>}
           </div>
@@ -1501,8 +1520,11 @@ export default function PatientPortal() {
               const payment = myPayments.find((p) => p.serviceType === 'test_booking' && String(p.serviceReference) === String(b._id))
               return (
                 <article className="portal-ticket" key={b.bookingId}>
-                  <strong>{t.testBookingId}: {b.bookingId}</strong>
+                  <strong>{t.testBookingId}: {b.bookingId}{b.sampleId ? ` · ${b.sampleId}` : ''}</strong>
                   <span>{b.items.map((i) => i.name).join(' · ')}</span>
+                  {b.items.some((i) => i.preparationInstructions) && (
+                    <span>{lang === 'hi' ? 'तैयारी निर्देश' : 'Preparation'}: {b.items.map((i) => i.preparationInstructions).filter(Boolean).join('; ')}</span>
+                  )}
                   <span>{formatPortalDate(b.preferredDate)} · {b.slotStart}</span>
                   <span>{t.testFees}: {formatAmount(b.totalAmount)}</span>
                   <span>{t.testStatus}: {formatTestBookingStatus(b.bookingStatus, lang)} · {t.paymentStatus}: {translate(lang, payment?.status || b.paymentStatus)}</span>

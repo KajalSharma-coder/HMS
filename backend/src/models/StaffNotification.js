@@ -9,8 +9,10 @@ const staffNotificationSchema = new mongoose.Schema(
     serviceType: {
       type: String,
       required: true,
-      enum: ['appointment', 'test_booking', 'admission', 'revisit', 'discharge', 'payment', 'pharmacy', 'activation'],
+      enum: ['appointment', 'test_booking', 'admission', 'revisit', 'discharge', 'payment', 'pharmacy', 'activation', 'hr', 'task', 'announcement'],
     },
+    isAnnouncement: { type: Boolean, default: false },
+    acknowledgedBy: [{ user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, at: { type: Date, default: Date.now } }],
     referenceId: { type: String, required: true, trim: true, maxlength: 80 },
     title: { type: String, required: true, trim: true, maxlength: 160 },
     message: { type: String, required: true, trim: true, maxlength: 400 },

@@ -12,7 +12,19 @@ import {
 } from 'lucide-react'
 import { useCustomization } from '../../customization/useCustomization'
 import { formatCurrency, formatDateTime, formatNumber } from '../../i18n/messages'
+import { RoleDashboardContent } from './RoleDashboards'
 import './DashboardHome.css'
+
+const DEDICATED_ROLES = new Set([
+  'doctor',
+  'receptionist',
+  'lab_staff',
+  'pharmacist',
+  'ward_manager',
+  'accountant',
+  'inventory_manager',
+  'hr_manager',
+])
 
 export default function DashboardHome({ user, stats, loading, error, onRetry, onNavigate, language = 'en' }) {
   const { t } = useCustomization()
@@ -41,7 +53,7 @@ export default function DashboardHome({ user, stats, loading, error, onRetry, on
     { key: 'admissions', label: t('Pending admissions'), nav: 'Admission & Discharge', tab: 'Admissions', intent: { status: 'requested' }, permission: 'admissions:view', moduleKey: 'admissions', icon: BedDouble },
     { key: 'discharges', label: t('Pending discharges'), nav: 'Admission & Discharge', tab: 'Discharges', intent: {}, permission: 'discharges:view', moduleKey: 'discharges', icon: FileCheck2 },
     { key: 'laboratory', label: t('Pending lab tests'), nav: 'Laboratory', tab: '', intent: {}, permission: 'tests:view', moduleKey: 'tests', icon: FlaskConical },
-    { key: 'pharmacy', label: t('Active prescriptions'), nav: 'Pharmacy & Inventory', tab: 'Prescriptions', intent: {}, permission: 'pharmacy:view', moduleKey: 'pharmacy', icon: ClipboardList },
+    { key: 'pharmacy', label: t('Active prescriptions'), nav: 'Pharmacy & Inventory', tab: 'Dispensing', intent: {}, permission: 'pharmacy:view', moduleKey: 'pharmacy', icon: ClipboardList },
     { key: 'inventory', label: t('Inventory alerts'), nav: 'Pharmacy & Inventory', tab: 'Inventory', intent: {}, permission: 'inventory:view', moduleKey: 'inventory', icon: Clock3 },
   ].filter((item) => allowed(item.permission) && moduleEnabled(item.moduleKey))
 
@@ -62,7 +74,21 @@ export default function DashboardHome({ user, stats, loading, error, onRetry, on
         </div>
       )}
 
-      {/* 2. Four Compact KPI Cards */}
+      {DEDICATED_ROLES.has(user?.role) ? (
+        <RoleDashboardContent
+          role={user.role}
+          stats={stats}
+          loading={loading}
+          error={error}
+          onNavigate={onNavigate}
+          allowed={allowed}
+          moduleEnabled={moduleEnabled}
+          language={language}
+          t={t}
+        />
+      ) : (
+        <>
+          {/* 2. Four Compact KPI Cards */}
       {kpiCards.length > 0 && (
         <section className="hd-kpi-grid" aria-label={t('Key hospital metrics')}>
           {kpiCards.map(({ key, label, value, icon: Icon, money }) => (
@@ -171,6 +197,8 @@ export default function DashboardHome({ user, stats, loading, error, onRetry, on
           )}
         </section>
       </div>
+        </>
+      )}
     </div>
   )
 }
