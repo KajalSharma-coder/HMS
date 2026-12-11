@@ -1,5 +1,6 @@
 const { Router } = require('express')
 const express = require('express')
+const mongoose = require('mongoose')
 const { body, validationResult } = require('express-validator')
 const Hospital = require('../models/Hospital')
 const User = require('../models/User')
@@ -10,6 +11,7 @@ const Appointment = require('../models/Appointment')
 const { protect, requireRoles } = require('../middleware/auth')
 const { presets, safeTheme, safeLayout, validPaletteColor, resolveAppearance, canManageHospital } = require('../config/appearance')
 const { storeHospitalImage } = require('../utils/hospitalBrandingFiles')
+const { nextIdentifier } = require('../services/sequence')
 const router = Router()
 router.use(protect)
 function canAccessHospital(req, id) { return req.user.role === 'super_admin' || String(req.user.hospital?._id) === String(id) }
@@ -156,21 +158,90 @@ router.get('/platform/overview', requireRoles('super_admin'), async (req, res, n
   } catch (error) { return next(error) }
 })
 
+router.get('/administrators', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1)
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20))
+    const filter = { role: 'hospital_admin' }
+    if (req.query.hospital) {
+      if (!mongoose.isValidObjectId(req.query.hospital)) return badFields(res, 'Invalid hospital id')
+      filter.hospital = req.query.hospital
+    }
+    if (req.query.status === 'active') filter.isActive = true
+    if (req.query.status === 'inactive') filter.isActive = false
+    const search = String(req.query.search || '').trim().slice(0, 80)
+    if (search) {
+      const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      filter.$or = [
+        { name: new RegExp(safe, 'i') },
+        { email: new RegExp(safe, 'i') },
+        { employeeId: new RegExp(safe, 'i') },
+        { mobile: new RegExp(safe, 'i') },
+      ]
+    }
+    const [rows, total, allTotal, allActive] = await Promise.all([
+      User.find(filter)
+        .select('name email mobile employeeId role isActive mustChangePassword hospital createdAt lastLoginAt')
+        .populate('hospital', 'name code isActive')
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      User.countDocuments(filter),
+      User.countDocuments({ role: 'hospital_admin' }),
+      User.countDocuments({ role: 'hospital_admin', isActive: true }),
+    ])
+    return res.json({
+      success: true,
+      data: {
+        administrators: rows,
+        summary: { total: allTotal, active: allActive, inactive: allTotal - allActive },
+        pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+      },
+    })
+  } catch (error) { return next(error) }
+})
+
 router.get('/:id/administrators', requireRoles('super_admin'), async (req, res, next) => {
   try {
-    const rows = await User.find({ hospital: req.params.id, role: 'hospital_admin' }).select('name email role isActive authVersion createdAt lastLoginAt').sort({ createdAt: 1 }).lean()
+    const rows = await User.find({ hospital: req.params.id, role: 'hospital_admin' }).select('name email mobile employeeId role isActive mustChangePassword authVersion createdAt lastLoginAt').sort({ createdAt: 1 }).lean()
     return res.json({ success: true, data: { administrators: rows } })
   } catch (error) { return next(error) }
 })
 
-router.post('/:id/administrators', requireRoles('super_admin'), [body('name').trim().isLength({ min: 2, max: 100 }), body('email').isEmail().normalizeEmail(), body('password').isString().isLength({ min: 10, max: 128 })], async (req, res, next) => {
+router.post('/:id/administrators', requireRoles('super_admin'), [body('name').trim().isLength({ min: 2, max: 100 }), body('email').isEmail().normalizeEmail(), body('password').isString().isLength({ min: 10, max: 128 }), body('mobile').optional({ values: 'falsy' }).matches(/^[+\d][\d\s().-]{6,22}$/), body('isActive').optional().isBoolean()], async (req, res, next) => {
   try {
-    if (!validationResult(req).isEmpty()) return badFields(res, 'Check administrator name, email, and password')
+    if (!validationResult(req).isEmpty()) return badFields(res, 'Check administrator name, email, mobile, and password')
     const hospital = await Hospital.findOne({ _id: req.params.id, isActive: true }).select('_id')
     if (!hospital) return res.status(404).json({ success: false, message: 'Active hospital not found' })
-    const admin = await User.create({ name: req.body.name, email: req.body.email, password: await User.hashPassword(req.body.password), role: 'hospital_admin', hospital: hospital._id })
-    await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: 'hospital.administrator.create', resource: 'User', resourceId: String(admin._id), ip: req.ip, metadata: { role: admin.role } })
-    return res.status(201).json({ success: true, data: { administrator: { id: admin._id, name: admin.name, email: admin.email, role: admin.role, isActive: admin.isActive } } })
+    const employeeId = await nextIdentifier('ADM')
+    const isActive = req.body.isActive !== undefined ? Boolean(req.body.isActive) : true
+    const admin = await User.create({ name: req.body.name, email: req.body.email, mobile: req.body.mobile || '', employeeId, password: await User.hashPassword(req.body.password), mustChangePassword: true, role: 'hospital_admin', hospital: hospital._id, isActive })
+    await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: 'hospital.administrator.create', resource: 'User', resourceId: String(admin._id), ip: req.ip, metadata: { role: admin.role, employeeId } })
+    return res.status(201).json({ success: true, data: { administrator: { id: admin._id, _id: admin._id, name: admin.name, email: admin.email, mobile: admin.mobile, employeeId: admin.employeeId, role: admin.role, isActive: admin.isActive, mustChangePassword: admin.mustChangePassword, createdAt: admin.createdAt } } })
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ success: false, message: 'An account with this email already exists' })
+    return next(error)
+  }
+})
+
+router.put('/:id/administrators/:adminId', requireRoles('super_admin'), [body('name').optional().trim().isLength({ min: 2, max: 100 }), body('email').optional().isEmail().normalizeEmail(), body('mobile').optional({ values: 'falsy' }).matches(/^[+\d][\d\s().-]{6,22}$/), body('hospitalId').optional().isMongoId()], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return badFields(res, 'Check administrator details')
+    const admin = await User.findOne({ _id: req.params.adminId, hospital: req.params.id, role: 'hospital_admin' })
+    if (!admin) return res.status(404).json({ success: false, message: 'Hospital administrator not found' })
+    if (req.body.name !== undefined) admin.name = req.body.name
+    if (req.body.email !== undefined) admin.email = req.body.email
+    if (req.body.mobile !== undefined) admin.mobile = req.body.mobile || ''
+    if (req.body.hospitalId && String(req.body.hospitalId) !== String(admin.hospital)) {
+      const targetHospital = await Hospital.findOne({ _id: req.body.hospitalId, isActive: true }).select('_id')
+      if (!targetHospital) return res.status(404).json({ success: false, message: 'Target active hospital not found' })
+      admin.hospital = targetHospital._id
+      admin.authVersion = (admin.authVersion || 0) + 1
+    }
+    await admin.save()
+    await AuditLog.create({ actor: req.user._id, hospital: admin.hospital, action: 'hospital.administrator.update', resource: 'User', resourceId: String(admin._id), ip: req.ip })
+    return res.json({ success: true, data: { administrator: { id: admin._id, _id: admin._id, name: admin.name, email: admin.email, mobile: admin.mobile, employeeId: admin.employeeId, role: admin.role, isActive: admin.isActive, hospital: admin.hospital } } })
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ success: false, message: 'An account with this email already exists' })
     return next(error)
@@ -193,7 +264,7 @@ router.post('/:id/administrators/:adminId/reset-password', requireRoles('super_a
     if (!validationResult(req).isEmpty()) return badFields(res, 'Password must be at least 10 characters')
     const admin = await User.findOne({ _id: req.params.adminId, hospital: req.params.id, role: 'hospital_admin' })
     if (!admin) return res.status(404).json({ success: false, message: 'Hospital administrator not found' })
-    admin.password = await User.hashPassword(req.body.password); admin.authVersion = (admin.authVersion || 0) + 1; await admin.save()
+    admin.password = await User.hashPassword(req.body.password); admin.mustChangePassword = true; admin.authVersion = (admin.authVersion || 0) + 1; await admin.save()
     await AuditLog.create({ actor: req.user._id, hospital: req.params.id, action: 'hospital.administrator.password_reset', resource: 'User', resourceId: String(admin._id), ip: req.ip })
     return res.json({ success: true, message: 'Administrator password reset; sign in again.' })
   } catch (error) { return next(error) }

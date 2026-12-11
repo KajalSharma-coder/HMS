@@ -1,6 +1,7 @@
 const mongoose = require('mongoose')
 const schema = new mongoose.Schema({
   hospital: { type: mongoose.Schema.Types.ObjectId, ref: 'Hospital', required: true, index: true },
+  name: { type: String, trim: true, maxlength: 80, default: '' },
   roomNumber: { type: String, required: true, trim: true, uppercase: true, maxlength: 30 },
   floor: { type: String, trim: true, maxlength: 40, default: '' },
   category: { type: String, required: true },

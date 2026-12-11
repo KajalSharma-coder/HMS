@@ -56,12 +56,22 @@ async function normalizedItems(hospital, rawItems) {
   if (!Array.isArray(rawItems) || !rawItems.length || rawItems.length > 30) throw Object.assign(new Error('Add between one and 30 prescribed medicines'), { status: 400 })
   const ids = rawItems.map(item => item.medicine)
   if (ids.some(id => !validId(id))) throw Object.assign(new Error('Invalid medicine reference'), { status: 400 })
-  const medicines = await Medicine.find({ _id: { $in: ids }, hospital, isActive: true }).select('_id name').lean()
+  const medicines = await Medicine.find({ _id: { $in: ids }, hospital, isActive: true }).select('_id name strength').lean()
   if (medicines.length !== new Set(ids.map(String)).size) throw Object.assign(new Error('Prescription contains an unavailable medicine'), { status: 400 })
   return rawItems.map(item => {
     if (!String(item.dosage || '').trim() || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 10000) throw Object.assign(new Error('Each medicine requires dosage and a valid quantity'), { status: 400 })
     const medicine = medicines.find(row => String(row._id) === String(item.medicine))
-    return { medicine: medicine._id, medicineName: medicine.name, dosage: String(item.dosage).trim(), quantity: item.quantity, instructions: String(item.instructions || '').slice(0, 500) }
+    return {
+      medicine: medicine._id,
+      medicineName: medicine.name,
+      strength: String(item.strength || medicine.strength || '').trim().slice(0, 80),
+      dosage: String(item.dosage).trim(),
+      frequency: String(item.frequency || '').trim().slice(0, 80),
+      route: String(item.route || '').trim().slice(0, 80),
+      duration: String(item.duration || '').trim().slice(0, 80),
+      quantity: item.quantity,
+      instructions: String(item.instructions || '').slice(0, 500),
+    }
   })
 }
 
@@ -70,12 +80,68 @@ router.post('/prescriptions', requireAnyPermission('pharmacy:create', 'pharmacy:
     const hospital = await hospitalFor(req, res)
     if (!hospital) return
     if (req.user.role !== 'doctor' || !req.user.doctorProfileId) return error(res, 403, 'An authorized doctor account is required')
-    const patient = await Patient.findOne({ _id: req.body.patient, hospital, isActive: true }).select('_id')
+    const patient = await Patient.findOne({ _id: req.body.patient, hospital, isActive: true }).select('_id patientId fullName')
     if (!patient) return error(res, 400, 'Patient was not found in this hospital')
     const items = await normalizedItems(hospital, req.body.items)
-    const prescription = await Prescription.create({ hospital, patient: patient._id, doctor: req.user.doctorProfileId, createdBy: req.user._id, items })
-    await recordAudit(req, { action: 'pharmacy.prescription.created', hospital, resource: 'Prescription', resourceId: prescription._id })
+    const status = req.body.status === 'draft' ? 'draft' : 'active'
+    const prescription = await Prescription.create({
+      hospital,
+      patient: patient._id,
+      doctor: req.user.doctorProfileId,
+      appointment: validId(req.body.appointment) ? req.body.appointment : null,
+      consultationReference: String(req.body.consultationReference || '').trim().slice(0, 60),
+      status,
+      finalizedAt: status === 'active' ? new Date() : null,
+      createdBy: req.user._id,
+      items,
+    })
+    await recordAudit(req, { action: status === 'draft' ? 'pharmacy.prescription.draft' : 'pharmacy.prescription.created', hospital, resource: 'Prescription', resourceId: prescription._id })
+    if (status === 'active') {
+      const { notifyStaff } = require('../services/staffNotifications')
+      void notifyStaff({ hospitalId: hospital, targetRoles: ['pharmacist'], requiredPermission: 'pharmacy:dispense', serviceType: 'pharmacy', referenceId: String(prescription._id), title: `New prescription (${patient.patientId})`, message: `Finalized prescription for ${patient.fullName} (${items.length} item${items.length === 1 ? '' : 's'})`, patientName: patient.fullName, patientId: patient.patientId, nextAction: 'Dispense prescribed medicines', targetNav: 'Pharmacy', targetTab: 'Prescriptions' })
+    }
     return res.status(201).json({ success: true, item: prescription })
+  } catch (cause) { if (cause.status) return error(res, cause.status, cause.message); return next(cause) }
+})
+
+router.post('/prescriptions/:id/finalize', requireAnyPermission('pharmacy:create', 'pharmacy:manage'), async (req, res, next) => {
+  try {
+    const hospital = await hospitalFor(req, res)
+    if (!hospital) return
+    if (req.user.role !== 'doctor' || !req.user.doctorProfileId) return error(res, 403, 'Only the prescribing doctor can finalize this prescription')
+    const prescription = await Prescription.findOneAndUpdate(
+      { _id: req.params.id, hospital, doctor: req.user.doctorProfileId, createdBy: req.user._id, status: 'draft' },
+      { $set: { status: 'active', finalizedAt: new Date() } },
+      { new: true },
+    ).populate('patient', 'patientId fullName')
+    if (!prescription) return error(res, 404, 'Draft prescription not found')
+    await recordAudit(req, { action: 'pharmacy.prescription.finalized', hospital, resource: 'Prescription', resourceId: prescription._id })
+    const { notifyStaff } = require('../services/staffNotifications')
+    void notifyStaff({ hospitalId: hospital, targetRoles: ['pharmacist'], requiredPermission: 'pharmacy:dispense', serviceType: 'pharmacy', referenceId: String(prescription._id), title: `New prescription (${prescription.patient?.patientId || ''})`, message: `Finalized prescription for ${prescription.patient?.fullName || 'Patient'}`, patientName: prescription.patient?.fullName || '', patientId: prescription.patient?.patientId || '', nextAction: 'Dispense prescribed medicines', targetNav: 'Pharmacy', targetTab: 'Prescriptions' })
+    return res.json({ success: true, item: prescription })
+  } catch (cause) { return next(cause) }
+})
+
+router.post('/prescriptions/:id/amend', requirePermission('pharmacy:manage'), async (req, res, next) => {
+  try {
+    const hospital = await hospitalFor(req, res)
+    if (!hospital) return
+    if (req.user.role !== 'doctor' || !req.user.doctorProfileId) return error(res, 403, 'Only the prescribing doctor can amend this prescription')
+    const reason = String(req.body.reason || '').trim()
+    if (!reason) return error(res, 400, 'An amendment reason is required')
+    const prescription = await Prescription.findOne({ _id: req.params.id, hospital, doctor: req.user.doctorProfileId, createdBy: req.user._id, status: { $in: ['draft', 'active'] } })
+    if (!prescription) return error(res, 404, 'Prescription not found')
+    const hasDispensing = await Promise.all([
+      DispensingEvent.exists({ hospital, prescription: prescription._id }),
+      Dispensing.exists({ hospital, prescription: prescription._id }),
+    ])
+    if (hasDispensing.some(Boolean)) return error(res, 409, 'A prescription cannot be amended after dispensing begins')
+    prescription.items = await normalizedItems(hospital, req.body.items)
+    prescription.revisionNumber = (prescription.revisionNumber || 1) + 1
+    prescription.amendments.push({ revisionNumber: prescription.revisionNumber, amendedBy: req.user._id, reason: reason.slice(0, 500), amendedAt: new Date() })
+    await prescription.save()
+    await recordAudit(req, { action: 'pharmacy.prescription.amended', hospital, resource: 'Prescription', resourceId: prescription._id, metadata: { revisionNumber: prescription.revisionNumber, reason } })
+    return res.json({ success: true, item: prescription })
   } catch (cause) { if (cause.status) return error(res, cause.status, cause.message); return next(cause) }
 })
 
@@ -84,7 +150,7 @@ router.patch('/prescriptions/:id', requirePermission('pharmacy:manage'), async (
     const hospital = await hospitalFor(req, res)
     if (!hospital) return
     if (req.user.role !== 'doctor' || !req.user.doctorProfileId) return error(res, 403, 'Only the prescribing doctor can modify this prescription')
-    const prescription = await Prescription.findOne({ _id: req.params.id, hospital, doctor: req.user.doctorProfileId, createdBy: req.user._id, status: 'active' })
+    const prescription = await Prescription.findOne({ _id: req.params.id, hospital, doctor: req.user.doctorProfileId, createdBy: req.user._id, status: { $in: ['draft', 'active'] } })
     if (!prescription) return error(res, 404, 'Prescription not found')
     const hasDispensing = await Promise.all([
       DispensingEvent.exists({ hospital, prescription: prescription._id }),
@@ -102,10 +168,11 @@ router.get('/prescriptions', requirePermission('pharmacy:view'), async (req, res
   try {
     const hospital = await hospitalFor(req, res)
     if (!hospital) return
-    const filter = { ...hospitalFilter(req, hospital), status: 'active' }
+    const includeDrafts = req.query.includeDrafts === 'true' && req.user.role === 'doctor'
+    const filter = { ...hospitalFilter(req, hospital), status: includeDrafts ? { $in: ['draft', 'active'] } : 'active' }
     if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId
     const prescriptions = await Prescription.find(filter).populate('patient', 'patientId fullName').populate('doctor', 'fullName').sort({ createdAt: -1 }).limit(100).lean()
-    const items = (await populateRemaining(hospital, prescriptions)).filter(p => p.items.some(line => line.remainingQuantity > 0))
+    const items = (await populateRemaining(hospital, prescriptions)).filter(p => includeDrafts || p.items.some(line => line.remainingQuantity > 0))
     return res.json({ success: true, items })
   } catch (cause) { return next(cause) }
 })

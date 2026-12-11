@@ -135,7 +135,7 @@ async function seedDemo({ uri, publicPortalBase = 'http://192.168.0.114:3000' } 
             role: 'doctor',
             hospital: hospital._id,
             department: dept._id,
-            customPermissions: ['dashboard:view', 'appointments:view', 'appointments:edit', 'revisits:view', 'admissions:view', 'admissions:approve', 'discharges:view', 'discharges:edit', 'discharges:approve', 'patients:view'],
+            customPermissions: ['dashboard:view', 'appointments:view', 'appointments:edit', 'revisits:view', 'tests:view', 'tests:create', 'admissions:view', 'admissions:approve', 'discharges:view', 'discharges:edit', 'discharges:approve', 'patients:view', 'pharmacy:view', 'pharmacy:create', 'pharmacy:manage'],
           })
         }
         let doc = await Doctor.findOne({ hospital: hospital._id, user: docUser._id })

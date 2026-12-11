@@ -42,6 +42,36 @@ html:lang(hi),html:lang(hi) body{font-family:'Noto Sans Devanagari','Nirmala UI'
   min-height: 44px;
 }
 
+.portal-form textarea,
+.portal-flow label textarea,
+.portal-cancel textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 92px;
+  border: 1px solid var(--portal-border, #dce5ee);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--portal-surface, #fff);
+  color: var(--portal-text, #20384f);
+  font: inherit;
+  resize: vertical;
+  outline: none;
+}
+
+.portal-form input:focus,
+.portal-form select:focus,
+.portal-form textarea:focus,
+.portal-flow label input:focus,
+.portal-flow label textarea:focus {
+  outline: none;
+  border-color: var(--portal-primary, #147f78);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--portal-primary, #147f78) 16%, transparent);
+}
+
+.patient-portal {
+  padding-bottom: 88px;
+}
+
 .portal-service small,
 .portal-doctor-info p,
 .portal-doctor-info small,
@@ -228,5 +258,187 @@ html:lang(hi),html:lang(hi) body{font-family:'Noto Sans Devanagari','Nirmala UI'
   .portal-notif-strip {
     margin-left: 12px;
     margin-right: 12px;
+  }
+}
+
+.portal-header {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  border-bottom: 1px solid var(--portal-border, #e5ecf3);
+  backdrop-filter: blur(8px);
+}
+
+.portal-language,
+.portal-logout {
+  padding: 7px 12px;
+  min-height: 36px;
+  border: 1px solid var(--portal-border, #dce5ee);
+  border-radius: 9px;
+  background: var(--portal-surface, #fff);
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.portal-language:hover {
+  background: #f5f8fc;
+  border-color: #c7d4e2;
+}
+
+.portal-logout:hover {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.portal-bottom-nav {
+  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+}
+
+.portal-bottom-nav button {
+  border-radius: 10px;
+  margin: 4px 6px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.portal-bottom-nav button:hover {
+  background: #f5f8fc;
+}
+
+.portal-bottom-nav button.active {
+  background: color-mix(in srgb, var(--portal-primary, #147f78) 10%, transparent);
+}
+
+.portal-care-flow {
+  display: grid;
+  gap: 14px;
+}
+
+.portal-care-flow h2 {
+  margin: 4px 0 6px;
+}
+
+.portal-care-group {
+  border: 1px solid var(--portal-border, #e5ecf3);
+  border-radius: 14px;
+  padding: 16px;
+  background: #fafcff;
+  display: grid;
+  gap: 10px;
+}
+
+.portal-care-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.portal-care-group-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--portal-text, #162b43);
+}
+
+.portal-care-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--portal-primary, #147f78) 12%, transparent);
+  color: var(--portal-primary, #147f78);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.portal-care-empty {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--portal-border, #dce5ee);
+  border-radius: 10px;
+  background: var(--portal-surface, #fff);
+  color: var(--portal-text-secondary, #64748b);
+  font-size: 13px;
+}
+
+.portal-logout-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.portal-btn-cancel {
+  padding: 9px 16px;
+  border: 1px solid var(--portal-border, #dce5ee);
+  border-radius: 9px;
+  background: var(--portal-surface, #fff);
+  color: var(--portal-text, #162b43);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.portal-btn-confirm-logout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 9px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.portal-btn-confirm-logout:hover {
+  background: #b91c1c;
+}
+
+@media (min-width: 701px) {
+  .portal-header {
+    padding: 0 max(24px, calc((100% - 1240px) / 2));
+  }
+
+  .portal-hero,
+  .portal-section-title,
+  .portal-services,
+  .portal-contact,
+  .portal-registered-id,
+  .portal-patient-banner,
+  .portal-upcoming-card,
+  .portal-notif-strip {
+    max-width: 1240px;
+  }
+
+  .portal-flow {
+    max-width: 1040px;
+    padding: 32px 36px;
+  }
+
+  .portal-bottom-nav {
+    padding: 4px max(24px, calc((100% - 1040px) / 2));
+  }
+}
+
+@media (min-width: 960px) {
+  .portal-care-flow {
+    max-width: 1240px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+
+  .portal-care-flow > .portal-back,
+  .portal-care-flow > h2,
+  .portal-care-flow > .portal-message {
+    grid-column: 1 / -1;
   }
 }

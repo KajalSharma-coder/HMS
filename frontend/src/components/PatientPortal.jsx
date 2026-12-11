@@ -134,6 +134,7 @@ export default function PatientPortal() {
   const [doctorsLoading, setDoctorsLoading] = useState(false)
 
   const [myAppointments, setMyAppointments] = useState([])
+  const [myPrescriptions, setMyPrescriptions] = useState([])
   const [serviceTests, setServiceTests] = useState([])
   const [testCodes, setTestCodes] = useState([])
   const [selectedTestDetails, setSelectedTestDetails] = useState([])
@@ -177,6 +178,7 @@ export default function PatientPortal() {
   const [communicationsLoadState, setCommunicationsLoadState] = useState(null)
   const [preferencesSaving, setPreferencesSaving] = useState(false)
   const [communicationsFeedback, setCommunicationsFeedback] = useState(null)
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false)
   const communicationsLoading = step === 'communications' && communicationsLoadState === null
 
   useEffect(() => {
@@ -371,13 +373,14 @@ export default function PatientPortal() {
   const loadMyCare = async () => {
     if (!token) return
     const headers = { Authorization: `Bearer ${token}` }
-    const [a, d, b, r, p, ap] = await Promise.all([
+    const [a, d, b, r, p, ap, rx] = await Promise.all([
       api.get(`/public/hospitals/${slug}/my-admissions`, { headers }),
       api.get(`/public/hospitals/${slug}/my-discharges`, { headers }),
       api.get(`/public/hospitals/${slug}/my-test-bookings`, { headers }),
       api.get(`/public/hospitals/${slug}/my-revisits`, { headers }),
       api.get(`/accounts/portal/${slug}/history`, { headers }),
       api.get(`/public/hospitals/${slug}/my-appointments`, { headers }),
+      api.get(`/public/hospitals/${slug}/my-prescriptions`, { headers }).catch(() => ({ data: { data: { prescriptions: [] } } })),
     ])
     setMyAdmissions(a.data.data.admissions)
     setMyDischarges(d.data.data.discharges)
@@ -385,6 +388,7 @@ export default function PatientPortal() {
     setMyRevisits(r.data.data.revisits)
     setMyPayments(p.data.data.payments)
     setMyAppointments(ap.data.data.appointments)
+    setMyPrescriptions(rx.data.data.prescriptions || [])
     const billRes = await api.get(`/public/hospitals/${slug}/my-discharge-billing`, { headers }).catch(() => null)
     setActiveDischargeBilling(billRes?.data?.data || null)
   }
@@ -977,7 +981,7 @@ export default function PatientPortal() {
           <Languages size={17} />{lang === 'en' ? 'हिन्दी' : 'English'}
         </button>
         {token && (
-          <button className="portal-logout" onClick={logout} aria-label={lang === 'hi' ? 'लॉग आउट' : 'Log out'}>
+          <button className="portal-logout" onClick={() => setLogoutConfirmOpen(true)} aria-label={lang === 'hi' ? 'लॉग आउट' : 'Log out'}>
             <LogOut size={16} /><span>{lang === 'hi' ? 'लॉग आउट' : 'Log out'}</span>
           </button>
         )}
@@ -1012,7 +1016,7 @@ export default function PatientPortal() {
                   )}
                   <label>{t.gender}
                     <select required value={form.gender || ''} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
-                      <option value="">{t.choose}</option>
+                      <option value="">{lang === 'hi' ? 'लिंग चुनें' : 'Select gender'}</option>
                       <option value="female">{t.female}</option>
                       <option value="male">{t.male}</option>
                       <option value="other">{t.other}</option>
@@ -1433,140 +1437,191 @@ export default function PatientPortal() {
       )}
 
       {token && step === 'my-care' && (
-        <section className="portal-flow">
+        <section className="portal-flow portal-care-flow">
           <button className="portal-back" onClick={() => setStep('home')}><ArrowLeft size={16} />{t.services}</button>
           <h2>{t.requests}</h2>
           {message && <p className="portal-message">{message}</p>}
-          <h3>{t.appointments}</h3>
-          {myAppointments.length ? myAppointments.map((a) => {
-            const payment = myPayments.find((p) => p.serviceType === 'appointment' && String(p.serviceReference) === String(a._id))
-            return (
-              <article className="portal-ticket" key={a.appointmentId}>
-                <strong>{a.doctor?.fullName} · {a.doctor?.specialization}</strong>
-                <span>{a.department?.name} · {formatPortalDate(a.appointmentDate)} · {a.slotStart}</span>
-                <span>{t.patientId}: {patientId}</span>
-                <span>{t.appointmentId}: {a.appointmentId} · {t.token}: {a.tokenNumber}</span>
-                <span>{t.consultationFee}: {formatAmount(a.doctor?.consultationFees)}</span>
-                <span>{t.bookingStatus}: {translate(lang, a.bookingStatus)} · {t.paymentStatus}: {translate(lang, payment?.status || a.paymentStatus)}</span>
-                {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
-                {a.bookingStatus !== 'cancelled' && a.paymentStatus !== 'paid' && payment?.status !== 'authorized' && (
-                  <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('appointment', a.appointmentId)}>
-                    <CreditCard size={13} />{payment?.status === 'failed' ? t.retryPayment : t.payConsultation}
+
+          <div className="portal-care-group">
+            <div className="portal-care-group-head">
+              <h3>{t.appointments}</h3>
+              <span className="portal-care-count">{myAppointments.length}</span>
+            </div>
+            {myAppointments.length ? myAppointments.map((a) => {
+              const payment = myPayments.find((p) => p.serviceType === 'appointment' && String(p.serviceReference) === String(a._id))
+              return (
+                <article className="portal-ticket" key={a.appointmentId}>
+                  <strong>{a.doctor?.fullName} · {a.doctor?.specialization}</strong>
+                  <span>{a.department?.name} · {formatPortalDate(a.appointmentDate)} · {a.slotStart}</span>
+                  <span>{t.patientId}: {patientId}</span>
+                  <span>{t.appointmentId}: {a.appointmentId} · {t.token}: {a.tokenNumber}</span>
+                  <span>{t.consultationFee}: {formatAmount(a.doctor?.consultationFees)}</span>
+                  <span>{t.bookingStatus}: {translate(lang, a.bookingStatus)} · {t.paymentStatus}: {translate(lang, payment?.status || a.paymentStatus)}</span>
+                  {a.followUpDate && <span>{lang === 'hi' ? 'अगली विज़िट' : 'Follow-up'}: {formatPortalDate(a.followUpDate)}</span>}
+                  {a.followUpInstructions && <span>{lang === 'hi' ? 'निर्देश' : 'Instructions'}: {a.followUpInstructions}</span>}
+                  {Array.isArray(a.recommendedTests) && a.recommendedTests.length > 0 && (
+                    <span>{lang === 'hi' ? 'सुझाए गए टेस्ट' : 'Recommended tests'}: {a.recommendedTests.join(', ')}</span>
+                  )}
+                  {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
+                  {a.bookingStatus !== 'cancelled' && a.paymentStatus !== 'paid' && payment?.status !== 'authorized' && (
+                    <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('appointment', a.appointmentId)}>
+                      <CreditCard size={13} />{payment?.status === 'failed' ? t.retryPayment : t.payConsultation}
+                    </button>
+                  )}
+                  {['pending', 'confirmed'].includes(a.bookingStatus) && <button className="portal-receipt-link" disabled={busy} onClick={() => cancel(a.appointmentId)}>{t.cancel}</button>}
+                </article>
+              )
+            }) : <p className="portal-care-empty">{t.noAppointments}</p>}
+          </div>
+
+          <div className="portal-care-group">
+            <div className="portal-care-group-head">
+              <h3>{lang === 'hi' ? 'प्रिस्क्रिप्शन' : 'Prescriptions'}</h3>
+              <span className="portal-care-count">{myPrescriptions.length}</span>
+            </div>
+            {myPrescriptions.length ? myPrescriptions.map((rx) => (
+              <article className="portal-ticket" key={rx._id}>
+                <strong>{rx.consultationReference || (lang === 'hi' ? 'परामर्श प्रिस्क्रिप्शन' : 'Consultation Prescription')} · {rx.doctor?.fullName || ''}</strong>
+                <span>{formatPortalDate(rx.finalizedAt || rx.createdAt)} · {lang === 'hi' ? `संस्करण ${rx.revisionNumber || 1}` : `Rev ${rx.revisionNumber || 1}`}</span>
+                {(rx.items || []).map((it, idx) => (
+                  <span key={idx}>
+                    {it.medicineName}{it.strength ? ` (${it.strength})` : ''} · {it.dosage}{it.frequency ? ` · ${it.frequency}` : ''}{it.duration ? ` · ${it.duration}` : ''} ({lang === 'hi' ? 'मात्रा' : 'Qty'}: {it.quantity}){it.instructions ? ` — ${it.instructions}` : ''}
+                  </span>
+                ))}
+              </article>
+            )) : <p className="portal-care-empty">{lang === 'hi' ? 'कोई अंतिम प्रिस्क्रिप्शन उपलब्ध नहीं है।' : 'No finalized prescriptions available yet.'}</p>}
+          </div>
+
+          <div className="portal-care-group">
+            <div className="portal-care-group-head">
+              <h3>{t.tests}</h3>
+              <span className="portal-care-count">{myTestBookings.length}</span>
+            </div>
+            {myTestBookings.length ? myTestBookings.map((b) => {
+              const payment = myPayments.find((p) => p.serviceType === 'test_booking' && String(p.serviceReference) === String(b._id))
+              return (
+                <article className="portal-ticket" key={b.bookingId}>
+                  <strong>{t.testBookingId}: {b.bookingId}</strong>
+                  <span>{b.items.map((i) => i.name).join(' · ')}</span>
+                  <span>{formatPortalDate(b.preferredDate)} · {b.slotStart}</span>
+                  <span>{t.testFees}: {formatAmount(b.totalAmount)}</span>
+                  <span>{t.testStatus}: {formatTestBookingStatus(b.bookingStatus, lang)} · {t.paymentStatus}: {translate(lang, payment?.status || b.paymentStatus)}</span>
+                  {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
+                  {b.bookingStatus !== 'cancelled' && b.paymentStatus !== 'paid' && payment?.status !== 'authorized' && (
+                    <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('test_booking', b.bookingId)}>
+                      <CreditCard size={13} />{payment?.status === 'failed' ? t.retryPayment : t.payTests}
+                    </button>
+                  )}
+                  {b.reportAvailable && <button className="portal-receipt-link" onClick={() => downloadTestReport(b.bookingId)}><Download size={13} />{t.reportDownload}</button>}
+                </article>
+              )
+            }) : <p className="portal-care-empty">{t.noTestBookings}</p>}
+          </div>
+
+          <div className="portal-care-group">
+            <div className="portal-care-group-head">
+              <h3>{t.revisit}</h3>
+              <span className="portal-care-count">{myRevisits.length}</span>
+            </div>
+            {myRevisits.length ? myRevisits.map((r) => (
+              <article className="portal-ticket" key={r.revisitId}>
+                <strong>{t.revisitBooking}: {r.revisitId} · {r.appointmentId}</strong>
+                <span>{r.doctor} · {formatPortalDate(r.appointmentDate, true)} · {r.slotStart}</span>
+                <span>{t.lastVisit}: {r.originalDoctor} · {formatPortalDate(r.originalVisitDate)}</span>
+                <span>{t.charge}: {formatAmount(r.applicableFee)} · {t.status}: {formatLifecycleStatus(r.status, lang)}</span>
+                <span>{t.paymentStatus}: {formatPortalPaymentStatus(r.paymentStatus, lang)}</span>
+                {r.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(r.receipt._id)}><Download size={13} />{t.receipt}</button>}
+                {Number(r.applicableFee) > 0 && ['pending', 'failed', 'authorized'].includes(r.paymentStatus) && (
+                  <button className="portal-receipt-link" disabled={busy || r.paymentStatus === 'authorized'} onClick={() => startPayment('revisit', r.revisitId)}>
+                    <CreditCard size={13} />{r.paymentStatus === 'failed' ? t.retryPayment : t.charge}
                   </button>
                 )}
-                {['pending', 'confirmed'].includes(a.bookingStatus) && <button className="portal-receipt-link" disabled={busy} onClick={() => cancel(a.appointmentId)}>{t.cancel}</button>}
               </article>
-            )
-          }) : <p>{t.noAppointments}</p>}
+            )) : <p className="portal-care-empty">{t.noResults}</p>}
+          </div>
 
-          <h3>{t.tests}</h3>
-          {myTestBookings.length ? myTestBookings.map((b) => {
-            const payment = myPayments.find((p) => p.serviceType === 'test_booking' && String(p.serviceReference) === String(b._id))
-            return (
-              <article className="portal-ticket" key={b.bookingId}>
-                <strong>{t.testBookingId}: {b.bookingId}</strong>
-                <span>{b.items.map((i) => i.name).join(' · ')}</span>
-                <span>{formatPortalDate(b.preferredDate)} · {b.slotStart}</span>
-                <span>{t.testFees}: {formatAmount(b.totalAmount)}</span>
-                <span>{t.testStatus}: {formatTestBookingStatus(b.bookingStatus, lang)} · {t.paymentStatus}: {translate(lang, payment?.status || b.paymentStatus)}</span>
-                {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
-                {b.bookingStatus !== 'cancelled' && b.paymentStatus !== 'paid' && payment?.status !== 'authorized' && (
-                  <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('test_booking', b.bookingId)}>
-                    <CreditCard size={13} />{payment?.status === 'failed' ? t.retryPayment : t.payTests}
+          <div className="portal-care-group">
+            <div className="portal-care-group-head">
+              <h3>{t.admission}</h3>
+              <span className="portal-care-count">{myAdmissions.length}</span>
+            </div>
+            {myAdmissions.length ? myAdmissions.map((a) => (
+              <article className="portal-ticket" key={a.admissionId}>
+                <strong>{t.admissionRequest}: {a.admissionId}</strong>
+                <span>{t.roomCategory}: {translate(lang, ({ general_ward: 'General Ward', private_room: 'Private Room', vip_room: 'VIP Room', icu: 'ICU' })[a.preferredCategory] || a.preferredCategory)} · {t.status}: {formatLifecycleStatus(a.status, lang)}</span>
+                {a.bed?.bedNumber && <span>{lang === 'hi' ? 'आवंटित बिस्तर' : 'Allocated bed'}: {a.bed.bedNumber}</span>}
+                <span>{lang === 'hi' ? 'स्वीकृति' : 'Approval'}: {a.requiresDoctorApproval && !a.doctorApprovedAt ? (lang === 'hi' ? 'चिकित्सकीय स्वीकृति लंबित' : 'Clinical approval pending') : formatLifecycleStatus(a.status, lang)}</span>
+                <span>{t.paymentStatus}: {translate(lang, a.paymentStatus || 'pending')}</span>
+                {a.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(a.receipt._id)}><Download size={13} />{t.receipt}</button>}
+                {a.status === 'requested' && a.paymentAvailable && a.paymentStatus !== 'paid' && (
+                  <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('admission', a.admissionId)}>
+                    <CreditCard size={13} />{a.paymentStatus === 'failed' || a.paymentStatus === 'cancelled' ? t.retryPayment : (lang === 'hi' ? 'भर्ती अग्रिम भुगतान' : 'Pay admission advance')}
                   </button>
                 )}
-                {b.reportAvailable && <button className="portal-receipt-link" onClick={() => downloadTestReport(b.bookingId)}><Download size={13} />{t.reportDownload}</button>}
+                {['requested', 'under_review'].includes(a.status) && a.paymentStatus !== 'paid' && <button className="portal-receipt-link" disabled={busy} onClick={() => cancelAdmission(a.admissionId)}>{t.cancel}</button>}
               </article>
-            )
-          }) : <p>{t.noTestBookings}</p>}
-
-          <h3>{t.revisit}</h3>
-          {myRevisits.length ? myRevisits.map((r) => (
-            <article className="portal-ticket" key={r.revisitId}>
-              <strong>{t.revisitBooking}: {r.revisitId} · {r.appointmentId}</strong>
-              <span>{r.doctor} · {formatPortalDate(r.appointmentDate, true)} · {r.slotStart}</span>
-              <span>{t.lastVisit}: {r.originalDoctor} · {formatPortalDate(r.originalVisitDate)}</span>
-              <span>{t.charge}: {formatAmount(r.applicableFee)} · {t.status}: {formatLifecycleStatus(r.status, lang)}</span>
-              <span>{t.paymentStatus}: {formatPortalPaymentStatus(r.paymentStatus, lang)}</span>
-              {r.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(r.receipt._id)}><Download size={13} />{t.receipt}</button>}
-              {Number(r.applicableFee) > 0 && ['pending', 'failed', 'authorized'].includes(r.paymentStatus) && (
-                <button className="portal-receipt-link" disabled={busy || r.paymentStatus === 'authorized'} onClick={() => startPayment('revisit', r.revisitId)}>
-                  <CreditCard size={13} />{r.paymentStatus === 'failed' ? t.retryPayment : t.charge}
-                </button>
-              )}
-            </article>
-          )) : <p>{t.noResults}</p>}
-
-          <h3>{t.admission}</h3>
-          {myAdmissions.length ? myAdmissions.map((a) => (
-            <article className="portal-ticket" key={a.admissionId}>
-              <strong>{t.admissionRequest}: {a.admissionId}</strong>
-              <span>{t.roomCategory}: {translate(lang, ({ general_ward: 'General Ward', private_room: 'Private Room', vip_room: 'VIP Room', icu: 'ICU' })[a.preferredCategory] || a.preferredCategory)} · {t.status}: {formatLifecycleStatus(a.status, lang)}</span>
-              {a.bed?.bedNumber && <span>{lang === 'hi' ? 'आवंटित बिस्तर' : 'Allocated bed'}: {a.bed.bedNumber}</span>}
-              <span>{lang === 'hi' ? 'स्वीकृति' : 'Approval'}: {a.requiresDoctorApproval && !a.doctorApprovedAt ? (lang === 'hi' ? 'चिकित्सकीय स्वीकृति लंबित' : 'Clinical approval pending') : formatLifecycleStatus(a.status, lang)}</span>
-              <span>{t.paymentStatus}: {translate(lang, a.paymentStatus || 'pending')}</span>
-              {a.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(a.receipt._id)}><Download size={13} />{t.receipt}</button>}
-              {a.status === 'requested' && a.paymentAvailable && a.paymentStatus !== 'paid' && (
-                <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('admission', a.admissionId)}>
-                  <CreditCard size={13} />{a.paymentStatus === 'failed' || a.paymentStatus === 'cancelled' ? t.retryPayment : (lang === 'hi' ? 'भर्ती अग्रिम भुगतान' : 'Pay admission advance')}
-                </button>
-              )}
-              {['requested', 'under_review'].includes(a.status) && a.paymentStatus !== 'paid' && <button className="portal-receipt-link" disabled={busy} onClick={() => cancelAdmission(a.admissionId)}>{t.cancel}</button>}
-            </article>
-          )) : <p>{t.noResults}</p>}
+            )) : <p className="portal-care-empty">{t.noResults}</p>}
+          </div>
 
           {activeDischargeBilling?.billing && (
-            <article className="portal-ticket">
-              <strong>{lang === 'hi' ? 'वर्तमान भर्ती का बिल' : 'Active admission billing'} · {activeDischargeBilling.admissionId}</strong>
-              <div className="portal-discharge-bill">
-                <span>{lang === 'hi' ? 'कमरा शुल्क' : 'Room charges'}: {formatAmount(activeDischargeBilling.billing.roomCharges)}</span>
-                <span>{lang === 'hi' ? 'जाँच शुल्क' : 'Test charges'}: {formatAmount(activeDischargeBilling.billing.testCharges)}</span>
-                <span>{lang === 'hi' ? 'परामर्श शुल्क' : 'Consultation charges'}: {formatAmount(activeDischargeBilling.billing.consultationCharges)}</span>
-                <span>{lang === 'hi' ? 'छूट / समायोजन' : 'Adjustments'}: -{formatAmount(activeDischargeBilling.billing.discounts)}</span>
-                <strong>{t.total}: {formatAmount(activeDischargeBilling.billing.totalAmount)}</strong>
-                <span>{lang === 'hi' ? 'सत्यापित भुगतान' : 'Verified deposits'}: {formatAmount(activeDischargeBilling.billing.amountPaid)}</span>
-                <strong>{t.outstanding}: {formatAmount(activeDischargeBilling.billing.pendingAmount)}</strong>
-              </div>
-              {activeDischargeBilling.verifiedPayments?.map((payment) => (
-                <span key={payment.paymentId}>
-                  {payment.paymentId} · {formatAmount(payment.amountPaise / 100)}
-                  {payment.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.receipt)}>{t.receipt}</button>}
-                </span>
-              ))}
-            </article>
+            <div className="portal-care-group">
+              <article className="portal-ticket" style={{ margin: 0 }}>
+                <strong>{lang === 'hi' ? 'वर्तमान भर्ती का बिल' : 'Active admission billing'} · {activeDischargeBilling.admissionId}</strong>
+                <div className="portal-discharge-bill">
+                  <span>{lang === 'hi' ? 'कमरा शुल्क' : 'Room charges'}: {formatAmount(activeDischargeBilling.billing.roomCharges)}</span>
+                  <span>{lang === 'hi' ? 'जाँच शुल्क' : 'Test charges'}: {formatAmount(activeDischargeBilling.billing.testCharges)}</span>
+                  <span>{lang === 'hi' ? 'परामर्श शुल्क' : 'Consultation charges'}: {formatAmount(activeDischargeBilling.billing.consultationCharges)}</span>
+                  <span>{lang === 'hi' ? 'छूट / समायोजन' : 'Adjustments'}: -{formatAmount(activeDischargeBilling.billing.discounts)}</span>
+                  <strong>{t.total}: {formatAmount(activeDischargeBilling.billing.totalAmount)}</strong>
+                  <span>{lang === 'hi' ? 'सत्यापित भुगतान' : 'Verified deposits'}: {formatAmount(activeDischargeBilling.billing.amountPaid)}</span>
+                  <strong>{t.outstanding}: {formatAmount(activeDischargeBilling.billing.pendingAmount)}</strong>
+                </div>
+                {activeDischargeBilling.verifiedPayments?.map((payment) => (
+                  <span key={payment.paymentId}>
+                    {payment.paymentId} · {formatAmount(payment.amountPaise / 100)}
+                    {payment.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.receipt)}>{t.receipt}</button>}
+                  </span>
+                ))}
+              </article>
+            </div>
           )}
 
-          <h3>{t.discharge}</h3>
-          {myDischarges.length ? myDischarges.map((d) => (
-            <article className="portal-ticket" key={d.dischargeId}>
-              <strong>{t.discharge}: {d.dischargeId} · {d.admission?.admissionId}</strong>
-              <span>{lang === 'hi' ? 'चिकित्सकीय स्वीकृति' : 'Clinical clearance'}: {formatLifecycleStatus(d.doctorApproval, lang)} · {lang === 'hi' ? 'डिस्चार्ज स्थिति' : 'Discharge status'}: {formatLifecycleStatus(d.status, lang)}</span>
-              <span>{t.paymentStatus}: {formatPortalPaymentStatus(d.billing?.paymentStatus, lang)}</span>
-              <div className="portal-discharge-bill">
-                <span>{lang === 'hi' ? 'कमरा शुल्क' : 'Room charges'}: {formatAmount(d.billing?.roomCharges || 0)}</span>
-                <span>{lang === 'hi' ? 'जाँच शुल्क' : 'Test charges'}: {formatAmount(d.billing?.testCharges || 0)}</span>
-                <span>{lang === 'hi' ? 'परामर्श शुल्क' : 'Consultation charges'}: {formatAmount(d.billing?.consultationCharges || 0)}</span>
-                <span>{lang === 'hi' ? 'अन्य शुल्क' : 'Other charges'}: {formatAmount(d.billing?.otherCharges || 0)}</span>
-                <span>{lang === 'hi' ? 'छूट / समायोजन' : 'Adjustments'}: -{formatAmount(d.billing?.discounts || 0)}</span>
-                <strong>{t.total}: {formatAmount(d.billing?.totalAmount || 0)}</strong>
-                <span>{lang === 'hi' ? 'सत्यापित भुगतान' : 'Verified payments'}: {formatAmount(d.billing?.amountPaid || 0)}</span>
-                <strong>{t.outstanding}: {formatAmount(d.billing?.pendingAmount || 0)}</strong>
-              </div>
-              {d.verifiedPayments?.map((payment) => (
-                <span key={payment.paymentId}>
-                  {payment.serviceType}: {formatAmount(payment.amountPaise / 100)}
-                  {payment.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.receipt)}>{t.receipt}</button>}
-                </span>
-              ))}
-              {d.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(d.receipt._id)}><Download size={13} />{t.receipt} {d.receipt.invoiceNumber}</button>}
-              {d.summaryAvailable && <button className="portal-receipt-link" onClick={() => downloadDischargeSummary(d.dischargeId)}><Download size={13} />{lang === 'hi' ? 'डिस्चार्ज सारांश' : 'Discharge summary'}</button>}
-              {Number(d.billing?.pendingAmount) > 0 && ['requested', 'approved'].includes(d.status) && (
-                <button className="portal-receipt-link" onClick={() => startPayment('discharge', d.dischargeId)}>
-                  <CreditCard size={13} />{t.payOutstanding || 'Pay outstanding bill'}
-                </button>
-              )}
-            </article>
-          )) : <p>{t.noResults}</p>}
+          <div className="portal-care-group">
+            <div className="portal-care-group-head">
+              <h3>{t.discharge}</h3>
+              <span className="portal-care-count">{myDischarges.length}</span>
+            </div>
+            {myDischarges.length ? myDischarges.map((d) => (
+              <article className="portal-ticket" key={d.dischargeId}>
+                <strong>{t.discharge}: {d.dischargeId} · {d.admission?.admissionId}</strong>
+                <span>{lang === 'hi' ? 'चिकित्सकीय स्वीकृति' : 'Clinical clearance'}: {formatLifecycleStatus(d.doctorApproval, lang)} · {lang === 'hi' ? 'डिस्चार्ज स्थिति' : 'Discharge status'}: {formatLifecycleStatus(d.status, lang)}</span>
+                <span>{t.paymentStatus}: {formatPortalPaymentStatus(d.billing?.paymentStatus, lang)}</span>
+                <div className="portal-discharge-bill">
+                  <span>{lang === 'hi' ? 'कमरा शुल्क' : 'Room charges'}: {formatAmount(d.billing?.roomCharges || 0)}</span>
+                  <span>{lang === 'hi' ? 'जाँच शुल्क' : 'Test charges'}: {formatAmount(d.billing?.testCharges || 0)}</span>
+                  <span>{lang === 'hi' ? 'परामर्श शुल्क' : 'Consultation charges'}: {formatAmount(d.billing?.consultationCharges || 0)}</span>
+                  <span>{lang === 'hi' ? 'अन्य शुल्क' : 'Other charges'}: {formatAmount(d.billing?.otherCharges || 0)}</span>
+                  <span>{lang === 'hi' ? 'छूट / समायोजन' : 'Adjustments'}: -{formatAmount(d.billing?.discounts || 0)}</span>
+                  <strong>{t.total}: {formatAmount(d.billing?.totalAmount || 0)}</strong>
+                  <span>{lang === 'hi' ? 'सत्यापित भुगतान' : 'Verified payments'}: {formatAmount(d.billing?.amountPaid || 0)}</span>
+                  <strong>{t.outstanding}: {formatAmount(d.billing?.pendingAmount || 0)}</strong>
+                </div>
+                {d.verifiedPayments?.map((payment) => (
+                  <span key={payment.paymentId}>
+                    {payment.serviceType}: {formatAmount(payment.amountPaise / 100)}
+                    {payment.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.receipt)}>{t.receipt}</button>}
+                  </span>
+                ))}
+                {d.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(d.receipt._id)}><Download size={13} />{t.receipt} {d.receipt.invoiceNumber}</button>}
+                {d.summaryAvailable && <button className="portal-receipt-link" onClick={() => downloadDischargeSummary(d.dischargeId)}><Download size={13} />{lang === 'hi' ? 'डिस्चार्ज सारांश' : 'Discharge summary'}</button>}
+                {Number(d.billing?.pendingAmount) > 0 && ['requested', 'approved'].includes(d.status) && (
+                  <button className="portal-receipt-link" onClick={() => startPayment('discharge', d.dischargeId)}>
+                    <CreditCard size={13} />{t.payOutstanding || 'Pay outstanding bill'}
+                  </button>
+                )}
+              </article>
+            )) : <p className="portal-care-empty">{t.noResults}</p>}
+          </div>
         </section>
       )}
 
@@ -1710,6 +1765,22 @@ export default function PatientPortal() {
             <User size={19} /><span>{lang === 'hi' ? 'प्रोफ़ाइल' : 'Profile'}</span>
           </button>
         </nav>
+      )}
+      {logoutConfirmOpen && (
+        <div className="portal-sim-scrim" role="dialog" aria-modal="true" aria-labelledby="portal-logout-title">
+          <div className="portal-sim-modal">
+            <h3 id="portal-logout-title">{lang === 'hi' ? 'पेशेंट पोर्टल से लॉग आउट करें?' : 'Log out of patient portal?'}</h3>
+            <p>{lang === 'hi' ? 'अपनी देखभाल और रिकॉर्ड देखने के लिए आपको दोबारा OTP से सत्यापन करना होगा।' : 'You will need to verify with an OTP again to access your care records.'}</p>
+            <div className="portal-logout-actions">
+              <button type="button" className="portal-btn-cancel" onClick={() => setLogoutConfirmOpen(false)}>
+                {lang === 'hi' ? 'रद्द करें' : 'Cancel'}
+              </button>
+              <button type="button" className="portal-btn-confirm-logout" onClick={() => { setLogoutConfirmOpen(false); logout() }}>
+                <LogOut size={15} /><span>{lang === 'hi' ? 'लॉग आउट करें' : 'Log out'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   )

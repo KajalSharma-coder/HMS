@@ -109,7 +109,7 @@ const cleanForm = (config, row) => Object.fromEntries(config.fields.filter(([key
   return [key, (key === 'customRole' ? value?.id || value?._id : value?._id) ?? value ?? (['permissions', 'availableDays', 'allowOverrides', 'denyOverrides', 'leaveDates', 'blockedSlots'].includes(key) ? [] : '')]
 }))
 
-export default function DirectoryPage({ module, initialDepartment = '', onViewDoctors, onViewStaff }) {
+export default function DirectoryPage({ module, initialDepartment = '', initialOpenCreate = false, onViewDoctors, onViewStaff }) {
   const config = configs[module]
   const { user } = useAuth()
   const { config: appearance, t } = useCustomization()
@@ -197,6 +197,8 @@ export default function DirectoryPage({ module, initialDepartment = '', onViewDo
   const activeCount = useMemo(() => rows.filter((row) => row.isActive !== false).length, [rows])
 
   function openCreate() { setEditing(null); setFieldErrors({}); setLeaveDateDraft(''); setBlockedSlotDraft({ date: '', slotStart: '' }); setForm(cleanForm(config)); setFormOpen(true) }
+  // oxlint-disable-next-line react/set-state-in-effect, react-hooks/exhaustive-deps
+  useEffect(() => { if (initialOpenCreate) openCreate() }, [initialOpenCreate])
   function openEdit(row) {
     setEditing(row)
     setFieldErrors({})

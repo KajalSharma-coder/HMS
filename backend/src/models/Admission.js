@@ -15,6 +15,7 @@ const schema = new mongoose.Schema({
   status: { type: String, enum: ['requested','under_review','approved','admitted','rejected','cancelled','discharged'], default: 'requested', index: true },
   estimatedChargesPaise: { type: Number, min: 0, default: null }, advancePaidPaise: { type: Number, min: 0, default: 0 },
   rejectionReason: { type: String, trim: true, maxlength: 500, default: '' }, requiresDoctorApproval: { type: Boolean, default: true },
+  isEmergency: { type: Boolean, default: false },
   doctorApprovedAt: { type: Date, default: null }, doctorApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   admissionNotes: { type: String, trim: true, maxlength: 2000, default: '' }, dischargeDate: { type: Date, default: null },

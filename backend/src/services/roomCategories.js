@@ -17,6 +17,7 @@ function roomCategories(hospital) {
       key: category.key,
       label: category.label || old?.label || category.key,
       labelHi: category.labelHi || '',
+      description: String(category.description ?? old?.description ?? '').trim(),
       dailyCharge: Number(category.dailyCharge ?? old?.dailyCharge ?? 0),
       isActive: category.isActive !== false,
       requiresClinicalApproval: category.key === 'icu' || Boolean(category.requiresClinicalApproval),

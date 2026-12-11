@@ -9,6 +9,7 @@ const Admission = require('../models/Admission')
 const Bed = require('../models/Bed')
 const TestBooking = require('../models/TestBooking')
 const Payment = require('../models/Payment')
+const { Medicine, StockBatch, Prescription } = require('../models/Operations')
 const { ROLE_PERMISSIONS } = require('../config/constants')
 const { protect, requirePermission } = require('../middleware/auth')
 const router = Router()
@@ -55,19 +56,25 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
     const testsAllowed = hasPermission(req.user, 'tests:view')
     const dischargesAllowed = hasPermission(req.user, 'discharges:view')
     const accountsAllowed = hasPermission(req.user, 'accounts:view')
+    const pharmacyAllowed = hasPermission(req.user, 'pharmacy:view')
+    const inventoryAllowed = hasPermission(req.user, 'inventory:view')
     const recentTransactionsAllowed = accountsAllowed && !isSuperAdmin
     const auditAllowed = hasPermission(req.user, 'audit:view')
+    const apptScope = req.user.role === 'doctor' && req.user.doctorProfileId ? { ...tenant, doctor: req.user.doctorProfileId } : tenant
     const reportPending = { ...tenant, bookingStatus: { $ne: 'cancelled' }, results: { $elemMatch: { verificationStatus: 'pending' } } }
     const labActions = { $or: [
       { ...tenant, bookingStatus: { $in: ['pending', 'confirmed', 'sample_collected', 'processing'] } },
       { ...tenant, bookingStatus: { $ne: 'cancelled' }, results: { $elemMatch: { verificationStatus: 'pending' } } },
     ] }
-    const [totalUsers, activeHospitals, totalPatients, activeDoctors, todayAppointments, admittedPatients, availableBeds, occupiedBeds, pendingTestReports, pendingLabActions, todayCollections, pendingPayments, pendingAdmissions, pendingDischarges, pendingAppointments, recentActivity, paymentRows, weeklyRows] = await Promise.all([
+    const expiryCutoff = new Date(Date.now() + 30 * 86400_000)
+    const [totalUsers, activeHospitals, totalPatients, activeDoctors, todayAppointments, checkedInAppointments, todayAppointmentsRows, admittedPatients, availableBeds, occupiedBeds, pendingTestReports, pendingLabActions, todayCollections, pendingPayments, pendingAdmissions, pendingDischarges, pendingAppointments, recentActivity, paymentRows, weeklyRows, pendingPrescriptions, expiringStockCount, lowStockRows] = await Promise.all([
       User.countDocuments(tenant),
       isSuperAdmin ? Hospital.countDocuments({ isActive: true }) : Promise.resolve(null),
       Patient.countDocuments(tenant),
       Doctor.countDocuments({ ...tenant, isActive: true }),
-      Appointment.countDocuments({ ...tenant, appointmentDate: { $gte: todayStart, $lt: tomorrowStart }, bookingStatus: { $in: ['pending', 'confirmed'] } }),
+      Appointment.countDocuments({ ...apptScope, appointmentDate: { $gte: todayStart, $lt: tomorrowStart }, bookingStatus: { $in: ['pending', 'confirmed'] } }),
+      Appointment.countDocuments({ ...apptScope, appointmentDate: { $gte: todayStart, $lt: tomorrowStart }, bookingStatus: { $in: ['pending', 'confirmed'] }, checkedInAt: { $ne: null } }),
+      appointmentsAllowed ? Appointment.find({ ...apptScope, appointmentDate: { $gte: todayStart, $lt: tomorrowStart }, bookingStatus: { $in: ['pending', 'confirmed'] } }).sort({ slotStart: 1, createdAt: 1 }).limit(8).select('appointmentId slotStart bookingStatus checkedInAt patient doctor department').populate('patient', 'patientId fullName').populate('doctor', 'fullName').populate('department', 'name').lean() : Promise.resolve([]),
       Admission.countDocuments({ ...tenant, status: 'admitted' }),
       Bed.countDocuments({ ...tenant, status: 'available' }),
       Bed.countDocuments({ ...tenant, status: 'occupied' }),
@@ -77,10 +84,19 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
       Payment.aggregate([{ $match: { ...tenant, status: { $in: ['created', 'pending', 'authorized'] } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
       Admission.countDocuments({ ...tenant, status: { $in: ['requested', 'under_review'] } }),
       require('../models/DischargeRequest').countDocuments({ ...tenant, status: 'requested' }),
-      Appointment.countDocuments({ ...tenant, bookingStatus: 'pending' }),
+      Appointment.countDocuments({ ...apptScope, bookingStatus: 'pending' }),
       auditAllowed ? AuditLog.find(tenant).sort({ createdAt: -1 }).limit(6).select('action createdAt resource').lean() : Promise.resolve([]),
       recentTransactionsAllowed ? Payment.find(tenant).sort({ createdAt: -1 }).limit(6).select('paymentId patient serviceType amountPaise currency status paymentMethod createdAt capturedAt').populate({ path: 'patient', match: { hospital: hospitalId }, select: 'patientId fullName' }).lean() : Promise.resolve([]),
-      Appointment.aggregate([{ $match: { ...tenant, appointmentDate: { $gte: weekStart, $lt: tomorrowStart }, bookingStatus: { $ne: 'cancelled' } } }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$appointmentDate', timezone } }, value: { $sum: 1 } } }]),
+      Appointment.aggregate([{ $match: { ...apptScope, appointmentDate: { $gte: weekStart, $lt: tomorrowStart }, bookingStatus: { $ne: 'cancelled' } } }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$appointmentDate', timezone } }, value: { $sum: 1 } } }]),
+      pharmacyAllowed ? Prescription.countDocuments({ ...tenant, status: 'active' }) : Promise.resolve(null),
+      (pharmacyAllowed || inventoryAllowed) ? StockBatch.countDocuments({ ...tenant, quantity: { $gt: 0 }, expiryDate: { $lte: expiryCutoff } }) : Promise.resolve(null),
+      (pharmacyAllowed || inventoryAllowed) ? Medicine.aggregate([
+        { $match: { ...tenant, isActive: true, reorderLevel: { $gt: 0 } } },
+        { $lookup: { from: 'stockbatches', let: { medId: '$_id' }, pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$medicine', '$$medId'] }, { $gt: ['$quantity', 0] }] } } }, { $group: { _id: null, qty: { $sum: '$quantity' } } }], as: 'stock' } },
+        { $addFields: { totalQty: { $ifNull: [{ $arrayElemAt: ['$stock.qty', 0] }, 0] } } },
+        { $match: { $expr: { $lte: ['$totalQty', '$reorderLevel'] } } },
+        { $count: 'count' },
+      ]) : Promise.resolve([]),
     ])
     const weeklyByDay = new Map(weeklyRows.map(row => [row._id, row.value]))
     const weeklyAppointments = Array.from({ length: 7 }, (_, index) => {
@@ -91,10 +107,24 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
       totalPatients: patientsAllowed ? totalPatients : null,
       activeDoctors: doctorsAllowed ? activeDoctors : null,
       todayAppointments: appointmentsAllowed ? todayAppointments : null,
+      checkedInAppointments: appointmentsAllowed ? checkedInAppointments : null,
+      todayAppointmentsList: appointmentsAllowed ? todayAppointmentsRows.map(row => ({
+        appointmentId: row.appointmentId,
+        slotStart: row.slotStart || '',
+        bookingStatus: row.bookingStatus,
+        checkedIn: Boolean(row.checkedInAt),
+        patientName: row.patient?.fullName || '',
+        patientId: row.patient?.patientId || '',
+        doctorName: row.doctor?.fullName || '',
+        departmentName: row.department?.name || '',
+      })) : [],
       admittedPatients: admissionsAllowed ? admittedPatients : null,
       availableBeds: admissionsAllowed ? availableBeds : null,
       occupiedBeds: admissionsAllowed ? occupiedBeds : null,
       pendingTestReports: testsAllowed ? pendingTestReports : null,
+      pendingPrescriptions: pharmacyAllowed ? pendingPrescriptions : null,
+      lowStockCount: (pharmacyAllowed || inventoryAllowed) ? (lowStockRows[0]?.count || 0) : null,
+      expiringStockCount: (pharmacyAllowed || inventoryAllowed) ? expiringStockCount : null,
       todayRevenue: accountsAllowed ? (todayCollections[0]?.total || 0) / 100 : null,
       pendingPayments: accountsAllowed ? (pendingPayments[0]?.total || 0) / 100 : null,
       pendingActions: {
@@ -102,6 +132,8 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
         admissions: admissionsAllowed ? pendingAdmissions : null,
         discharges: dischargesAllowed ? pendingDischarges : null,
         laboratory: testsAllowed ? pendingLabActions : null,
+        pharmacy: pharmacyAllowed ? pendingPrescriptions : null,
+        inventory: (pharmacyAllowed || inventoryAllowed) ? ((lowStockRows[0]?.count || 0) + (expiringStockCount || 0)) : null,
       },
       recentTransactions: recentTransactionsAllowed ? paymentRows.map(row => ({ paymentId: row.paymentId, patientId: row.patient?.patientId || '', patientName: row.patient?.fullName || '', serviceType: row.serviceType, amount: row.amountPaise / 100, currency: row.currency, status: row.status, paymentMethod: row.paymentMethod, createdAt: row.capturedAt || row.createdAt })) : [],
       recentActivity,

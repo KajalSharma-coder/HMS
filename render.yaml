@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: careflow-hms
+    runtime: node
+    plan: standard
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/v1/health/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: STRICT_JWT_CHECK
+        value: "true"
+      - key: HMS_DNS_SERVERS
+        value: 8.8.8.8,8.8.4.4
+      - key: HMS_ATLAS_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: PUBLIC_PORTAL_URL
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+

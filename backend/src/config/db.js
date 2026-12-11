@@ -73,6 +73,40 @@ function classifyFailure(err) {
 }
 
 let lastDiag = null
+let connectInFlight = null
+let listenersAttached = false
+
+function attachConnectionListeners() {
+  if (listenersAttached) return
+  listenersAttached = true
+  mongoose.connection.on('connected', () => {
+    writeInternalDiag({
+      connected: true,
+      readyState: mongoose.connection.readyState,
+      dbName: mongoose.connection.name,
+      txSupported: lastDiag?.txSupported ?? null,
+      txError: lastDiag?.txError ?? null,
+      failureCategory: null,
+      errorName: null,
+      errorCode: null,
+      codeName: null,
+      sanitizedMessage: null,
+      timestamp: new Date().toISOString(),
+    })
+  })
+  mongoose.connection.on('disconnected', () => {
+    if (lastDiag?.connected) {
+      writeInternalDiag({
+        ...lastDiag,
+        connected: false,
+        readyState: mongoose.connection.readyState,
+        failureCategory: lastDiag?.failureCategory || 'connection_lost',
+        timestamp: new Date().toISOString(),
+      })
+    }
+  })
+}
+
 function writeInternalDiag(payload) {
   lastDiag = payload
   try {
@@ -135,79 +169,91 @@ function configureDnsResolver(rawServers = process.env.HMS_DNS_SERVERS) {
 
 async function connectDatabase(uri, { allowOffline = false, recordDiagnostics = false } = {}) {
   if (isTestRuntime()) allowOffline = false
-  configureDnsResolver()
-  const targetUri = resolveMongoUri(uri)
-  if (!targetUri) {
-    if (allowOffline) {
+  if (mongoose.connection.readyState === 1) return mongoose.connection
+  if (connectInFlight) return connectInFlight
+
+  connectInFlight = (async () => {
+    attachConnectionListeners()
+    configureDnsResolver()
+    const targetUri = resolveMongoUri(uri)
+    if (!targetUri) {
+      if (allowOffline) {
+        if (recordDiagnostics) {
+          writeInternalDiag({
+            connected: false,
+            readyState: 0,
+            dbName: null,
+            txSupported: null,
+            failureCategory: 'missing_mongodb_uri',
+            errorName: 'ConfigurationError',
+            errorCode: null,
+            codeName: null,
+            sanitizedMessage: 'HMS_ATLAS_URI / MONGODB_URI is not configured in server environment',
+            timestamp: new Date().toISOString(),
+          })
+        }
+        console.warn('[AI Studio] MongoDB URI not set — running with database offline fallback')
+        return null
+      }
+      throw new Error('MONGODB_URI is required')
+    }
+    if (isPlaceholderUri(targetUri)) {
+      const err = new Error('MongoDB URI contains an unresolved Secret Manager placeholder and cannot be used to connect')
+      err.name = 'ConfigurationError'
+      if (allowOffline) {
+        if (recordDiagnostics) {
+          writeInternalDiag({
+            connected: false,
+            readyState: 0,
+            dbName: null,
+            txSupported: null,
+            failureCategory: 'unresolved_secret_placeholder',
+            errorName: 'ConfigurationError',
+            errorCode: null,
+            codeName: null,
+            sanitizedMessage: err.message,
+            timestamp: new Date().toISOString(),
+          })
+        }
+        console.warn(`[AI Studio] ${err.message}`)
+        return null
+      }
+      throw err
+    }
+    try {
+      await mongoose.connect(targetUri, { serverSelectionTimeoutMS: 8000 })
       if (recordDiagnostics) {
+        const tx = await checkTransactionSupport()
         writeInternalDiag({
-          connected: false,
-          readyState: 0,
-          dbName: null,
-          txSupported: null,
-          failureCategory: 'missing_mongodb_uri',
-          errorName: 'ConfigurationError',
+          connected: true,
+          readyState: mongoose.connection.readyState,
+          dbName: mongoose.connection.name,
+          txSupported: tx.txSupported,
+          txError: tx.txError,
+          failureCategory: null,
+          errorName: null,
           errorCode: null,
           codeName: null,
-          sanitizedMessage: 'HMS_ATLAS_URI / MONGODB_URI is not configured in server environment',
+          sanitizedMessage: null,
           timestamp: new Date().toISOString(),
         })
       }
-      console.warn('[AI Studio] MongoDB URI not set — running with database offline fallback')
-      return null
-    }
-    throw new Error('MONGODB_URI is required')
-  }
-  if (isPlaceholderUri(targetUri)) {
-    const err = new Error('MongoDB URI contains an unresolved Secret Manager placeholder and cannot be used to connect')
-    err.name = 'ConfigurationError'
-    if (allowOffline) {
-      if (recordDiagnostics) {
-        writeInternalDiag({
-          connected: false,
-          readyState: 0,
-          dbName: null,
-          txSupported: null,
-          failureCategory: 'unresolved_secret_placeholder',
-          errorName: 'ConfigurationError',
-          errorCode: null,
-          codeName: null,
-          sanitizedMessage: err.message,
-          timestamp: new Date().toISOString(),
-        })
+      return mongoose.connection
+    } catch (err) {
+      if (allowOffline) {
+        const diag = classifyFailure(err)
+        if (recordDiagnostics) writeInternalDiag(diag)
+        console.warn(`[AI Studio] MongoDB not connected (${diag.failureCategory}): ${diag.sanitizedMessage}`)
+        return null
       }
-      console.warn(`[AI Studio] ${err.message}`)
-      return null
+      throw err
     }
-    throw err
-  }
+  })()
+
   try {
-    await mongoose.connect(targetUri, { serverSelectionTimeoutMS: 8000 })
-    if (recordDiagnostics) {
-      const tx = await checkTransactionSupport()
-      writeInternalDiag({
-        connected: true,
-        readyState: mongoose.connection.readyState,
-        dbName: mongoose.connection.name,
-        txSupported: tx.txSupported,
-        txError: tx.txError,
-        failureCategory: null,
-        errorName: null,
-        errorCode: null,
-        codeName: null,
-        sanitizedMessage: null,
-        timestamp: new Date().toISOString(),
-      })
-    }
-    return mongoose.connection
-  } catch (err) {
-    if (allowOffline) {
-      const diag = classifyFailure(err)
-      if (recordDiagnostics) writeInternalDiag(diag)
-      console.warn(`[AI Studio] MongoDB not connected (${diag.failureCategory}): ${diag.sanitizedMessage}`)
-      return null
-    }
-    throw err
+    return await connectInFlight
+  } finally {
+    connectInFlight = null
   }
 }
 

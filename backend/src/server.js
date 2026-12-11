@@ -42,11 +42,12 @@ async function start() {
   let reconnectDelayMs = 5_000
   let reconnectTimer = null
   const scheduleReconnect = () => {
-    if (reconnectTimer) clearTimeout(reconnectTimer)
+    if (reconnectTimer || isDbConnected()) return
+    const jitter = Math.floor(Math.random() * 1000)
     reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null
       if (isDbConnected()) {
         reconnectDelayMs = 5_000
-        scheduleReconnect()
         return
       }
       if (reconnecting) {
@@ -62,17 +63,21 @@ async function start() {
         if (conn && isDbConnected()) {
           reconnectDelayMs = 5_000
           console.log(`[server] MongoDB connected (${conn.name || 'default'})`)
-        } else {
-          reconnectDelayMs = Math.min(120_000, reconnectDelayMs * 2)
+          void queueDueReminders().catch(() => console.error('Notification reminder scan failed'))
+          return
         }
+        reconnectDelayMs = Math.min(120_000, reconnectDelayMs * 2)
       } finally {
         reconnecting = false
-        scheduleReconnect()
+        if (!isDbConnected()) scheduleReconnect()
       }
-    }, reconnectDelayMs)
+    }, reconnectDelayMs + jitter)
     reconnectTimer.unref()
   }
-  scheduleReconnect()
+  mongoose.connection.on('disconnected', () => {
+    if (!reconnectTimer && !reconnecting) scheduleReconnect()
+  })
+  if (!isDbConnected()) scheduleReconnect()
   const port = Number(process.env.PORT) || 5000
   const server = app.listen(port, '0.0.0.0', () => console.log(`Careflow API listening on http://0.0.0.0:${port}`))
   server.on('error', (error) => {

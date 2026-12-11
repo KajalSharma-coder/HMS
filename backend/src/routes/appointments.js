@@ -12,7 +12,7 @@ const { notifyStaff } = require('../services/staffNotifications')
 const { nextIdentifier, nextCounter } = require('../services/sequence')
 const router = Router()
 router.use(protect)
-const projection = 'appointmentId hospital patient doctor department appointmentDate slotStart tokenNumber bookingStatus notes symptoms clinicalNotes diagnosis followUpInstructions recommendedTests admissionRecommended admissionRecommendationReason bookedAt cancelledAt'
+const projection = 'appointmentId hospital patient doctor department appointmentDate slotStart tokenNumber bookingStatus checkedInAt vitals notes symptoms clinicalNotes diagnosis followUpDate followUpInstructions recommendedTests admissionRecommended admissionRecommendationReason bookedAt cancelledAt'
 function scoped(req) {
   const filter = hospitalFilter(req, req.query.hospital)
   if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId
@@ -49,6 +49,32 @@ router.get('/', requirePermission('appointments:view'), [query('page').optional(
     if (req.query.search) { const term = String(req.query.search).trim().slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); const patients = await Patient.find({ ...hospitalFilter(req, req.query.hospital), $or: [{ patientId: new RegExp(`^${term}$`, 'i') }, { fullName: new RegExp(term, 'i') }, { mobile: new RegExp(term, 'i') }] }).select('_id'); filter.patient = { $in: patients.map((p) => p._id) } }
     const [appointments, total] = await Promise.all([populate(Appointment.find(filter).select(projection).sort({ appointmentDate: -1, slotStart: 1 }).skip((page - 1) * limit).limit(limit)), Appointment.countDocuments(filter)])
     return res.json({ success: true, data: { appointments, pagination: { page, limit, total, pages: Math.ceil(total / limit) } } })
+  } catch (error) { return next(error) }
+})
+router.get('/patient/:patientId/history', requirePermission('appointments:view'), async (req, res, next) => {
+  try {
+    if (!['doctor', 'hospital_admin', 'super_admin'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Authorized clinical role is required to view medical history' })
+    }
+    const filter = hospitalFilter(req, req.query.hospital)
+    const patient = await Patient.findOne({ patientId: String(req.params.patientId).toUpperCase(), ...filter, isActive: true }).select('_id patientId fullName dateOfBirth age gender bloodGroup').lean()
+    if (!patient) return res.status(404).json({ success: false, message: 'Patient not found' })
+    const { Prescription } = require('../models/Operations')
+    const [visits, prescriptions] = await Promise.all([
+      Appointment.find({ hospital: filter.hospital || patient.hospital, patient: patient._id })
+        .select('appointmentId appointmentDate slotStart bookingStatus vitals symptoms diagnosis clinicalNotes followUpDate followUpInstructions recommendedTests admissionRecommended doctor')
+        .populate('doctor', 'fullName specialization')
+        .sort({ appointmentDate: -1 })
+        .limit(20)
+        .lean(),
+      Prescription.find({ hospital: filter.hospital || patient.hospital, patient: patient._id })
+        .select('consultationReference status finalizedAt revisionNumber items createdAt doctor')
+        .populate('doctor', 'fullName')
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .lean(),
+    ])
+    return res.json({ success: true, data: { patient, visits, prescriptions } })
   } catch (error) { return next(error) }
 })
 router.get('/:id', requirePermission('appointments:view'), async (req, res, next) => {
@@ -102,23 +128,56 @@ router.patch('/:id/status', requirePermission('appointments:edit'), [body('statu
   } catch (error) { return next(error) }
 })
 
+router.patch('/:id/check-in', requirePermission('appointments:edit'), async (req, res, next) => {
+  try {
+    const filter = { appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital), bookingStatus: { $in: ['pending', 'confirmed'] } }
+    if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
+    const row = await Appointment.findOneAndUpdate(filter, { $set: { checkedInAt: new Date(), bookingStatus: 'confirmed' } }, { new: true }).select(projection)
+    if (!row) return res.status(404).json({ success: false, message: 'Active appointment not found for check-in' })
+    await recordAudit(req, { action: 'appointment.checked_in', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
+    return res.json({ success: true, data: { appointment: row } })
+  } catch (error) { return next(error) }
+})
+
 router.patch('/:id/clinical', requirePermission('appointments:edit'), [
   body('symptoms').optional().isString().trim().isLength({ max: 2000 }),
   body('clinicalNotes').optional().isString().trim().isLength({ max: 4000 }),
   body('diagnosis').optional().isString().trim().isLength({ max: 1000 }),
+  body('followUpDate').optional({ values: 'falsy' }).isISO8601(),
   body('followUpInstructions').optional().isString().trim().isLength({ max: 2000 }),
+  body('vitals').optional().isObject(),
+  body('vitals.bloodPressure').optional().isString().trim().isLength({ max: 30 }),
+  body('vitals.pulseRate').optional({ values: 'falsy' }).isFloat({ min: 20, max: 250 }),
+  body('vitals.temperatureC').optional({ values: 'falsy' }).isFloat({ min: 30, max: 45 }),
+  body('vitals.spo2').optional({ values: 'falsy' }).isFloat({ min: 40, max: 100 }),
+  body('vitals.weightKg').optional({ values: 'falsy' }).isFloat({ min: 0.5, max: 500 }),
   body('recommendedTests').optional().isArray({ max: 30 }),
   body('recommendedTests.*').optional().isString().trim().isLength({ min: 1, max: 120 }),
   body('admissionRecommended').optional().isBoolean().toBoolean(),
   body('admissionRecommendationReason').optional().isString().trim().isLength({ max: 1000 }),
 ], async (req, res, next) => {
   try {
+    if (!['doctor', 'hospital_admin', 'super_admin'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Authorized clinical role is required' })
+    }
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the clinical consultation fields' })
     const filter = { appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital) }
     if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
     const updates = {}
     for (const key of ['symptoms', 'clinicalNotes', 'diagnosis', 'followUpInstructions', 'recommendedTests', 'admissionRecommended', 'admissionRecommendationReason']) {
       if (req.body[key] !== undefined) updates[key] = req.body[key]
+    }
+    if (req.body.followUpDate !== undefined) {
+      updates.followUpDate = req.body.followUpDate ? new Date(req.body.followUpDate) : null
+    }
+    if (req.body.vitals && typeof req.body.vitals === 'object') {
+      updates.vitals = {
+        bloodPressure: String(req.body.vitals.bloodPressure || '').trim().slice(0, 30),
+        pulseRate: req.body.vitals.pulseRate !== '' && req.body.vitals.pulseRate != null ? Number(req.body.vitals.pulseRate) : null,
+        temperatureC: req.body.vitals.temperatureC !== '' && req.body.vitals.temperatureC != null ? Number(req.body.vitals.temperatureC) : null,
+        spo2: req.body.vitals.spo2 !== '' && req.body.vitals.spo2 != null ? Number(req.body.vitals.spo2) : null,
+        weightKg: req.body.vitals.weightKg !== '' && req.body.vitals.weightKg != null ? Number(req.body.vitals.weightKg) : null,
+      }
     }
     const row = await Appointment.findOneAndUpdate(filter, { $set: updates }, { new: true, runValidators: true })
       .select(projection)

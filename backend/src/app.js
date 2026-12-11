@@ -173,6 +173,18 @@ app.get('/api/v1/health/ready', (req, res) => {
     database: { connected: true, readyState },
   })
 })
+app.use('/api/v1', (req, res, next) => {
+  if (req.path === '/health' || req.path === '/health/ready') return next()
+  if (process.env.NODE_ENV === 'test' && mongoose.connection.readyState === 0) return next()
+  if (mongoose.connection.readyState === 1) return next()
+  const { getLastDbDiag } = require('./config/db')
+  const diag = getLastDbDiag()
+  return res.status(503).json({
+    success: false,
+    message: 'Database connection is not ready. Please try again shortly.',
+    failureCategory: diag?.failureCategory || 'database_unavailable',
+  })
+})
 app.use('/api/v1/auth', authRoutes)
 app.use('/api/v1/dashboard', dashboardRoutes)
 app.use('/api/v1/hospitals', hospitalRoutes)

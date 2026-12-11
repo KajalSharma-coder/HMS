@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import {
   Activity, Bell, Building2, CalendarDays, ChevronLeft, ChevronRight,
   Clock3, DollarSign, LayoutDashboard, LogOut, Menu, Settings,
@@ -17,6 +17,7 @@ import api from './services/api'
 import { CustomizationProvider } from './customization/CustomizationContext'
 import { useCustomization } from './customization/useCustomization'
 import { formatDate, formatDateTime, formatNumber, formatCurrency, formatPercent } from './i18n/messages'
+import { ConfirmDialog } from './components/ui/ConfirmDialog'
 import './App.css'
 import './customization/customization.css'
 
@@ -27,6 +28,9 @@ const PaymentSettingsPage = lazy(() => import('./components/admin/PaymentSetting
 const NotificationManagement = lazy(() => import('./components/admin/NotificationManagement'))
 const OperationsPage = lazy(() => import('./components/admin/OperationsPage'))
 const HospitalsPage = lazy(() => import('./components/admin/HospitalsPage'))
+const AdministratorsPage = lazy(() => import('./components/admin/AdministratorsPage'))
+const AdmissionDischargePage = lazy(() => import('./components/admin/AdmissionDischargePage'))
+const DashboardHome = lazy(() => import('./components/admin/DashboardHome'))
 const DirectoryPage = lazy(() => import('./components/admin/DirectoryPage'))
 const RoleManagementPage = lazy(() => import('./components/admin/RoleManagementPage'))
 const AppointmentsPage = lazy(() => import('./components/admin/AppointmentsPage'))
@@ -214,10 +218,13 @@ function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [statsError, setStatsError] = useState(false)
   const [statsReload, setStatsReload] = useState(0)
+  const { section } = useParams()
+  const routerNavigate = useNavigate()
   const [collapsed, setCollapsed] = useState(false)
   const [mobile, setMobile] = useState(false)
   const [activeNav, setActiveNav] = useState(isSuperAdmin ? 'Overview' : 'Dashboard')
   const [activeTab, setActiveTab] = useState('')
+  const [navIntent, setNavIntent] = useState(null)
   const [selectedDepartment, setSelectedDepartment] = useState('')
   const [qrOpen, setQrOpen] = useState(false)
   const [inboxOpen, setInboxOpen] = useState(false)
@@ -225,6 +232,7 @@ function Dashboard() {
   const [unreadCount, setUnreadCount] = useState(0)
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
   const [pwSaving, setPwSaving] = useState(false)
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false)
 
   async function submitForcedPasswordChange(event) {
     event.preventDefault()
@@ -307,11 +315,20 @@ function Dashboard() {
     return currentNavItem.tabs[0].id
   }, [currentNavItem, activeTab])
 
+  const navSlug = (id) => String(id || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
   useEffect(() => {
+    if (section) {
+      const matched = navItems.find((item) => navSlug(item.id) === String(section).toLowerCase())
+      if (matched) {
+        setActiveNav(matched.id)
+        return
+      }
+    }
     if (!navItems.some((item) => item.id === activeNav) && navItems.length) {
       setActiveNav(navItems[0].id)
     }
-  }, [activeNav, navItems])
+  }, [section, activeNav, navItems])
 
   useEffect(() => {
     if (isSuperAdmin) {
@@ -332,10 +349,13 @@ function Dashboard() {
     toast.success(t('Signed out'))
   }
 
-  function navigateTo(navId, tabId = '') {
+  function navigateTo(navId, tabId = '', intent = null) {
     setActiveNav(navId)
     setActiveTab(tabId)
+    setNavIntent(intent)
     setMobile(false)
+    const slug = navSlug(navId)
+    if (slug) routerNavigate(`/dashboard/${slug}`)
   }
 
   function renderContent() {
@@ -344,7 +364,7 @@ function Dashboard() {
         return <SuperAdminOverview language={config.language} onOpenHospitals={() => navigateTo('Hospitals')} />
       }
       if (currentNavItem?.id === 'Hospitals') return <HospitalsPage />
-      if (currentNavItem?.id === 'Administrators') return <HospitalsPage initialFocus="administrators" />
+      if (currentNavItem?.id === 'Administrators') return <AdministratorsPage />
       if (currentNavItem?.id === 'Audit & Activity') return <OperationsPage view="Audit Logs" />
       if (currentNavItem?.id === 'Settings') return <CustomizationPage user={user} />
       return null
@@ -365,9 +385,11 @@ function Dashboard() {
       )
     }
     if (currentNavItem?.id === 'Patients') {
-      return <DirectoryPage key="patients" module="patients" />
+      return <DirectoryPage key={`patients-${navIntent?.openCreate ? 'new' : 'list'}`} module="patients" initialOpenCreate={Boolean(navIntent?.openCreate)} />
     }
-    if (view === 'Appointments') return <AppointmentsPage />
+    if (view === 'Appointments') {
+      return <AppointmentsPage key={`appt-${navIntent?.openCreate ? 'new' : navIntent?.status || 'all'}`} initialOpenCreate={Boolean(navIntent?.openCreate)} initialStatus={navIntent?.status || ''} />
+    }
     if (view === 'Revisits') return <Phase4AdminPage module="revisits" />
     if (view === 'Doctors') {
       return (
@@ -399,8 +421,8 @@ function Dashboard() {
     }
     if (view === 'Roles & Permissions') return <RoleManagementPage />
     if (currentNavItem?.id === 'Laboratory') return <Phase4AdminPage module="tests" />
-    if (view === 'Admissions') return <Phase4AdminPage module="admissions" />
-    if (view === 'Discharges') return <Phase4AdminPage module="discharges" />
+    if (view === 'Admissions') return <AdmissionDischargePage key={`adm-${navIntent?.openCreate ? 'new' : navIntent?.status || 'ov'}`} initialTab={navIntent?.openCreate || navIntent?.status ? 'admissions' : 'overview'} initialOpenWizard={Boolean(navIntent?.openCreate)} initialStatus={navIntent?.status || ''} />
+    if (view === 'Discharges') return <AdmissionDischargePage initialTab="discharges" />
 
     if (['Pharmacy', 'Medicine Directory', 'Dispensing', 'Suppliers', 'Purchase Orders', 'Warehouses', 'Inventory', 'General Inventory', 'Stock Transfers', 'Financial Reports', 'Hospital Analytics', 'Audit Logs'].includes(view)) {
       return <OperationsPage view={view} />
@@ -468,7 +490,7 @@ function Dashboard() {
           ))}
         </nav>
         <div className="side-bottom">
-          <button className="profile" onClick={signOut} title={t('Sign out')}>
+          <button className="profile" onClick={() => setSignOutConfirmOpen(true)} title={t('Sign out')}>
             <span className="profile-avatar">{user?.name?.[0] || 'A'}</span>
             <span className="profile-text">
               {user?.name || 'Administrator'}
@@ -553,7 +575,7 @@ function Dashboard() {
               </div>
             )}
             <div className="top-divider" />
-            <button className="top-user" onClick={signOut} title={t('Sign out')}>
+            <button className="top-user" onClick={() => setSignOutConfirmOpen(true)} title={t('Sign out')}>
               <span className="profile-avatar">{user?.name?.[0] || 'A'}</span>
               <span>{user?.name?.split(' ')[0] || 'Admin'}</span>
               <LogOut size={14} />
@@ -605,6 +627,14 @@ function Dashboard() {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        isOpen={signOutConfirmOpen}
+        onClose={() => setSignOutConfirmOpen(false)}
+        onConfirm={async () => { setSignOutConfirmOpen(false); await signOut() }}
+        title={t('Sign out of your account?')}
+        message={t('You will need to sign in again to access the workspace.')}
+        confirmLabel={t('Sign out')}
+      />
     </div>
   )
 }
@@ -726,141 +756,8 @@ function SuperAdminOverview({ language = 'en', onOpenHospitals }) {
   )
 }
 
-function DashboardHome({ user, stats, loading, error, onRetry, onNavigate, language = 'en' }) {
-  const { t } = useCustomization()
-  const timezone = user?.hospital?.settings?.timezone || 'Asia/Kolkata'
-  const [today] = useState(() => formatDateTime(new Date(), language, timezone, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))
-  const allowed = (permission) => user?.role === 'super_admin' || user?.permissions?.includes('*') || user?.permissions?.includes(permission)
-
-  const candidateCards = [
-    { label: t("Today's appointments"), value: stats?.todayAppointments, icon: CalendarDays, tone: 'violet', delta: t('Scheduled for today'), permission: 'appointments:view' },
-    { label: t('Admitted patients'), value: stats?.admittedPatients, icon: BedDouble, tone: 'blue', delta: t('Currently admitted'), permission: 'admissions:view' },
-    { label: t('Available beds'), value: stats?.availableBeds, icon: BedDouble, tone: 'teal', delta: t('Ready for allocation'), permission: 'admissions:view' },
-    { label: t("Today's verified collections"), value: stats?.todayRevenue, icon: DollarSign, tone: 'green', delta: t('Captured payments only'), permission: 'accounts:view', money: true },
-    { label: t('Pending test reports'), value: stats?.pendingTestReports, icon: ClipboardList, tone: 'amber', delta: t('Awaiting verification'), permission: 'tests:view' },
-    { label: t('Total patients'), value: stats?.totalPatients, icon: Users, tone: 'blue', delta: t('Registered patient profiles'), permission: 'patients:view' },
-    { label: t('Active doctors'), value: stats?.activeDoctors, icon: Stethoscope, tone: 'teal', delta: t('Active doctor profiles'), permission: 'doctors:view' },
-  ].filter((card) => !card.permission || allowed(card.permission)).slice(0, 4)
-
-  const quickActions = [
-    { label: t('Register patient'), nav: 'Patients', permission: 'patients:create', icon: UserPlus },
-    { label: t('Book appointment'), nav: 'Appointments', tab: 'Appointments', permission: 'appointments:create', icon: CalendarDays },
-    { label: t('Admit patient'), nav: 'Admission & Discharge', tab: 'Admissions', permission: 'admissions:create', icon: BedDouble },
-    { label: t('Book laboratory test'), nav: 'Laboratory', permission: 'tests:create', icon: ClipboardList },
-  ].filter((item) => allowed(item.permission))
-
-  const name = user?.name?.split(' ')[0] || 'there'
-
-  return (
-    <>
-      <div className="welcome-row">
-        <div>
-          <div className="date-line"><span className="status-dot" /> {t('Hospital overview')} <span className="date-separator">/</span> {today}</div>
-          <h1>{t('Good morning')}, {name}</h1>
-          <p>{t('Here is what is happening at your hospital today.')}</p>
-        </div>
-      </div>
-      {error && (
-        <div className="dashboard-error" role="alert">
-          <span>{t('Unable to load dashboard data.')}</span>
-          <button className="btn-secondary" onClick={onRetry}>{t('Retry')}</button>
-        </div>
-      )}
-      <section className="stats-grid">
-        {candidateCards.map(({ label, value, icon: Icon, tone, delta, money }) => (
-          <article className="stat-card" key={label}>
-            <div className="stat-top"><span>{label}</span><span className={`stat-icon ${tone}`}><Icon size={18} /></span></div>
-            <div className="stat-number">{loading ? <span className="skeleton" /> : value == null ? '-' : money ? formatCurrency(value, language, 'INR', { maximumFractionDigits: 0 }) : formatNumber(value, language)}</div>
-            <div className="stat-foot"><span className="stat-dot" />{delta}</div>
-          </article>
-        ))}
-      </section>
-      {quickActions.length > 0 && (
-        <section className="panel dashboard-queue">
-          <div className="panel-header">
-            <div><h3>{t('Quick actions')}</h3><p>{t('Common daily hospital workflows')}</p></div>
-          </div>
-          <div className="dashboard-action-grid">
-            {quickActions.map(({ label, nav, tab, icon: Icon }) => (
-              <button className="dashboard-action" key={label} onClick={() => onNavigate(nav, tab)}>
-                <Icon size={18} />
-                <span>{label}</span>
-                <ChevronRight size={16} />
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-      {(allowed('appointments:view') || allowed('admissions:view') || allowed('discharges:view') || allowed('tests:view')) && (
-        <section className="panel dashboard-queue">
-          <div className="panel-header"><div><h3>{t('Pending actions')}</h3><p>{t('Items requiring follow-up by your team')}</p></div></div>
-          <div className="dashboard-action-grid">
-            {[
-              { key: 'appointments', label: t('Appointments'), nav: 'Appointments', tab: 'Appointments', permission: 'appointments:view', icon: CalendarDays },
-              { key: 'admissions', label: t('Admissions'), nav: 'Admission & Discharge', tab: 'Admissions', permission: 'admissions:view', icon: BedDouble },
-              { key: 'discharges', label: t('Discharges'), nav: 'Admission & Discharge', tab: 'Discharges', permission: 'discharges:view', icon: FileCheck2 },
-              { key: 'laboratory', label: t('Laboratory'), nav: 'Laboratory', permission: 'tests:view', icon: ClipboardList },
-            ].filter((item) => allowed(item.permission)).map(({ key, label, nav, tab, icon: Icon }) => (
-              <button className="dashboard-action" key={key} onClick={() => onNavigate(nav, tab)}>
-                <Icon size={18} />
-                <span>{label}<small>{loading ? t('Loading...') : formatNumber(stats?.pendingActions?.[key] ?? 0, language)} {t('pending')}</small></span>
-                <ChevronRight size={16} />
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-      {(allowed('accounts:view') || allowed('admissions:view')) && (
-        <section className="panel quick-panel">
-          <div className="panel-header"><div><h3>{t('Quick overview')}</h3><p>{t('Key numbers at a glance')}</p></div><span className="live-label"><i /> {t('LIVE')}</span></div>
-          {allowed('accounts:view') && <QuickMetric icon={DollarSign} tone="green" label={t("Today's verified collections")} value={loading ? null : stats?.todayRevenue} language={language} verified />}
-          {allowed('accounts:view') && <QuickMetric icon={Clock3} tone="orange" label={t('Pending payments')} value={loading ? null : stats?.pendingPayments} language={language} />}
-          {allowed('admissions:view') && (
-            <div className="bed-summary">
-              <div className="bed-heading"><span>{t('Bed occupancy')}</span><b>{stats?.bedOccupancy != null ? formatPercent(stats.bedOccupancy, language) : '-'}</b></div>
-              <div className="progress-track"><i style={{ width: `${Math.min(stats?.bedOccupancy || 0, 100)}%` }} /></div>
-              <small>{formatNumber(stats?.occupiedBeds ?? 0, language)} {t('occupied')} <span>|</span> {formatNumber(stats?.availableBeds ?? 0, language)} {t('available')}</small>
-            </div>
-          )}
-        </section>
-      )}
-      {allowed('accounts:view') && (
-        <section className="panel recent-panel">
-          <div className="panel-header">
-            <div><h3>{t('Recent transactions')}</h3><p>{t('Latest payment records')}</p></div>
-            <button className="text-link" onClick={() => onNavigate('Accounts', 'Transactions')}>{t('View transactions')} <ChevronRight size={15} /></button>
-          </div>
-          {loading ? <div className="chart-empty" role="status">{t('Loading transactions...')}</div> : stats?.recentTransactions?.length ? (
-            <div className="activity-list">
-              {stats.recentTransactions.map((row) => (
-                <div className="activity-entry" key={row.paymentId}>
-                  <span className="activity-pip" />
-                  <span className="activity-label">{row.patientName || row.patientId || row.paymentId} · {t(row.serviceType)} · {formatCurrency(row.amount, language, row.currency)}</span>
-                  <span className={`payment-state ${row.status}`}>{t(row.status)}</span>
-                  <time>{formatDateTime(row.createdAt, language, timezone, { dateStyle: 'short', timeStyle: 'short' })}</time>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="empty-activity">
-              <div className="empty-icon"><ReceiptText size={21} /></div>
-              <div><b>{t('No transactions yet')}</b><p>{t('Payment records will appear here when available.')}</p></div>
-            </div>
-          )}
-        </section>
-      )}
-      <footer className="page-footer"><span>Copyright {YEAR} Careflow Health Systems</span><span><ShieldCheck size={14} /> {t('Secure hospital workspace')}</span></footer>
-    </>
-  )
-}
-
-function QuickMetric({ icon: Icon, tone, label, value, language = 'en', verified = false }) {
-  const { t } = useCustomization()
-  return <div className="quick-metric"><span className={`quick-icon ${tone}`}><Icon size={17} /></span><div><small>{label}</small><b>{value == null ? '-' : formatCurrency(Number(value), language, 'INR', { maximumFractionDigits: 0 })}</b></div><span className="metric-note">{verified ? t('Verified') : t('Due')}</span></div>
-}
-
 function AppRoutes() {
-  return <Routes><Route path="/portal/:slug" element={<PatientPortal />} /><Route path="/login" element={<Login />} /><Route path="/" element={<Navigate to="/dashboard" replace />} /><Route path="/dashboard" element={<DashboardGuard />} /><Route path="*" element={<Navigate to="/dashboard" replace />} /></Routes>
+  return <Routes><Route path="/portal/:slug" element={<PatientPortal />} /><Route path="/login" element={<Login />} /><Route path="/" element={<Navigate to="/dashboard" replace />} /><Route path="/dashboard" element={<DashboardGuard />} /><Route path="/dashboard/:section" element={<DashboardGuard />} /><Route path="*" element={<Navigate to="/dashboard" replace />} /></Routes>
 }
 
 function DashboardGuard() {

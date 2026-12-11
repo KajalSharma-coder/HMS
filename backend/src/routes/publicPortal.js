@@ -357,11 +357,24 @@ router.get('/hospitals/:slug/my-appointments', requirePatientPortal, async (req,
   try {
     const { hospitalId, patientId } = req.patientPortal
     const appointments = await Appointment.find({ hospital: hospitalId, patient: patientId })
-      .select('appointmentId appointmentDate slotStart tokenNumber bookingStatus paymentStatus slotReserved bookedAt cancelledAt doctor department')
+      .select('appointmentId appointmentDate slotStart tokenNumber bookingStatus paymentStatus checkedInAt followUpDate followUpInstructions recommendedTests admissionRecommended slotReserved bookedAt cancelledAt doctor department')
       .populate({ path: 'doctor', select: 'doctorId fullName specialization qualification consultationFees' })
       .populate({ path: 'department', select: 'name' })
       .sort({ appointmentDate: -1, slotStart: 1 }).limit(50).lean()
     return res.json({ success: true, data: { appointments } })
+  } catch (error) { return next(error) }
+})
+router.get('/hospitals/:slug/my-prescriptions', requirePatientPortal, async (req, res, next) => {
+  try {
+    const { hospitalId, patientId } = req.patientPortal
+    const { Prescription } = require('../models/Operations')
+    const prescriptions = await Prescription.find({ hospital: hospitalId, patient: patientId, status: 'active' })
+      .select('consultationReference status finalizedAt revisionNumber items createdAt doctor')
+      .populate({ path: 'doctor', select: 'doctorId fullName specialization' })
+      .sort({ finalizedAt: -1, createdAt: -1 })
+      .limit(50)
+      .lean()
+    return res.json({ success: true, data: { prescriptions } })
   } catch (error) { return next(error) }
 })
 router.post('/hospitals/:slug/appointments', requirePatientPortal, [body('doctorId').trim().isLength({ min: 4, max: 40 }), body('date').matches(/^\d{4}-\d{2}-\d{2}$/), body('slotStart').matches(/^([01]\d|2[0-3]):[0-5]\d$/)], async (req, res, next) => {
