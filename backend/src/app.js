@@ -31,6 +31,7 @@ const prescriptionRoutes = require('./routes/prescriptions')
 const inpatientRoutes = require('./routes/inpatient')
 const hrRoutes = require('./routes/hr')
 const { notFound, errorHandler } = require('./middleware/errors')
+const { getPublicPageDefinition, renderPublicHtmlDocument } = require('./services/publicHtml')
 const app = express()
 app.disable('x-powered-by')
 app.set('trust proxy', 1)
@@ -224,14 +225,31 @@ app.use('/api/v1/operations', operationsRoutes)
 app.use('/api/v1/operations', operationsReportsRoutes)
 
 app.use('/api', notFound)
+app.get('/robots.txt', (req, res) => {
+  res.type('text/plain').send('User-agent: *\nAllow: /\n')
+})
+app.get(/^\/(google[a-zA-Z0-9_-]+\.html)$/, (req, res, next) => {
+  const configuredFile = String(process.env.GOOGLE_SITE_VERIFICATION_FILE || '').trim()
+  const requestedFile = req.params[0]
+  if (configuredFile && configuredFile === requestedFile) {
+    return res.type('text/html').send(`google-site-verification: ${configuredFile}`)
+  }
+  return next()
+})
 const frontendDist = path.resolve(__dirname, '../../frontend/dist')
 const frontendIndex = path.join(frontendDist, 'index.html')
 if (fs.existsSync(frontendDist)) {
-  app.use(express.static(frontendDist))
+  app.use(express.static(frontendDist, { index: false }))
 }
 app.get('*', (req, res, next) => {
   if (fs.existsSync(frontendIndex)) {
-    return res.sendFile(frontendIndex)
+    const rawHtml = fs.readFileSync(frontendIndex, 'utf8')
+    const rendered = renderPublicHtmlDocument(rawHtml, req.path)
+    return res.type('text/html').send(rendered)
+  }
+  if (getPublicPageDefinition(req.path)) {
+    const fallbackShell = '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>Careflow HMS</title></head><body><div id="root"></div></body></html>'
+    return res.type('text/html').send(renderPublicHtmlDocument(fallbackShell, req.path))
   }
   return notFound(req, res, next)
 })

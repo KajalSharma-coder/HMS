@@ -334,8 +334,8 @@ function PrivacyPolicyPage({ lang }) {
         <h1>{lang === 'hi' ? 'गोपनीयता नीति (Privacy Policy)' : 'Privacy Policy'}</h1>
         <p className="pub-doc-meta">
           {lang === 'hi'
-            ? 'Careflow HMS सॉफ्टवेयर प्लेटफॉर्म पर लागू • अंतिम समीक्षा: 2026'
-            : 'Applies to Careflow HMS software platform • Last reviewed: 2026'}
+            ? 'Careflow HMS सॉफ्टवेयर प्लेटफॉर्म पर लागू • प्रभावी तिथि: दिसंबर 2026'
+            : 'Applies to Careflow HMS software platform • Effective Date: December 2026'}
         </p>
 
         <OwnerConfirmationBanner
@@ -394,11 +394,31 @@ function PrivacyPolicyPage({ lang }) {
           <li>{lang === 'hi' ? 'स्टाफ खाता विवरण (कर्मचारी आईडी, नाम, ईमेल, भूमिका/अनुमतियां, और हैश्ड पासवर्ड)।' : 'Hospital staff account records (employee ID, name, email, role/permissions, and salted cryptographic password hashes).'}</li>
         </ul>
 
-        <h2>{lang === 'hi' ? '4. सुरक्षा, प्रतिधारण और सहायता' : '4. Security Controls, Retention & Support'}</h2>
+        <h2>{lang === 'hi' ? '4. तृतीय-पक्ष सेवा प्रदाता (Third-Party Service Providers)' : '4. Third-Party Service Providers & Data Sharing'}</h2>
         <p>
           {lang === 'hi'
-            ? 'डेटा सुरक्षा में अस्पताल-वार टेनेंट आइसोलेशन, HTTP-only सत्र कुकीज़, हैश्ड OTP व पासवर्ड (दर-सीमा और समय-सीमा सहित), और संवेदनशील API डेटा को कैश न करने वाला PWA सर्विस वर्कर शामिल है। रिकॉर्ड की प्रतिधारण अवधि और डेटा हटाने/संशोधन के अनुरोध संबंधित अस्पताल प्रशासन या आधिकारिक सपोर्ट संपर्क के माध्यम से किए जा सकते हैं।'
-            : 'Security safeguards include per-hospital tenant isolation, HTTP-only session cookies, cryptographically hashed passwords and time-limited rate-limited OTPs, RBAC enforcement on backend APIs, and strict exclusion of authenticated/clinical responses from PWA offline caches. Retention schedules and deletion or correction requests are handled via the respective hospital administrator or our support contact.'}
+            ? 'डेटा प्रत्येक अस्पताल के लिए पृथक रहता है और केवल अधिकृत स्टाफ को भूमिका-आधारित अनुमतियों (RBAC) के अनुसार उपलब्ध होता है। हम डेटा बेचते नहीं हैं। प्लेटफॉर्म संचालन के लिए सीमित बुनियादी ढांचा प्रदाताओं का उपयोग किया जाता है:'
+            : 'Data is strictly isolated per hospital tenant and accessed only by authorized staff via backend-enforced RBAC permissions. Careflow HMS never sells personal or medical data. Infrastructure providers used solely to operate the platform include:'}
+        </p>
+        <ul>
+          <li><strong>MongoDB Atlas:</strong> {lang === 'hi' ? 'टेनेंट-स्कोप्ड एन्क्रिप्टेड क्लाउड डेटाबेस संग्रहण।' : 'Encrypted cloud database storage with strict hospital tenant isolation.'}</li>
+          <li><strong>Google Gmail API:</strong> {lang === 'hi' ? 'केवल gmail.send अनुमति के माध्यम से OTP और लेन-देन ईमेल वितरण।' : 'Transactional email and OTP delivery solely via the gmail.send scope.'}</li>
+          <li><strong>Razorpay:</strong> {lang === 'hi' ? 'अस्पताल द्वारा सक्षम होने पर ऑनलाइन भुगतान चेकआउट और सत्यापन।' : 'Online payment checkout and signature verification when enabled by a hospital.'}</li>
+          <li><strong>{lang === 'hi' ? 'क्लाउड होस्टिंग व वेब पुश:' : 'Cloud Hosting & Web Push:'}</strong> {lang === 'hi' ? 'एप्लिकेशन होस्टिंग और वैकल्पिक ब्राउज़र पुश सूचनाएं।' : 'Application hosting and browser push endpoints for users who explicitly opt in.'}</li>
+        </ul>
+
+        <h2>{lang === 'hi' ? '5. प्रतिधारण, विलोपन, अधिकार और OAuth निरस्तीकरण' : '5. Retention, Deletion, Privacy Rights & OAuth Revocation'}</h2>
+        <ul>
+          <li>{lang === 'hi' ? 'प्रतिधारण: क्लिनिकल व वित्तीय रिकॉर्ड अस्पताल और लागू कानून के अनुसार सुरक्षित रखे जाते हैं [स्वामी पुष्टि आवश्यक: सटीक अवधि]।' : 'Retention: Clinical and financial records are retained per hospital policy and applicable healthcare record laws [Owner Confirmation Required: specific jurisdiction schedule].'}</li>
+          <li>{lang === 'hi' ? 'अधिकार और विलोपन: उपयोगकर्ता अपने संबंधित अस्पताल प्रशासन या आधिकारिक गोपनीयता संपर्क के माध्यम से रिकॉर्ड देखने, सुधारने या हटाने का अनुरोध कर सकते हैं।' : 'User Privacy Rights & Deletion: Users may request access, correction, or deletion of personal information via their treating hospital administrator or our privacy support contact.'}</li>
+          <li>{lang === 'hi' ? 'Google OAuth निरस्तीकरण: खाता स्वामी https://myaccount.google.com/permissions से किसी भी समय Gmail भेजने की अनुमति रद्द कर सकते हैं और सर्वर क्रेडेंशियल हटा सकते हैं।' : 'Google OAuth Revocation: An authorized account owner can revoke Gmail send access at any time via https://myaccount.google.com/permissions and remove server credentials.'}</li>
+        </ul>
+
+        <h2>{lang === 'hi' ? '6. सुरक्षा उपाय और गोपनीयता संपर्क' : '6. Security Safeguards & Privacy Support Contact'}</h2>
+        <p>
+          {lang === 'hi'
+            ? 'सुरक्षा उपायों में TLS एन्क्रिप्शन, bcrypt पासवर्ड हैशिंग, हैश्ड व समय-सीमित OTP, HTTP-only सत्र कुकीज़, CSRF जांच, ऑडिट लॉग रेडैक्शन और संवेदनशील API डेटा को कैश न करने वाला PWA सर्विस वर्कर शामिल है। गोपनीयता सहायता संपर्क: [स्वामी पुष्टि आवश्यक: आधिकारिक गोपनीयता ईमेल और पता]।'
+            : 'Security safeguards include TLS in transit, bcrypt password hashing, hashed time-limited rate-limited OTPs, HTTP-only session cookies, CSRF origin validation, backend RBAC enforcement, PHI/secret redaction in audit logs, and exclusion of authenticated/clinical API responses from PWA offline caches. Privacy support contact: [Owner Confirmation Required: Official Privacy / Support Email & Address].'}
         </p>
       </article>
     </div>
@@ -638,3 +658,4 @@ function ServicesPage({ lang }) {
     </div>
   )
 }
+
