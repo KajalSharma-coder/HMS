@@ -4,6 +4,7 @@ import net from 'node:net'
 import tls from 'node:tls'
 import dns from 'node:dns/promises'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const dotenv = require('dotenv')
@@ -81,16 +82,18 @@ function testTls(host, port, timeoutMs = 4000) {
   })
 }
 
-async function main() {
-  console.log('=== Careflow HMS Connectivity Doctor ===')
-  console.log('Env file:', activeEnv ? path.basename(activeEnv) : 'NONE')
+async function runDoctor({ quiet = false } = {}) {
+  const log = (...args) => { if (!quiet) console.log(...args) }
+  const errLog = (...args) => { if (!quiet) console.error(...args) }
+  log('=== Careflow HMS Connectivity Doctor ===')
+  log('Env file:', activeEnv ? path.basename(activeEnv) : 'NONE')
 
   const dnsRaw = String(process.env.HMS_DNS_SERVERS || '').trim()
   const dnsServers = dnsRaw.split(',').map((s) => s.trim()).filter((s) => s && net.isIP(s) !== 0)
   if (dnsServers.length) {
     dns.setServers(dnsServers)
   }
-  console.log('HMS_DNS_SERVERS:', dnsServers.length ? dnsServers.join(', ') : '(system default)')
+  log('HMS_DNS_SERVERS:', dnsServers.length ? dnsServers.join(', ') : '(system default)')
 
   const rawUri = process.env.HMS_ATLAS_URI || process.env.MONGODB_URI || ''
   const uriSet = Boolean(rawUri)
@@ -105,14 +108,14 @@ async function main() {
       dbName = m[3] || '(default)'
     }
   }
-  console.log('Mongo URI configured:', uriSet ? `yes (${scheme}, db=${dbName}, host=${atlasHost})` : 'NO')
+  log('Mongo URI configured:', uriSet ? `yes (${scheme}, db=${dbName}, host=${atlasHost})` : 'NO')
 
   const publicIp = await detectPublicIp()
-  console.log('Outbound public IP:', publicIp || 'Unable to detect (check internet access)')
+  log('Outbound public IP:', publicIp || 'Unable to detect (check internet access)')
 
   if (!uriSet) {
-    console.error('DIAGNOSIS: HMS_ATLAS_URI / MONGODB_URI is not set in .env')
-    process.exit(1)
+    errLog('DIAGNOSIS: HMS_ATLAS_URI / MONGODB_URI is not set in .env')
+    return { ok: false, publicIp, reason: 'missing_uri' }
   }
 
   const hostOnly = (rawUri.match(/^(?:mongodb(?:\+srv)?):\/\/(?:[^@]+@)?([^/?]+)/i) || [])[1] || ''
@@ -121,10 +124,10 @@ async function main() {
     try {
       const srv = await dns.resolveSrv(`_mongodb._tcp.${hostOnly}`)
       nodes = srv.map((r) => ({ host: r.name, port: r.port }))
-      console.log(`DNS SRV resolution: OK (${nodes.length} shard nodes discovered)`)
+      log(`DNS SRV resolution: OK (${nodes.length} shard nodes discovered)`)
     } catch (err) {
-      console.error(`DNS SRV resolution: FAILED (${err.code || err.message})`)
-      process.exit(1)
+      errLog(`DNS SRV resolution: FAILED (${err.code || err.message})`)
+      return { ok: false, publicIp, reason: 'dns_srv_failed' }
     }
   } else {
     nodes = hostOnly.split(',').map((entry) => {
@@ -139,38 +142,46 @@ async function main() {
     const label = `Node ${i + 1} (${node.host.split('.')[0]}.[ATLAS_NODE]:${node.port})`
     const tcp = await testTcp(node.host, node.port)
     if (!tcp.ok) {
-      console.log(`${label}: TCP FAILED (${tcp.error})`)
+      log(`${label}: TCP FAILED (${tcp.error})`)
       continue
     }
     const tlsRes = await testTls(node.host, node.port)
     if (!tlsRes.ok) {
       anyTlsRejected = true
-      console.log(`${label}: TCP OK (${tcp.latencyMs}ms), TLS FAILED (${tlsRes.error})`)
+      log(`${label}: TCP OK (${tcp.latencyMs}ms), TLS FAILED (${tlsRes.error})`)
     } else {
-      console.log(`${label}: TCP OK (${tcp.latencyMs}ms), TLS OK (${tlsRes.protocol}, authorized=${tlsRes.authorized})`)
+      log(`${label}: TCP OK (${tcp.latencyMs}ms), TLS OK (${tlsRes.protocol}, authorized=${tlsRes.authorized})`)
     }
   }
 
   try {
     await mongoose.connect(rawUri, { serverSelectionTimeoutMS: 6000 })
     const hello = await mongoose.connection.db.admin().command({ hello: 1 })
-    console.log(`MongoDB Auth & Cluster: OK (db=${mongoose.connection.name}, setName=${hello.setName || 'standalone'}, writablePrimary=${Boolean(hello.isWritablePrimary)})`)
-    await mongoose.disconnect()
-    console.log('OVERALL STATUS: HEALTHY')
-    process.exit(0)
+    log(`MongoDB Auth & Cluster: OK (db=${mongoose.connection.name}, setName=${hello.setName || 'standalone'}, writablePrimary=${Boolean(hello.isWritablePrimary)})`)
+    log('OVERALL STATUS: HEALTHY')
+    return { ok: true, publicIp }
   } catch (err) {
     const msg = sanitize(err?.message || '')
-    console.error(`MongoDB Auth & Cluster: FAILED (${err?.name || 'Error'}${err?.code ? ` code=${err.code}` : ''})`)
-    console.error(`Sanitized error: ${msg}`)
+    errLog(`MongoDB Auth & Cluster: FAILED (${err?.name || 'Error'}${err?.code ? ` code=${err.code}` : ''})`)
+    errLog(`Sanitized error: ${msg}`)
     if (anyTlsRejected || /tlsv1 alert internal error|ssl alert number 80|whitelist|server selection/i.test(msg)) {
-      console.error(`LIKELY CAUSE: Atlas IP Access List is blocking outbound IP ${publicIp || '(current public IP)'} or TLS/firewall is resetting connections on port 27017.`)
+      errLog(`LIKELY CAUSE: Atlas IP Access List is blocking outbound IP ${publicIp || '(current public IP)'} or TLS/firewall is resetting connections on port 27017.`)
     }
-    process.exit(1)
+    return { ok: false, publicIp, reason: anyTlsRejected ? 'atlas_ip_allowlist_or_tls' : 'connect_failed' }
+  } finally {
+    await mongoose.disconnect().catch(() => {})
   }
 }
 
-main().catch((err) => {
-  console.error('Doctor error:', sanitize(err?.message || err))
-  process.exit(1)
-})
+export { detectPublicIp, sanitize, runDoctor }
+
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isDirectRun) {
+  runDoctor()
+    .then((res) => { process.exitCode = res.ok ? 0 : 1 })
+    .catch((err) => {
+      console.error('Doctor error:', sanitize(err?.message || err))
+      process.exitCode = 1
+    })
+}
 

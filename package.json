@@ -8,6 +8,8 @@
   ],
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "dev:atlas": "node scripts/atlas-connect.mjs && node scripts/dev.mjs",
+    "atlas:connect": "node scripts/atlas-connect.mjs",
     "demo": "node scripts/demo.mjs",
     "demo:seed": "node scripts/demo.mjs --seed-only",
     "doctor": "node scripts/doctor.mjs",
