@@ -155,9 +155,10 @@ app.get('/api/v1/health/ready', (req, res) => {
     const { getLastDbDiag } = require('./config/db')
     const diag = getLastDbDiag()
     const hints = {
-      atlas_ip_allowlist_or_timeout: 'MongoDB Atlas could not be reached. Verify your current public IP is on the Atlas IP Access List.',
-      dns_srv_resolution: 'DNS SRV resolution for MongoDB Atlas failed. Verify HMS_DNS_SERVERS or network DNS.',
+      atlas_ip_allowlist_or_timeout: 'MongoDB Atlas could not be reached. Verify your current outbound IP is on the Atlas IP Access List.',
+      dns_srv_resolution: 'DNS SRV resolution for MongoDB Atlas failed. Verify network DNS.',
       incorrect_username_or_password: 'MongoDB authentication failed. Verify database credentials.',
+      environment_mismatch: 'Database environment configuration mismatch.',
     }
     return res.status(503).json({
       success: false,
@@ -173,6 +174,17 @@ app.get('/api/v1/health/ready', (req, res) => {
     service: 'careflow-hms-api',
     status: 'ready',
     database: { connected: true, readyState },
+  })
+})
+app.get('/api/v1/health/db-diagnostics', (req, res, next) => {
+  const { protect, requireRoles } = require('./middleware/auth')
+  const { getDbMonitoringSnapshot } = require('./config/db')
+  return protect(req, res, (err) => {
+    if (err) return next(err)
+    return requireRoles('super_admin', 'hospital_admin')(req, res, (roleErr) => {
+      if (roleErr) return next(roleErr)
+      return res.json({ success: true, data: getDbMonitoringSnapshot() })
+    })
   })
 })
 app.use('/api/v1', (req, res, next) => {

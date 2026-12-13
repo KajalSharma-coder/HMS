@@ -187,8 +187,9 @@ async function resolveAuth() {
 }
 
 export async function runAtlasConnect() {
-  if (process.env.NODE_ENV === 'production') {
-    console.error('[atlas:connect] Refusing to run in NODE_ENV=production. This utility is strictly for local development.')
+  const deployEnv = String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase()
+  if (process.env.NODE_ENV === 'production' || deployEnv === 'production' || deployEnv === 'staging') {
+    console.error('[atlas:connect] Refusing to run in NODE_ENV=production or staging/production HMS_DEPLOY_ENV. This utility is strictly for local development.')
     return { ok: false, reason: 'production_blocked' }
   }
 

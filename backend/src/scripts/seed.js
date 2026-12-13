@@ -6,12 +6,17 @@ const activeEnvPath = fs.existsSync(rootEnvPath) ? rootEnvPath : (fs.existsSync(
 if (activeEnvPath) require('dotenv').config({ path: activeEnvPath, override: false })
 const mongoose = require('mongoose')
 const { connectDatabase } = require('../config/db')
+const { resolveDeploymentEnv } = require('../config/dbSecurity')
 const User = require('../models/User')
 const Hospital = require('../models/Hospital')
 const Role = require('../models/Role')
 const { ROLE_PERMISSIONS } = require('../config/constants')
 
 async function seed({ manageConnection = true } = {}) {
+  const deployEnv = resolveDeploymentEnv()
+  if (process.env.NODE_ENV === 'production' || deployEnv === 'production' || deployEnv === 'staging') {
+    throw new Error(`Refusing to run development seed script in ${deployEnv} environment`)
+  }
   if (manageConnection) await connectDatabase()
   let hospital = await Hospital.findOne({ code: 'CITY-GENERAL' })
   if (!hospital) hospital = await Hospital.create({ name: 'City General Hospital', code: 'CITY-GENERAL', email: 'admin@cityhospital.com', address: 'Development sample organization' })

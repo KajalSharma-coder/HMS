@@ -7,6 +7,12 @@ const net = require('node:net')
 const mongoose = require('mongoose')
 
 const { isPlaceholderUri, resolveTestTarget } = require('./testTarget')
+const {
+  resolveDeploymentEnv,
+  isCloudHostedEnv,
+  validateMongoConnectionSecurity,
+  buildMongooseConnectOptions,
+} = require('./dbSecurity')
 
 mongoose.set('strictQuery', true)
 mongoose.set('bufferCommands', false)
@@ -75,11 +81,48 @@ function classifyFailure(err) {
 let lastDiag = null
 let connectInFlight = null
 let listenersAttached = false
+const logThrottleMap = new Map()
+const dbMetrics = {
+  connectSuccessCount: 0,
+  connectFailureCount: 0,
+  reconnectCount: 0,
+  disconnectCount: 0,
+  lastConnectedAt: null,
+  lastDisconnectedAt: null,
+  lastFailureAt: null,
+  lastFailureCategory: null,
+}
+
+const PERMANENT_CATEGORIES = new Set([
+  'missing_mongodb_uri',
+  'unresolved_secret_placeholder',
+  'invalid_uri_or_encoding',
+  'unsafe_connection_config',
+  'environment_mismatch',
+  'incorrect_username_or_password',
+  'database_permissions',
+])
+
+function isTransientDbFailure(category) {
+  return !PERMANENT_CATEGORIES.has(String(category || ''))
+}
+
+function rateLimitedDbLog(key, message, level = 'warn', windowMs = 60_000) {
+  const now = Date.now()
+  const prev = logThrottleMap.get(key) || 0
+  if (now - prev < windowMs) return false
+  logThrottleMap.set(key, now)
+  const logger = typeof console[level] === 'function' ? console[level] : console.warn
+  logger(message)
+  return true
+}
 
 function attachConnectionListeners() {
   if (listenersAttached) return
   listenersAttached = true
   mongoose.connection.on('connected', () => {
+    dbMetrics.connectSuccessCount += 1
+    dbMetrics.lastConnectedAt = new Date().toISOString()
     writeInternalDiag({
       connected: true,
       readyState: mongoose.connection.readyState,
@@ -87,24 +130,65 @@ function attachConnectionListeners() {
       txSupported: lastDiag?.txSupported ?? null,
       txError: lastDiag?.txError ?? null,
       failureCategory: null,
+      permanentFailure: false,
       errorName: null,
       errorCode: null,
       codeName: null,
       sanitizedMessage: null,
-      timestamp: new Date().toISOString(),
+      timestamp: dbMetrics.lastConnectedAt,
     })
   })
+  mongoose.connection.on('reconnected', () => {
+    dbMetrics.reconnectCount += 1
+    dbMetrics.lastConnectedAt = new Date().toISOString()
+    console.log(JSON.stringify({ event: 'db.reconnected', dbName: mongoose.connection.name, timestamp: dbMetrics.lastConnectedAt }))
+  })
   mongoose.connection.on('disconnected', () => {
+    dbMetrics.disconnectCount += 1
+    dbMetrics.lastDisconnectedAt = new Date().toISOString()
     if (lastDiag?.connected) {
       writeInternalDiag({
         ...lastDiag,
         connected: false,
         readyState: mongoose.connection.readyState,
         failureCategory: lastDiag?.failureCategory || 'connection_lost',
-        timestamp: new Date().toISOString(),
+        timestamp: dbMetrics.lastDisconnectedAt,
       })
     }
+    rateLimitedDbLog('db_disconnected', JSON.stringify({ event: 'db.disconnected', timestamp: dbMetrics.lastDisconnectedAt }), 'warn')
   })
+  mongoose.connection.on('error', (err) => {
+    const diag = classifyFailure(err)
+    dbMetrics.connectFailureCount += 1
+    dbMetrics.lastFailureAt = diag.timestamp
+    dbMetrics.lastFailureCategory = diag.failureCategory
+    rateLimitedDbLog(
+      `db_err_${diag.failureCategory}`,
+      JSON.stringify({ event: 'db.error', failureCategory: diag.failureCategory, message: diag.sanitizedMessage, timestamp: diag.timestamp }),
+      'error'
+    )
+  })
+}
+
+function getDbMonitoringSnapshot() {
+  const client = mongoose.connection?.getClient?.()
+  const poolStats = client?.topology?.s?.servers
+    ? [...client.topology.s.servers.values()].map((srv) => ({
+      state: srv?.description?.type || 'unknown',
+      roundTripTimeMs: srv?.description?.roundTripTime ?? null,
+    }))
+    : []
+  return {
+    deployEnv: resolveDeploymentEnv(),
+    connected: mongoose.connection.readyState === 1,
+    readyState: mongoose.connection.readyState,
+    dbName: mongoose.connection.name || null,
+    txSupported: lastDiag?.txSupported ?? null,
+    lastFailureCategory: lastDiag?.failureCategory || dbMetrics.lastFailureCategory || null,
+    permanentFailure: Boolean(lastDiag?.permanentFailure),
+    metrics: { ...dbMetrics },
+    topology: poolStats,
+  }
 }
 
 function writeInternalDiag(payload) {
@@ -167,61 +251,57 @@ function configureDnsResolver(rawServers = process.env.HMS_DNS_SERVERS) {
   return servers
 }
 
-async function connectDatabase(uri, { allowOffline = false, recordDiagnostics = false } = {}) {
-  if (isTestRuntime()) allowOffline = false
+async function connectDatabase(uri, { allowOffline = false, allowTransientOffline = false, recordDiagnostics = false } = {}) {
+  if (isTestRuntime()) {
+    allowOffline = false
+    allowTransientOffline = false
+  }
   if (mongoose.connection.readyState === 1) return mongoose.connection
   if (connectInFlight) return connectInFlight
 
   connectInFlight = (async () => {
     attachConnectionListeners()
-    configureDnsResolver()
+    const deployEnv = resolveDeploymentEnv()
+    // Only apply HMS_DNS_SERVERS when explicitly set (cloud platforms should use native DNS by default)
+    if (!isCloudHostedEnv(deployEnv) || process.env.HMS_DNS_SERVERS) {
+      configureDnsResolver()
+    }
     const targetUri = resolveMongoUri(uri)
-    if (!targetUri) {
-      if (allowOffline) {
-        if (recordDiagnostics) {
-          writeInternalDiag({
-            connected: false,
-            readyState: 0,
-            dbName: null,
-            txSupported: null,
-            failureCategory: 'missing_mongodb_uri',
-            errorName: 'ConfigurationError',
-            errorCode: null,
-            codeName: null,
-            sanitizedMessage: 'HMS_ATLAS_URI / MONGODB_URI is not configured in server environment',
-            timestamp: new Date().toISOString(),
-          })
+    if (!isTestRuntime()) {
+      const sec = validateMongoConnectionSecurity(targetUri, deployEnv)
+      if (!sec.ok) {
+        const err = new Error(sec.message)
+        err.name = 'ConfigurationError'
+        err.failureCategory = sec.failureCategory
+        err.permanent = true
+        if (allowOffline && !isCloudHostedEnv(deployEnv)) {
+          if (recordDiagnostics) {
+            writeInternalDiag({
+              connected: false,
+              readyState: 0,
+              dbName: null,
+              txSupported: null,
+              failureCategory: sec.failureCategory,
+              permanentFailure: true,
+              errorName: 'ConfigurationError',
+              errorCode: null,
+              codeName: null,
+              sanitizedMessage: sec.message,
+              timestamp: new Date().toISOString(),
+            })
+          }
+          rateLimitedDbLog(`db_cfg_${sec.failureCategory}`, `[db] ${sec.message}`, 'warn')
+          return null
         }
-        console.warn('[AI Studio] MongoDB URI not set — running with database offline fallback')
-        return null
+        throw err
       }
+    } else if (!targetUri) {
       throw new Error('MONGODB_URI is required')
     }
-    if (isPlaceholderUri(targetUri)) {
-      const err = new Error('MongoDB URI contains an unresolved Secret Manager placeholder and cannot be used to connect')
-      err.name = 'ConfigurationError'
-      if (allowOffline) {
-        if (recordDiagnostics) {
-          writeInternalDiag({
-            connected: false,
-            readyState: 0,
-            dbName: null,
-            txSupported: null,
-            failureCategory: 'unresolved_secret_placeholder',
-            errorName: 'ConfigurationError',
-            errorCode: null,
-            codeName: null,
-            sanitizedMessage: err.message,
-            timestamp: new Date().toISOString(),
-          })
-        }
-        console.warn(`[AI Studio] ${err.message}`)
-        return null
-      }
-      throw err
-    }
+
     try {
-      await mongoose.connect(targetUri, { serverSelectionTimeoutMS: 8000 })
+      const connectOptions = buildMongooseConnectOptions(deployEnv)
+      await mongoose.connect(targetUri, connectOptions)
       if (recordDiagnostics) {
         const tx = await checkTransactionSupport()
         writeInternalDiag({
@@ -231,6 +311,7 @@ async function connectDatabase(uri, { allowOffline = false, recordDiagnostics = 
           txSupported: tx.txSupported,
           txError: tx.txError,
           failureCategory: null,
+          permanentFailure: false,
           errorName: null,
           errorCode: null,
           codeName: null,
@@ -240,10 +321,15 @@ async function connectDatabase(uri, { allowOffline = false, recordDiagnostics = 
       }
       return mongoose.connection
     } catch (err) {
-      if (allowOffline) {
-        const diag = classifyFailure(err)
+      const diag = classifyFailure(err)
+      const transient = isTransientDbFailure(diag.failureCategory)
+      diag.permanentFailure = !transient
+      dbMetrics.connectFailureCount += 1
+      dbMetrics.lastFailureAt = diag.timestamp
+      dbMetrics.lastFailureCategory = diag.failureCategory
+      if ((allowOffline || (allowTransientOffline && transient))) {
         if (recordDiagnostics) writeInternalDiag(diag)
-        console.warn(`[AI Studio] MongoDB not connected (${diag.failureCategory}): ${diag.sanitizedMessage}`)
+        rateLimitedDbLog(`db_fail_${diag.failureCategory}`, `[db] MongoDB not connected (${diag.failureCategory}): ${diag.sanitizedMessage}`, 'warn')
         return null
       }
       throw err
@@ -257,4 +343,14 @@ async function connectDatabase(uri, { allowOffline = false, recordDiagnostics = 
   }
 }
 
-module.exports = { connectDatabase, resolveMongoUri, writeInternalDiag, getLastDbDiag, sanitizeMessage, configureDnsResolver }
+module.exports = {
+  connectDatabase,
+  resolveMongoUri,
+  writeInternalDiag,
+  getLastDbDiag,
+  sanitizeMessage,
+  configureDnsResolver,
+  isTransientDbFailure,
+  getDbMonitoringSnapshot,
+  rateLimitedDbLog,
+}

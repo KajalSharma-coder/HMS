@@ -18,7 +18,7 @@
     "dev:api": "node scripts/run-env.mjs NODE_ENV=development PORT=5000 -- node backend/src/server.js",
     "dev:web": "npm run dev --workspace=frontend",
     "build": "npm run build --workspace=frontend",
-    "start": "node scripts/run-env.mjs PORT=3000 -- node backend/src/server.js",
+    "start": "node backend/src/server.js",
     "lint": "npm run lint --workspace=frontend",
     "test": "npm test --workspace=backend && npm test --workspace=frontend"
   }

@@ -5,16 +5,14 @@ services:
     plan: standard
     buildCommand: npm ci && npm run build
     startCommand: npm start
-    healthCheckPath: /api/v1/health/ready
+    healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: "3000"
+      - key: HMS_DEPLOY_ENV
+        value: staging
       - key: STRICT_JWT_CHECK
         value: "true"
-      - key: HMS_DNS_SERVERS
-        value: 8.8.8.8,8.8.4.4
       - key: HMS_ATLAS_URI
         sync: false
       - key: JWT_SECRET

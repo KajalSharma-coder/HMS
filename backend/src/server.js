@@ -7,19 +7,36 @@ const activeEnvPath = fs.existsSync(rootEnvPath) ? rootEnvPath : (fs.existsSync(
 if (activeEnvPath) require('dotenv').config({ path: activeEnvPath, override: false })
 const mongoose = require('mongoose')
 const app = require('./app')
-const { connectDatabase } = require('./config/db')
+const { connectDatabase, resolveMongoUri, getLastDbDiag, isTransientDbFailure } = require('./config/db')
+const { resolveDeploymentEnv, isCloudHostedEnv, validateMongoConnectionSecurity } = require('./config/dbSecurity')
 
 async function start() {
+  const deployEnv = resolveDeploymentEnv()
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
-    if (process.env.NODE_ENV === 'production' && process.env.STRICT_JWT_CHECK === 'true') {
+    if (process.env.NODE_ENV === 'production' || process.env.STRICT_JWT_CHECK === 'true') {
       throw new Error('JWT_SECRET must be at least 32 characters')
     }
     console.warn('[AI Studio] JWT_SECRET not configured — using stable session secret fallback')
     process.env.JWT_SECRET = process.env.JWT_SECRET || 'careflow-hms-stable-jwt-secret-fallback-key-2026-9876543210'
   }
-  await connectDatabase(undefined, {
-    allowOffline: process.env.NODE_ENV !== 'production',
-    recordDiagnostics: process.env.NODE_ENV !== 'production',
+  if (isCloudHostedEnv(deployEnv)) {
+    const sec = validateMongoConnectionSecurity(resolveMongoUri(), deployEnv)
+    if (!sec.ok) {
+      const err = new Error(sec.message)
+      err.name = 'ConfigurationError'
+      err.failureCategory = sec.failureCategory
+      throw err
+    }
+  }
+  const port = Number(process.env.PORT) || 5000
+  const server = app.listen(port, '0.0.0.0', () => console.log(`Careflow API listening on http://0.0.0.0:${port} (env=${deployEnv})`))
+  server.on('error', (error) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`[server] Port ${port} is already in use. Stop the existing process before starting Careflow API.`)
+    } else {
+      console.error('[server] HTTP server error:', error)
+    }
+    process.exitCode = 1
   })
   if (process.env.NODE_ENV !== 'production' && process.env.HMS_RUN_ISOLATED_TESTS) {
     const { runIsolatedTestsFromManagedRuntime } = require('./scripts/isolatedTestRunner')
@@ -39,14 +56,19 @@ async function start() {
     void queueDueReminders().catch(() => console.error('Notification reminder scan failed'))
   }
   let reconnecting = false
+  let shuttingDown = false
   let reconnectDelayMs = 5_000
   let reconnectTimer = null
   const scheduleReconnect = () => {
-    if (reconnectTimer || isDbConnected()) return
+    if (shuttingDown || reconnectTimer || isDbConnected()) return
+    const lastDiag = getLastDbDiag()
+    if (lastDiag?.permanentFailure || (lastDiag?.failureCategory && !isTransientDbFailure(lastDiag.failureCategory))) {
+      return
+    }
     const jitter = Math.floor(Math.random() * 1000)
     reconnectTimer = setTimeout(async () => {
       reconnectTimer = null
-      if (isDbConnected()) {
+      if (shuttingDown || isDbConnected()) {
         reconnectDelayMs = 5_000
         return
       }
@@ -58,41 +80,57 @@ async function start() {
       try {
         const conn = await connectDatabase(undefined, {
           allowOffline: process.env.NODE_ENV !== 'production',
-          recordDiagnostics: process.env.NODE_ENV !== 'production',
+          allowTransientOffline: true,
+          recordDiagnostics: true,
         })
         if (conn && isDbConnected()) {
           reconnectDelayMs = 5_000
-          console.log(`[server] MongoDB connected (${conn.name || 'default'})`)
+          console.log(`[server] MongoDB connected (${conn.name || 'default'}, env=${deployEnv})`)
           void queueDueReminders().catch(() => console.error('Notification reminder scan failed'))
           return
         }
         reconnectDelayMs = Math.min(120_000, reconnectDelayMs * 2)
       } finally {
         reconnecting = false
-        if (!isDbConnected()) scheduleReconnect()
+        if (!shuttingDown && !isDbConnected()) scheduleReconnect()
       }
     }, reconnectDelayMs + jitter)
     reconnectTimer.unref()
   }
   mongoose.connection.on('disconnected', () => {
-    if (!reconnectTimer && !reconnecting) scheduleReconnect()
+    if (!shuttingDown && !reconnectTimer && !reconnecting) scheduleReconnect()
   })
-  if (!isDbConnected()) scheduleReconnect()
-  const port = Number(process.env.PORT) || 5000
-  const server = app.listen(port, '0.0.0.0', () => console.log(`Careflow API listening on http://0.0.0.0:${port}`))
-  server.on('error', (error) => {
-    if (error.code === 'EADDRINUSE') {
-      console.error(`[server] Port ${port} is already in use. Stop the existing process before starting Careflow API.`)
-    } else {
-      console.error('[server] HTTP server error:', error)
-    }
-    process.exit(1)
+  void connectDatabase(undefined, {
+    allowOffline: process.env.NODE_ENV !== 'production',
+    allowTransientOffline: true,
+    recordDiagnostics: true,
   })
+    .then((conn) => {
+      if (conn && isDbConnected()) {
+        void queueDueReminders().catch(() => console.error('Notification reminder scan failed'))
+      } else if (!shuttingDown) {
+        scheduleReconnect()
+      }
+    })
+    .catch((err) => {
+      console.error('[server] Initial MongoDB connection failed:', err?.message || err)
+      if (!shuttingDown && isTransientDbFailure(err?.failureCategory)) scheduleReconnect()
+    })
   const shutdown = () => {
+    if (shuttingDown) return
+    shuttingDown = true
     clearInterval(notificationWorker)
     clearInterval(reminderWorker)
-    if (reconnectTimer) clearTimeout(reconnectTimer)
-    server.close(() => process.exit(0))
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+    server.close(async () => {
+      try {
+        await mongoose.disconnect()
+      } catch {}
+      process.exitCode = 0
+    })
   }
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)
