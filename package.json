@@ -14,6 +14,7 @@
     "demo:seed": "node scripts/demo.mjs --seed-only",
     "doctor": "node scripts/doctor.mjs",
     "db:ensure-indexes": "node backend/src/scripts/syncIndexes.js",
+    "admin:provision": "node backend/src/scripts/provisionSuperAdmin.js",
     "vapid:generate": "node scripts/generate-vapid.mjs",
     "stop": "node scripts/stop.mjs",
     "dev:api": "node scripts/run-env.mjs NODE_ENV=development PORT=5000 -- node backend/src/server.js",
