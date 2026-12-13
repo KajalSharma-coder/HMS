@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import {
   Activity, Bell, Building2, CalendarDays, ChevronLeft, ChevronRight,
   Clock3, LayoutDashboard, LogOut, Menu, Settings,
@@ -41,6 +41,7 @@ const DirectoryPage = lazy(() => import('./components/admin/DirectoryPage'))
 const RoleManagementPage = lazy(() => import('./components/admin/RoleManagementPage'))
 const AppointmentsPage = lazy(() => import('./components/admin/AppointmentsPage'))
 const PatientPortal = lazy(() => import('./components/PatientPortal'))
+const PublicWebsite = lazy(() => import('./components/public/PublicWebsite'))
 const CustomizationPage = lazy(() => import('./components/admin/CustomizationPage'))
 const BrandingPage = lazy(() => import('./components/admin/BrandingPage'))
 const SystemStatusPanel = lazy(() => import('./components/admin/SystemStatusPanel'))
@@ -232,7 +233,9 @@ function Login() {
           <button className="primary-btn" disabled={busy || Boolean(dbUnavailable)}>{busy ? t('Signing in...') : t('Sign in')}<ChevronRight size={17} /></button>
           <div className="secure-note"><ShieldCheck size={15} /> Your account is protected with secure authentication</div>
         </form>
-        <footer className="login-legal">Copyright {YEAR} Careflow <span>|</span> Privacy <span>|</span> Help center</footer>
+        <footer className="login-legal">
+          <Link to="/">Home</Link> <span>|</span> <Link to="/privacy-policy">Privacy Policy</Link> <span>|</span> <Link to="/terms-of-service">Terms</Link> <span>|</span> <Link to="/contact">Support</Link> <span>|</span> Copyright {YEAR} Careflow
+        </footer>
       </section>
     </main>
   )
@@ -915,7 +918,24 @@ function SuperAdminOverview({ language = 'en', onOpenHospitals }) {
 }
 
 function AppRoutes() {
-  return <Routes><Route path="/portal/:slug" element={<PatientPortal />} /><Route path="/login" element={<Login />} /><Route path="/" element={<Navigate to="/dashboard" replace />} /><Route path="/dashboard" element={<DashboardGuard />} /><Route path="/dashboard/:section" element={<DashboardGuard />} /><Route path="*" element={<Navigate to="/dashboard" replace />} /></Routes>
+  return (
+    <Suspense fallback={<div className="loading-screen"><Activity size={26} /><span>Loading...</span></div>}>
+      <Routes>
+        <Route path="/" element={<PublicWebsite page="home" />} />
+        <Route path="/privacy-policy" element={<PublicWebsite page="privacy" />} />
+        <Route path="/terms-of-service" element={<PublicWebsite page="terms" />} />
+        <Route path="/refund-policy" element={<PublicWebsite page="refund" />} />
+        <Route path="/contact" element={<PublicWebsite page="contact" />} />
+        <Route path="/about" element={<PublicWebsite page="about" />} />
+        <Route path="/services" element={<PublicWebsite page="services" />} />
+        <Route path="/portal/:slug" element={<PatientPortal />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/dashboard" element={<DashboardGuard />} />
+        <Route path="/dashboard/:section" element={<DashboardGuard />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
+  )
 }
 
 function DashboardGuard() {
@@ -929,8 +949,7 @@ export default function App() {
 }
 
 function CustomizationRoot() {
-  const { user, loading } = useAuth()
-  if (loading) return <DashboardGuard />
+  const { user } = useAuth()
   const scope = user?.role === 'super_admin' ? 'platform' : user?.hospital?.id || user?.hospital?._id || (user ? `user-${user.id}` : 'anonymous')
   const managed = user?.role === 'super_admin' || user?.role === 'hospital_admin'
   return <CustomizationProvider key={scope} scope={scope} managed={managed}><AppRoutes /></CustomizationProvider>
