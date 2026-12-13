@@ -5,6 +5,7 @@ const mongoose = require('mongoose')
 
 const {
   resolveDeploymentEnv,
+  assertCloudRuntimeEnv,
   validateMongoConnectionSecurity,
   buildMongooseConnectOptions,
 } = require('../src/config/dbSecurity')
@@ -148,5 +149,13 @@ test('Phase 37B: health liveness, readiness, and sanitized diagnostics snapshot'
   } finally {
     await new Promise((resolve) => server.close(resolve))
   }
+})
+
+test('Phase 37D: cloud runtime refuses development/demo startup and requires staging or production', () => {
+  assert.equal(assertCloudRuntimeEnv({ RENDER: 'true', NODE_ENV: 'development' }).ok, false)
+  assert.equal(assertCloudRuntimeEnv({ RENDER: 'true', NODE_ENV: 'production', HMS_DEPLOY_ENV: 'development' }).ok, false)
+  assert.equal(assertCloudRuntimeEnv({ RENDER: 'true', NODE_ENV: 'production', HMS_DEPLOY_ENV: 'staging' }).ok, true)
+  assert.equal(assertCloudRuntimeEnv({ RENDER: 'true', NODE_ENV: 'production', HMS_DEPLOY_ENV: 'production' }).ok, true)
+  assert.equal(assertCloudRuntimeEnv({ NODE_ENV: 'development' }).ok, true)
 })
 

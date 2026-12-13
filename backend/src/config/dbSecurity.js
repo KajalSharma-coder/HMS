@@ -40,6 +40,20 @@ function isCloudHostedEnv(deployEnv) {
   return deployEnv === 'production' || deployEnv === 'staging'
 }
 
+function assertCloudRuntimeEnv(env = process.env) {
+  const isCloudPlatform = env.RENDER === 'true' || env.HMS_CLOUD_RUNTIME === 'true'
+  if (!isCloudPlatform) return { ok: true }
+  const nodeEnv = String(env.NODE_ENV || '').trim().toLowerCase()
+  const deployEnv = resolveDeploymentEnv(env)
+  if (nodeEnv !== 'production') {
+    return { ok: false, message: `Cloud runtime requires NODE_ENV=production (received "${env.NODE_ENV || 'unset'}")` }
+  }
+  if (!isCloudHostedEnv(deployEnv)) {
+    return { ok: false, message: `Cloud runtime requires HMS_DEPLOY_ENV=staging or HMS_DEPLOY_ENV=production (received "${deployEnv}")` }
+  }
+  return { ok: true, deployEnv }
+}
+
 function isLocalHostname(hostname = '') {
   const clean = String(hostname || '').toLowerCase()
   return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1'
@@ -146,6 +160,7 @@ module.exports = {
   PROTECTED_CLOUD_DBS,
   resolveDeploymentEnv,
   isCloudHostedEnv,
+  assertCloudRuntimeEnv,
   validateMongoConnectionSecurity,
   buildMongooseConnectOptions,
 }

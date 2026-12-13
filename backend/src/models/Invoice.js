@@ -6,5 +6,5 @@ const schema = new mongoose.Schema({
 }, { timestamps: true })
 schema.index({ hospital: 1, financialYear: 1, invoiceNumber: 1 }, { unique: true })
 schema.index({ hospital: 1, patient: 1, createdAt: -1 })
-schema.pre('validate', function preserveUploadedLogoSnapshot(next) { if (this.hospitalSnapshot?.logoFile) this.hospitalSnapshot.logoUrl = this.hospitalSnapshot.logoFile; next() })
+schema.pre('validate', function preserveUploadedLogoSnapshot() { if (this.hospitalSnapshot?.logoFile) this.hospitalSnapshot.logoUrl = this.hospitalSnapshot.logoFile })
 module.exports = mongoose.models.Invoice || mongoose.model('Invoice', schema)

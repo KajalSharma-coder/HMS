@@ -8,9 +8,13 @@ if (activeEnvPath) require('dotenv').config({ path: activeEnvPath, override: fal
 const mongoose = require('mongoose')
 const app = require('./app')
 const { connectDatabase, resolveMongoUri, getLastDbDiag, isTransientDbFailure } = require('./config/db')
-const { resolveDeploymentEnv, isCloudHostedEnv, validateMongoConnectionSecurity } = require('./config/dbSecurity')
+const { resolveDeploymentEnv, isCloudHostedEnv, assertCloudRuntimeEnv, validateMongoConnectionSecurity } = require('./config/dbSecurity')
 
 async function start() {
+  const cloudCheck = assertCloudRuntimeEnv()
+  if (!cloudCheck.ok) {
+    throw new Error(cloudCheck.message)
+  }
   const deployEnv = resolveDeploymentEnv()
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
     if (process.env.NODE_ENV === 'production' || process.env.STRICT_JWT_CHECK === 'true') {
