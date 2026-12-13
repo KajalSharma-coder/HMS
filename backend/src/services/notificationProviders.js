@@ -41,11 +41,106 @@ function isPermanentHttpError(status) {
   return status >= 400 && status < 500 && status !== 429 && status !== 408
 }
 
+const gmailTokenCache = {
+  accessToken: '',
+  expiresAtMs: 0,
+}
+
+const emailDiag = {
+  provider: 'smtp',
+  authenticated: false,
+  providerAccepted: false,
+  lastAttemptAt: null,
+  lastSuccessAt: null,
+  lastFailureAt: null,
+  lastFailureCategory: null,
+  lastFailureReason: null,
+}
+
+function getMissingGmailApiVars(env = process.env) {
+  const missing = []
+  if (!String(env.GMAIL_CLIENT_ID || '').trim()) missing.push('GMAIL_CLIENT_ID')
+  if (!String(env.GMAIL_CLIENT_SECRET || '').trim()) missing.push('GMAIL_CLIENT_SECRET')
+  if (!String(env.GMAIL_REFRESH_TOKEN || '').trim()) missing.push('GMAIL_REFRESH_TOKEN')
+  if (!String(env.GMAIL_SENDER_EMAIL || env.SMTP_USER || '').trim()) missing.push('GMAIL_SENDER_EMAIL')
+  return missing
+}
+
+function hasGmailApiCreds(env = process.env) {
+  return getMissingGmailApiVars(env).length === 0
+}
+
+function hasSmtpCreds(env = process.env) {
+  return Boolean(String(env.SMTP_USER || '').trim() && String(env.SMTP_APP_PASSWORD || '').trim())
+}
+
+function resolveEmailProvider(env = process.env) {
+  const explicit = String(env.EMAIL_PROVIDER || '').trim().toLowerCase()
+  if (['gmail_api', 'gmail-api', 'gmail'].includes(explicit)) return 'gmail_api'
+  if (explicit === 'smtp') return 'smtp'
+  if (hasGmailApiCreds(env)) return 'gmail_api'
+  // Render blocks outbound SMTP ports 25/465/587; never silently fall back to SMTP on cloud runtime
+  if (env.RENDER === 'true' || env.HMS_CLOUD_RUNTIME === 'true') return 'gmail_api'
+  return 'smtp'
+}
+
+function isEmailProviderConfigured(env = process.env) {
+  const provider = resolveEmailProvider(env)
+  return provider === 'gmail_api' ? hasGmailApiCreds(env) : hasSmtpCreds(env)
+}
+
+function classifyEmailFailure(error, status = null) {
+  const code = String(error?.code || '').toUpperCase()
+  const msg = String(error?.message || '').toLowerCase()
+  if (error?.failureCategory) return error.failureCategory
+  if (msg.includes('not configured') || msg.includes('missing')) return 'missing_env'
+  if (
+    code === 'ETIMEDOUT' ||
+    code === 'ESOCKET' ||
+    code === 'ECONNREFUSED' ||
+    code === 'EHOSTUNREACH' ||
+    error?.name === 'TimeoutError' ||
+    error?.name === 'AbortError' ||
+    msg.includes('timed out') ||
+    msg.includes('timeout')
+  ) {
+    return 'connection_timeout'
+  }
+  if (
+    msg.includes('insufficient authentication scopes') ||
+    msg.includes('insufficient_scope') ||
+    msg.includes('access_token_scope_insufficient') ||
+    msg.includes('insufficient permission')
+  ) {
+    return 'insufficient_scope'
+  }
+  if (
+    msg.includes('send as') ||
+    msg.includes('sender') ||
+    msg.includes('delegation denied') ||
+    msg.includes('failed precondition')
+  ) {
+    return 'sender_unauthorized'
+  }
+  if (
+    code === 'EAUTH' ||
+    error?.responseCode === 535 ||
+    status === 401 ||
+    msg.includes('invalid_grant') ||
+    msg.includes('invalid_client') ||
+    msg.includes('unauthorized') ||
+    msg.includes('authentication failed')
+  ) {
+    return 'invalid_credentials'
+  }
+  return 'provider_rejected'
+}
+
 function createSmtpTransporter() {
   const user = String(process.env.SMTP_USER || '').trim()
   const pass = String(process.env.SMTP_APP_PASSWORD || '').trim()
   if (!user || !pass) {
-    throw Object.assign(new Error('SMTP email is not configured'), { permanent: true })
+    throw Object.assign(new Error('SMTP email is not configured'), { permanent: true, failureCategory: 'missing_env' })
   }
   const port = Number(process.env.SMTP_PORT) || 587
   return nodemailer.createTransport({
@@ -59,6 +154,168 @@ function createSmtpTransporter() {
     greetingTimeout: 8000,
     socketTimeout: 8000,
   })
+}
+
+function encodeMimeHeader(value) {
+  const clean = String(value || '').replace(/[\r\n]/g, ' ').trim()
+  return /[^\x20-\x7E]/.test(clean)
+    ? `=?UTF-8?B?${Buffer.from(clean, 'utf8').toString('base64')}?=`
+    : clean
+}
+
+function buildRawMimeMessage({ fromName, fromAddr, to, subject, text, html }) {
+  const safeName = String(fromName || 'Careflow HMS').replace(/[\r\n<>"]/g, '').trim()
+  const headers = [
+    `From: ${safeName} <${fromAddr}>`,
+    `To: ${to}`,
+    `Subject: ${encodeMimeHeader(subject)}`,
+    'MIME-Version: 1.0',
+  ]
+  if (html) {
+    const boundary = `cf_${crypto.randomUUID().replace(/-/g, '')}`
+    headers.push(`Content-Type: multipart/alternative; boundary="${boundary}"`)
+    return [
+      ...headers,
+      '',
+      `--${boundary}`,
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      Buffer.from(String(text || ''), 'utf8').toString('base64'),
+      `--${boundary}`,
+      'Content-Type: text/html; charset="UTF-8"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      Buffer.from(String(html), 'utf8').toString('base64'),
+      `--${boundary}--`,
+      '',
+    ].join('\r\n')
+  }
+  headers.push('Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64')
+  return [...headers, '', Buffer.from(String(text || ''), 'utf8').toString('base64'), ''].join('\r\n')
+}
+
+async function getGmailAccessToken({ fetchImpl = fetch, env = process.env, forceRefresh = false } = {}) {
+  const missing = getMissingGmailApiVars(env).filter((k) => k !== 'GMAIL_SENDER_EMAIL')
+  if (missing.length) {
+    console.error('[gmail_api] stage=config_check failed', { missingVars: missing })
+    throw Object.assign(new Error(`Gmail API OAuth credentials missing: ${missing.join(', ')}`), {
+      permanent: true,
+      failureCategory: 'missing_env',
+      stage: 'config_check',
+    })
+  }
+  const clientId = String(env.GMAIL_CLIENT_ID || '').trim()
+  const clientSecret = String(env.GMAIL_CLIENT_SECRET || '').trim()
+  const refreshToken = String(env.GMAIL_REFRESH_TOKEN || '').trim()
+  if (!forceRefresh && gmailTokenCache.accessToken && Date.now() < gmailTokenCache.expiresAtMs - 60_000) {
+    return gmailTokenCache.accessToken
+  }
+  let response
+  try {
+    response = await fetchImpl('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token',
+      }).toString(),
+      signal: AbortSignal.timeout(8000),
+    })
+  } catch (networkErr) {
+    const category = classifyEmailFailure(networkErr)
+    console.error('[gmail_api] stage=oauth_token_refresh network_error', { failureCategory: category, reason: safeFailure(networkErr?.message) })
+    throw Object.assign(new Error(safeFailure(networkErr?.message || 'OAuth token request timed out')), {
+      permanent: false,
+      failureCategory: category,
+      stage: 'oauth_token_refresh',
+    })
+  }
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok || !payload.access_token) {
+    const oauthErr = payload.error || ''
+    const errMsg = payload.error_description || payload.error || `OAuth token refresh failed (${response.status})`
+    const category = classifyEmailFailure({ message: `${oauthErr} ${errMsg}` }, response.status)
+    console.error('[gmail_api] stage=oauth_token_refresh failed', {
+      httpStatus: response.status,
+      oauthError: safeFailure(oauthErr),
+      failureCategory: category,
+    })
+    throw Object.assign(new Error(safeFailure(errMsg)), {
+      permanent: category === 'invalid_credentials' || isPermanentHttpError(response.status),
+      failureCategory: category,
+      stage: 'oauth_token_refresh',
+    })
+  }
+  const expiresInSec = Math.max(60, Number(payload.expires_in) || 3600)
+  gmailTokenCache.accessToken = payload.access_token
+  gmailTokenCache.expiresAtMs = Date.now() + expiresInSec * 1000
+  emailDiag.authenticated = true
+  return payload.access_token
+}
+
+async function sendViaGmailApi({ to, subject, text, html, fetchImpl = fetch, env = process.env }) {
+  const fromAddr = String(env.GMAIL_SENDER_EMAIL || env.SMTP_USER || '').trim()
+  if (!fromAddr) {
+    console.error('[gmail_api] stage=config_check failed', { missingVars: ['GMAIL_SENDER_EMAIL'] })
+    throw Object.assign(new Error('GMAIL_SENDER_EMAIL is not configured'), {
+      permanent: true,
+      failureCategory: 'missing_env',
+      stage: 'config_check',
+    })
+  }
+  const fromName = String(env.SMTP_FROM_NAME || 'Careflow HMS').replace(/[\r\n<>]/g, '').trim()
+  const accessToken = await getGmailAccessToken({ fetchImpl, env })
+  const rawMime = buildRawMimeMessage({ fromName, fromAddr, to, subject, text, html })
+  const raw = Buffer.from(rawMime, 'utf8').toString('base64url')
+
+  let response
+  try {
+    response = await fetchImpl('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ raw }),
+      signal: AbortSignal.timeout(8000),
+    })
+  } catch (networkErr) {
+    const category = classifyEmailFailure(networkErr)
+    console.error('[gmail_api] stage=gmail_api_send network_error', { failureCategory: category, reason: safeFailure(networkErr?.message) })
+    throw Object.assign(new Error(safeFailure(networkErr?.message || 'Gmail API send timed out')), {
+      permanent: false,
+      failureCategory: category,
+      stage: 'gmail_api_send',
+    })
+  }
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    if (response.status === 401) {
+      gmailTokenCache.accessToken = ''
+      gmailTokenCache.expiresAtMs = 0
+    }
+    const apiReason = payload.error?.errors?.[0]?.reason || payload.error?.status || ''
+    const errMsg = payload.error?.message || `Gmail API send failed (${response.status})`
+    const category = classifyEmailFailure({ message: `${apiReason} ${errMsg}` }, response.status)
+    console.error('[gmail_api] stage=gmail_api_send failed', {
+      httpStatus: response.status,
+      apiReason: safeFailure(apiReason),
+      failureCategory: category,
+    })
+    throw Object.assign(new Error(safeFailure(errMsg)), {
+      permanent: isPermanentHttpError(response.status),
+      failureCategory: category,
+      stage: 'gmail_api_send',
+    })
+  }
+  return {
+    provider: 'gmail_api',
+    id: payload.id || '',
+    status: 'sent',
+  }
 }
 
 function maskEmail(email) {
@@ -76,12 +333,32 @@ async function sendEmailMessage({ to, subject, text, html }) {
   const maskedRecipient = maskEmail(recipient)
   const otpDeliveryMode = process.env.PATIENT_OTP_DELIVERY_MODE === 'live' ? 'live' : (process.env.NOTIFICATION_DELIVERY_MODE === 'live' ? 'live' : 'mock')
   const isDev = process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT
-  const transporter = createSmtpTransporter()
-  const fromName = String(process.env.SMTP_FROM_NAME || 'Careflow HMS').replace(/[\r\n<>]/g, '').trim()
-  const fromAddr = String(process.env.SMTP_USER || '').trim()
-  let sendMailCalled = false
+  const provider = resolveEmailProvider()
+  emailDiag.provider = provider
+  emailDiag.lastAttemptAt = new Date().toISOString()
+
   try {
-    sendMailCalled = true
+    if (provider === 'gmail_api') {
+      const result = await sendViaGmailApi({
+        to: recipient,
+        subject: String(subject || 'Careflow HMS Notification').replace(/[\r\n]/g, ' ').slice(0, 200),
+        text: String(text || ''),
+        html,
+      })
+      emailDiag.authenticated = true
+      emailDiag.providerAccepted = true
+      emailDiag.lastSuccessAt = new Date().toISOString()
+      emailDiag.lastFailureCategory = null
+      emailDiag.lastFailureReason = null
+      if (isDev) {
+        console.info('[gmail_api] Email accepted', { otpDeliveryMode, provider: 'gmail_api', recipient: maskedRecipient, id: result.id })
+      }
+      return result
+    }
+
+    const transporter = createSmtpTransporter()
+    const fromName = String(process.env.SMTP_FROM_NAME || 'Careflow HMS').replace(/[\r\n<>]/g, '').trim()
+    const fromAddr = String(process.env.SMTP_USER || '').trim()
     const info = await transporter.sendMail({
       from: `${fromName} <${fromAddr}>`,
       to: recipient,
@@ -92,22 +369,21 @@ async function sendEmailMessage({ to, subject, text, html }) {
     const accepted = Array.isArray(info?.accepted) ? info.accepted.length : 0
     const rejected = Array.isArray(info?.rejected) ? info.rejected.length : 0
     if (accepted === 0 || rejected > 0) {
-      throw Object.assign(new Error('SMTP server rejected the recipient address'), { permanent: true })
+      throw Object.assign(new Error('SMTP server rejected the recipient address'), { permanent: true, failureCategory: 'provider_rejected' })
     }
+    emailDiag.authenticated = true
+    emailDiag.providerAccepted = true
+    emailDiag.lastSuccessAt = new Date().toISOString()
+    emailDiag.lastFailureCategory = null
+    emailDiag.lastFailureReason = null
     if (isDev) {
       console.info('[smtp] Email accepted', {
         otpDeliveryMode,
         provider: 'smtp',
-        envelopeFrom: maskEmail(info?.envelope?.from || fromAddr),
-        envelopeTo: Array.isArray(info?.envelope?.to) ? info.envelope.to.map(maskEmail) : [maskedRecipient],
         recipient: maskedRecipient,
-        sendMailCalled,
-        smtpAccepted: true,
         accepted,
         rejected,
         messageId: info?.messageId || '',
-        response: info?.response ? String(info.response).slice(0, 80) : '',
-        failureReason: null,
       })
     }
     return {
@@ -116,21 +392,21 @@ async function sendEmailMessage({ to, subject, text, html }) {
       status: 'sent',
     }
   } catch (error) {
-    const msg = String(error?.message || 'SMTP delivery failed')
-    const permanent = error?.code === 'EAUTH' || error?.responseCode === 535 || error?.responseCode === 550
-    const failureReason = safeFailure(msg)
-    if (isDev) {
-      console.error('[smtp] Email failed', {
-        otpDeliveryMode,
-        provider: 'smtp',
-        recipient: maskedRecipient,
-        sendMailCalled,
-        smtpAccepted: false,
-        messageId: '',
-        failureReason,
-      })
-    }
-    throw Object.assign(new Error(failureReason), { permanent })
+    const failureCategory = classifyEmailFailure(error)
+    const permanent = Boolean(error?.permanent) || failureCategory === 'invalid_credentials' || failureCategory === 'missing_env' || error?.responseCode === 550
+    const failureReason = safeFailure(error?.message || `${provider} delivery failed`)
+    emailDiag.lastFailureAt = new Date().toISOString()
+    emailDiag.lastFailureCategory = failureCategory
+    emailDiag.lastFailureReason = failureReason
+    if (failureCategory === 'invalid_credentials') emailDiag.authenticated = false
+    console.error(`[${provider}] Email delivery failed`, {
+      otpDeliveryMode,
+      provider,
+      recipient: maskedRecipient,
+      failureCategory,
+      failureReason,
+    })
+    throw Object.assign(new Error(failureReason), { permanent, failureCategory })
   }
 }
 
@@ -289,7 +565,23 @@ function isLiveEmailNotificationEnabled() {
     return false
   }
   const liveFlag = process.env.EMAIL_NOTIFICATION_DELIVERY_MODE === 'live' || process.env.NOTIFICATION_DELIVERY_MODE === 'live'
-  return liveFlag && Boolean(process.env.SMTP_USER && process.env.SMTP_APP_PASSWORD)
+  return liveFlag && isEmailProviderConfigured()
+}
+
+function getEmailProviderDiagnostics(env = process.env) {
+  const provider = resolveEmailProvider(env)
+  const configured = isEmailProviderConfigured(env)
+  return {
+    provider,
+    configured,
+    authenticated: emailDiag.authenticated,
+    providerAccepted: emailDiag.providerAccepted,
+    lastAttemptAt: emailDiag.lastAttemptAt,
+    lastSuccessAt: emailDiag.lastSuccessAt,
+    lastFailureAt: emailDiag.lastFailureAt,
+    lastFailureCategory: emailDiag.lastFailureCategory,
+    lastFailureReason: emailDiag.lastFailureReason,
+  }
 }
 
 function getProviderCapabilities() {
@@ -300,14 +592,14 @@ function getProviderCapabilities() {
     !process.env.NODE_TEST_CONTEXT &&
     (process.env.PATIENT_OTP_DELIVERY_MODE === 'live' || process.env.NOTIFICATION_DELIVERY_MODE === 'live')
   ) ? 'live' : 'mock'
-  const emailConfigured = Boolean(process.env.SMTP_USER && process.env.SMTP_APP_PASSWORD)
+  const emailConfigured = isEmailProviderConfigured()
   const metaConfigured = Boolean(process.env.META_WHATSAPP_TOKEN && process.env.META_WHATSAPP_PHONE_NUMBER_ID)
   const metaOtpConfigured = Boolean(metaConfigured && process.env.META_WHATSAPP_AUTH_TEMPLATE_NAME)
   return {
     mode,
     emailMode,
     otpMode,
-    email: { configured: emailConfigured, otpConfigured: emailConfigured },
+    email: { configured: emailConfigured, otpConfigured: emailConfigured, provider: resolveEmailProvider() },
     meta: { configured: metaConfigured, otpConfigured: metaOtpConfigured, graphVersion: resolveGraphVersion() },
     msg91: { configured: false, otpConfigured: false, inactiveOptional: true },
   }
@@ -322,6 +614,13 @@ module.exports = {
   normalizeEmail,
   safeFailure,
   resolveGraphVersion,
+  resolveEmailProvider,
+  isEmailProviderConfigured,
+  classifyEmailFailure,
+  getGmailAccessToken,
+  buildRawMimeMessage,
+  sendViaGmailApi,
+  getEmailProviderDiagnostics,
   sendEmailMessage,
   sendEmailOtp,
   sendTransactionalEmail,

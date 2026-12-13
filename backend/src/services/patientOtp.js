@@ -4,7 +4,7 @@ const Hospital = require('../models/Hospital')
 const Patient = require('../models/Patient')
 const NotificationOtp = require('../models/NotificationOtp')
 const NotificationOtpRateLimit = require('../models/NotificationOtpRateLimit')
-const { sendEmailOtp, sendMetaWhatsAppTemplate, mockSendResult } = require('./notificationProviders')
+const { sendEmailOtp, sendMetaWhatsAppTemplate, mockSendResult, isEmailProviderConfigured } = require('./notificationProviders')
 
 function isLiveOtpEnabled() {
   if (process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT)) return false
@@ -49,10 +49,10 @@ function resendCooldownMs() {
 function resolveOtpChannel(requested, recipient = {}) {
   if (requested === 'whatsapp' || requested === 'email') return requested
   if (requested === 'sms') return 'sms'
-  if (recipient?.email && ((process.env.SMTP_USER && process.env.SMTP_APP_PASSWORD) || isMockOtpAllowed())) return 'email'
+  if (recipient?.email && (isEmailProviderConfigured() || isMockOtpAllowed())) return 'email'
   const whatsappConfigured = Boolean(process.env.META_WHATSAPP_TOKEN && process.env.META_WHATSAPP_PHONE_NUMBER_ID && process.env.META_WHATSAPP_AUTH_TEMPLATE_NAME)
   if (recipient?.mobile && (whatsappConfigured || isMockOtpAllowed())) return 'whatsapp'
-  if (process.env.SMTP_USER && process.env.SMTP_APP_PASSWORD) return 'email'
+  if (isEmailProviderConfigured()) return 'email'
   return 'email'
 }
 

@@ -157,9 +157,10 @@ router.get('/system-status', async (req, res, next) => {
     const hospitalId = req.user.role === 'super_admin' ? (req.query.hospitalId || req.user.hospital?._id || req.user.hospital) : (req.user.hospital?._id || req.user.hospital)
     const hospital = hospitalId ? await Hospital.findById(hospitalId).select('name code isActive settings.modules settings.payment.enabled settings.timezone').lean() : null
     const dbReady = mongoose.connection.readyState === 1
-    const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
+    const { getEmailProviderDiagnostics } = require('../services/notificationProviders')
+    const emailDiag = getEmailProviderDiagnostics()
     const otpLive = process.env.PATIENT_OTP_DELIVERY_MODE === 'live'
-    const emailLive = process.env.NOTIFICATION_DELIVERY_MODE === 'live'
+    const emailLive = process.env.NOTIFICATION_DELIVERY_MODE === 'live' || process.env.EMAIL_NOTIFICATION_DELIVERY_MODE === 'live'
     const vapidConfigured = Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY)
     const pushEnabled = process.env.PUSH_NOTIFICATIONS_ENABLED !== 'false'
     const rzpConfigured = Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)
@@ -167,9 +168,27 @@ router.get('/system-status', async (req, res, next) => {
       dbReady && hospitalId ? Notification.exists({ hospital: hospitalId, channel: 'email', status: { $in: ['sent', 'delivered'] } }) : false,
       dbReady && hospitalId ? Payment.exists({ hospital: hospitalId, status: 'captured', gatewayPaymentId: { $regex: '^pay_' } }) : false,
     ])
+    const emailStatus = !emailDiag.configured
+      ? 'unavailable'
+      : !(otpLive || emailLive)
+        ? 'disabled'
+        : emailDiag.lastFailureAt && (!emailDiag.lastSuccessAt || emailDiag.lastFailureAt > emailDiag.lastSuccessAt)
+          ? 'unavailable'
+          : (emailDiag.providerAccepted || emailVerified)
+            ? 'operationally_verified'
+            : 'configured'
+    const emailDetail = !emailDiag.configured
+      ? `${emailDiag.provider} credentials not configured`
+      : emailDiag.lastFailureCategory && emailStatus === 'unavailable'
+        ? `${emailDiag.provider} failed (${emailDiag.lastFailureCategory})`
+        : emailDiag.providerAccepted
+          ? `${emailDiag.provider} provider-accepted`
+          : emailDiag.authenticated
+            ? `${emailDiag.provider} authenticated`
+            : `${emailDiag.provider} configured (${otpLive ? 'live OTP' : 'mock mode'})`
     const integrations = [
       { id: 'database', label: 'Database (MongoDB)', status: dbReady ? 'operationally_verified' : 'unavailable', detail: dbReady ? 'Connected and ready' : 'Database connection unavailable' },
-      { id: 'email_otp', label: 'Email & Patient OTP (SMTP)', status: !smtpConfigured ? 'unavailable' : emailVerified ? 'operationally_verified' : (otpLive || emailLive) ? 'configured' : 'disabled', detail: smtpConfigured ? (otpLive ? 'Live OTP active' : 'SMTP configured (mock mode)') : 'SMTP credentials not configured' },
+      { id: 'email_otp', label: `Email & Patient OTP (${emailDiag.provider === 'gmail_api' ? 'Gmail API' : 'SMTP'})`, status: emailStatus, detail: emailDetail },
       { id: 'web_push', label: 'Web Push (VAPID)', status: !pushEnabled ? 'disabled' : vapidConfigured ? 'configured' : 'unavailable', detail: !pushEnabled ? 'Disabled by configuration' : vapidConfigured ? 'VAPID keys configured' : 'VAPID keys missing' },
       { id: 'razorpay', label: 'Payments (Razorpay)', status: !hospital?.settings?.payment?.enabled ? 'disabled' : !rzpConfigured ? 'unavailable' : rzpVerified ? 'operationally_verified' : 'configured', detail: !hospital?.settings?.payment?.enabled ? 'Disabled for hospital' : rzpConfigured ? 'Test/Gateway credentials configured' : 'Gateway keys missing (simulated only)' },
       { id: 'whatsapp', label: 'WhatsApp', status: 'disabled', detail: 'Explicitly inactive' },
