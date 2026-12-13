@@ -77,7 +77,7 @@ router.patch('/inventory-items/:id', requirePermission('inventory:manage'), asyn
     const updates = Object.fromEntries(Object.entries(req.body).filter(([field]) => fields.includes(field)))
     if (updates.type && !allowedTypes.includes(updates.type)) return fail(res, 400, 'Unsupported inventory type')
     if (updates.code) updates.code = String(updates.code).trim().toUpperCase()
-    const item = await InventoryItem.findOneAndUpdate({ _id: req.params.id, hospital }, { $set: updates }, { new: true, runValidators: true })
+    const item = await InventoryItem.findOneAndUpdate({ _id: req.params.id, hospital }, { $set: updates }, { returnDocument: 'after', runValidators: true })
     if (!item) return fail(res, 404, 'Inventory item not found')
     await recordAudit(req, { action: 'inventory.item.updated', hospital, resource: 'InventoryItem', resourceId: item._id })
     return res.json({ success: true, item })

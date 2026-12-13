@@ -192,9 +192,7 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
   }, [config, department, gender, hospitalId, isSuperAdmin, module, page, search, status])
   // oxlint-enable react/set-state-in-effect
 
-  const selectedHospital = hospitals.find((hospital) => hospital._id === hospitalId)
   const hospitalParams = isSuperAdmin ? { hospital: hospitalId } : {}
-  const activeCount = useMemo(() => rows.filter((row) => row.isActive !== false).length, [rows])
 
   function openCreate() { setEditing(null); setFieldErrors({}); setLeaveDateDraft(''); setBlockedSlotDraft({ date: '', slotStart: '' }); setForm(cleanForm(config)); setFormOpen(true) }
   // oxlint-disable-next-line react/set-state-in-effect, react-hooks/exhaustive-deps

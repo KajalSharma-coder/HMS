@@ -448,7 +448,7 @@ router.post('/mar/:marId/record', requirePermission('nursing:mar'), [
     const updated = await MedicationAdministration.findOneAndUpdate(
       { _id: existing._id, hospital: scope.hospitalId, status: { $in: ['scheduled', 'delayed'] } },
       update,
-      { new: true }
+      { returnDocument: 'after' }
     )
     if (!updated) return res.status(409).json({ success: false, message: 'This scheduled dose has already been recorded' })
     await recordAudit(req, { action: `inpatient.mar.${status}`, hospital: scope.hospitalId, resource: 'MedicationAdministration', resourceId: updated._id })
@@ -562,7 +562,7 @@ router.patch('/handovers/:id/acknowledge', requirePermission('nursing:handover')
     const handover = await NursingHandover.findOneAndUpdate(
       { _id: req.params.id, hospital: scope.hospitalId, status: 'submitted' },
       { $set: { status: 'acknowledged', acknowledgedBy: req.user._id, acknowledgedAt: new Date(), incomingNurse: req.user._id } },
-      { new: true }
+      { returnDocument: 'after' }
     )
     if (!handover) return res.status(404).json({ success: false, message: 'Pending shift handover not found' })
     await recordAudit(req, { action: 'inpatient.handover.acknowledged', hospital: scope.hospitalId, resource: 'NursingHandover', resourceId: handover._id })

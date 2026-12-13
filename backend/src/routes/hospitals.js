@@ -79,7 +79,7 @@ router.put('/:id/appearance', requireRoles('super_admin', 'hospital_admin'), asy
     if (action === 'reset') update = { $unset: { [`${prefix}.draft`]: 1, [`${prefix}.published`]: 1 }, $set: legacy }
     else if (action === 'save') update = { $set: { [`${prefix}.draft`]: { theme, layout, defaultLanguage: language } } }
     else update = { $set: { [`${prefix}.published`]: { theme, layout, defaultLanguage: language }, ...legacy } }
-    const hospital = await Hospital.findOneAndUpdate({ _id: req.params.id }, update, { new: true, runValidators: true }).select('settings.appearance')
+    const hospital = await Hospital.findOneAndUpdate({ _id: req.params.id }, update, { returnDocument: 'after', runValidators: true }).select('settings.appearance')
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
     await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: `hospital.appearance.${action}`, resource: 'Hospital', resourceId: String(hospital._id), ip: req.ip, metadata: { portal, theme, layout, language } })
     const current = resolveAppearance(portalSnapshot(hospital, portal), platform)
@@ -323,7 +323,7 @@ router.put('/:id/modules', requireRoles('super_admin'), async (req, res, next) =
   try {
     const modules = req.body?.modules
     if (!modules || typeof modules !== 'object' || Array.isArray(modules) || Object.values(modules).some(value => typeof value !== 'boolean')) return badFields(res, 'Modules must be a map of boolean values')
-    const hospital = await Hospital.findByIdAndUpdate(req.params.id, { $set: { 'settings.modules': modules } }, { new: true, runValidators: true }).select('name code settings.modules')
+    const hospital = await Hospital.findByIdAndUpdate(req.params.id, { $set: { 'settings.modules': modules } }, { returnDocument: 'after', runValidators: true }).select('name code settings.modules')
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
     await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: 'hospital.modules.update', resource: 'Hospital', resourceId: String(hospital._id), ip: req.ip, metadata: { modules } })
     return res.json({ success: true, data: { modules: hospital.settings.modules } })
@@ -496,7 +496,7 @@ router.put('/:id', requireRoles('super_admin', 'hospital_admin'), [body('name').
       if (updates.settings.timezone) { try { new Intl.DateTimeFormat('en-US', { timeZone: updates.settings.timezone }) } catch { return res.status(400).json({ success: false, message: 'Invalid hospital timezone' }) } }
       for (const [key, value] of Object.entries(updates.settings)) if (['revisitFreeDays','appointmentCancellationCutoffHours','timezone','admissionRequiresDoctorApproval','requireBillingClearance','allowBillingOverride','bedReleaseStatus'].includes(key)) set[`settings.${key}`] = value
     }
-    const hospital = await Hospital.findByIdAndUpdate(req.params.id, { $set: set }, { new: true, runValidators: true })
+    const hospital = await Hospital.findByIdAndUpdate(req.params.id, { $set: set }, { returnDocument: 'after', runValidators: true })
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
     await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: 'hospital.update', resource: 'Hospital', resourceId: hospital._id.toString(), ip: req.ip })
     return res.json({ success: true, data: { hospital } })

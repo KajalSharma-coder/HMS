@@ -164,7 +164,7 @@ router.patch('/:id/status', requirePermission('appointments:edit'), [body('statu
       if (new Date(`${localDate}T${current.slotStart}:00+05:30`) > new Date()) return res.status(400).json({ success: false, message: 'A consultation can only be completed after its scheduled time' })
     }
     const currentStatuses = req.body.status === 'confirmed' ? ['pending'] : ['pending','confirmed']
-    const row = await Appointment.findOneAndUpdate({ ...filter, bookingStatus: { $in: currentStatuses } }, { $set: values }, { new: true }).select(projection)
+    const row = await Appointment.findOneAndUpdate({ ...filter, bookingStatus: { $in: currentStatuses } }, { $set: values }, { returnDocument: 'after' }).select(projection)
     if (!row) return res.status(404).json({ success: false, message: 'Appointment not found or status cannot be changed' })
     await recordAudit(req, { action: `appointment.${req.body.status}`, hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
     if (req.body.status === 'cancelled') void cancelPendingReminders(`appointment:${row._id}:reminder:`)
@@ -188,7 +188,7 @@ router.patch('/:id/check-in', requirePermission('appointments:edit'), async (req
     const row = await Appointment.findOneAndUpdate(
       { ...filter, checkedInAt: null },
       { $set: { checkedInAt: new Date(), bookingStatus: 'confirmed', queueStatus: 'waiting' } },
-      { new: true },
+      { returnDocument: 'after' },
     ).select(isClinicalRole(req.user) ? projection : operationalProjection).populate('patient', 'patientId fullName').populate('doctor', 'user fullName')
     if (!row) return res.status(409).json({ success: false, message: 'Patient is already checked in for this appointment' })
     await recordAudit(req, { action: 'appointment.checked_in', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
@@ -219,7 +219,7 @@ router.patch('/:id/queue-status', requirePermission('appointments:edit'), [body(
     if (nextQueue === 'in_consultation') updates.consultationStartedAt = new Date()
     if (nextQueue === 'completed') { updates.completedAt = new Date(); updates.bookingStatus = 'completed'; updates.slotReserved = false }
     if (nextQueue === 'no_show') { updates.bookingStatus = 'no_show'; updates.slotReserved = false }
-    const row = await populate(Appointment.findOneAndUpdate(filter, { $set: updates }, { new: true }).select(isClinicalRole(req.user) ? projection : operationalProjection))
+    const row = await populate(Appointment.findOneAndUpdate(filter, { $set: updates }, { returnDocument: 'after' }).select(isClinicalRole(req.user) ? projection : operationalProjection))
     await recordAudit(req, { action: `appointment.queue.${nextQueue}`, hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
     return res.json({ success: true, data: { appointment: row } })
   } catch (error) { return next(error) }
@@ -245,7 +245,7 @@ router.patch('/:id/vitals', requirePermission('appointments:edit'), [
       spo2: v.spo2 !== '' && v.spo2 != null ? Number(v.spo2) : null,
       weightKg: v.weightKg !== '' && v.weightKg != null ? Number(v.weightKg) : null,
     }
-    const row = await populate(Appointment.findOneAndUpdate(filter, { $set: { vitals } }, { new: true, runValidators: true }).select(isClinicalRole(req.user) ? projection : operationalProjection))
+    const row = await populate(Appointment.findOneAndUpdate(filter, { $set: { vitals } }, { returnDocument: 'after', runValidators: true }).select(isClinicalRole(req.user) ? projection : operationalProjection))
     if (!row) return res.status(404).json({ success: false, message: 'Appointment not found' })
     await recordAudit(req, { action: 'appointment.vitals.update', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
     return res.json({ success: true, data: { appointment: row } })
@@ -348,7 +348,7 @@ router.patch('/:id/clinical', requirePermission('appointments:edit'), [
       }
     }
 
-    const row = await populate(Appointment.findOneAndUpdate({ _id: existing._id }, mongoUpdate, { new: true, runValidators: true }).select(projection))
+    const row = await populate(Appointment.findOneAndUpdate({ _id: existing._id }, mongoUpdate, { returnDocument: 'after', runValidators: true }).select(projection))
     await recordAudit(req, { action: action === 'amend' ? 'appointment.clinical.amended' : action === 'finalize' ? 'appointment.clinical.finalized' : 'appointment.clinical.draft', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
     if (action === 'finalize') {
       void notifyEvent({ hospitalId: row.hospital, patientId: row.patient._id, eventType: 'appointment_completed', referenceId: row.appointmentId, idempotencyKey: `appointment:${row._id}:completed`, variables: { date: row.appointmentDate.toISOString().slice(0, 10), time: row.slotStart } })

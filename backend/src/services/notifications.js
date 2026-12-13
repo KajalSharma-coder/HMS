@@ -473,7 +473,7 @@ async function processOne(options = {}) {
   const notification = await Notification.findOneAndUpdate(
     filter,
     { $set: { status: 'processing', lockedAt: now, statusUpdatedAt: now }, $inc: { attemptCount: 1 } },
-    { sort: { nextAttemptAt: 1, createdAt: 1 }, new: true },
+    { sort: { nextAttemptAt: 1, createdAt: 1 }, returnDocument: 'after' },
   ).select('+recipientPhone +recipientEmail +renderedText +templateParameters')
   if (!notification) return false
 

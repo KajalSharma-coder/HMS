@@ -7,7 +7,7 @@ async function nextCounter(key) {
       sequence = await Sequence.findOneAndUpdate(
         { _id: key },
         { $inc: { value: 1 } },
-        { new: true, upsert: true, setDefaultsOnInsert: true },
+        { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
       )
       break
     } catch (error) {

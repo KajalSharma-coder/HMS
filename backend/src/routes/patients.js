@@ -127,7 +127,7 @@ router.put('/:id', requirePermission('patients:edit'), patientFields, async (req
     const updates = Object.fromEntries(Object.entries(req.body).filter(([key]) => editable.includes(key)))
     if (updates.email === undefined && req.body.email === '') updates.email = ''
     if (updates.bloodGroup === undefined && req.body.bloodGroup === '') updates.bloodGroup = ''
-    const patient = await Patient.findOneAndUpdate(filter, { $set: updates }, { new: true, runValidators: true }).select(profileProjection)
+    const patient = await Patient.findOneAndUpdate(filter, { $set: updates }, { returnDocument: 'after', runValidators: true }).select(profileProjection)
     if (!patient) return res.status(404).json({ success: false, message: 'Patient not found' })
     await recordAudit(req, { action: 'patient.update', hospital: patient.hospital, resource: 'Patient', resourceId: patient._id })
     return res.json({ success: true, data: { patient } })

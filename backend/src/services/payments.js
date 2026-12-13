@@ -71,7 +71,7 @@ async function capture(payment, gatewayPaymentId, method, source = 'verification
   const session = await mongoose.startSession()
   try { await session.withTransaction(async () => {
     const capturedAt = new Date()
-    const updated = await Payment.findOneAndUpdate({ _id: payment._id, status: { $nin: ['captured','refunded','partially_refunded'] } }, { $set: { status: 'captured', gatewayPaymentId, paymentMethod: method || '', capturedAt, gatewayStatusAt: capturedAt }, $unset: { activeServiceKey: 1 }, $push: { timeline: { status: 'captured', source } } }, { new: true, session })
+    const updated = await Payment.findOneAndUpdate({ _id: payment._id, status: { $nin: ['captured','refunded','partially_refunded'] } }, { $set: { status: 'captured', gatewayPaymentId, paymentMethod: method || '', capturedAt, gatewayStatusAt: capturedAt }, $unset: { activeServiceKey: 1 }, $push: { timeline: { status: 'captured', source } } }, { returnDocument: 'after', session })
     if (!updated) return
     let department = null
     if (updated.serviceType === 'appointment') department = (await Appointment.findById(updated.serviceReference).select('department').session(session))?.department || null
@@ -161,7 +161,7 @@ async function generateInvoice(payment) {
 async function finalizeRefund(refund, gatewayRefundId, source = 'webhook') {
   const session = await mongoose.startSession()
   try { await session.withTransaction(async () => {
-    const updated = await Refund.findOneAndUpdate({ _id: refund._id, status: { $in: ['processing','approved'] } }, { $set: { status: 'processed', gatewayRefundId, processedAt: new Date() }, $push: { timeline: { status: 'processed', source } } }, { new: true, session })
+    const updated = await Refund.findOneAndUpdate({ _id: refund._id, status: { $in: ['processing','approved'] } }, { $set: { status: 'processed', gatewayRefundId, processedAt: new Date() }, $push: { timeline: { status: 'processed', source } } }, { returnDocument: 'after', session })
     if (!updated) return
     const payment = await Payment.findById(updated.payment).session(session); if (!payment || payment.refundPaise + updated.amountPaise > payment.amountPaise) throw new Error('Refund exceeds captured balance')
     payment.refundPaise += updated.amountPaise; payment.status = payment.refundPaise === payment.amountPaise ? 'refunded' : 'partially_refunded'; await payment.save({ session })

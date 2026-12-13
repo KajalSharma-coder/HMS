@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowRightLeft,
   BedDouble,
-  Building2,
   CheckCircle2,
   ClipboardCheck,
   Clock3,
@@ -13,18 +12,16 @@ import {
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
   Stethoscope,
   UserCheck,
   UserPlus,
-  XCircle,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '../../services/api'
 import { hospitalService } from '../../services/hospital.service'
 import { useAuth } from '../../hooks/useAuth'
 import { useCustomization } from '../../customization/useCustomization'
-import { formatCurrency, formatDate, formatDateTime, formatNumber } from '../../i18n/messages'
+import { formatCurrency, formatDate, formatNumber } from '../../i18n/messages'
 import { Modal } from '../ui/Modal'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import './AdmissionDischarge.css'
@@ -119,7 +116,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const [transferModal, setTransferModal] = useState(null) // null | { admission, bed }
   const [rejectModal, setRejectModal] = useState(null) // null | { admission, action: 'reject'|'cancel', reason }
   const [initDischargeOpen, setInitDischargeOpen] = useState(false)
-  const [initDischargeForm, setInitDischargeForm] = useState({ admissionId: '', proposedDate: new Date().toISOString().slice(0, 10), reason: '', notes: '' })
+  const [initDischargeForm, setInitDischargeForm] = useState(() => ({ admissionId: '', proposedDate: new Date().toISOString().slice(0, 10), reason: '', notes: '' }))
   const [dischargeModal, setDischargeModal] = useState(null) // null | discharge item
   const [docApprovalForm, setDocApprovalForm] = useState({ decision: 'approved', doctorNotes: '', dischargeInstructions: '', followUpRecommendations: '' })
   const [docForm, setDocForm] = useState({ treatmentsSummary: '', medicationInstructions: '', documentsComplete: false })

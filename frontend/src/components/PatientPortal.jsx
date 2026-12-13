@@ -1029,7 +1029,7 @@ export default function PatientPortal() {
                   <label>{t.name}<input required minLength={2} value={form.fullName || ''} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></label>
                   <label>{t.mobile}<input required type="tel" value={form.mobile || ''} onChange={(e) => setForm({ ...form, mobile: e.target.value })} /></label>
                   <label>{lang === 'hi' ? 'ईमेल पता' : 'Email address'}<input required type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-                  <label>{t.dob}<input required type="date" max={hospital.today || new Date().toISOString().slice(0, 10)} value={form.dateOfBirth || ''} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></label>
+                  <label>{t.dob}<input required type="date" max={hospital.today || undefined} value={form.dateOfBirth || ''} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></label>
                   {calculatedRegistrationAge !== null && (
                     <small className="portal-hint">{lang === 'hi' ? `गणित उम्र: ${calculatedRegistrationAge} वर्ष` : `Calculated age: ${calculatedRegistrationAge} years`}</small>
                   )}

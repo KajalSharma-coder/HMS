@@ -228,7 +228,7 @@ router.put('/:id', requirePermission('doctors:edit'), doctorUpdateFields, async 
     const query = mongoose.isValidObjectId(req.params.id) ? { _id: req.params.id } : { doctorId: req.params.id.toUpperCase() }
     const editable = ['fullName', 'department', 'gender', 'dateOfBirth', 'profilePhoto', 'qualification', 'specialization', 'registrationNumber', 'designation', 'experience', 'mobile', 'email', 'consultationFees', 'revisitAllowed', 'appointmentDurationMinutes', 'mobilePublicApproved', 'emailPublicApproved', 'availableDays', 'availableFrom', 'availableTo', 'leaveDates', 'blockedSlots', 'user']
     const updates = Object.fromEntries(Object.entries(req.body).filter(([key]) => editable.includes(key)))
-    const doctor = await Doctor.findOneAndUpdate({ ...query, hospital: scope.hospitalId }, { $set: updates }, { new: true, runValidators: true }).populate('department', 'name slug')
+    const doctor = await Doctor.findOneAndUpdate({ ...query, hospital: scope.hospitalId }, { $set: updates }, { returnDocument: 'after', runValidators: true }).populate('department', 'name slug')
     if (!doctor) return res.status(404).json({ success: false, message: 'Doctor not found' })
     await recordAudit(req, { action: 'doctor.update', hospital: scope.hospitalId, resource: 'Doctor', resourceId: doctor._id })
     return res.json({ success: true, data: { doctor } })

@@ -89,7 +89,7 @@ async function consumeRate(hospitalId, identity, windowMs, limit, now) {
     await NotificationOtpRateLimit.findOneAndUpdate(
       { key, count: { $lt: limit } },
       { $inc: { count: 1 }, $setOnInsert: { hospital: hospitalId, expiresAt: new Date((bucket + 2) * windowMs) } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     )
     return true
   } catch (error) {
@@ -266,7 +266,7 @@ async function verifyOtp({ challengeId, code, hospitalId, purpose }) {
       const updated = await NotificationOtp.findOneAndUpdate(
         { ...filter, attempts: record.attempts, codeHash: record.codeHash },
         { $inc: { attempts: 1 }, ...(nextAttempts >= 5 ? { $set: { status: 'locked' } } : {}) },
-        { new: true },
+        { returnDocument: 'after' },
       ).select('attempts')
       if (updated) return null
       continue
@@ -274,7 +274,7 @@ async function verifyOtp({ challengeId, code, hospitalId, purpose }) {
     return NotificationOtp.findOneAndUpdate(
       { ...filter, attempts: record.attempts, codeHash: record.codeHash },
       { $set: { status: 'verified', consumedAt: new Date() }, $inc: { attempts: 1 } },
-      { new: true },
+      { returnDocument: 'after' },
     ).select('patient hospital purpose channel phoneHash emailHash')
   }
   return null

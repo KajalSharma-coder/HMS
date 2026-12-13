@@ -347,7 +347,7 @@ router.post('/hospitals/:slug/patient-mobile/verify', requirePatientPortal, veri
     const { hospitalId, patientId } = req.patientPortal
     const verified = await verifyOtp({ challengeId: req.body.challengeId, code: req.body.code, hospitalId, purpose: 'mobile_change' })
     if (!verified || String(verified.patient) !== String(patientId)) return res.status(401).json({ success: false, message: 'Invalid or expired verification code' })
-    const updated = await Patient.findOneAndUpdate({ _id: patientId, hospital: hospitalId, isActive: true }, { $set: { mobile: req.body.mobile.trim() } }, { new: true }).select('patientId mobile')
+    const updated = await Patient.findOneAndUpdate({ _id: patientId, hospital: hospitalId, isActive: true }, { $set: { mobile: req.body.mobile.trim() } }, { returnDocument: 'after' }).select('patientId mobile')
     if (!updated) return res.status(404).json({ success: false, message: 'Patient not found' })
     await AuditLog.create({ hospital: hospitalId, action: 'portal.patient.mobile_change', resource: 'Patient', resourceId: String(patientId), ip: req.ip })
     return res.json({ success: true, data: { patientId: updated.patientId, mobile: updated.mobile } })
@@ -450,7 +450,7 @@ router.post('/hospitals/:slug/appointments/:appointmentId/cancel', requirePatien
     const cutoff = hospital?.settings?.appointmentCancellationCutoffHours ?? 2
     const visitTime = appointment.appointmentDate.getTime() + Number(appointment.slotStart.slice(0,2)) * 3600000 + Number(appointment.slotStart.slice(3)) * 60000
     if (visitTime - Date.now() < cutoff * 3600000) return res.status(400).json({ success: false, message: `Appointments must be cancelled at least ${cutoff} hours before the visit` })
-    const updated = await Appointment.findOneAndUpdate({ _id: appointment._id, bookingStatus: { $in: ['pending','confirmed'] } }, { $set: { bookingStatus: 'cancelled', slotReserved: false, cancelledAt: new Date(), cancelledBy: 'patient' } }, { new: true })
+    const updated = await Appointment.findOneAndUpdate({ _id: appointment._id, bookingStatus: { $in: ['pending','confirmed'] } }, { $set: { bookingStatus: 'cancelled', slotReserved: false, cancelledAt: new Date(), cancelledBy: 'patient' } }, { returnDocument: 'after' })
     if (!updated) return res.status(409).json({ success: false, message: 'Appointment status changed. Refresh and try again.' })
     await AuditLog.create({ hospital: hospitalId, action: 'portal.appointment.cancel', resource: 'Appointment', resourceId: updated._id.toString(), ip: req.ip })
     void cancelPendingReminders(`appointment:${updated._id}:reminder:`)

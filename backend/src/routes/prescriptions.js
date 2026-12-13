@@ -138,7 +138,7 @@ router.post('/prescriptions/:id/finalize', requireAnyPermission('pharmacy:create
     const prescription = await Prescription.findOneAndUpdate(
       { _id: req.params.id, hospital, doctor: req.user.doctorProfileId, createdBy: req.user._id, status: 'draft' },
       { $set: { status: 'active', finalizedAt: new Date() } },
-      { new: true },
+      { returnDocument: 'after' },
     ).populate('patient', 'patientId fullName')
     if (!prescription) return error(res, 404, 'Draft prescription not found')
     await recordAudit(req, { action: 'pharmacy.prescription.finalized', hospital, resource: 'Prescription', resourceId: prescription._id })
@@ -225,7 +225,7 @@ router.post('/dispensings', requirePermission('pharmacy:dispense'), async (req, 
     const result = await inTransaction(async session => {
       const duplicate = await DispensingEvent.findOne({ hospital, idempotencyKey: key }).session(session)
       if (duplicate) return { item: duplicate, duplicate: true }
-      const p = await Prescription.findOneAndUpdate({ _id: prescriptionId, hospital, status: 'active' }, { $inc: { dispensingRevision: 1 } }, { new: true, session })
+      const p = await Prescription.findOneAndUpdate({ _id: prescriptionId, hospital, status: 'active' }, { $inc: { dispensingRevision: 1 } }, { returnDocument: 'after', session })
       if (!p) throw Object.assign(new Error('Active prescription not found'), { status: 404 })
       const fulfilled = await issuedFor(hospital, p._id, session)
       let requested
@@ -254,7 +254,7 @@ router.post('/dispensings', requirePermission('pharmacy:dispense'), async (req, 
           const claimed = await StockBatch.findOneAndUpdate(
             { _id: batch._id, hospital, availableQuantity: { $gte: take }, expiryDate: { $gt: new Date() }, recalled: false },
             { $inc: { availableQuantity: -take } },
-            { new: true, session }
+            { returnDocument: 'after', session }
           )
           if (!claimed) continue
           allocations.push({ batch: batch._id, batchNumber: batch.batchNumber, expiryDate: batch.expiryDate, quantity: take })
