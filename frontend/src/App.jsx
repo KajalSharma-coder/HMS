@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import {
   Activity, Bell, Building2, CalendarDays, ChevronLeft, ChevronRight,
@@ -18,7 +18,11 @@ import { CustomizationProvider } from './customization/CustomizationContext'
 import { useCustomization } from './customization/useCustomization'
 import { formatDate, formatDateTime, formatNumber } from './i18n/messages'
 import { ConfirmDialog } from './components/ui/ConfirmDialog'
+import { PushNotificationsControl } from './components/PushNotificationsControl'
+import { subscribeDashboardInvalidation } from './utils/dashboardRefresh'
+import { unsubscribeCurrentDevice } from './utils/webPush'
 import './App.css'
+import './components/admin/WorkspaceModules.css'
 import './customization/customization.css'
 
 const HospitalQrDialog = lazy(() => import('./components/admin/HospitalQrDialog'))
@@ -39,6 +43,7 @@ const AppointmentsPage = lazy(() => import('./components/admin/AppointmentsPage'
 const PatientPortal = lazy(() => import('./components/PatientPortal'))
 const CustomizationPage = lazy(() => import('./components/admin/CustomizationPage'))
 const BrandingPage = lazy(() => import('./components/admin/BrandingPage'))
+const SystemStatusPanel = lazy(() => import('./components/admin/SystemStatusPanel'))
 
 const YEAR = new Date().getFullYear()
 
@@ -90,20 +95,37 @@ const HOSPITAL_NAV = [
   { id: 'HR & Duty Roster', label: 'HR & Duty Roster', icon: ClipboardList, permissions: ['hr:view', 'shifts:view', 'attendance:view', 'leaves:view'] },
   { id: 'My Workspace', label: 'My Workspace', icon: Clock3, permissions: ['dashboard:view'] },
   {
-    id: 'Pharmacy & Inventory',
-    label: 'Pharmacy & Inventory',
+    id: 'Pharmacy',
+    label: 'Pharmacy',
     icon: Pill,
-    permissions: ['pharmacy:view', 'inventory:view', 'purchase:view'],
+    permissions: ['pharmacy:view'],
+    moduleKey: 'pharmacy',
     tabs: [
-      { id: 'Pharmacy', label: 'Pharmacy', permission: 'pharmacy:view', moduleKey: 'pharmacy' },
-      { id: 'Medicine Directory', label: 'Medicine Directory', permission: 'pharmacy:view', moduleKey: 'pharmacy' },
+      { id: 'Prescriptions', label: 'Prescriptions', permission: 'pharmacy:view', moduleKey: 'pharmacy' },
       { id: 'Dispensing', label: 'Dispensing', permission: 'pharmacy:view', moduleKey: 'pharmacy' },
-      { id: 'Inventory', label: 'Inventory', permission: 'inventory:view', moduleKey: 'inventory' },
+      { id: 'Pharmacy Bills', label: 'Pharmacy Bills', permission: 'pharmacy:view', moduleKey: 'pharmacy' },
+      { id: 'Medicine Availability', label: 'Medicine Availability', permission: 'pharmacy:view', moduleKey: 'pharmacy' },
+      { id: 'Returns', label: 'Returns', permission: 'pharmacy:view', moduleKey: 'pharmacy' },
+      { id: 'Pharmacy Stock Requests', label: 'Stock Requests', permission: 'pharmacy:view', moduleKey: 'pharmacy' },
+    ],
+  },
+  {
+    id: 'Inventory',
+    label: 'Inventory',
+    icon: ClipboardList,
+    permissions: ['inventory:view', 'purchase:view'],
+    moduleKey: 'inventory',
+    tabs: [
+      { id: 'Inventory', label: 'Medicine Stock', permission: 'inventory:view', moduleKey: 'inventory' },
       { id: 'General Inventory', label: 'General Inventory', permission: 'inventory:view', moduleKey: 'inventory' },
-      { id: 'Warehouses', label: 'Warehouses', permission: 'inventory:view', moduleKey: 'inventory' },
-      { id: 'Suppliers', label: 'Suppliers', permission: 'purchase:view', moduleKey: 'inventory' },
+      { id: 'Inventory Stock Requests', label: 'Stock Requests', permission: 'inventory:view', moduleKey: 'inventory' },
       { id: 'Purchase Orders', label: 'Purchase Orders', permission: 'purchase:view', moduleKey: 'inventory' },
+      { id: 'Goods Receipt', label: 'Goods Receipt', permission: 'purchase:view', moduleKey: 'inventory' },
+      { id: 'Suppliers', label: 'Suppliers', permission: 'purchase:view', moduleKey: 'inventory' },
+      { id: 'Stock Movements', label: 'Stock Movements', permission: 'inventory:view', moduleKey: 'inventory' },
+      { id: 'Expiry Alerts', label: 'Expiry Alerts', permission: 'inventory:view', moduleKey: 'inventory' },
       { id: 'Stock Transfers', label: 'Stock Transfers', permission: 'inventory:view', moduleKey: 'inventory' },
+      { id: 'Warehouses', label: 'Warehouses', permission: 'inventory:view', moduleKey: 'inventory' },
     ],
   },
   {
@@ -113,10 +135,14 @@ const HOSPITAL_NAV = [
     permissions: ['accounts:view', 'reports:view', 'analytics:view'],
     tabs: [
       { id: 'Accounts Dashboard', label: 'Accounts Dashboard', permission: 'accounts:view', moduleKey: 'accounts' },
+      { id: 'Outstanding Bills', label: 'Outstanding Bills', permission: 'accounts:view', moduleKey: 'accounts' },
       { id: 'Transactions', label: 'Transactions', permission: 'accounts:view', moduleKey: 'accounts' },
       { id: 'Invoices', label: 'Invoices', permission: 'accounts:view', moduleKey: 'accounts' },
       { id: 'Refund Management', label: 'Refund Management', permission: 'accounts:view', moduleKey: 'accounts' },
+      { id: 'Expenses', label: 'Expenses', permission: 'accounts:view', moduleKey: 'accounts' },
       { id: 'Accounting Ledger', label: 'Accounting Ledger', permission: 'accounts:view', moduleKey: 'accounts' },
+      { id: 'Reconciliation', label: 'Reconciliation', permission: 'accounts:view', moduleKey: 'accounts' },
+      { id: 'Account Reports', label: 'Account Reports', permission: 'accounts:view', moduleKey: 'accounts' },
       { id: 'Financial Reports', label: 'Financial Reports', permission: 'reports:view', moduleKey: 'reports' },
       { id: 'Hospital Analytics', label: 'Hospital Analytics', permission: 'analytics:view', moduleKey: 'reports' },
     ],
@@ -125,15 +151,17 @@ const HOSPITAL_NAV = [
     id: 'Settings',
     label: 'Settings',
     icon: Settings,
-    permissions: ['settings:view', 'settings:edit', 'accounts:manage', 'notifications:view', 'notifications:manage', 'audit:view'],
+    permissions: ['settings:view', 'settings:edit', 'accounts:manage', 'notifications:view', 'notifications:manage', 'audit:view', 'roles:view'],
     tabs: [
+      { id: 'Hospital Branding', label: 'Hospital Profile & Branding', permission: 'settings:edit', hospitalAdminOnly: true },
       { id: 'Appearance', label: 'Appearance & language', permission: 'settings:view', adminOnly: true },
-      { id: 'Hospital Branding', label: 'Hospital Branding', permission: 'settings:edit', hospitalAdminOnly: true },
-      { id: 'Payment Settings', label: 'Payment Settings', permission: 'accounts:manage', moduleKey: 'accounts' },
+      { id: 'Roles & Permissions', label: 'Roles & Permissions', permission: 'roles:view', adminOnly: true },
+      { id: 'Payment Settings', label: 'Payments & Billing', permission: 'accounts:manage', moduleKey: 'accounts' },
       { id: 'Notifications', label: 'Notifications', permission: 'notifications:view', moduleKey: 'notifications' },
       { id: 'Notification Templates', label: 'Notification Templates', permission: 'notifications:manage', moduleKey: 'notifications' },
       { id: 'Notification Settings', label: 'Notification Settings', permission: 'notifications:manage', moduleKey: 'notifications' },
-      { id: 'Audit Logs', label: 'Audit Logs', permission: 'audit:view', moduleKey: 'audit' },
+      { id: 'Audit Logs', label: 'Security & Audit', permission: 'audit:view', moduleKey: 'audit' },
+      { id: 'System Status', label: 'System Status', permission: 'settings:view', adminOnly: true },
     ],
   },
 ]
@@ -229,6 +257,7 @@ function Dashboard() {
   const [mobile, setMobile] = useState(false)
   const [activeNav, setActiveNav] = useState(isSuperAdmin ? 'Overview' : 'Dashboard')
   const [activeTab, setActiveTab] = useState('')
+  const [settingsLanding, setSettingsLanding] = useState(false)
   const [navIntent, setNavIntent] = useState(null)
   const [selectedDepartment, setSelectedDepartment] = useState('')
   const [qrOpen, setQrOpen] = useState(false)
@@ -281,7 +310,16 @@ function Dashboard() {
         setUnreadCount((c) => Math.max(0, c - 1))
       } catch {}
     }
-    if (item.targetNav) navigateTo(item.targetNav, item.targetTab || '')
+    if (item.targetNav) {
+      const ref = String(item.referenceId || '')
+      const intent = ref.startsWith('APT-') ? { appointmentId: ref }
+        : ref.startsWith('LAB-') ? { bookingId: ref }
+        : ref.startsWith('ADM-') ? { admissionId: ref }
+        : ref.startsWith('DIS-') ? { dischargeId: ref }
+        : ref.startsWith('PAY-') ? { paymentId: ref }
+        : null
+      navigateTo(item.targetNav, item.targetTab || '', intent)
+    }
   }
 
   async function markAllInboxRead() {
@@ -336,6 +374,46 @@ function Dashboard() {
   }, [section, activeNav, navItems])
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const targetNav = params.get('nav')
+    const ref = params.get('ref') || ''
+    if (!targetNav || !navItems.length) return
+    const matched = navItems.find((item) => item.id.toLowerCase() === targetNav.toLowerCase())
+    if (matched) {
+      const intent = ref.startsWith('APT-') ? { appointmentId: ref }
+        : ref.startsWith('LAB-') ? { bookingId: ref }
+        : ref.startsWith('ADM-') ? { admissionId: ref }
+        : ref.startsWith('DIS-') ? { dischargeId: ref }
+        : ref.startsWith('PAY-') ? { paymentId: ref }
+        : null
+      setActiveNav(matched.id)
+      if (intent) setNavIntent(intent)
+    }
+    window.history.replaceState({}, '', window.location.pathname)
+  }, [navItems])
+
+  const dashboardDirtyRef = useRef(false)
+
+  useEffect(() => {
+    if (isSuperAdmin) return undefined
+    return subscribeDashboardInvalidation(() => {
+      if (activeNav === 'Dashboard') {
+        dashboardDirtyRef.current = false
+        setStatsReload((v) => v + 1)
+      } else {
+        dashboardDirtyRef.current = true
+      }
+    })
+  }, [isSuperAdmin, activeNav])
+
+  useEffect(() => {
+    if (!isSuperAdmin && activeNav === 'Dashboard' && dashboardDirtyRef.current) {
+      dashboardDirtyRef.current = false
+      setStatsReload((v) => v + 1)
+    }
+  }, [isSuperAdmin, activeNav])
+
+  useEffect(() => {
     if (isSuperAdmin) {
       setLoading(false)
       return undefined
@@ -347,7 +425,7 @@ function Dashboard() {
       .catch(() => { if (activeRequest) { setStats(null); setStatsError(true) } })
       .finally(() => { if (activeRequest) setLoading(false) })
     return () => { activeRequest = false }
-  }, [isSuperAdmin, statsReload])
+  }, [isSuperAdmin, statsReload, user?._id, user?.hospital?._id])
 
   async function signOut() {
     await logout()
@@ -355,11 +433,19 @@ function Dashboard() {
   }
 
   function navigateTo(navId, tabId = '', intent = null) {
-    setActiveNav(navId)
-    setActiveTab(tabId)
+    let targetNav = navId
+    let targetTab = tabId
+    if (navId === 'Pharmacy & Inventory') {
+      const pharmacyTabs = ['Dispensing', 'Medicine Directory', 'Medicine Availability', 'Pharmacy', 'Prescriptions', 'Pharmacy Bills', 'Returns', 'Pharmacy Stock Requests']
+      targetNav = pharmacyTabs.includes(tabId) ? 'Pharmacy' : 'Inventory'
+      if (tabId === 'Medicine Directory') targetTab = 'Medicine Availability'
+    }
+    setActiveNav(targetNav)
+    setActiveTab(targetTab)
+    setSettingsLanding(targetNav === 'Settings' && !targetTab && !intent)
     setNavIntent(intent)
     setMobile(false)
-    const slug = navSlug(navId)
+    const slug = navSlug(targetNav)
     if (slug) routerNavigate(`/dashboard/${slug}`)
   }
 
@@ -426,33 +512,84 @@ function Dashboard() {
       )
     }
     if (view === 'Roles & Permissions') return <RoleManagementPage />
-    if (currentNavItem?.id === 'Laboratory') return <Phase4AdminPage key={`lab-${navIntent?.bookingId || navIntent?.status || 'all'}`} module="tests" initialBookingId={navIntent?.bookingId || ''} initialStatus={navIntent?.status || ''} />
-    if (view === 'Admissions') return <AdmissionDischargePage key={`adm-${navIntent?.openCreate ? 'new' : navIntent?.status || 'ov'}`} initialTab={navIntent?.openCreate || navIntent?.status ? 'admissions' : 'overview'} initialOpenWizard={Boolean(navIntent?.openCreate)} initialStatus={navIntent?.status || ''} />
-    if (view === 'Discharges') return <AdmissionDischargePage initialTab="discharges" />
-    if (view === 'Nursing') return <InpatientCareWorkspace key={`nurse-${navIntent?.admissionId || 'all'}-${navIntent?.tab || 'vitals'}`} initialAdmissionId={navIntent?.admissionId || ''} initialTab={navIntent?.tab || 'vitals'} onNavigate={navigateTo} />
+    if (currentNavItem?.id === 'Laboratory') return <Phase4AdminPage key={`lab-${navIntent?.openCreate ? 'new' : navIntent?.bookingId || navIntent?.status || 'all'}`} module="tests" initialBookingId={navIntent?.bookingId || ''} initialStatus={navIntent?.status || ''} initialOpenCreate={Boolean(navIntent?.openCreate)} />
+    if (view === 'Admissions') return <AdmissionDischargePage key={`adm-${navIntent?.openCreate ? 'new' : navIntent?.admissionId || navIntent?.tab || navIntent?.status || 'ov'}`} initialTab={navIntent?.tab || (navIntent?.openCreate || navIntent?.status || navIntent?.admissionId ? 'admissions' : 'overview')} initialOpenWizard={Boolean(navIntent?.openCreate)} initialStatus={navIntent?.status || ''} initialAdmissionId={navIntent?.admissionId || ''} />
+    if (view === 'Discharges') return <AdmissionDischargePage key={`dis-${navIntent?.dischargeId || 'all'}`} initialTab="discharges" initialDischargeId={navIntent?.dischargeId || ''} />
+    if (view === 'Nursing') return <InpatientCareWorkspace key={`nurse-${navIntent?.admissionId || 'all'}-${navIntent?.tab || 'vitals'}-${navIntent?.marId || navIntent?.handoverId || ''}`} initialAdmissionId={navIntent?.admissionId || ''} initialTab={navIntent?.tab || 'vitals'} initialMarId={navIntent?.marId || ''} initialHandoverId={navIntent?.handoverId || ''} onNavigate={navigateTo} />
     if (view === 'HR & Duty Roster') return <HrOperationsPage key={`hr-${navIntent?.tab || 'roster'}`} initialTab={navIntent?.tab || 'roster'} />
     if (view === 'My Workspace') return <HrOperationsPage key="hr-my" initialTab="my" />
 
-    if (['Pharmacy', 'Medicine Directory', 'Dispensing', 'Suppliers', 'Purchase Orders', 'Warehouses', 'Inventory', 'General Inventory', 'Stock Transfers', 'Financial Reports', 'Hospital Analytics', 'Audit Logs'].includes(view)) {
-      return <OperationsPage view={view} />
+    if (['Pharmacy', 'Prescriptions', 'Medicine Directory', 'Medicine Availability', 'Dispensing', 'Pharmacy Bills', 'Returns', 'Pharmacy Stock Requests', 'Suppliers', 'Purchase Orders', 'Goods Receipt', 'Warehouses', 'Inventory', 'General Inventory', 'Inventory Stock Requests', 'Stock Movements', 'Expiry Alerts', 'Stock Transfers', 'Financial Reports', 'Hospital Analytics', 'Audit Logs'].includes(view)) {
+      return <OperationsPage key={`ops-${view}-${navIntent?.receiptNumber || navIntent?.orderNumber || 'all'}`} view={view} navIntent={navIntent} />
     }
-    if (['Accounts Dashboard', 'Transactions', 'Invoices', 'Refund Management', 'Accounting Ledger'].includes(view)) {
+    if (['Accounts Dashboard', 'Outstanding Bills', 'Transactions', 'Invoices', 'Refund Management', 'Expenses', 'Accounting Ledger', 'Reconciliation', 'Account Reports'].includes(view)) {
       return (
         <AccountsPage
+          key={`acct-${view}-${navIntent?.paymentId || 'all'}`}
           user={user}
+          navIntent={navIntent}
           view={{
             'Accounts Dashboard': 'dashboard',
+            'Outstanding Bills': 'outstanding',
             Transactions: 'transactions',
             Invoices: 'invoices',
             'Refund Management': 'refunds',
+            Expenses: 'expenses',
             'Accounting Ledger': 'ledger',
+            Reconciliation: 'reconciliation',
+            'Account Reports': 'reports',
           }[view]}
         />
       )
     }
+    const SETTINGS_DESC = {
+      Appearance: 'Theme, layout, and language preferences',
+      'Hospital Branding': 'Hospital profile, logo, contact info, and branding',
+      'Roles & Permissions': 'Staff roles, custom roles, and permission matrix',
+      'Payment Settings': 'Razorpay checkout, invoices, and billing policies',
+      Notifications: 'Delivery logs and notification activity',
+      'Notification Templates': 'Email and push message templates',
+      'Notification Settings': 'Channel rules, push controls, and reminders',
+      'Audit Logs': 'Security and administrative activity trail',
+      'System Status': 'Integration readiness and enabled hospital modules',
+    }
+    if (!isSuperAdmin && currentNavItem?.id === 'Settings' && settingsLanding) {
+      return (
+        <section className="ws-shell">
+          <header className="ws-header">
+            <div>
+              <span className="ws-eyebrow">{t('Hospital administration')}</span>
+              <h1>{t('Settings')}</h1>
+              <p className="ws-subtitle">{t('Choose a category to configure appearance, branding, payments, notifications, or audit logs.')}</p>
+            </div>
+          </header>
+          <div className="ws-settings-grid">
+            {(currentNavItem.tabs || []).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className="ws-settings-card"
+                onClick={() => { setActiveTab(tab.id); setSettingsLanding(false) }}
+              >
+                <strong>{t(tab.label)}</strong>
+                <span>{t(SETTINGS_DESC[tab.id] || 'Manage configuration')}</span>
+              </button>
+            ))}
+            {user?.hospital?.id && (
+              <button type="button" className="ws-settings-card" onClick={() => setQrOpen(true)}>
+                <strong>{t('Patient QR Portal')}</strong>
+                <span>{t('View, download, or print the hospital QR code for patients')}</span>
+              </button>
+            )}
+          </div>
+        </section>
+      )
+    }
+
     if (view === 'Appearance') return <CustomizationPage user={user} />
     if (view === 'Hospital Branding') return <BrandingPage user={user} />
     if (view === 'Payment Settings') return <PaymentSettingsPage user={user} />
+    if (view === 'System Status') return <SystemStatusPanel />
     if (['Notifications', 'Notification Templates', 'Notification Settings'].includes(view)) {
       return (
         <NotificationManagement
@@ -561,6 +698,9 @@ function Dashboard() {
                         </button>
                       )}
                     </div>
+                    <div style={{ padding: '8px 10px', borderBottom: '1px solid #e2e8f0' }}>
+                      <PushNotificationsControl mode="staff" lang={config.language} compact />
+                    </div>
                     {inboxItems.length ? (
                       <div className="inbox-list">
                         {inboxItems.map((item) => (
@@ -591,15 +731,24 @@ function Dashboard() {
             </button>
           </div>
         </header>
-        {currentNavItem?.tabs?.length > 1 && (
+        {currentNavItem?.tabs?.length > 1 && !(currentNavItem?.id === 'Settings' && settingsLanding) && (
           <div className="subnav-bar" role="tablist" aria-label={t(currentNavItem.label)}>
+            {!isSuperAdmin && currentNavItem?.id === 'Settings' && (
+              <button
+                type="button"
+                className="subnav-tab"
+                onClick={() => setSettingsLanding(true)}
+              >
+                ← {t('All Settings')}
+              </button>
+            )}
             {currentNavItem.tabs.map((tab) => (
               <button
                 key={tab.id}
                 role="tab"
                 aria-selected={currentTabId === tab.id}
                 className={`subnav-tab ${currentTabId === tab.id ? 'is-active' : ''}`}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => { setActiveTab(tab.id); setSettingsLanding(false) }}
               >
                 {t(tab.label)}
               </button>
@@ -639,7 +788,7 @@ function Dashboard() {
       <ConfirmDialog
         isOpen={signOutConfirmOpen}
         onClose={() => setSignOutConfirmOpen(false)}
-        onConfirm={async () => { setSignOutConfirmOpen(false); await signOut() }}
+        onConfirm={async () => { setSignOutConfirmOpen(false); await unsubscribeCurrentDevice().catch(() => {}); await signOut() }}
         title={t('Sign out of your account?')}
         message={t('You will need to sign in again to access the workspace.')}
         confirmLabel={t('Sign out')}

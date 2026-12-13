@@ -15,7 +15,8 @@ const Department = require('../models/Department')
 const CustomRole = require('../models/CustomRole')
 const Invoice = require('../models/Invoice')
 const Refund = require('../models/Refund')
-const { Medicine, StockBatch, Prescription, Dispensing, PurchaseOrder, StockTransfer, GeneralInventoryTransfer } = require('../models/Operations')
+const Expense = require('../models/Expense')
+const { Medicine, StockBatch, Prescription, Dispensing, PurchaseOrder, StockTransfer, GeneralInventoryTransfer, StockRequest } = require('../models/Operations')
 const { ROLE_PERMISSIONS } = require('../config/constants')
 const { protect, requirePermission } = require('../middleware/auth')
 const router = Router()
@@ -71,10 +72,12 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
     const rolesAllowed = hasPermission(req.user, 'roles:view')
     const recentTransactionsAllowed = accountsAllowed && !isSuperAdmin
     const auditAllowed = hasPermission(req.user, 'audit:view')
-    const apptScope = req.user.role === 'doctor' && req.user.doctorProfileId ? { ...tenant, doctor: req.user.doctorProfileId } : tenant
-    const admScope = req.user.role === 'doctor' && req.user.doctorProfileId ? { ...tenant, assignedDoctor: req.user.doctorProfileId } : tenant
-    const disScope = req.user.role === 'doctor' && req.user.doctorProfileId ? { ...tenant, doctor: req.user.doctorProfileId } : tenant
-    const rxScope = req.user.role === 'doctor' && req.user.doctorProfileId ? { ...tenant, doctor: req.user.doctorProfileId } : tenant
+    const isDoctor = req.user.role === 'doctor'
+    const doctorId = req.user.doctorProfileId || null
+    const apptScope = isDoctor ? { ...tenant, doctor: doctorId } : tenant
+    const admScope = isDoctor ? { ...tenant, assignedDoctor: doctorId } : tenant
+    const disScope = isDoctor ? { ...tenant, doctor: doctorId } : tenant
+    const rxScope = isDoctor ? { ...tenant, doctor: doctorId } : tenant
     const followUpEnd = zonedMidnight(shiftDay(todayKey, 7), timezone)
     const reportPending = { ...tenant, bookingStatus: { $ne: 'cancelled' }, results: { $elemMatch: { verificationStatus: 'pending' } } }
     const labActions = { $or: [
@@ -154,7 +157,7 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
       testsAllowed ? TestBooking.countDocuments({ ...tenant, bookingStatus: 'sample_collected' }) : Promise.resolve(null),
       testsAllowed ? TestBooking.countDocuments({ ...tenant, bookingStatus: 'processing' }) : Promise.resolve(null),
       testsAllowed ? TestBooking.countDocuments({ ...tenant, bookingStatus: 'completed' }) : Promise.resolve(null),
-      testsAllowed ? TestBooking.find({ ...tenant, bookingStatus: { $ne: 'cancelled' } }).sort({ createdAt: -1 }).limit(6).select('bookingId bookingStatus preferredDate slotStart patient items').populate('patient', 'patientId fullName').lean() : Promise.resolve([]),
+      testsAllowed ? TestBooking.find({ ...tenant, bookingStatus: { $ne: 'cancelled' } }).sort({ createdAt: -1 }).limit(6).select('bookingId bookingStatus preferredDate slotStart sampleId patient items').populate('patient', 'patientId fullName').lean() : Promise.resolve([]),
       pharmacyAllowed ? Prescription.countDocuments({ ...rxScope, status: 'active', 'items.dispensedQuantity': { $gt: 0 } }) : Promise.resolve(null),
       pharmacyAllowed ? Medicine.countDocuments({ ...tenant, isActive: true }) : Promise.resolve(null),
       pharmacyAllowed ? Dispensing.countDocuments({ ...tenant, createdAt: { $gte: todayStart, $lt: tomorrowStart } }) : Promise.resolve(null),
@@ -178,11 +181,27 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
     ])
     const deptDoctorCountMap = new Map(deptDoctorCounts.map(row => [String(row._id), row.count]))
     const { AttendanceRecord, LeaveRequest, DutyAssignment } = require('../models/HrOperations')
-    const [presentTodayCount, pendingLeavesCount, upcomingDutiesCount] = usersAllowed ? await Promise.all([
+    const [presentTodayCount, pendingLeavesCount, upcomingDutiesCount, pendingLeaveRows] = usersAllowed ? await Promise.all([
       AttendanceRecord.countDocuments({ ...tenant, date: todayKey, status: { $in: ['present', 'late'] } }),
       LeaveRequest.countDocuments({ ...tenant, status: 'pending' }),
       DutyAssignment.countDocuments({ ...tenant, date: { $gte: todayKey }, status: 'scheduled' }),
-    ]) : [null, null, null]
+      LeaveRequest.find({ ...tenant, status: 'pending' }).sort({ createdAt: -1 }).limit(6).select('leaveType startDate endDate status employee').populate('employee', 'name employeeId role').lean(),
+    ]) : [null, null, null, []]
+    const [pendingRxRows, pendingStockReqCount, stockReqRows, outstandingAgg, expensesAgg, pendingExceptionsCount, exceptionRows] = await Promise.all([
+      pharmacyAllowed ? Prescription.find({ ...rxScope, status: 'active' }).sort({ createdAt: -1 }).limit(6).select('prescriptionNumber status patient doctor items createdAt').populate('patient', 'patientId fullName').populate('doctor', 'fullName').lean() : Promise.resolve([]),
+      (inventoryAllowed || purchaseAllowed) ? StockRequest.countDocuments({ ...tenant, status: { $in: ['requested', 'approved', 'ordered'] } }) : Promise.resolve(null),
+      (inventoryAllowed || purchaseAllowed) ? StockRequest.find({ ...tenant, status: { $in: ['requested', 'approved', 'ordered'] } }).sort({ createdAt: -1 }).limit(6).select('requestNumber requestedQuantity status medicine requestedBy createdAt').populate('medicine', 'name code').populate('requestedBy', 'name').lean() : Promise.resolve([]),
+      accountsAllowed ? DischargeRequest.aggregate([{ $match: { ...tenant, status: { $ne: 'rejected' }, 'billing.pendingAmount': { $gt: 0 } } }, { $group: { _id: null, total: { $sum: '$billing.pendingAmount' } } }]) : Promise.resolve([]),
+      accountsAllowed ? Expense.aggregate([{ $match: { ...tenant, status: 'approved', createdAt: { $gte: todayStart, $lt: tomorrowStart } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]) : Promise.resolve([]),
+      accountsAllowed ? Payment.countDocuments({ ...tenant, 'timeline.status': 'reconciliation_exception', timeline: { $not: { $elemMatch: { status: 'reconciliation_resolved' } } } }) : Promise.resolve(null),
+      accountsAllowed ? Payment.find({ ...tenant, 'timeline.status': 'reconciliation_exception', timeline: { $not: { $elemMatch: { status: 'reconciliation_resolved' } } } }).sort({ updatedAt: -1 }).limit(5).select('paymentId serviceType amountPaise currency status patient').populate('patient', 'patientId fullName').lean() : Promise.resolve([]),
+    ])
+    const stockReqMedIds = stockReqRows.map(r => r.medicine?._id).filter(Boolean)
+    const stockReqAvailRows = stockReqMedIds.length ? await StockBatch.aggregate([
+      { $match: { ...tenant, medicine: { $in: stockReqMedIds }, availableQuantity: { $gt: 0 }, expiryDate: { $gt: new Date() }, recalled: false } },
+      { $group: { _id: '$medicine', qty: { $sum: '$availableQuantity' } } },
+    ]) : []
+    const stockReqAvailMap = new Map(stockReqAvailRows.map(r => [String(r._id), r.qty]))
     const nursingAllowed = hasPermission(req.user, 'nursing:view')
     let nursingSummary = null
     let inpatientRounds = []
@@ -194,40 +213,54 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
         if (req.user.assignedRooms?.length) or.push({ room: { $in: req.user.assignedRooms } })
         if (req.user.assignedWardCategories?.length) or.push({ preferredCategory: { $in: req.user.assignedWardCategories } })
         nurseScope.$or = or
-      } else if (req.user.role === 'doctor' && req.user.doctorProfileId) {
-        nurseScope.assignedDoctor = req.user.doctorProfileId
+      } else if (isDoctor) {
+        nurseScope.assignedDoctor = doctorId
       }
-      const admittedRows = await Admission.find(nurseScope)
-        .populate('patient', 'patientId fullName age gender')
-        .populate('room', 'name roomNumber category')
-        .populate('bed', 'bedNumber')
-        .populate('assignedDoctor', 'doctorId fullName')
-        .sort({ admissionDate: -1 })
-        .limit(50)
-        .lean()
+      const [allAdmittedIds, admittedRows] = await Promise.all([
+        Admission.find(nurseScope).distinct('_id'),
+        Admission.find(nurseScope)
+          .populate('patient', 'patientId fullName age gender')
+          .populate('room', 'name roomNumber category')
+          .populate('bed', 'bedNumber')
+          .populate('assignedDoctor', 'doctorId fullName')
+          .sort({ admissionDate: -1 })
+          .limit(50)
+          .lean(),
+      ])
       const admIds = admittedRows.map(a => a._id)
-      if (req.user.role === 'doctor') inpatientRounds = admittedRows
+      if (isDoctor) inpatientRounds = admittedRows
       if (nursingAllowed) {
         const sixHoursAgo = new Date(Date.now() - 6 * 60 * 60 * 1000)
-        const [upcomingMeds, pendingTasksList, recentVitals, recentObs, activeOrders, handovers] = await Promise.all([
-          admIds.length ? MedicationAdministration.find({ ...tenant, admission: { $in: admIds }, status: 'scheduled' }).populate('patient', 'patientId fullName').sort({ scheduledFor: 1 }).limit(20).lean() : Promise.resolve([]),
-          admIds.length ? NursingCareTask.find({ ...tenant, admission: { $in: admIds }, status: 'pending' }).populate('patient', 'patientId fullName').sort({ dueAt: 1 }).limit(20).lean() : Promise.resolve([]),
+        const handoverScope = { ...tenant }
+        if (req.user.role === 'nursing_staff') {
+          const hOr = [{ outgoingNurse: req.user._id }, { incomingNurse: req.user._id }, { acknowledgedBy: req.user._id }]
+          if (req.user.assignedWardCategories?.length) hOr.push({ wardCategory: { $in: req.user.assignedWardCategories } })
+          if (req.user.assignedRooms?.length) hOr.push({ room: { $in: req.user.assignedRooms } })
+          handoverScope.$or = hOr
+        }
+        const marFilter = { ...tenant, admission: { $in: allAdmittedIds }, status: { $in: ['scheduled', 'delayed'] }, scheduledFor: { $lt: tomorrowStart } }
+        const taskFilter = { ...tenant, admission: { $in: allAdmittedIds }, status: 'pending' }
+        const [medsDueCount, pendingTasksCount, recentVitalAdms, upcomingMeds, pendingTasksList, recentVitals, recentObs, activeOrders, handovers] = await Promise.all([
+          allAdmittedIds.length ? MedicationAdministration.countDocuments(marFilter) : Promise.resolve(0),
+          allAdmittedIds.length ? NursingCareTask.countDocuments(taskFilter) : Promise.resolve(0),
+          allAdmittedIds.length ? InpatientVital.distinct('admission', { ...tenant, admission: { $in: allAdmittedIds }, recordedAt: { $gte: sixHoursAgo } }) : Promise.resolve([]),
+          allAdmittedIds.length ? MedicationAdministration.find(marFilter).populate('patient', 'patientId fullName').populate('admission', 'admissionId').sort({ scheduledFor: 1 }).limit(20).lean() : Promise.resolve([]),
+          allAdmittedIds.length ? NursingCareTask.find(taskFilter).populate('patient', 'patientId fullName').populate('admission', 'admissionId').sort({ dueAt: 1 }).limit(20).lean() : Promise.resolve([]),
           admIds.length ? InpatientVital.find({ ...tenant, admission: { $in: admIds }, recordedAt: { $gte: sixHoursAgo } }).select('admission isAlert alertReasons recordedAt').lean() : Promise.resolve([]),
           admIds.length ? InpatientNote.find({ ...tenant, admission: { $in: admIds }, noteType: { $in: ['nursing_observation', 'escalation'] } }).populate('patient', 'patientId fullName').populate('author', 'name').sort({ createdAt: -1 }).limit(10).lean() : Promise.resolve([]),
           admIds.length ? TreatmentOrder.find({ ...tenant, admission: { $in: admIds }, status: { $in: ['active', 'amended'] } }).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).limit(15).lean() : Promise.resolve([]),
-          NursingHandover.find(tenant).populate('outgoingNurse acknowledgedBy', 'name').sort({ createdAt: -1 }).limit(5).lean(),
+          NursingHandover.find(handoverScope).populate('outgoingNurse acknowledgedBy', 'name').sort({ createdAt: -1 }).limit(5).lean(),
         ])
-        const recentVitalAdms = new Set(recentVitals.map(v => String(v.admission)))
-        const vitalsDueCount = admittedRows.filter(a => !recentVitalAdms.has(String(a._id))).length
+        const vitalsDueCount = Math.max(0, allAdmittedIds.length - recentVitalAdms.length)
         const safetyAlerts = recentVitals.filter(v => v.isAlert).map(v => {
           const adm = admittedRows.find(a => String(a._id) === String(v.admission))
           return { admissionId: adm?.admissionId || '', patientName: adm?.patient?.fullName || '', reasons: v.alertReasons || [], recordedAt: v.recordedAt }
         })
         nursingSummary = {
-          assignedPatients: admittedRows.length,
+          assignedPatients: allAdmittedIds.length,
           vitalsDue: vitalsDueCount,
-          medicationsDue: upcomingMeds.length,
-          pendingTasks: pendingTasksList.length,
+          medicationsDue: medsDueCount,
+          pendingTasks: pendingTasksCount,
           assignedAdmissions: admittedRows,
           upcomingMedications: upcomingMeds,
           pendingCareTasks: pendingTasksList,
@@ -291,24 +324,35 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
         collectedSamples,
         inProgressTests,
         publishedReports,
-        labQueueList: testsAllowed ? labQueueRows.map(b => ({ bookingId: b.bookingId, bookingStatus: b.bookingStatus, preferredDate: b.preferredDate, slotStart: b.slotStart || '', patientName: b.patient?.fullName || '', patientId: b.patient?.patientId || '', testCount: (b.items || []).length })) : [],
+        labQueueList: testsAllowed ? labQueueRows.map(b => ({ bookingId: b.bookingId, bookingStatus: b.bookingStatus, preferredDate: b.preferredDate, slotStart: b.slotStart || '', sampleId: b.sampleId || '', patientName: b.patient?.fullName || '', patientId: b.patient?.patientId || '', testNames: (b.items || []).map(i => i.name).filter(Boolean), testCount: (b.items || []).length })) : [],
         partiallyDispensed,
         availableMedicines,
         todayDispensingsCount,
+        pendingPrescriptionsList: pharmacyAllowed ? pendingRxRows.map(rx => {
+          const anyDisp = (rx.items || []).some(i => Number(i.dispensedQuantity || 0) > 0)
+          return { _id: rx._id, prescriptionNumber: rx.prescriptionNumber || String(rx._id).slice(-6).toUpperCase(), patientName: rx.patient?.fullName || '', patientId: rx.patient?.patientId || '', doctorName: rx.doctor?.fullName || '', dispensingStatus: anyDisp ? 'partially_dispensed' : 'pending', itemCount: (rx.items || []).length }
+        }) : [],
         recentDispensingsList: pharmacyAllowed ? recentDispensingsRows.map(d => ({ receiptNumber: d.receiptNumber, totalAmount: d.totalAmount, createdAt: d.createdAt, patientName: d.patient?.fullName || '', patientId: d.patient?.patientId || '', itemCount: (d.items || []).length })) : [],
         admissionRequestsList: admissionsAllowed ? admissionRequestsRows.map(a => ({ admissionId: a.admissionId, preferredCategory: a.preferredCategory, status: a.status, isEmergency: Boolean(a.isEmergency), patientName: a.patient?.fullName || '', patientId: a.patient?.patientId || '' })) : [],
         dischargeRequestsList: dischargesAllowed ? dischargeRequestsRows.map(d => ({ dischargeId: d.dischargeId, status: d.status, doctorApproval: d.doctorApproval, documentsComplete: Boolean(d.documentsComplete), patientName: d.patient?.fullName || '', patientId: d.patient?.patientId || '' })) : [],
         offlinePaymentsToday: accountsAllowed ? (offlinePaymentsAgg[0]?.total || 0) / 100 : null,
         invoicesCount,
         pendingRefundsCount,
+        outstandingBalances: accountsAllowed ? (outstandingAgg[0]?.total || 0) : null,
+        expensesToday: accountsAllowed ? (expensesAgg[0]?.total || 0) / 100 : null,
+        pendingExceptionsCount,
+        reconciliationQueueList: accountsAllowed ? exceptionRows.map(p => ({ paymentId: p.paymentId, serviceType: p.serviceType, amount: (p.amountPaise || 0) / 100, currency: p.currency || 'INR', status: p.status, patientName: p.patient?.fullName || '', patientId: p.patient?.patientId || '' })) : [],
         openPurchaseOrders,
         incomingStockOrders,
+        pendingStockRequestsCount: pendingStockReqCount,
+        stockRequestsList: (inventoryAllowed || purchaseAllowed) ? stockReqRows.map(r => ({ _id: r._id, requestNumber: r.requestNumber, medicineName: r.medicine?.name || '', medicineCode: r.medicine?.code || '', requestedQuantity: r.requestedQuantity, availableQuantity: stockReqAvailMap.get(String(r.medicine?._id)) || 0, requestedBy: r.requestedBy?.name || '', status: r.status })) : [],
         pendingTransfers: inventoryAllowed ? ((medTransfersPending || 0) + (genTransfersPending || 0)) : null,
         recentPurchaseOrders: purchaseAllowed ? recentPurchaseOrderRows.map(po => ({ orderNumber: po.orderNumber, status: po.status, supplierName: po.supplier?.name || '', createdAt: po.createdAt })) : [],
         activeEmployees,
         presentTodayCount,
         pendingLeavesCount,
         upcomingDutiesCount,
+        pendingLeaveList: usersAllowed ? pendingLeaveRows.map(l => ({ _id: l._id, leaveType: l.leaveType, startDate: l.startDate, endDate: l.endDate, status: l.status, employeeName: l.employee?.name || '', employeeId: l.employee?.employeeId || '', role: l.employee?.role || '' })) : [],
         departmentsCount,
         customRolesCount,
         departmentStaffing: departmentsAllowed ? departmentRows.map(d => ({ ...d, doctorCount: deptDoctorCountMap.get(String(d._id)) || 0 })) : [],

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { invalidateDashboard } from '../utils/dashboardRefresh';
 
 const phase8bMode = import.meta.env.MODE === 'phase8b';
 const configuredBase = import.meta.env.VITE_API_URL;
@@ -31,6 +32,11 @@ api.interceptors.response.use(
         err.code = 'ERR_UNEXPECTED_HTML_RESPONSE';
         return Promise.reject(err);
       }
+    }
+    const method = String(response.config?.method || 'get').toLowerCase();
+    const url = String(response.config?.url || '');
+    if (['post', 'put', 'patch', 'delete'].includes(method) && !/^\/?(auth|notifications\/inbox|public)\b/i.test(url)) {
+      invalidateDashboard(url);
     }
     return response;
   },

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Calendar, CheckCircle2, ClipboardList, Clock, Megaphone, RefreshCw, UserCheck } from 'lucide-react'
+import { Calendar, CheckCircle2, ClipboardList, Clock, Megaphone, RefreshCw, UserCheck, Users } from 'lucide-react'
 import api from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
 import { translate } from '../../i18n/messages'
+import { PushNotificationsControl } from '../PushNotificationsControl'
+import './WorkspaceModules.css'
 
 const t = (key, values) => translate(document.documentElement.lang, key, values)
 
@@ -10,8 +12,18 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
   const { user, activeHospitalId } = useAuth()
   const perms = user?.permissions || []
   const isHrAdmin = ['super_admin', 'hospital_admin', 'hr_manager'].includes(user?.role || '') || perms.some((p) => ['hr:view', 'shifts:view', 'attendance:view', 'leaves:view'].includes(p))
+  const isPersonalMode = initialTab === 'my'
 
-  const [tab, setTab] = useState(initialTab || (isHrAdmin ? 'roster' : 'my'))
+  const [tab, setTab] = useState(isPersonalMode ? 'my' : (initialTab === 'roster' ? 'overview' : initialTab) || 'overview')
+  const [empSearch, setEmpSearch] = useState('')
+  const [empRoleFilter, setEmpRoleFilter] = useState('')
+  const [empStatusFilter, setEmpStatusFilter] = useState('')
+  const [attStatusFilter, setAttStatusFilter] = useState('')
+  const [rosterViewMode, setRosterViewMode] = useState('week')
+  const [rosterAnchorDate, setRosterAnchorDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [rosterDeptFilter, setRosterDeptFilter] = useState('')
+  const [attCorrectTarget, setAttCorrectTarget] = useState(null)
+  const [attCorrectForm, setAttCorrectForm] = useState({ status: 'present', reason: '' })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -105,6 +117,23 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
     } catch (err) { setError(err?.response?.data?.message || err.message) }
   }
 
+  async function correctAttendance(e) {
+    e.preventDefault()
+    if (!attCorrectTarget) return
+    setError(''); setNotice('')
+    try {
+      await api.patch(`/hr/attendance/${attCorrectTarget._id}/correct`, {
+        hospital: activeHospitalId || undefined,
+        status: attCorrectForm.status,
+        reason: attCorrectForm.reason.trim(),
+      })
+      setNotice(t('Attendance corrected'))
+      setAttCorrectTarget(null)
+      setAttCorrectForm({ status: 'present', reason: '' })
+      await loadData()
+    } catch (err) { setError(err?.response?.data?.message || err.message) }
+  }
+
   async function reviewLeave(id, decision) {
     setError(''); setNotice('')
     try {
@@ -170,43 +199,180 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
     } catch (err) { setError(err?.response?.data?.message || err.message) }
   }
 
-  const tabs = [
-    { id: 'my', label: t('My Workspace'), icon: UserCheck },
+  const tabs = isPersonalMode ? [] : [
     ...(isHrAdmin ? [
+      { id: 'overview', label: t('Overview'), icon: UserCheck },
+      { id: 'directory', label: t('Employee directory'), icon: Users },
       { id: 'roster', label: t('Duty Roster & Shifts'), icon: Calendar },
       { id: 'attendance', label: t('Attendance'), icon: Clock },
       { id: 'leaves', label: t('Leave Approvals'), icon: CheckCircle2 },
       { id: 'tasks', label: t('Tasks & Announcements'), icon: ClipboardList },
-    ] : []),
+    ] : [{ id: 'my', label: t('My Workspace'), icon: UserCheck }]),
   ]
 
+  const filteredStaff = staff.filter((s) => {
+    if (empRoleFilter && s.role !== empRoleFilter) return false
+    if (empStatusFilter && (empStatusFilter === 'active' ? !s.isActive : s.isActive)) return false
+    const q = empSearch.trim().toLowerCase()
+    if (!q) return true
+    return [s.name, s.employeeId, s.department?.name, s.email].some((v) => String(v || '').toLowerCase().includes(q))
+  })
+  const filteredAttendance = attendance.filter((a) => !attStatusFilter || a.status === attStatusFilter)
+  const pendingLeavesCount = leaves.filter((l) => l.status === 'pending').length
+
   return (
-    <div className="hd-page" style={{ display: 'grid', gap: '16px' }}>
-      <div className="card-panel" style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'space-between', alignItems: 'center' }}>
+    <div className="hd-page ws-shell">
+      <div className="ws-header">
         <div>
-          <h2 style={{ margin: 0 }}>{t('Staff, HR, Attendance & Duty Roster')}</h2>
-          <p className="muted-copy" style={{ margin: '4px 0 0' }}>{workspace?.profile?.name} · {workspace?.profile?.employeeId || '—'}</p>
+          <h1>{isPersonalMode ? t('My Workspace') : t('Staff, HR, Attendance & Duty Roster')}</h1>
+          <p>{workspace?.profile?.name || user?.name} · {workspace?.profile?.employeeId || user?.employeeId || '—'}</p>
         </div>
-        <button type="button" className="secondary-btn" onClick={() => void loadData()} disabled={loading}>
+        <button type="button" className="btn-secondary" onClick={() => void loadData()} disabled={loading}>
           <RefreshCw size={14} /> {t('Refresh')}
         </button>
       </div>
 
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-        {tabs.map((item) => {
-          const Icon = item.icon
-          return (
-            <button key={item.id} type="button" className={tab === item.id ? 'primary-btn' : 'secondary-btn'} onClick={() => setTab(item.id)}>
-              <Icon size={14} /> {item.label}
-            </button>
-          )
-        })}
-      </div>
+      {tabs.length > 0 && (
+        <div className="ws-tabs">
+          {tabs.map((item) => {
+            const Icon = item.icon
+            return (
+              <button key={item.id} type="button" className={`ws-tab ${tab === item.id ? 'active' : ''}`} onClick={() => setTab(item.id)}>
+                <Icon size={14} /> {item.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {error && <div className="error-banner" role="alert">{error}</div>}
       {notice && <div className="success-banner" role="status">{notice}</div>}
 
-      {tab === 'my' && workspace && (
+      {!isPersonalMode && tab === 'overview' && isHrAdmin && (
+        <>
+          <div className="ws-kpi-grid">
+            <article className="ws-kpi"><small>{t('Active employees')}</small><strong>{staff.filter((s) => s.isActive !== false).length}</strong></article>
+            <article className="ws-kpi"><small>{t('Scheduled duties')}</small><strong>{roster.length}</strong></article>
+            <article className="ws-kpi"><small>{t('Attendance records')}</small><strong>{attendance.length}</strong></article>
+            <article className="ws-kpi"><small>{t('Pending leave requests')}</small><strong>{pendingLeavesCount}</strong></article>
+          </div>
+          <div className="hd-two-col">
+            <div className="ws-panel">
+              <h3 style={{ margin: 0 }}>{t('Upcoming Duty Roster')}</h3>
+              {roster.length === 0 ? <p className="hd-empty">{t('No duty assignments recorded.')}</p> : (
+                <div className="hd-list">
+                  {roster.slice(0, 6).map((d) => (
+                    <div key={d._id} className="hd-appt-row">
+                      <div className="hd-appt-main">
+                        <b>{d.employee?.name} · {d.shift?.name}</b>
+                        <small>{d.date} · {d.shift?.startTime}–{d.shift?.endTime}</small>
+                      </div>
+                      <span className="hd-status confirmed">{d.status}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="ws-panel">
+              <h3 style={{ margin: 0 }}>{t('Leave Requests')}</h3>
+              {leaves.length === 0 ? <p className="hd-empty">{t('No leave requests found.')}</p> : (
+                <div className="hd-list">
+                  {leaves.slice(0, 6).map((lv) => (
+                    <div key={lv._id} className="hd-appt-row">
+                      <div className="hd-appt-main">
+                        <b>{lv.employee?.name} · {lv.leaveType}</b>
+                        <small>{lv.startDate} → {lv.endDate}</small>
+                      </div>
+                      <span className={`hd-status ${lv.status === 'approved' ? 'confirmed' : 'pending'}`}>{lv.status}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {!isPersonalMode && tab === 'directory' && isHrAdmin && (
+        <div className="ws-panel">
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input type="search" aria-label={t('Search employees')} placeholder={t('Search by name, employee ID, or department')} value={empSearch} onChange={(e) => setEmpSearch(e.target.value)} style={{ flex: '1 1 220px' }} />
+            <select aria-label={t('Filter by role')} value={empRoleFilter} onChange={(e) => setEmpRoleFilter(e.target.value)}>
+              <option value="">{t('All roles')}</option>
+              {[...new Set(staff.map((s) => s.role).filter(Boolean))].map((r) => <option key={r} value={r}>{r.replace(/_/g, ' ')}</option>)}
+            </select>
+            <select aria-label={t('Filter by status')} value={empStatusFilter} onChange={(e) => setEmpStatusFilter(e.target.value)}>
+              <option value="">{t('All statuses')}</option>
+              <option value="active">{t('Active')}</option>
+              <option value="inactive">{t('Suspended')}</option>
+            </select>
+          </div>
+          {filteredStaff.length === 0 ? <p className="hd-empty">{t('No matching employees found.')}</p> : (
+            <div className="hd-table-wrap">
+              <table className="hd-table">
+                <thead><tr><th>{t('Employee')}</th><th>{t('Role')}</th><th>{t('Department')}</th><th>{t('Status')}</th></tr></thead>
+                <tbody>
+                  {filteredStaff.map((s) => (
+                    <tr key={s._id}>
+                      <td><b>{s.name}</b><br /><small>{s.employeeId || '—'} · {s.email}</small></td>
+                      <td>{String(s.role || '').replace(/_/g, ' ')}</td>
+                      <td>{s.department?.name || '—'}</td>
+                      <td><span className={`hd-status ${s.isActive !== false ? 'confirmed' : 'pending'}`}>{t(s.isActive !== false ? 'Active' : 'Suspended')}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {(isPersonalMode || tab === 'my') && workspace && (
+        <>
+          <div className="ws-kpi-grid">
+            <article className="ws-kpi"><small>{t('Today attendance')}</small><strong>{workspace.todayAttendance?.status ? workspace.todayAttendance.status : t('Not checked in')}</strong></article>
+            <article className="ws-kpi"><small>{t('Upcoming shifts')}</small><strong>{(workspace.duties || []).length}</strong></article>
+            <article className="ws-kpi"><small>{t('Assigned tasks')}</small><strong>{(workspace.tasks || []).filter((tk) => tk.status !== 'completed').length}</strong></article>
+            <article className="ws-kpi"><small>{t('Leave requests')}</small><strong>{(workspace.leaves || []).length}</strong></article>
+          </div>
+          <div className="ws-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+            {(() => {
+              const todayDuty = (workspace.duties || []).find((d) => d.date === workspace.today)
+              const checkedIn = Boolean(workspace.todayAttendance?.checkInAt)
+              const checkedOut = Boolean(workspace.todayAttendance?.checkOutAt)
+              return (
+                <>
+                  <div>
+                    <span className="ws-eyebrow">{t("Today's duty")} · {workspace.today}</span>
+                    <h3 style={{ margin: '2px 0 4px', fontSize: 16 }}>
+                      {todayDuty ? `${todayDuty.shift?.name || t('Shift')} (${todayDuty.shift?.startTime}–${todayDuty.shift?.endTime}) · ${todayDuty.department?.name || todayDuty.wardCategory || t('General')}` : t('No shift scheduled today')}
+                    </h3>
+                    <small className="muted-copy">
+                      {checkedOut
+                        ? `${t('Shift completed')} (${t('Checked out')})`
+                        : checkedIn
+                          ? `${t('Currently on duty')} · ${t('Checked in')}`
+                          : t('Ready for check-in')}
+                    </small>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {!checkedIn && (
+                      <button type="button" className="primary-btn" onClick={checkIn}>{t('Check in')}</button>
+                    )}
+                    {checkedIn && !checkedOut && (
+                      <button type="button" className="primary-btn" onClick={checkOut}>{t('Check out')}</button>
+                    )}
+                    {checkedOut && <span className="hd-status confirmed">{t('Completed')}</span>}
+                  </div>
+                </>
+              )
+            })()}
+          </div>
+          <PushNotificationsControl mode="staff" lang={document.documentElement.lang === 'hi' ? 'hi' : 'en'} />
+        </>
+      )}
+
+      {(isPersonalMode || tab === 'my') && workspace && (
         <div className="hd-two-col">
           <div className="card-panel" style={{ display: 'grid', gap: '12px' }}>
             <h3 style={{ margin: 0 }}>{t('Today Attendance')} ({workspace.today})</h3>
@@ -253,6 +419,24 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
                 ))}
               </div>
             )}
+
+            <h4 style={{ margin: '8px 0 0' }}>{t('Personal Attendance History')}</h4>
+            {(workspace.attendanceHistory || []).length === 0 ? <p className="hd-empty">{t('No attendance records yet.')}</p> : (
+              <div className="hd-list">
+                {(workspace.attendanceHistory || []).slice(0, 10).map((att) => (
+                  <div key={att._id} className="hd-appt-row">
+                    <div className="hd-appt-main">
+                      <b>{att.date}</b>
+                      <small>
+                        {att.checkInAt ? `${t('In')}: ${new Date(att.checkInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '—'}
+                        {att.checkOutAt ? ` · ${t('Out')}: ${new Date(att.checkOutAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                      </small>
+                    </div>
+                    <span className={`hd-status ${att.status === 'present' ? 'confirmed' : 'pending'}`}>{att.status}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="card-panel" style={{ display: 'grid', gap: '10px' }}>
@@ -291,66 +475,186 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
         </div>
       )}
 
-      {tab === 'roster' && isHrAdmin && (
-        <div className="hd-two-col">
-          <div className="card-panel" style={{ display: 'grid', gap: '12px' }}>
-            <h3 style={{ margin: 0 }}>{t('Define Shift')}</h3>
-            <form onSubmit={createShift} style={{ display: 'grid', gap: '8px' }}>
-              <input required placeholder={t('Shift name (e.g. Morning)')} value={shiftForm.name} onChange={(e) => setShiftForm({ ...shiftForm, name: e.target.value })} />
-              <input required placeholder={t('Code (e.g. MORN)')} value={shiftForm.code} onChange={(e) => setShiftForm({ ...shiftForm, code: e.target.value })} />
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                <input type="time" required value={shiftForm.startTime} onChange={(e) => setShiftForm({ ...shiftForm, startTime: e.target.value })} />
-                <input type="time" required value={shiftForm.endTime} onChange={(e) => setShiftForm({ ...shiftForm, endTime: e.target.value })} />
+      {tab === 'roster' && isHrAdmin && (() => {
+        const anchor = new Date(`${rosterAnchorDate}T00:00:00Z`)
+        const rosterDates = []
+        if (rosterViewMode === 'week') {
+          const day = anchor.getUTCDay()
+          const diffToMon = (day + 6) % 7
+          const start = new Date(anchor)
+          start.setUTCDate(start.getUTCDate() - diffToMon)
+          for (let i = 0; i < 7; i += 1) {
+            const d = new Date(start)
+            d.setUTCDate(start.getUTCDate() + i)
+            rosterDates.push(d.toISOString().slice(0, 10))
+          }
+        } else {
+          const year = anchor.getUTCFullYear()
+          const month = anchor.getUTCMonth()
+          const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+          for (let i = 1; i <= daysInMonth; i += 1) {
+            rosterDates.push(new Date(Date.UTC(year, month, i)).toISOString().slice(0, 10))
+          }
+        }
+        const shiftDateWindow = (dir) => {
+          const d = new Date(`${rosterAnchorDate}T00:00:00Z`)
+          if (rosterViewMode === 'week') d.setUTCDate(d.getUTCDate() + dir * 7)
+          else d.setUTCMonth(d.getUTCMonth() + dir)
+          setRosterAnchorDate(d.toISOString().slice(0, 10))
+        }
+        const departmentsList = [...new Set(staff.map((s) => s.department?.name).filter(Boolean))]
+        const activeStaff = staff.filter((s) => s.isActive !== false && (!rosterDeptFilter || s.department?.name === rosterDeptFilter))
+        return (
+          <div style={{ display: 'grid', gap: 16 }}>
+            <div className="ws-panel" style={{ display: 'grid', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>{t('Visual Duty Roster')}</h3>
+                  <small className="muted-copy">
+                    {rosterDates[0]} → {rosterDates[rosterDates.length - 1]}
+                  </small>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <select aria-label={t('Filter by department')} value={rosterDeptFilter} onChange={(e) => setRosterDeptFilter(e.target.value)}>
+                    <option value="">{t('All departments')}</option>
+                    {departmentsList.map((dep) => <option key={dep} value={dep}>{dep}</option>)}
+                  </select>
+                  <button type="button" className={rosterViewMode === 'week' ? 'primary-btn' : 'secondary-btn'} onClick={() => setRosterViewMode('week')}>{t('Weekly')}</button>
+                  <button type="button" className={rosterViewMode === 'month' ? 'primary-btn' : 'secondary-btn'} onClick={() => setRosterViewMode('month')}>{t('Monthly')}</button>
+                  <button type="button" className="secondary-btn" onClick={() => shiftDateWindow(-1)}>← {t('Previous')}</button>
+                  <button type="button" className="secondary-btn" onClick={() => setRosterAnchorDate(new Date().toISOString().slice(0, 10))}>{t('Today')}</button>
+                  <button type="button" className="secondary-btn" onClick={() => shiftDateWindow(1)}>{t('Next')} →</button>
+                </div>
               </div>
-              <button type="submit" className="primary-btn">{t('Create shift')}</button>
-            </form>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="hd-table" style={{ minWidth: rosterViewMode === 'month' ? 1200 : 760 }}>
+                  <thead>
+                    <tr>
+                      <th style={{ position: 'sticky', left: 0, background: '#f8fafc', zIndex: 2, minWidth: 160 }}>{t('Employee')}</th>
+                      {rosterDates.map((iso) => {
+                        const dt = new Date(`${iso}T00:00:00Z`)
+                        return (
+                          <th key={iso} style={{ minWidth: 96, textAlign: 'center' }}>
+                            <div>{dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })}</div>
+                            <small style={{ fontWeight: 400, color: '#64748b' }}>{iso.slice(5)}</small>
+                          </th>
+                        )
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeStaff.length === 0 ? (
+                      <tr><td colSpan={rosterDates.length + 1} className="hd-empty">{t('No matching employees found.')}</td></tr>
+                    ) : activeStaff.map((emp) => (
+                      <tr key={emp._id || emp.id}>
+                        <td style={{ position: 'sticky', left: 0, background: '#fff', zIndex: 1 }}>
+                          <b>{emp.name}</b>
+                          <br />
+                          <small style={{ color: '#64748b' }}>{String(emp.role || '').replace(/_/g, ' ')}</small>
+                        </td>
+                        {rosterDates.map((iso) => {
+                          const cellDuties = roster.filter((d) => String(d.employee?._id || d.employee) === String(emp._id || emp.id) && d.date === iso && d.status !== 'cancelled')
+                          return (
+                            <td key={iso} style={{ textAlign: 'center', verticalAlign: 'top', padding: 6 }}>
+                              {cellDuties.length > 0 ? cellDuties.map((d) => (
+                                <div key={d._id} style={{ background: '#f0fdfa', border: '1px solid #99f6e4', borderRadius: 6, padding: '4px 6px', fontSize: 11.5, marginBottom: 4 }}>
+                                  <strong style={{ color: '#0f766e' }}>{d.shift?.code || d.shift?.name}</strong>
+                                  {d.shift?.crossesMidnight ? ' 🌙' : ''}
+                                  <div style={{ color: '#475569' }}>{d.shift?.startTime}–{d.shift?.endTime}</div>
+                                </div>
+                              )) : (
+                                <button
+                                  type="button"
+                                  className="secondary-btn"
+                                  style={{ padding: '2px 6px', fontSize: 11, opacity: 0.7 }}
+                                  onClick={() => setRosterForm((prev) => ({ ...prev, employeeId: emp.id || emp._id, date: iso }))}
+                                >
+                                  +
+                                </button>
+                              )}
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
 
-            <h3 style={{ margin: '8px 0 0' }}>{t('Assign Duty')}</h3>
-            <form onSubmit={assignDuty} style={{ display: 'grid', gap: '8px' }}>
-              <select required value={rosterForm.employeeId} onChange={(e) => setRosterForm({ ...rosterForm, employeeId: e.target.value })}>
-                <option value="">{t('Select employee')}</option>
-                {staff.filter((s) => s.isActive).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.role})</option>)}
-              </select>
-              <select required value={rosterForm.shiftId} onChange={(e) => setRosterForm({ ...rosterForm, shiftId: e.target.value })}>
-                <option value="">{t('Select shift')}</option>
-                {shifts.map((sh) => <option key={sh._id} value={sh._id}>{sh.name} ({sh.startTime}–{sh.endTime})</option>)}
-              </select>
-              <input type="date" required value={rosterForm.date} onChange={(e) => setRosterForm({ ...rosterForm, date: e.target.value })} />
-              <button type="submit" className="primary-btn">{t('Assign to roster')}</button>
-            </form>
-          </div>
-
-          <div className="card-panel">
-            <h3 style={{ marginTop: 0 }}>{t('Duty Roster')}</h3>
-            {roster.length === 0 ? <p className="hd-empty">{t('No duty assignments recorded.')}</p> : (
-              <div className="hd-list">
-                {roster.map((d) => (
-                  <div key={d._id} className="hd-appt-row">
-                    <div className="hd-appt-main">
-                      <b>{d.employee?.name} · {d.shift?.name}</b>
-                      <small>{d.date} · {d.shift?.startTime}–{d.shift?.endTime} · {d.department?.name || d.wardCategory || 'General'}</small>
-                    </div>
-                    <span className={`hd-status ${d.status === 'scheduled' ? 'confirmed' : 'pending'}`}>{d.status}</span>
+            <div className="hd-two-col">
+              <div className="card-panel" style={{ display: 'grid', gap: '12px' }}>
+                <h3 style={{ margin: 0 }}>{t('Define Shift')}</h3>
+                <form onSubmit={createShift} style={{ display: 'grid', gap: '8px' }}>
+                  <input required placeholder={t('Shift name (e.g. Morning)')} value={shiftForm.name} onChange={(e) => setShiftForm({ ...shiftForm, name: e.target.value })} />
+                  <input required placeholder={t('Code (e.g. MORN)')} value={shiftForm.code} onChange={(e) => setShiftForm({ ...shiftForm, code: e.target.value })} />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <input type="time" required value={shiftForm.startTime} onChange={(e) => setShiftForm({ ...shiftForm, startTime: e.target.value })} />
+                    <input type="time" required value={shiftForm.endTime} onChange={(e) => setShiftForm({ ...shiftForm, endTime: e.target.value })} />
                   </div>
-                ))}
+                  <button type="submit" className="primary-btn">{t('Create shift')}</button>
+                </form>
               </div>
-            )}
-          </div>
-        </div>
-      )}
 
-      {tab === 'attendance' && isHrAdmin && (
-        <div className="card-panel">
-          <h3 style={{ marginTop: 0 }}>{t('Employee Attendance Records')}</h3>
-          {attendance.length === 0 ? <p className="hd-empty">{t('No attendance records yet.')}</p> : (
+              <div className="card-panel" style={{ display: 'grid', gap: '12px' }}>
+                <h3 style={{ margin: 0 }}>{t('Assign Duty')}</h3>
+                <form onSubmit={assignDuty} style={{ display: 'grid', gap: '8px' }}>
+                  <select required value={rosterForm.employeeId} onChange={(e) => setRosterForm({ ...rosterForm, employeeId: e.target.value })}>
+                    <option value="">{t('Select employee')}</option>
+                    {staff.filter((s) => s.isActive).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.role})</option>)}
+                  </select>
+                  <select required value={rosterForm.shiftId} onChange={(e) => setRosterForm({ ...rosterForm, shiftId: e.target.value })}>
+                    <option value="">{t('Select shift')}</option>
+                    {shifts.map((sh) => <option key={sh._id} value={sh._id}>{sh.name} ({sh.startTime}–{sh.endTime})</option>)}
+                  </select>
+                  <input type="date" required value={rosterForm.date} onChange={(e) => setRosterForm({ ...rosterForm, date: e.target.value })} />
+                  <button type="submit" className="primary-btn">{t('Assign to roster')}</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+
+      {!isPersonalMode && tab === 'attendance' && isHrAdmin && (
+        <div className="ws-panel">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <h3 style={{ margin: 0 }}>{t('Employee Attendance Records')}</h3>
+            <select aria-label={t('Filter attendance status')} value={attStatusFilter} onChange={(e) => setAttStatusFilter(e.target.value)}>
+              <option value="">{t('All statuses')}</option>
+              <option value="present">{t('Present')}</option>
+              <option value="checked_in">{t('Checked in')}</option>
+              <option value="absent">{t('Absent')}</option>
+              <option value="on_leave">{t('On leave')}</option>
+            </select>
+          </div>
+          {attCorrectTarget && (
+            <form onSubmit={correctAttendance} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #cbd5e1' }}>
+              <strong>{attCorrectTarget.employee?.name} ({attCorrectTarget.date})</strong>
+              <select value={attCorrectForm.status} onChange={(e) => setAttCorrectForm({ ...attCorrectForm, status: e.target.value })}>
+                <option value="present">{t('Present')}</option>
+                <option value="late">{t('Late')}</option>
+                <option value="absent">{t('Absent')}</option>
+                <option value="on_leave">{t('On leave')}</option>
+                <option value="incomplete">{t('Incomplete')}</option>
+              </select>
+              <input required minLength={3} placeholder={t('Correction reason')} value={attCorrectForm.reason} onChange={(e) => setAttCorrectForm({ ...attCorrectForm, reason: e.target.value })} style={{ flex: '1 1 200px' }} />
+              <button type="submit" className="primary-btn">{t('Save correction')}</button>
+              <button type="button" className="secondary-btn" onClick={() => setAttCorrectTarget(null)}>{t('Cancel')}</button>
+            </form>
+          )}
+          {filteredAttendance.length === 0 ? <p className="hd-empty">{t('No attendance records yet.')}</p> : (
             <div className="hd-list">
-              {attendance.map((a) => (
+              {filteredAttendance.map((a) => (
                 <div key={a._id} className="hd-appt-row">
                   <div className="hd-appt-main">
                     <b>{a.employee?.name} ({a.employee?.employeeId || a.employee?.role})</b>
                     <small>{a.date} · {a.checkInAt ? new Date(a.checkInAt).toLocaleTimeString() : '—'} → {a.checkOutAt ? new Date(a.checkOutAt).toLocaleTimeString() : '—'}</small>
                   </div>
-                  <span className={`hd-status ${a.status === 'present' ? 'confirmed' : 'pending'}`}>{a.status}</span>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <span className={`hd-status ${a.status === 'present' ? 'confirmed' : 'pending'}`}>{a.status}</span>
+                    <button type="button" className="secondary-btn" style={{ padding: '4px 10px' }} onClick={() => { setAttCorrectTarget(a); setAttCorrectForm({ status: a.status || 'present', reason: '' }) }}>{t('Correct')}</button>
+                  </div>
                 </div>
               ))}
             </div>

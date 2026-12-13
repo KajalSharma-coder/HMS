@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
-import { Activity, ArrowDownLeft, ArrowUpRight, CreditCard, Search, RefreshCw, WalletCards, Download } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, CreditCard, Search, RefreshCw, WalletCards, Download } from 'lucide-react'
 import api from '../../services/api'
 import './AccountsPage.css'
 import './date-filter-focus.css'
@@ -12,7 +12,7 @@ const tr = (key, values) => translate(document.documentElement.lang, key, values
 
 const money = (value, language = 'en', currency = 'INR') => formatCurrency(Number(value || 0), language, currency)
 const labels = { captured: 'Captured', pending: 'Pending', created: 'Created', authorized: 'Authorized', failed: 'Failed', refunded: 'Refunded', partially_refunded: 'Partially refunded', requested: 'Requested', approved: 'Approved', processing: 'Processing', processed: 'Processed', rejected: 'Rejected' }
-const serviceLabels = { appointment: 'Appointment', test_booking: 'Test booking', admission: 'Admission', revisit: 'Revisit', discharge: 'Discharge' }
+const serviceLabels = { appointment: 'Appointment', test_booking: 'Test booking', admission: 'Admission', revisit: 'Revisit', discharge: 'Discharge', pharmacy_sale: 'Pharmacy sale' }
 const statusLabels = { created: 'Created', pending: 'Pending', authorized: 'Authorized', captured: 'Captured', failed: 'Failed', partially_refunded: 'Partially refunded', refunded: 'Refunded', requested: 'Requested', approved: 'Approved', processing: 'Processing', processed: 'Processed', rejected: 'Rejected' }
 const accountsError = (error, fallback) => {
   const message = String(error?.response?.data?.message || error?.message || fallback)
@@ -20,16 +20,21 @@ const accountsError = (error, fallback) => {
   return document.documentElement.lang === 'hi' && translated === message ? tr(fallback) : translated
 }
 const AccountsCharts = lazy(() => import('./AccountsCharts'))
-const headings = { dashboard: 'Accounts dashboard', transactions: 'Transactions', invoices: 'Invoices', refunds: 'Refund management', reports: 'Financial reports', ledger: 'Accounting ledger' }
+const headings = { dashboard: 'Accounts dashboard', outstanding: 'Outstanding bills', transactions: 'Transactions', invoices: 'Invoices', refunds: 'Refund management', expenses: 'Expenses', reconciliation: 'Reconciliation', reports: 'Financial reports', ledger: 'Accounting ledger' }
 
-export default function AccountsPage({ view = 'dashboard', user }) {
+export default function AccountsPage({ view = 'dashboard', user, navIntent = null }) {
   const { config } = useCustomization()
   const language = config.language
   const timeZone = user?.hospital?.settings?.timezone || 'Asia/Kolkata'
   const currency = user?.hospital?.settings?.currency || 'INR'
-  const [summary, setSummary] = useState(null); const [rows, setRows] = useState([]); const [reconciliation, setReconciliation] = useState(null)
+  const canManage = user?.role === 'super_admin' || user?.permissions?.includes('*') || user?.permissions?.includes('accounts:manage')
+  const [summary, setSummary] = useState(null); const [rows, setRows] = useState([]); const [reconciliation, setReconciliation] = useState(null); const [exceptions, setExceptions] = useState([])
+  const [resolveTarget, setResolveTarget] = useState(null); const [resolveForm, setResolveForm] = useState({ resolution: 'refunded', note: '' })
+  const [refundTarget, setRefundTarget] = useState(null); const [refundForm, setRefundForm] = useState({ amount: '', reason: '' }); const [refundSaving, setRefundSaving] = useState(false)
+  const [collectTarget, setCollectTarget] = useState(null); const [collectForm, setCollectForm] = useState({ amount: '', paymentMethod: 'cash', referenceNumber: '' }); const [collectSaving, setCollectSaving] = useState(false)
+  const [expenseForm, setExpenseForm] = useState({ category: '', amount: '', paymentMethod: 'cash', referenceNumber: '', description: '' }); const [expenseSaving, setExpenseSaving] = useState(false)
   const [refresh, setRefresh] = useState(0)
-  const [search, setSearch] = useState(''); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [hospitals,setHospitals]=useState([]);const [hospitalId,setHospitalId]=useState('');const [serviceType,setServiceType]=useState('');const [status,setStatus]=useState('');const [from,setFrom]=useState('');const [to,setTo]=useState('')
+  const [search, setSearch] = useState(navIntent?.paymentId || ''); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [hospitals,setHospitals]=useState([]);const [hospitalId,setHospitalId]=useState('');const [serviceType,setServiceType]=useState('');const [status,setStatus]=useState('');const [from,setFrom]=useState('');const [to]=useState('')
   useEffect(()=>{if(user?.role==='super_admin')api.get('/hospitals?limit=100').then(({data})=>setHospitals(data.data.hospitals)).catch(()=>{})},[user?.role])
   useEffect(() => {
     let live = true
@@ -37,16 +42,17 @@ export default function AccountsPage({ view = 'dashboard', user }) {
     setLoading(true); setError('')
     const params=new URLSearchParams();if(hospitalId)params.set('hospitalId',hospitalId);if(serviceType)params.set('serviceType',serviceType);if(status)params.set('status',status);if(from)params.set('from',from);if(to)params.set('to',to);const query=params.toString()?`?${params}`:''
     const summaryRequest = api.get(`/accounts/summary${query}`)
-    const path = { transactions: `/accounts/transactions?limit=100${query?`&${params}`:''}`, invoices: `/accounts/invoices?limit=100${query?`&${params}`:''}`, refunds: `/accounts/refunds${query}`, ledger: `/accounts/ledger${query}` }[view]
+    const path = { outstanding: `/accounts/outstanding${query}`, transactions: `/accounts/transactions?limit=100${query?`&${params}`:''}`, invoices: `/accounts/invoices?limit=100${query?`&${params}`:''}`, refunds: `/accounts/refunds${query}`, expenses: `/accounts/expenses${query}`, ledger: `/accounts/ledger${query}`, reconciliation: `/accounts/reconciliation/exceptions${query}` }[view]
     const dataRequest = path ? api.get(path) : Promise.resolve({ data: { data: {} } })
-    const reconciliationRequest = view === 'reports' ? api.get('/accounts/reconciliation') : Promise.resolve({ data: { data: null } })
+    const reconciliationRequest = (view === 'reports' || view === 'reconciliation') ? api.get(`/accounts/reconciliation${query}`) : Promise.resolve({ data: { data: null } })
     Promise.allSettled([summaryRequest, dataRequest, reconciliationRequest]).then(([summaryResult, dataResult, reconciliationResult]) => {
       if (!live) return
       if (summaryResult.status === 'fulfilled') setSummary(summaryResult.value.data.data)
       else setError(accountsError(summaryResult.reason, 'Could not load accounts data'))
       if (dataResult.status === 'fulfilled') {
         const result = dataResult.value.data.data
-        setRows(result.transactions || result.invoices || result.refunds || result.entries || [])
+        setRows(result.bills || result.expenses || result.transactions || result.invoices || result.refunds || result.entries || [])
+        setExceptions(result.exceptions || [])
       } else setError(accountsError(dataResult.reason, 'Could not load accounts data'))
       if (reconciliationResult.status === 'fulfilled') setReconciliation(reconciliationResult.value.data.data)
       else setError(accountsError(reconciliationResult.reason, 'Could not load reconciliation report'))
@@ -55,30 +61,302 @@ export default function AccountsPage({ view = 'dashboard', user }) {
   }, [view,hospitalId,serviceType,status,from,to,refresh])
   const visible = rows.filter((row) => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()))
   const cards = [
-    ['Gross collections', summary?.grossCollections, ArrowUpRight, 'Captured payments, before refunds'],
-    ["Today's captured", summary?.todayCollections, Activity, 'Verified today'],
-    ['Monthly captured', summary?.monthlyCollections, CreditCard, 'Verified this month'],
-    ['Outstanding receivables', summary?.outstandingReceivables, ArrowDownLeft, 'Open discharge balances'],
-    ['Pending payments', summary?.pendingPayments, RefreshCw, 'Awaiting gateway confirmation'],
-    ['Successful refunds', summary?.totalRefunds, ArrowDownLeft, 'Gateway confirmed'],
-    ['Expenses', summary?.expenses, ArrowDownLeft, 'Approved expenses'],
-    ['Net cash flow', summary?.netCashFlow, WalletCards, 'Collections less refunds and expenses'],
-    ['Failed payments', summary?.failedPayments, Activity, 'Not included in collections'],
-    ['Net collections', summary?.netCollections, WalletCards, 'Gross collections less refunds'],
+    ['Verified collections', summary?.grossCollections, ArrowUpRight, `Today ${money(summary?.todayCollections, language, currency)} · Month ${money(summary?.monthlyCollections, language, currency)} · Net ${money(summary?.netCollections, language, currency)}`],
+    ['Outstanding receivables', summary?.outstandingReceivables, ArrowDownLeft, 'Open discharge balances awaiting settlement'],
+    ['Pending payments', summary?.pendingPayments, RefreshCw, `Awaiting gateway · Failed ${money(summary?.failedPayments, language, currency)}`],
+    ['Net cash flow', summary?.netCashFlow, WalletCards, `Refunds ${money(summary?.totalRefunds, language, currency)} · Expenses ${money(summary?.expenses, language, currency)}`],
   ]
   async function downloadInvoice(id, name) { try { const { data } = await api.get(`/accounts/invoices/${id}.pdf`, { responseType: 'blob' }); const url = URL.createObjectURL(data); const a = document.createElement('a'); a.href = url; a.download = `${name || 'invoice'}.pdf`; a.click(); URL.revokeObjectURL(url) } catch (e) { setError(accountsError(e, 'Invoice download failed')) } }
-  async function requestRefund(row) { const amount = window.prompt(tr('Refund amount in rupees (up to {amount}):', { amount: money(row.amountPaise / 100, language, currency) })); if (!amount) return; const reason = window.prompt(tr('Refund reason:')); if (!reason) return; try { await api.post('/accounts/refunds', { paymentId: row._id, amountPaise: Math.round(Number(amount) * 100), reason }); setError(''); toast.success(tr('Refund request submitted.')); setRefresh((value) => value + 1) } catch (e) { setError(accountsError(e, 'Refund request failed')) } }
+  function requestRefund(row) {
+    const maxRupees = ((row.amountPaise || 0) / 100).toFixed(2)
+    setRefundTarget(row)
+    setRefundForm({ amount: maxRupees, reason: '' })
+  }
+  async function submitRefundRequest(e) {
+    e.preventDefault()
+    if (!refundTarget || refundSaving) return
+    const amountNum = Number(refundForm.amount)
+    const maxRupees = (refundTarget.amountPaise || 0) / 100
+    if (!Number.isFinite(amountNum) || amountNum <= 0 || amountNum > maxRupees) {
+      setError(tr('Enter a valid refund amount up to {amount}', { amount: money(maxRupees, language, currency) }))
+      return
+    }
+    if (String(refundForm.reason || '').trim().length < 3) {
+      setError(tr('Refund reason must be at least 3 characters'))
+      return
+    }
+    setRefundSaving(true)
+    try {
+      await api.post('/accounts/refunds', {
+        paymentId: refundTarget._id,
+        amountPaise: Math.round(amountNum * 100),
+        reason: refundForm.reason.trim(),
+      })
+      setError('')
+      toast.success(tr('Refund request submitted.'))
+      setRefundTarget(null)
+      setRefundForm({ amount: '', reason: '' })
+      setRefresh((value) => value + 1)
+    } catch (err) {
+      setError(accountsError(err, 'Refund request failed'))
+    } finally {
+      setRefundSaving(false)
+    }
+  }
   async function decideRefund(row, decision) { try { await api.post(`/accounts/refunds/${row._id}/${decision}`, {}); setError(''); toast.success(tr(decision === 'approve' ? 'Refund approved.' : 'Refund rejected.')); setRefresh((value) => value + 1) } catch (e) { setError(accountsError(e, 'Refund update failed')) } }
+  async function submitOfflinePayment(e) {
+    e.preventDefault()
+    if (!collectTarget || collectSaving) return
+    const amountNum = Number(collectForm.amount)
+    if (!Number.isFinite(amountNum) || amountNum <= 0) { setError(tr('Enter a valid payment amount')); return }
+    setCollectSaving(true)
+    try {
+      await api.post('/accounts/offline-payments', {
+        patientId: collectTarget.patient?._id || collectTarget.patient?.id,
+        serviceType: collectTarget.serviceType,
+        serviceReference: collectTarget.id,
+        amountPaise: Math.round(amountNum * 100),
+        paymentMethod: collectForm.paymentMethod,
+        referenceNumber: collectForm.referenceNumber.trim(),
+        hospitalId: hospitalId || undefined,
+      })
+      toast.success(tr('Payment collected'))
+      setCollectTarget(null)
+      setCollectForm({ amount: '', paymentMethod: 'cash', referenceNumber: '' })
+      setRefresh((v) => v + 1)
+    } catch (err) {
+      setError(accountsError(err, 'Could not record payment'))
+    } finally {
+      setCollectSaving(false)
+    }
+  }
+  async function submitExpense(e) {
+    e.preventDefault()
+    if (expenseSaving) return
+    const amountNum = Number(expenseForm.amount)
+    if (!Number.isFinite(amountNum) || amountNum <= 0) { setError(tr('Enter a valid expense amount')); return }
+    setExpenseSaving(true)
+    try {
+      await api.post('/accounts/expenses', {
+        category: expenseForm.category.trim(),
+        amountPaise: Math.round(amountNum * 100),
+        paymentMethod: expenseForm.paymentMethod,
+        referenceNumber: expenseForm.referenceNumber.trim(),
+        description: expenseForm.description.trim(),
+        hospitalId: hospitalId || undefined,
+      })
+      toast.success(tr('Expense recorded'))
+      setExpenseForm({ category: '', amount: '', paymentMethod: 'cash', referenceNumber: '', description: '' })
+      setRefresh((v) => v + 1)
+    } catch (err) {
+      setError(accountsError(err, 'Could not record expense'))
+    } finally {
+      setExpenseSaving(false)
+    }
+  }
+  async function approveExpense(row) {
+    try {
+      await api.post(`/accounts/expenses/${row._id}/approve`, { hospitalId: hospitalId || undefined })
+      toast.success(tr('Expense approved'))
+      setRefresh((v) => v + 1)
+    } catch (err) {
+      setError(accountsError(err, 'Could not approve expense'))
+    }
+  }
+  async function resolveException(e) {
+    e.preventDefault()
+    if (!resolveTarget || String(resolveForm.note || '').trim().length < 3) { setError(tr('Resolution and note are required')); return }
+    try {
+      await api.post(`/accounts/reconciliation/exceptions/${encodeURIComponent(resolveTarget.paymentId)}/resolve`, {
+        resolution: resolveForm.resolution,
+        note: resolveForm.note.trim(),
+        hospitalId: hospitalId || undefined,
+      })
+      toast.success(tr('Reconciliation exception resolved.'))
+      setResolveTarget(null)
+      setResolveForm({ resolution: 'refunded', note: '' })
+      setRefresh((value) => value + 1)
+    } catch (err) {
+      setError(accountsError(err, 'Could not resolve reconciliation exception'))
+    }
+  }
   return <div className="accounts-page">
     <div className="accounts-heading"><div><div className="date-line"><span className="status-dot"/> {tr("FINANCIAL OPERATIONS")}</div><h1>{tr(headings[view] || headings.dashboard)}</h1><p>{tr("Verified financial records for your hospital workspace. Collections are not profit.")}</p></div><span className="live-label"><i/> {tr("INR")}</span></div>
     <div className="accounts-filters">{user?.role==='super_admin'&&<select aria-label={tr("Hospital filter")} value={hospitalId} onChange={e=>setHospitalId(e.target.value)}><option value="">{tr("All hospitals")}</option>{hospitals.map(h=><option key={h._id||h.id} value={h._id||h.id}>{h.name}</option>)}</select>}<select aria-label={tr("Service filter")} value={serviceType} onChange={e=>setServiceType(e.target.value)}><option value="">{tr("All services")}</option>{Object.entries(serviceLabels).map(([value,label])=><option key={value} value={value}>{tr(label)}</option>)}</select>{['transactions','refunds'].includes(view)&&<select aria-label={tr("Status filter")} value={status} onChange={e=>setStatus(e.target.value)}><option value="">{tr("All statuses")}</option>{Object.entries(statusLabels).map(([value,label])=><option key={value} value={value}>{tr(label)}</option>)}</select>}<label>{tr("From")}<input className="date-filter-focus" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>{tr("To")}<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>
     {error && <div className="accounts-error" role="alert">{error}</div>}
     {(view === 'dashboard' || view === 'reports') && <section className="accounts-stats">{cards.map(([label, value, Icon, note]) => <article className="stat-card" key={label}><div className="stat-top"><span>{tr(label)}</span><span className="stat-icon teal"><Icon size={18}/></span></div><div className="stat-number">{loading ? '…' : label === 'Failed payments' ? formatNumber(Number(value || 0), language) : money(value, language, currency)}</div><div className="stat-foot"><span className="stat-dot"/>{tr(note)}</div></article>)}</section>}
     {(view === 'dashboard' || view === 'reports') && summary && <Suspense fallback={<div className="chart-empty">{tr('Loading revenue charts…')}</div>}><AccountsCharts summary={summary} timeZone={timeZone} currency={currency}/></Suspense>}
-    {view === 'reports' && <section className="panel accounts-reconciliation"><h3>{tr("Ledger reconciliation")}</h3>{reconciliation ? <><b className={reconciliation.status === 'reconciled' ? 'reconcile-ok' : 'reconcile-alert'}>{tr(reconciliation.status === 'reconciled' ? 'Reconciled' : 'Discrepancies found')}</b>{reconciliation.discrepancies?.map((d) => <p key={d.type}>{tr(({payment_ledger:'Payment and ledger totals differ',refund_ledger:'Refund and ledger totals differ',invoice_payment:'Invoice and payment totals differ',captured_payment_missing_gateway_reference:'Captured payment is missing a gateway reference',processed_refund_missing_gateway_reference:'Processed refund is missing a gateway reference'})[d.type] || 'Financial reconciliation discrepancy')}{d.count ? ` (${formatNumber(d.count, language)})` : ''}</p>)}</> : tr('Loading report…')}</section>}
-    {['transactions','invoices','refunds','ledger'].includes(view) && <section className="panel accounts-transactions"><div className="panel-header"><div><h3>{tr(headings[view])}</h3><p>{tr("Financial history is retained for audit.")}</p></div><label className="accounts-search"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr('Search {view}', { view: tr(headings[view]).toLowerCase() })}/></label></div>
-      {loading ? <div className="chart-empty" role="status">{tr('Loading records…')}</div> : !visible.length ? <div className="chart-empty">{tr('No {view} records yet.', { view: tr(headings[view]).toLowerCase() })}</div> : <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr>{view === 'invoices' ? <><th>{tr("Invoice")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Paid date")}</th><th aria-label={tr("Actions")}/></> : view === 'refunds' ? <><th>{tr("Refund")}</th><th>{tr("Payment")}</th><th>{tr("Amount")}</th><th>{tr("Reason")}</th><th>{tr("Status")}</th><th>{tr("Actions")}</th></> : view === 'ledger' ? <><th>{tr("Entry")}</th><th>{tr("Type")}</th><th>{tr("Reference")}</th><th>{tr("Debit")}</th><th>{tr("Credit")}</th><th>{tr("Date")}</th></> : <><th>{tr("Transaction")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Gateway reference")}</th><th>{tr("Date")}</th><th>{tr("Status")}</th><th aria-label={tr("Actions")}/></>}</tr></thead><tbody>{visible.map((row) => <tr key={row._id}>{view === 'invoices' ? <><td>{row.invoiceNumber}</td><td>{row.patientSnapshot?.name || row.patient?.fullName}<small>{row.patientSnapshot?.patientId || row.patient?.patientId}</small></td><td>{row.serviceDescription}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{formatDateTime(row.paidAt, language, timeZone, { dateStyle: 'medium' })}</td><td><button className="text-link" onClick={()=>downloadInvoice(row._id,row.invoiceNumber)}><Download size={14}/> {tr("PDF")}</button></td></> : view === 'refunds' ? <><td>{row.refundId}</td><td>{row.payment?.paymentId}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.reason}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{row.status==='requested'&&<><button className="text-link" onClick={()=>decideRefund(row,'approve')}>{tr("Approve")}</button> <button className="text-link" onClick={()=>decideRefund(row,'reject')}>{tr("Reject")}</button></>}</td></> : view === 'ledger' ? <><td>{row.entryId}</td><td>{tr(row.entryType)}</td><td>{String(row.referenceId)}</td><td>{money(row.debitPaise/100, language, currency)}</td><td>{money(row.creditPaise/100, language, currency)}</td><td>{formatDateTime(row.createdAt, language, timeZone)}</td></> : <><td><b>{row.paymentId}</b></td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td>{tr(serviceLabels[row.serviceType] || row.serviceType || '')}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.gatewayPaymentId || row.gatewayOrderId || '—'}</td><td>{formatDateTime(row.createdAt, language, timeZone, { dateStyle: 'medium' })}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{['captured','partially_refunded'].includes(row.status)&&<button className="text-link" onClick={()=>requestRefund(row)}>{tr("Request refund")}</button>}</td></>}</tr>)}</tbody></table></div>}
+    {(view === 'reports' || view === 'reconciliation') && <section className="panel accounts-reconciliation"><h3>{tr("Ledger reconciliation")}</h3>{reconciliation ? <><b className={reconciliation.status === 'reconciled' ? 'reconcile-ok' : 'reconcile-alert'}>{tr(reconciliation.status === 'reconciled' ? 'Reconciled' : 'Discrepancies found')}</b>{reconciliation.discrepancies?.map((d) => <p key={d.type}>{tr(({payment_ledger:'Payment and ledger totals differ',refund_ledger:'Refund and ledger totals differ',invoice_payment:'Invoice and payment totals differ',captured_payment_missing_gateway_reference:'Captured payment is missing a gateway reference',processed_refund_missing_gateway_reference:'Processed refund is missing a gateway reference'})[d.type] || 'Financial reconciliation discrepancy')}{d.count ? ` (${formatNumber(d.count, language)})` : ''}</p>)}</> : tr('Loading report…')}</section>}
+    {view === 'reconciliation' && (
+      <section className="panel accounts-transactions">
+        <div className="panel-header">
+          <div>
+            <h3>{tr('Reconciliation exceptions')}</h3>
+            <p>{tr('Review payment discrepancies and record audited financial resolutions.')}</p>
+          </div>
+          <label className="accounts-search"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr('Search exceptions')} /></label>
+        </div>
+        {resolveTarget && (
+          <form className="accounts-resolve-form" onSubmit={resolveException} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', padding: '12px', marginBottom: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+            <strong>{resolveTarget.paymentId} · {money((resolveTarget.amountPaise || 0) / 100, language, currency)}</strong>
+            <select aria-label={tr('Resolution action')} value={resolveForm.resolution} onChange={(e) => setResolveForm({ ...resolveForm, resolution: e.target.value })}>
+              <option value="refunded">{tr('Refunded')}</option>
+              <option value="credited">{tr('Credited')}</option>
+              <option value="adjusted">{tr('Adjusted')}</option>
+            </select>
+            <input required minLength={3} maxLength={500} placeholder={tr('Audit resolution note (required)')} value={resolveForm.note} onChange={(e) => setResolveForm({ ...resolveForm, note: e.target.value })} style={{ flex: '1 1 240px' }} />
+            <button type="submit" className="primary-btn">{tr('Confirm resolution')}</button>
+            <button type="button" className="btn-secondary" onClick={() => setResolveTarget(null)}>{tr('Cancel')}</button>
+          </form>
+        )}
+        {loading ? <div className="chart-empty" role="status">{tr('Loading records…')}</div> : !exceptions.filter((ex) => JSON.stringify(ex).toLowerCase().includes(search.toLowerCase())).length ? <div className="chart-empty">{tr('No reconciliation exceptions recorded.')}</div> : (
+          <div className="accounts-table-wrap">
+            <table className="accounts-table">
+              <thead>
+                <tr>
+                  <th>{tr('Payment')}</th>
+                  <th>{tr('Patient')}</th>
+                  <th>{tr('Service')}</th>
+                  <th>{tr('Amount')}</th>
+                  <th>{tr('Discrepancy & Audit Timeline')}</th>
+                  <th>{tr('Status')}</th>
+                  <th>{tr('Actions')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {exceptions.filter((ex) => JSON.stringify(ex).toLowerCase().includes(search.toLowerCase())).map((ex) => {
+                  const exEvent = (ex.timeline || []).find((e) => e.status === 'reconciliation_exception')
+                  const resEvent = (ex.timeline || []).find((e) => e.status === 'reconciliation_resolved')
+                  return (
+                    <tr key={ex._id || ex.paymentId}>
+                      <td><b>{ex.paymentId}</b><small>{ex.gatewayPaymentId || ex.gatewayOrderId || '—'}</small></td>
+                      <td>{ex.patient?.fullName || '—'}<small>{ex.patient?.patientId || ''}</small></td>
+                      <td>{tr(serviceLabels[ex.serviceType] || ex.serviceType || '')}</td>
+                      <td>{money((ex.amountPaise || 0) / 100, language, currency)}</td>
+                      <td>
+                        <div>{exEvent?.note || exEvent?.source || tr('Gateway reconciliation exception')}</div>
+                        {resEvent && <small style={{ color: '#0f766e' }}>{resEvent.note}</small>}
+                      </td>
+                      <td>
+                        <span className={`payment-badge ${ex.resolved ? 'captured' : 'pending'}`}>
+                          {tr(ex.resolutionState === 'resolved' ? 'Resolved' : ex.resolutionState === 'partially_resolved' ? 'Partially resolved' : ex.resolutionState === 'processing' ? 'Processing' : 'Pending')}
+                        </span>
+                        {!ex.resolved && ex.unresolvedAmountPaise > 0 && ex.unresolvedAmountPaise < (ex.amountPaise || 0) && (
+                          <small style={{ display: 'block', marginTop: 4 }}>{tr('Remaining')}: {money(ex.unresolvedAmountPaise / 100, language, currency)}</small>
+                        )}
+                      </td>
+                      <td>
+                        {!ex.resolved && canManage && (
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            <button type="button" className="text-link" onClick={() => { setResolveTarget(ex); setResolveForm({ resolution: 'refunded', note: '' }) }}>{tr('Resolve')}</button>
+                            {['captured', 'partially_refunded'].includes(ex.status) && <button type="button" className="text-link" onClick={() => requestRefund(ex)}>{tr('Request refund')}</button>}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    )}
+    {view === 'expenses' && (
+      <section className="panel accounts-transactions" style={{ marginBottom: 16 }}>
+        <div className="panel-header">
+          <div>
+            <h3>{tr('Record expense')}</h3>
+            <p>{tr('Approved expenses are posted to the immutable ledger.')}</p>
+          </div>
+        </div>
+        <form onSubmit={submitExpense} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input required minLength={2} placeholder={tr('Category (e.g. Utilities)')} value={expenseForm.category} onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value })} />
+          <input type="number" min="0.01" step="0.01" required placeholder={tr('Amount (INR)')} value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })} style={{ width: 130 }} />
+          <select value={expenseForm.paymentMethod} onChange={(e) => setExpenseForm({ ...expenseForm, paymentMethod: e.target.value })}>
+            <option value="cash">{tr('Cash')}</option>
+            <option value="bank_transfer">{tr('Bank transfer')}</option>
+            <option value="card">{tr('Card')}</option>
+            <option value="upi">{tr('UPI')}</option>
+          </select>
+          <input required minLength={3} placeholder={tr('Reference number')} value={expenseForm.referenceNumber} onChange={(e) => setExpenseForm({ ...expenseForm, referenceNumber: e.target.value })} />
+          <input required minLength={3} placeholder={tr('Description')} value={expenseForm.description} onChange={(e) => setExpenseForm({ ...expenseForm, description: e.target.value })} style={{ flex: '1 1 200px' }} />
+          <button type="submit" className="primary-btn" disabled={expenseSaving}>{expenseSaving ? tr('Saving...') : tr('Record expense')}</button>
+        </form>
+      </section>
+    )}
+    {['outstanding','transactions','invoices','refunds','expenses','ledger'].includes(view) && <section className="panel accounts-transactions"><div className="panel-header"><div><h3>{tr(headings[view])}</h3><p>{tr("Financial history is retained for audit.")}</p></div><label className="accounts-search"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr('Search {view}', { view: tr(headings[view]).toLowerCase() })}/></label></div>
+      {loading ? <div className="chart-empty" role="status">{tr('Loading records…')}</div> : !visible.length ? <div className="chart-empty">{tr('No {view} records yet.', { view: tr(headings[view]).toLowerCase() })}</div> : <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr>{view === 'outstanding' ? <><th>{tr('Reference')}</th><th>{tr('Patient')}</th><th>{tr('Service')}</th><th>{tr('Amount due')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></> : view === 'expenses' ? <><th>{tr('Category')}</th><th>{tr('Description')}</th><th>{tr('Reference')}</th><th>{tr('Amount')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></> : view === 'invoices' ? <><th>{tr("Invoice")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Paid date")}</th><th aria-label={tr("Actions")}/></> : view === 'refunds' ? <><th>{tr("Refund")}</th><th>{tr("Payment")}</th><th>{tr("Amount")}</th><th>{tr("Reason")}</th><th>{tr("Status")}</th><th>{tr("Actions")}</th></> : view === 'ledger' ? <><th>{tr("Entry")}</th><th>{tr("Type")}</th><th>{tr("Reference")}</th><th>{tr("Debit")}</th><th>{tr("Credit")}</th><th>{tr("Date")}</th></> : <><th>{tr("Transaction")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Gateway reference")}</th><th>{tr("Date")}</th><th>{tr("Status")}</th><th aria-label={tr("Actions")}/></>}</tr></thead><tbody>{visible.map((row) => <tr key={row._id || `${row.serviceType}-${row.id}`}>{view === 'outstanding' ? <><td><b>{row.reference}</b></td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td>{tr(serviceLabels[row.serviceType] || row.serviceType)} · {row.description}</td><td>{money((row.amountPaise || 0) / 100, language, currency)}</td><td><span className="payment-badge pending">{tr(labels[row.status] || row.status)}</span></td><td><button type="button" className="text-link" onClick={() => { setCollectTarget(row); setCollectForm({ amount: ((row.amountPaise || 0) / 100).toFixed(2), paymentMethod: 'cash', referenceNumber: `OFF-${Date.now().toString().slice(-6)}` }) }}>{tr('Collect payment')}</button></td></> : view === 'expenses' ? <><td><b>{row.category}</b></td><td>{row.description}</td><td>{row.referenceNumber}</td><td>{money((row.amountPaise || 0) / 100, language, currency)}</td><td><span className={`payment-badge ${row.status === 'approved' ? 'captured' : 'pending'}`}>{tr(row.status)}</span></td><td>{row.status === 'requested' && canManage && <button type="button" className="text-link" onClick={() => approveExpense(row)}>{tr('Approve')}</button>}</td></> : view === 'invoices' ? <><td>{row.invoiceNumber}</td><td>{row.patientSnapshot?.name || row.patient?.fullName}<small>{row.patientSnapshot?.patientId || row.patient?.patientId}</small></td><td>{row.serviceDescription}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{formatDateTime(row.paidAt, language, timeZone, { dateStyle: 'medium' })}</td><td><button className="text-link" onClick={()=>downloadInvoice(row._id,row.invoiceNumber)}><Download size={14}/> {tr("PDF")}</button></td></> : view === 'refunds' ? <><td>{row.refundId}</td><td>{row.payment?.paymentId}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.reason}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{row.status==='requested'&&<><button className="text-link" onClick={()=>decideRefund(row,'approve')}>{tr("Approve")}</button> <button className="text-link" onClick={()=>decideRefund(row,'reject')}>{tr("Reject")}</button></>}</td></> : view === 'ledger' ? <><td>{row.entryId}</td><td>{tr(row.entryType)}</td><td>{String(row.referenceId)}</td><td>{money(row.debitPaise/100, language, currency)}</td><td>{money(row.creditPaise/100, language, currency)}</td><td>{formatDateTime(row.createdAt, language, timeZone)}</td></> : <><td><b>{row.paymentId}</b></td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td>{tr(serviceLabels[row.serviceType] || row.serviceType || '')}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.gatewayPaymentId || row.gatewayOrderId || '—'}</td><td>{formatDateTime(row.createdAt, language, timeZone, { dateStyle: 'medium' })}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{['captured','partially_refunded'].includes(row.status)&&<button className="text-link" onClick={()=>requestRefund(row)}>{tr("Request refund")}</button>}</td></>}</tr>)}</tbody></table></div>}
     </section>}
+    {collectTarget && (
+      <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Collect payment')}>
+        <form className="modal-card" onSubmit={submitOfflinePayment}>
+          <h3>{tr('Collect payment')} — {collectTarget.reference}</h3>
+          <p className="muted" style={{ marginBottom: 10 }}>
+            {collectTarget.patient?.fullName || '—'} ({collectTarget.patient?.patientId || ''}) · {tr('Amount due')}: {money((collectTarget.amountPaise || 0) / 100, language, currency)}
+          </p>
+          <label>
+            {tr('Amount (INR)')}
+            <input type="number" min="0.01" max={((collectTarget.amountPaise || 0) / 100).toFixed(2)} step="0.01" required value={collectForm.amount} onChange={(e) => setCollectForm({ ...collectForm, amount: e.target.value })} />
+          </label>
+          <label>
+            {tr('Payment method')}
+            <select value={collectForm.paymentMethod} onChange={(e) => setCollectForm({ ...collectForm, paymentMethod: e.target.value })}>
+              <option value="cash">{tr('Cash')}</option>
+              <option value="upi">{tr('UPI')}</option>
+              <option value="card">{tr('Card')}</option>
+              <option value="bank_transfer">{tr('Bank transfer')}</option>
+            </select>
+          </label>
+          <label>
+            {tr('Reference number')}
+            <input required minLength={3} value={collectForm.referenceNumber} onChange={(e) => setCollectForm({ ...collectForm, referenceNumber: e.target.value })} />
+          </label>
+          <div className="modal-actions">
+            <button type="button" className="btn-secondary" onClick={() => setCollectTarget(null)}>{tr('Cancel')}</button>
+            <button type="submit" className="primary-btn" disabled={collectSaving}>{collectSaving ? tr('Saving...') : tr('Confirm payment')}</button>
+          </div>
+        </form>
+      </div>
+    )}
+    {refundTarget && (
+      <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Request refund')}>
+        <form className="modal-card" onSubmit={submitRefundRequest}>
+          <h3>{tr('Request refund')} — {refundTarget.paymentId}</h3>
+          <p className="muted" style={{ marginBottom: 10 }}>
+            {refundTarget.patient?.fullName || '—'} · {tr('Captured')}: {money((refundTarget.amountPaise || 0) / 100, language, currency)}
+          </p>
+          <label>
+            {tr('Refund amount')}
+            <input
+              type="number"
+              min="0.01"
+              max={((refundTarget.amountPaise || 0) / 100).toFixed(2)}
+              step="0.01"
+              required
+              value={refundForm.amount}
+              onChange={(e) => setRefundForm((prev) => ({ ...prev, amount: e.target.value }))}
+            />
+          </label>
+          <label>
+            {tr('Refund reason')}
+            <textarea
+              rows={3}
+              required
+              minLength={3}
+              maxLength={500}
+              placeholder={tr('Reason for refund request')}
+              value={refundForm.reason}
+              onChange={(e) => setRefundForm((prev) => ({ ...prev, reason: e.target.value }))}
+            />
+          </label>
+          <div className="modal-actions">
+            <button type="button" className="btn-secondary" onClick={() => setRefundTarget(null)}>{tr('Cancel')}</button>
+            <button type="submit" className="primary-btn" disabled={refundSaving}>{refundSaving ? tr('Saving...') : tr('Submit refund request')}</button>
+          </div>
+        </form>
+      </div>
+    )}
     <footer className="page-footer"><span>{tr("Amounts are shown in Indian rupees.")}</span><span><CreditCard size={14}/> {tr("Captured payments only count as collections")}</span></footer>
   </div>
 }

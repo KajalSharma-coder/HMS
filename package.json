@@ -13,6 +13,7 @@
     "demo": "node scripts/demo.mjs",
     "demo:seed": "node scripts/demo.mjs --seed-only",
     "doctor": "node scripts/doctor.mjs",
+    "vapid:generate": "node scripts/generate-vapid.mjs",
     "stop": "node scripts/stop.mjs",
     "dev:api": "node scripts/run-env.mjs NODE_ENV=development PORT=5000 -- node backend/src/server.js",
     "dev:web": "npm run dev --workspace=frontend",

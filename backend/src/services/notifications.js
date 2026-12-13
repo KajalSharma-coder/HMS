@@ -16,6 +16,8 @@ const {
   isLiveEmailNotificationEnabled,
   mockSendResult,
 } = require('./notificationProviders')
+const PushSubscription = require('../models/PushSubscription')
+const { sendWebPushNotification } = require('./webPush')
 const { getDefaultEmailTemplate } = require('./defaultEmailTemplates')
 
 const allowedVariables = new Set([
@@ -33,10 +35,13 @@ const eventCategory = {
   appointment_cancelled: 'appointments',
   appointment_reminder: 'appointments',
   appointment_completed: 'appointments',
+  patient_checkin: 'appointments',
+  doctor_ready_consultation: 'appointments',
   test_booking_confirmation: 'tests',
   test_reminder: 'tests',
   test_status_update: 'tests',
   test_results_available: 'tests',
+  prescription_available: 'tests',
   admission_requested: 'admission',
   admission_confirmation: 'admission',
   bed_allocation: 'admission',
@@ -60,6 +65,79 @@ const eventCategory = {
   staff_discharge: 'staff',
   staff_payment: 'staff',
   staff_pharmacy: 'staff',
+  staff_nursing: 'staff',
+  staff_hr: 'staff',
+  staff_inventory: 'staff',
+  staff_admin_alert: 'staff',
+}
+
+function buildPrivacySafePushCopy(eventType, language = 'en', isStaff = false) {
+  const hi = language === 'hi'
+  if (isStaff) {
+    const staffMap = {
+      staff_appointment: hi ? 'एक नए अपॉइंटमेंट पर आपका ध्यान आवश्यक है।' : 'A new appointment requires your attention.',
+      staff_revisit: hi ? 'एक नए रीविज़िट अनुरोध पर आपका ध्यान आवश्यक है।' : 'A revisit update requires your attention.',
+      staff_test_booking: hi ? 'एक लैब परीक्षण कार्य पर आपका ध्यान आवश्यक है।' : 'A laboratory task requires your attention.',
+      staff_admission: hi ? 'एक भर्ती/बेड आवंटन कार्य पर आपका ध्यान आवश्यक है।' : 'An admission or bed update requires your attention.',
+      staff_discharge: hi ? 'एक डिस्चार्ज कार्य पर आपका ध्यान आवश्यक है।' : 'A discharge workflow requires your attention.',
+      staff_payment: hi ? 'एक वित्तीय/भुगतान अपडेट पर आपका ध्यान आवश्यक है।' : 'A payment or accounts update requires your attention.',
+      staff_pharmacy: hi ? 'एक फार्मेसी/स्टॉक कार्य पर आपका ध्यान आवश्यक है।' : 'A pharmacy or stock update requires your attention.',
+      staff_nursing: hi ? 'एक नर्सिंग देखभाल कार्य पर आपका ध्यान आवश्यक है।' : 'A nursing care task requires your attention.',
+      staff_hr: hi ? 'एक HR/रोस्टर या अवकाश अपडेट उपलब्ध है।' : 'An HR, roster, or leave update is available.',
+      staff_inventory: hi ? 'एक इन्वेंटरी या स्टॉक अनुरोध पर ध्यान आवश्यक है।' : 'An inventory or stock request requires your attention.',
+      staff_admin_alert: hi ? 'अस्पताल संचालन चेतावनी उपलब्ध है।' : 'A hospital operational alert requires your attention.',
+    }
+    return staffMap[eventType] || (hi ? 'नया कार्य अपडेट। विवरण देखने के लिए Careflow खोलें।' : 'New work update. Open Careflow to view details.')
+  }
+  const patientMap = {
+    appointment_booked: hi ? 'आपका अपॉइंटमेंट बुक हो गया है। विवरण देखने के लिए Careflow खोलें।' : 'Appointment booked. Open Careflow to view details.',
+    appointment_confirmed: hi ? 'अपॉइंटमेंट की पुष्टि हो गई है। विवरण देखने के लिए Careflow खोलें।' : 'Appointment confirmed. Open Careflow to view details.',
+    appointment_rescheduled: hi ? 'आपका अपॉइंटमेंट पुनर्निर्धारित किया गया है। Careflow में देखें।' : 'Your appointment was rescheduled. Open Careflow to view details.',
+    appointment_cancelled: hi ? 'आपका अपॉइंटमेंट रद्द कर दिया गया है। Careflow में विवरण देखें।' : 'Your appointment was cancelled. Open Careflow to view details.',
+    appointment_reminder: hi ? 'आगामी अपॉइंटमेंट अनुस्मारक। Careflow में विवरण देखें।' : 'Upcoming appointment reminder. Open Careflow to view details.',
+    patient_checkin: hi ? 'चेक-इन और टोकन अपडेट। Careflow में स्थिति देखें।' : 'Check-in and token updated. Open Careflow to view status.',
+    doctor_ready_consultation: hi ? 'डॉक्टर परामर्श के लिए तैयार हैं। कृपया Careflow देखें।' : 'Doctor is ready for your consultation. Open Careflow for details.',
+    test_booking_confirmation: hi ? 'लैब जांच बुकिंग की पुष्टि हो गई है। Careflow में देखें।' : 'Medical test booking confirmed. Open Careflow to view details.',
+    test_reminder: hi ? 'आगामी लैब जांच अनुस्मारक। Careflow में देखें।' : 'Upcoming medical test reminder. Open Careflow to view details.',
+    test_results_available: hi ? 'आपकी सत्यापित मेडिकल रिपोर्ट My Care में उपलब्ध है।' : 'Your verified medical report is available in My Care.',
+    prescription_available: hi ? 'आपका नया प्रिस्क्रिप्शन My Care में उपलब्ध है।' : 'Your finalized prescription is available in My Care.',
+    prescription_fulfilled: hi ? 'आपकी दवा वितरण स्थिति My Care में अपडेट हुई है।' : 'Your pharmacy dispensing update is available in My Care.',
+    admission_requested: hi ? 'भर्ती अनुरोध प्राप्त हुआ। Careflow में स्थिति देखें।' : 'Admission request received. Open Careflow to view status.',
+    admission_confirmation: hi ? 'भर्ती स्वीकृत हो गई है। Careflow में विवरण देखें।' : 'Admission approved. Open Careflow to view details.',
+    bed_allocation: hi ? 'कमरा और बेड आवंटन अपडेट। Careflow में देखें।' : 'Room and bed allocation updated. Open Careflow to view details.',
+    payment_success: hi ? 'भुगतान सफल रहा। रसीद के लिए Careflow खोलें।' : 'Payment successful. Open Careflow to view your receipt.',
+    refund_completed: hi ? 'रिफंड प्रोसेस हो गया है। Careflow में विवरण देखें।' : 'Refund processed. Open Careflow to view details.',
+    revisit_eligibility: hi ? 'रीविज़िट पात्रता अपडेट। Careflow में विवरण देखें।' : 'Revisit update available. Open Careflow to view details.',
+    revisit_confirmation: hi ? 'रीविज़िट बुकिंग की पुष्टि हो गई है। Careflow में देखें।' : 'Revisit booking confirmed. Open Careflow to view details.',
+    discharge_completed: hi ? 'डिस्चार्ज प्रक्रिया पूर्ण हुई। Careflow में विवरण देखें।' : 'Discharge completed. Open Careflow to view details.',
+    discharge_documents_available: hi ? 'डिस्चार्ज दस्तावेज़ My Care में उपलब्ध हैं।' : 'Discharge documents are available in My Care.',
+  }
+  return patientMap[eventType] || (hi ? 'Careflow में नया अपडेट उपलब्ध है।' : 'You have a new update in Careflow.')
+}
+
+function buildSafeTargetUrl({ hospital, staffUserId, eventType, referenceId, targetUrl = '' }) {
+  if (typeof targetUrl === 'string' && targetUrl.startsWith('/') && !targetUrl.startsWith('//')) {
+    return targetUrl.slice(0, 240)
+  }
+  if (staffUserId) {
+    const ref = encodeURIComponent(String(referenceId || ''))
+    const navMap = {
+      staff_appointment: 'Appointments',
+      staff_revisit: 'Appointments',
+      staff_test_booking: 'Laboratory',
+      staff_admission: 'Admission & Discharge',
+      staff_discharge: 'Admission & Discharge',
+      staff_nursing: 'Nursing & Inpatient Care',
+      staff_pharmacy: 'Pharmacy & Inventory',
+      staff_inventory: 'Pharmacy & Inventory',
+      staff_payment: 'Accounts',
+      staff_hr: 'HR & Duty Roster',
+    }
+    const nav = encodeURIComponent(navMap[eventType] || 'Dashboard')
+    return `/?nav=${nav}${ref ? `&ref=${ref}` : ''}`
+  }
+  const slug = hospital?.publicSlug ? encodeURIComponent(hospital.publicSlug) : ''
+  return slug ? `/portal/${slug}?tab=my-care` : '/'
 }
 
 function cleanValue(value) {
@@ -108,6 +186,8 @@ async function enqueueNotification({
   recipientPhone = '',
   recipientEmail = '',
   preferredLanguageOverride = '',
+  targetUrl = '',
+  expiresAt = null,
 }) {
   const category = eventCategory[eventType]
   if (!category || !idempotencyKey) return null
@@ -121,14 +201,57 @@ async function enqueueNotification({
     : null
   if (patientId && !patient) return null
 
-  const prefs = patient ? await NotificationPreference.findOne({ hospital: hospitalId, patient: patientId }).lean() : null
+  const prefs = patient
+    ? await NotificationPreference.findOne({ hospital: hospitalId, patient: patientId }).lean()
+    : staffUserId
+      ? await NotificationPreference.findOne({ hospital: hospitalId, staffUser: staffUserId }).lean()
+      : null
   const rawPhone = recipientPhone || patient?.mobile || ''
   const rawEmail = recipientEmail || patient?.email || ''
   const phone = rawPhone ? normalizePhone(rawPhone) : ''
   const email = rawEmail ? normalizeEmail(rawEmail) : ''
+  const safeTargetUrl = buildSafeTargetUrl({ hospital, staffUserId, eventType, referenceId, targetUrl })
 
   const channels = []
-  for (const channel of ['whatsapp', 'email', 'sms']) {
+  for (const channel of ['whatsapp', 'email', 'sms', 'push']) {
+    if (channel === 'push') {
+      if (settings.pushEnabled === false) continue
+      if (!patient && !staffUserId) continue
+      const pushConsented = staffUserId ? (prefs ? prefs.push !== false : true) : Boolean(prefs?.push)
+      if (!pushConsented) continue
+      if (!staffUserId && prefs?.categories?.[category] === false) continue
+      if (staffUserId && prefs?.categories?.staff === false) continue
+      const hasSub = await PushSubscription.exists({
+        hospital: hospitalId,
+        subjectType: staffUserId ? 'staff' : 'patient',
+        ...(staffUserId ? { staffUser: staffUserId } : { patient: patient._id }),
+        isActive: true,
+      })
+      if (!hasSub) continue
+
+      const pushLang = preferredLanguageOverride || prefs?.language || settings.defaultLanguage || 'en'
+      channels.push({
+        hospital: hospitalId,
+        patient: patient?._id || null,
+        staffUser: staffUserId || null,
+        channel: 'push',
+        eventType,
+        category,
+        referenceId: String(referenceId || ''),
+        targetUrl: safeTargetUrl,
+        expiresAt: expiresAt || null,
+        essential: false,
+        language: ['en', 'hi'].includes(pushLang) ? pushLang : 'en',
+        renderedText: buildPrivacySafePushCopy(eventType, pushLang, Boolean(staffUserId)),
+        idempotencyKey: `${idempotencyKey}:push`,
+        status: 'queued',
+        provider: 'webpush',
+        maxAttempts: settings.retryLimit || 3,
+        isTest,
+      })
+      continue
+    }
+
     const enabled = channel === 'whatsapp' ? settings.whatsappEnabled : channel === 'email' ? settings.emailEnabled : settings.smsEnabled
     const consented = staffUserId ? true : (channel === 'whatsapp' ? prefs?.whatsapp : channel === 'email' ? prefs?.email : prefs?.sms)
     if (!enabled || !consented) continue
@@ -264,6 +387,23 @@ async function notifyEvent(input) {
 }
 
 async function providerSend(notification) {
+  if (notification.channel === 'push' || notification.provider === 'webpush') {
+    const hosp = await Hospital.findById(notification.hospital).select('name').lean()
+    return sendWebPushNotification({
+      hospitalId: notification.hospital,
+      subjectType: notification.staffUser ? 'staff' : 'patient',
+      patientId: notification.patient,
+      staffUserId: notification.staffUser,
+      payload: {
+        title: hosp?.name || 'Careflow HMS',
+        body: notification.renderedText,
+        tag: notification.eventType,
+        url: notification.targetUrl || '/',
+        notificationId: String(notification._id),
+      },
+    })
+  }
+
   if (notification.provider === 'mock') return mockSendResult('mock')
   const hospital = await Hospital.findById(notification.hospital).select('settings.notifications').lean()
   const settings = hospital?.settings?.notifications || {}
@@ -337,6 +477,15 @@ async function processOne(options = {}) {
   ).select('+recipientPhone +recipientEmail +renderedText +templateParameters')
   if (!notification) return false
 
+  if (notification.expiresAt && notification.expiresAt < now) {
+    notification.status = 'cancelled'
+    notification.failureReason = 'Notification expired before delivery'
+    notification.lockedAt = null
+    notification.statusUpdatedAt = now
+    await notification.save()
+    return true
+  }
+
   try {
     const result = await providerSend(notification)
     const sentAt = new Date()
@@ -403,26 +552,32 @@ async function queueDueReminders() {
   for (const row of appointments) {
     const hospital = config.get(String(row.hospital))
     const setting = hospital?.settings?.notifications
-    const minutes = Number(setting?.appointmentReminderMinutes ?? 1440)
-    if (minutes <= 0) continue
     const tz = hospital?.settings?.timezone || 'Asia/Kolkata'
     const date = formatDateInTimezone(row.appointmentDate, tz)
     const visitAt = new Date(`${date}T${row.slotStart}:00+05:30`).getTime()
-    const dueAt = visitAt - minutes * 60_000
-    if (dueAt <= now && visitAt > now) {
-      await notifyEvent({
-        hospitalId: row.hospital,
-        patientId: row.patient,
-        eventType: 'appointment_reminder',
-        referenceId: row.appointmentId || String(row._id),
-        idempotencyKey: `appointment:${row._id}:reminder:${date}:${row.slotStart}`,
-        variables: {
-          doctorName: row.doctor?.fullName || 'Doctor',
-          appointmentDate: date,
-          appointmentTime: row.slotStart,
-          tokenNumber: row.tokenNumber,
-        },
-      })
+    const reminderWindows = [
+      { minutes: Number(setting?.appointmentReminderMinutes ?? 1440), keySuffix: '' },
+      { minutes: Number(setting?.secondaryReminderMinutes ?? 60), keySuffix: ':60m' },
+    ].filter((w, idx, arr) => w.minutes > 0 && arr.findIndex((x) => x.minutes === w.minutes) === idx)
+
+    for (const win of reminderWindows) {
+      const dueAt = visitAt - win.minutes * 60_000
+      if (dueAt <= now && visitAt > now) {
+        await notifyEvent({
+          hospitalId: row.hospital,
+          patientId: row.patient,
+          eventType: 'appointment_reminder',
+          referenceId: row.appointmentId || String(row._id),
+          idempotencyKey: `appointment:${row._id}:reminder:${date}:${row.slotStart}${win.keySuffix}`,
+          expiresAt: new Date(visitAt),
+          variables: {
+            doctorName: row.doctor?.fullName || 'Doctor',
+            appointmentDate: date,
+            appointmentTime: row.slotStart,
+            tokenNumber: row.tokenNumber,
+          },
+        })
+      }
     }
   }
 

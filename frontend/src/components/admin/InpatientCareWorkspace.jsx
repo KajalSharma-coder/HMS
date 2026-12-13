@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Activity, AlertTriangle, ClipboardCheck, Pill, RefreshCw, ShieldAlert, Stethoscope, UserCheck } from 'lucide-react'
+import { Activity, AlertTriangle, ClipboardCheck, Pill, RefreshCw, Search, ShieldAlert, Stethoscope, UserCheck } from 'lucide-react'
 import api from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
 import { translate } from '../../i18n/messages'
+import './WorkspaceModules.css'
 
 const t = (key, values) => translate(document.documentElement.lang, key, values)
 
-export default function InpatientCareWorkspace({ initialAdmissionId = '', initialTab = 'vitals', onNavigate }) {
+export default function InpatientCareWorkspace({ initialAdmissionId = '', initialTab = 'vitals', initialMarId = '', initialHandoverId = '', onNavigate }) {
   const { user, activeHospitalId } = useAuth()
   const role = user?.role || ''
   const isDoctor = role === 'doctor'
@@ -16,6 +17,7 @@ export default function InpatientCareWorkspace({ initialAdmissionId = '', initia
   const [admissions, setAdmissions] = useState([])
   const [selectedId, setSelectedId] = useState(initialAdmissionId || '')
   const [wardFilter, setWardFilter] = useState('all')
+  const [patientSearch, setPatientSearch] = useState('')
   const [care, setCare] = useState(null)
   const [handovers, setHandovers] = useState([])
   const [nurses, setNurses] = useState([])
@@ -263,89 +265,139 @@ export default function InpatientCareWorkspace({ initialAdmissionId = '', initia
   }
 
   const adm = care?.admission
+  const q = patientSearch.trim().toLowerCase()
+  const visibleAdmissions = useMemo(() => (
+    filteredAdmissions.filter((a) => !q || [a.patient?.fullName, a.patient?.patientId, a.admissionId, a.bed?.bedNumber, a.room?.roomNumber].some((v) => String(v || '').toLowerCase().includes(q)))
+  ), [filteredAdmissions, q])
 
   return (
-    <div className="hd-page" style={{ display: 'grid', gap: '16px' }}>
-      <div className="card-panel" style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between' }}>
+    <div className="hd-page ws-shell">
+      <div className="ws-header">
         <div>
-          <h2 style={{ margin: 0 }}>{t('Inpatient Care & Nursing Workspace')}</h2>
-          <p className="muted-copy" style={{ margin: '4px 0 0' }}>{t('Vitals, Medication Administration (MAR), Doctor Rounds, Care Tasks & Shift Handover')}</p>
+          <h1>{t('Inpatient Care & Nursing Workspace')}</h1>
+          <p>{t('Vitals, Medication Administration (MAR), Doctor Rounds, Care Tasks & Shift Handover')}</p>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           <select aria-label={t('Ward filter')} value={wardFilter} onChange={(e) => setWardFilter(e.target.value)}>
             <option value="all">{t('All wards')}</option>
             {wardOptions.map((w) => <option key={w} value={w}>{w.replace(/_/g, ' ')}</option>)}
           </select>
-          <select aria-label={t('Select admitted patient')} value={selectedId} onChange={(e) => setSelectedId(e.target.value)}>
-            <option value="">{t('Select admitted patient')}</option>
-            {filteredAdmissions.map((a) => (
-              <option key={a._id} value={a.admissionId}>
-                {a.patient?.fullName} ({a.patient?.patientId}) · {a.bed?.bedNumber || a.preferredCategory}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="secondary-btn" onClick={() => { loadList(); if (selectedId) loadCareRecord(selectedId) }} disabled={loading}>
+          <button type="button" className="btn-secondary" onClick={() => { loadList(); if (selectedId) loadCareRecord(selectedId) }} disabled={loading}>
             <RefreshCw size={14} /> {t('Refresh')}
           </button>
         </div>
       </div>
 
+      <div className="ws-kpi-grid">
+        <article className="ws-kpi"><small>{t('Assigned patients')}</small><strong>{filteredAdmissions.length}</strong></article>
+        <article className="ws-kpi"><small>{t('Medication tasks')}</small><strong>{(care?.mar || []).filter((m) => m.status === 'scheduled' || m.status === 'delayed').length}</strong></article>
+        <article className="ws-kpi"><small>{t('Pending care tasks')}</small><strong>{(care?.careTasks || []).filter((ct) => ct.status !== 'completed').length}</strong></article>
+        <article className="ws-kpi"><small>{t('Shift handovers')}</small><strong>{handovers.length}</strong></article>
+      </div>
+
       {error && <div className="error-banner" role="alert">{error}</div>}
       {notice && <div className="success-banner" role="status">{notice}</div>}
 
-      {!adm ? (
-        <div className="card-panel">
-          <p className="hd-empty">{loading ? t('Loading inpatient records...') : t('No admitted patients assigned in this filter.')}</p>
-        </div>
-      ) : (
-        <>
-          <div className="card-panel" style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <strong style={{ fontSize: '1.05rem' }}>{adm.patient?.fullName}</strong>
-                <span className="hd-status confirmed">{adm.patient?.patientId}</span>
-                <span className="hd-status pending">{adm.admissionId}</span>
-              </div>
-              <div className="muted-copy" style={{ marginTop: '4px' }}>
-                {t('Bed')}: {adm.room?.roomNumber || '-'} / {adm.bed?.bedNumber || '-'} ({(adm.room?.category || adm.preferredCategory || '').replace(/_/g, ' ')}) · {t('Doctor')}: {adm.assignedDoctor?.fullName || '—'}
-              </div>
-              {(adm.allergies || []).length > 0 && (
-                <div style={{ marginTop: '6px', color: '#b91c1c', fontSize: '0.88rem', display: 'flex', gap: '6px', alignItems: 'center' }}>
-                  <ShieldAlert size={14} /> {t('Allergies')}: {adm.allergies.map((al) => `${al.substance}${al.severity ? ` (${al.severity})` : ''}`).join(', ')}
-                </div>
-              )}
+      <div className="ws-split">
+        <aside className="ws-panel">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Search size={15} color="#64748b" />
+            <input
+              type="search"
+              aria-label={t('Search assigned patients')}
+              placeholder={t('Search patient, ID or bed')}
+              value={patientSearch}
+              onChange={(e) => setPatientSearch(e.target.value)}
+              style={{ width: '100%' }}
+            />
+          </div>
+          {visibleAdmissions.length === 0 ? (
+            <p className="hd-empty">{loading ? t('Loading inpatient records...') : t('No admitted patients assigned in this filter.')}</p>
+          ) : (
+            <div className="ws-patient-list">
+              {visibleAdmissions.map((a) => (
+                <button
+                  key={a._id}
+                  type="button"
+                  className={`ws-patient-card ${selectedId === a.admissionId ? 'active' : ''}`}
+                  onClick={() => setSelectedId(a.admissionId)}
+                >
+                  <strong style={{ fontSize: 13.5, color: '#0f172a' }}>{a.patient?.fullName}</strong>
+                  <small style={{ color: '#475569' }}>{a.patient?.patientId} · {a.admissionId}</small>
+                  <small style={{ color: '#0f766e', fontWeight: 600 }}>
+                    {a.room?.roomNumber || '-'} / {a.bed?.bedNumber || '-'} · {(a.room?.category || a.preferredCategory || '').replace(/_/g, ' ')}
+                  </small>
+                </button>
+              ))}
             </div>
-            {canManageTeam && nurses.length > 0 && (
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <span className="muted-copy">{t('Assigned nurses')}:</span>
-                {nurses.map((n) => {
-                  const active = (adm.assignedNurses || []).some((an) => String(an._id) === String(n._id))
+          )}
+        </aside>
+
+        <div style={{ display: 'grid', gap: 14 }}>
+          {!adm ? (
+            <div className="ws-panel">
+              <p className="hd-empty">{loading ? t('Loading inpatient records...') : t('Select an assigned patient to open their care workspace.')}</p>
+            </div>
+          ) : (
+            <>
+              <div className="ws-panel" style={{ position: 'sticky', top: 10, zIndex: 4, display: 'flex', flexWrap: 'wrap', gap: '16px', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 4px 12px rgba(15, 23, 42, 0.06)' }}>
+                <div>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: '1.05rem' }}>{adm.patient?.fullName}</strong>
+                    <span className="hd-status confirmed">{adm.patient?.patientId}</span>
+                    <span className="hd-status pending">{adm.admissionId}</span>
+                    {(() => {
+                      const overdueCount = (care.mar || []).filter((m) => m.status === 'scheduled' && m.scheduledTime && new Date(m.scheduledTime) < new Date()).length
+                      const escalatedCount = (care.vitals || []).filter((v) => v.escalatedToDoctor).length + (care.notes || []).filter((n) => n.escalatedToDoctor).length
+                      return (overdueCount > 0 || escalatedCount > 0) ? (
+                        <span className="hd-status" style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}>
+                          <AlertTriangle size={12} style={{ marginRight: 4 }} />
+                          {t('Clinical alerts')}: {overdueCount + escalatedCount}
+                        </span>
+                      ) : null
+                    })()}
+                  </div>
+                  <div className="muted-copy" style={{ marginTop: '4px' }}>
+                    {t('Ward / Bed')}: {adm.room?.roomNumber || '-'} / {adm.bed?.bedNumber || '-'} ({(adm.room?.category || adm.preferredCategory || '').replace(/_/g, ' ')}) · {t('Doctor')}: {adm.assignedDoctor?.fullName || '—'}
+                  </div>
+                  <div style={{ marginTop: '6px', color: (adm.allergies || []).length ? '#b91c1c' : '#475569', fontSize: '0.86rem', display: 'flex', gap: '6px', alignItems: 'center' }}>
+                    <ShieldAlert size={14} />
+                    {(adm.allergies || []).length > 0
+                      ? `${t('Allergies')}: ${adm.allergies.map((al) => `${al.substance}${al.severity ? ` (${al.severity})` : ''}`).join(', ')}`
+                      : t('No known allergies')}
+                  </div>
+                </div>
+                {canManageTeam && nurses.length > 0 && (
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span className="muted-copy">{t('Assigned nurses')}:</span>
+                    {nurses.map((n) => {
+                      const active = (adm.assignedNurses || []).some((an) => String(an._id) === String(n._id))
+                      return (
+                        <button key={n._id} type="button" className={active ? 'primary-btn' : 'secondary-btn'} style={{ padding: '4px 10px', fontSize: '0.82rem' }} onClick={() => assignNurse(n._id)}>
+                          <UserCheck size={12} /> {n.name}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="ws-tabs">
+                {[
+                  { id: 'vitals', label: t('Vitals & Allergies'), icon: Activity },
+                  { id: 'mar', label: t('Orders & MAR'), icon: Pill },
+                  { id: 'notes', label: t('Observations & Rounds'), icon: Stethoscope },
+                  { id: 'tasks', label: t('Care Tasks & Handover'), icon: ClipboardCheck },
+                  { id: 'records', label: t('Labs, Pharmacy & Discharge'), icon: AlertTriangle },
+                ].map((item) => {
+                  const Icon = item.icon
                   return (
-                    <button key={n._id} type="button" className={active ? 'primary-btn' : 'secondary-btn'} style={{ padding: '4px 10px', fontSize: '0.82rem' }} onClick={() => assignNurse(n._id)}>
-                      <UserCheck size={12} /> {n.name}
+                    <button key={item.id} type="button" className={`ws-tab ${tab === item.id ? 'active' : ''}`} onClick={() => setTab(item.id)}>
+                      <Icon size={14} /> {item.label}
                     </button>
                   )
                 })}
               </div>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {[
-              { id: 'vitals', label: t('Vitals & Allergies'), icon: Activity },
-              { id: 'mar', label: t('Orders & MAR'), icon: Pill },
-              { id: 'notes', label: t('Observations & Rounds'), icon: Stethoscope },
-              { id: 'tasks', label: t('Care Tasks & Handover'), icon: ClipboardCheck },
-              { id: 'records', label: t('Labs, Pharmacy & Discharge'), icon: AlertTriangle },
-            ].map((item) => {
-              const Icon = item.icon
-              return (
-                <button key={item.id} type="button" className={tab === item.id ? 'primary-btn' : 'secondary-btn'} onClick={() => setTab(item.id)}>
-                  <Icon size={14} /> {item.label}
-                </button>
-              )
-            })}
-          </div>
 
           {tab === 'vitals' && (
             <div className="hd-two-col">
@@ -439,17 +491,17 @@ export default function InpatientCareWorkspace({ initialAdmissionId = '', initia
                 {(care.marTasks || []).length === 0 ? <p className="hd-empty">{t('No scheduled medication doses.')}</p> : (
                   <div className="hd-list" style={{ marginTop: '10px' }}>
                     {care.marTasks.map((m) => (
-                      <div key={m._id} className="hd-appt-row">
+                      <div key={m._id} className="hd-appt-row" style={initialMarId && String(m._id) === String(initialMarId) ? { outline: '2px solid #087e8b', borderRadius: '8px', background: '#f0fdfa' } : undefined}>
                         <div className="hd-appt-main">
                           <b>{m.medicationName} {m.dose} · {m.scheduledSlot}</b>
                           <small>{m.route} · {m.instructions || '—'}{m.administeredBy ? ` · ${m.administeredBy.name}` : ''}{m.reason ? ` · ${m.reason}` : ''}</small>
                         </div>
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                           <span className={`hd-status ${m.status === 'given' ? 'confirmed' : 'pending'}`}>{m.status}</span>
-                          {m.status === 'scheduled' && (isNurse || role === 'hospital_admin') && (
+                          {['scheduled', 'delayed'].includes(m.status) && (isNurse || role === 'hospital_admin') && (
                             <>
                               <button type="button" className="primary-btn" style={{ padding: '4px 10px' }} onClick={() => recordMar(m._id, 'given')}>{t('Given')}</button>
-                              <button type="button" className="secondary-btn" style={{ padding: '4px 8px' }} onClick={() => recordMar(m._id, 'delayed')}>{t('Delayed')}</button>
+                              {m.status === 'scheduled' && <button type="button" className="secondary-btn" style={{ padding: '4px 8px' }} onClick={() => recordMar(m._id, 'delayed')}>{t('Delayed')}</button>}
                               <button type="button" className="secondary-btn" style={{ padding: '4px 8px' }} onClick={() => recordMar(m._id, 'withheld')}>{t('Withheld')}</button>
                               <button type="button" className="secondary-btn" style={{ padding: '4px 8px' }} onClick={() => recordMar(m._id, 'refused')}>{t('Refused')}</button>
                             </>
@@ -539,7 +591,7 @@ export default function InpatientCareWorkspace({ initialAdmissionId = '', initia
                 </form>
                 <div className="hd-list">
                   {handovers.map((h) => (
-                    <div key={h._id} className="hd-appt-row">
+                    <div key={h._id} className="hd-appt-row" style={initialHandoverId && String(h._id) === String(initialHandoverId) ? { outline: '2px solid #087e8b', borderRadius: '8px', background: '#f0fdfa' } : undefined}>
                       <div className="hd-appt-main">
                         <b>{h.shiftLabel} · {h.outgoingNurse?.name || 'Nurse'}</b>
                         <p style={{ margin: '4px 0' }}>{h.handoverNotes}</p>
@@ -603,6 +655,8 @@ export default function InpatientCareWorkspace({ initialAdmissionId = '', initia
           )}
         </>
       )}
+        </div>
+      </div>
     </div>
   )
 }

@@ -79,7 +79,13 @@ router.post('/login', [body('email').isEmail().normalizeEmail(), body('password'
   } catch (error) { return next(error) }
 })
 router.post('/logout', protect, async (req, res, next) => {
-  try { await AuditLog.create({ actor: req.user._id, hospital: req.user.hospital?._id, action: 'auth.logout', ip: req.ip }); clearCookie(res, req); return res.json({ success: true, message: 'Signed out' }) } catch (error) { return next(error) }
+  try {
+    const { revokeAllSubscriptionsForSubject } = require('../services/webPush')
+    await revokeAllSubscriptionsForSubject({ subjectType: 'staff', staffUserId: req.user._id, reason: 'logout' }).catch(() => {})
+    await AuditLog.create({ actor: req.user._id, hospital: req.user.hospital?._id, action: 'auth.logout', ip: req.ip })
+    clearCookie(res, req)
+    return res.json({ success: true, message: 'Signed out' })
+  } catch (error) { return next(error) }
 })
 router.get('/me', protect, (req, res) => res.json({ success: true, data: { user: publicUser(req.user) } }))
 router.put('/change-password', protect, [body('currentPassword').isString().notEmpty(), body('newPassword').isString().isLength({ min: 10, max: 128 })], async (req, res, next) => {

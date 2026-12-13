@@ -171,6 +171,33 @@ router.post('/offline-payments', protect, requirePermission('accounts:create'), 
   } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'Payment reference already recorded' }); if (/not payable|no payable|not found|already paid/.test(error.message)) return res.status(400).json({ success: false, message: error.message }); return next(error) }
 })
 
+router.get('/outstanding', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try {
+    const filter = hospitalFilter(req, req.query.hospitalId)
+    const Appointment = require('../models/Appointment')
+    const TestBooking = require('../models/TestBooking')
+    const DischargeRequest = require('../models/DischargeRequest')
+    const { DispensingEvent } = require('../models/Operations')
+    const [appts, tests, discharges, dispensings] = await Promise.all([
+      Appointment.find({ ...filter, bookingStatus: { $ne: 'cancelled' }, paymentStatus: { $ne: 'paid' }, consultationFee: { $gt: 0 } }).populate('patient', 'patientId fullName').populate('doctor', 'fullName').sort({ createdAt: -1 }).limit(50).lean(),
+      TestBooking.find({ ...filter, bookingStatus: { $nin: ['cancelled', 'rejected'] }, paymentStatus: { $ne: 'paid' } }).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).limit(50).lean(),
+      DischargeRequest.find({ ...filter, status: { $ne: 'rejected' }, 'billing.pendingAmount': { $gt: 0 } }).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).limit(50).lean(),
+      DispensingEvent.find({ ...filter, settledByDischarge: null, paymentStatus: { $in: ['pending', 'partially_paid'] } }).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).limit(50).lean(),
+    ])
+    const bills = [
+      ...appts.map((a) => ({ id: String(a._id), reference: a.appointmentId, serviceType: 'appointment', patient: a.patient, description: `Consultation · ${a.doctor?.fullName || a.appointmentId}`, amountPaise: Math.round(Number(a.consultationFee || 0) * 100), status: a.paymentStatus || 'pending', createdAt: a.createdAt })),
+      ...tests.map((t) => ({ id: String(t._id), reference: t.bookingId, serviceType: 'test_booking', patient: t.patient, description: `Medical tests · ${t.bookingId}`, amountPaise: Math.round((t.items || []).reduce((s, i) => s + Number(i.price || 0), 0) * 100), status: t.paymentStatus || 'pending', createdAt: t.createdAt })).filter((b) => b.amountPaise > 0),
+      ...discharges.map((d) => ({ id: String(d._id), reference: d.dischargeId, serviceType: 'discharge', patient: d.patient, description: `Discharge bill · ${d.dischargeId}`, amountPaise: Math.round(Number(d.billing?.pendingAmount || 0) * 100), status: 'pending', createdAt: d.createdAt })),
+      ...dispensings.map((p) => {
+        const tp = p.totalPaise > 0 ? p.totalPaise : Math.round(Number(p.totalAmount || 0) * 100)
+        const due = Math.max(0, tp - Number(p.returnedPaise || 0) - Number(p.amountPaidPaise || 0))
+        return { id: String(p._id), reference: p.receiptNumber, serviceType: 'pharmacy_sale', patient: p.patient, description: `Pharmacy · ${p.receiptNumber}`, amountPaise: due, status: p.paymentStatus || 'pending', createdAt: p.occurredAt || p.createdAt }
+      }).filter((b) => b.amountPaise > 0),
+    ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+    return res.json({ success: true, data: { bills } })
+  } catch (error) { return next(error) }
+})
+
 router.get('/expenses', protect, requirePermission('accounts:view'), async (req, res, next) => { try { const filter = hospitalFilter(req, req.query.hospitalId); if (req.query.status) filter.status = req.query.status; const page = Math.max(1, Number(req.query.page) || 1), limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25)); const [expenses, total] = await Promise.all([Expense.find(filter).populate('createdBy approvedBy', 'name').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Expense.countDocuments(filter)]); return res.json({ success: true, data: { expenses, pagination: { page, limit, total, pages: Math.ceil(total / limit) } } }) } catch (error) { return next(error) } })
 router.post('/expenses', protect, requirePermission('accounts:create'), [body('category').isString().trim().isLength({ min: 2, max: 80 }), body('amountPaise').isInt({ min: 1 }), body('description').isString().trim().isLength({ min: 3, max: 500 }), body('referenceNumber').isString().trim().isLength({ min: 3, max: 100 }), body('paymentMethod').isIn(['cash', 'bank_transfer', 'card', 'upi'])], async (req, res, next) => { try { if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid expense details' }); const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error }); const expense = await Expense.create({ ...req.body, hospital: scope.hospitalId, createdBy: req.user._id }); await recordAudit(req, { action: 'accounts.expense.create', hospital: scope.hospitalId, resource: 'Expense', resourceId: expense._id }); return res.status(201).json({ success: true, data: { expense } }) } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'Expense reference already recorded' }); return next(error) } })
 router.post('/expenses/:id/approve', protect, requireAnyPermission('accounts:approve', 'accounts:manage'), async (req, res, next) => { const session = await mongoose.startSession(); try { const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error }); let expense; await session.withTransaction(async () => { expense = await Expense.findOne({ _id: req.params.id, hospital: scope.hospitalId, status: 'requested' }).session(session); if (!expense) throw Object.assign(new Error('Expense request not found'), { status: 404 }); expense.status = 'approved'; expense.approvedBy = req.user._id; await expense.save({ session }); await LedgerEntry.create([{ hospital: expense.hospital, entryId: `LED-${crypto.randomUUID()}`, entryType: 'expense_recorded', referenceId: expense._id, transactionReference: expense.referenceNumber, paymentMethod: expense.paymentMethod, status: expense.status, debitPaise: expense.amountPaise, amountPaise: expense.amountPaise, currency: 'INR', description: `${expense.category}: ${expense.description}`, createdBy: req.user._id }], { session }) }); await recordAudit(req, { action: 'accounts.expense.approve', hospital: scope.hospitalId, resource: 'Expense', resourceId: expense._id }); return res.json({ success: true, data: { expense } }) } catch (error) { return next(error) } finally { await session.endSession() } })
@@ -320,10 +347,29 @@ router.get('/reconciliation/exceptions', protect, requirePermission('accounts:vi
   try {
     const filter = { ...hospitalFilter(req, req.query.hospitalId), 'timeline.status': 'reconciliation_exception' }
     const rows = await Payment.find(filter).populate('patient', 'patientId fullName').sort({ updatedAt: -1 }).limit(100).lean()
-    const exceptions = rows.map((p) => ({
-      ...p,
-      resolved: (p.timeline || []).some((e) => e.status === 'reconciliation_resolved'),
-    }))
+    const paymentIds = rows.map((p) => p._id)
+    const refunds = paymentIds.length ? await Refund.find({ payment: { $in: paymentIds } }).select('payment amountPaise status').lean() : []
+    const refundsByPayment = new Map()
+    for (const r of refunds) {
+      const k = String(r.payment)
+      if (!refundsByPayment.has(k)) refundsByPayment.set(k, [])
+      refundsByPayment.get(k).push(r)
+    }
+    const exceptions = rows.map((p) => {
+      const resolved = (p.timeline || []).some((e) => e.status === 'reconciliation_resolved')
+      const pRefunds = refundsByPayment.get(String(p._id)) || []
+      const processedRefundPaise = pRefunds.filter((r) => r.status === 'processed').reduce((sum, r) => sum + (r.amountPaise || 0), 0)
+      const pendingRefundPaise = pRefunds.filter((r) => ['requested', 'approved', 'processing'].includes(r.status)).reduce((sum, r) => sum + (r.amountPaise || 0), 0)
+      const resolutionState = resolved ? 'resolved' : processedRefundPaise > 0 && processedRefundPaise < (p.amountPaise || 0) ? 'partially_resolved' : pendingRefundPaise > 0 ? 'processing' : 'pending'
+      return {
+        ...p,
+        resolved,
+        processedRefundPaise,
+        pendingRefundPaise,
+        unresolvedAmountPaise: resolved ? 0 : Math.max(0, (p.amountPaise || 0) - processedRefundPaise),
+        resolutionState,
+      }
+    })
     return res.json({ success: true, data: { exceptions } })
   } catch (error) { return next(error) }
 })
@@ -340,7 +386,48 @@ router.post('/reconciliation/exceptions/:paymentId/resolve', protect, requirePer
     if ((payment.timeline || []).some((e) => e.status === 'reconciliation_resolved')) {
       return res.status(409).json({ success: false, message: 'Reconciliation exception is already resolved' })
     }
-    payment.timeline.push({ status: 'reconciliation_resolved', source: 'accounts_review', note: `${req.body.resolution}: ${req.body.note.trim()}` })
+    const resolution = req.body.resolution
+    const txRefs = [payment.paymentId, payment.transactionId, payment.gatewayPaymentId].filter(Boolean)
+    if (resolution === 'refunded') {
+      const processedRefunds = await Refund.find({ hospital: payment.hospital, payment: payment._id, status: 'processed' }).select('amountPaise').lean()
+      const processedTotal = processedRefunds.reduce((sum, r) => sum + (r.amountPaise || 0), 0)
+      if (processedTotal <= 0 && payment.status !== 'refunded') {
+        return res.status(409).json({ success: false, message: 'Cannot mark as refunded without a confirmed processed refund record' })
+      }
+      if (processedTotal < (payment.amountPaise || 0) && payment.status !== 'refunded') {
+        return res.status(409).json({ success: false, message: 'Partial refund leaves an unresolved amount; process the full refund or record a credit/adjustment for the remainder' })
+      }
+    } else if (resolution === 'credited') {
+      const creditEntries = await LedgerEntry.find({
+        hospital: payment.hospital,
+        creditPaise: { $gt: 0 },
+        entryType: { $in: ['refund_issued', 'adjustment'] },
+        $or: [
+          { referenceId: payment._id },
+          ...(txRefs.length ? [{ originalTransactionReference: { $in: txRefs } }] : []),
+        ],
+      }).select('creditPaise').lean()
+      const totalCreditPaise = creditEntries.reduce((sum, e) => sum + (e.creditPaise || 0), 0)
+      if (totalCreditPaise <= 0) {
+        return res.status(409).json({ success: false, message: 'Cannot mark as credited without a corresponding credit ledger entry' })
+      }
+      if (totalCreditPaise < (payment.amountPaise || 0)) {
+        return res.status(409).json({ success: false, message: 'Credit ledger entry amount is insufficient to resolve this exception' })
+      }
+    } else if (resolution === 'adjusted') {
+      const hasAdjustment = await LedgerEntry.exists({
+        hospital: payment.hospital,
+        entryType: 'adjustment',
+        $or: [
+          { referenceId: payment._id },
+          ...(txRefs.length ? [{ originalTransactionReference: { $in: txRefs } }] : []),
+        ],
+      })
+      if (!hasAdjustment) {
+        return res.status(409).json({ success: false, message: 'Cannot mark as adjusted without a corresponding adjustment ledger entry' })
+      }
+    }
+    payment.timeline.push({ status: 'reconciliation_resolved', source: 'accounts_review', note: `${resolution}: ${req.body.note.trim()}` })
     await payment.save()
     await recordAudit(req, { action: 'accounts.reconciliation.resolved', hospital: payment.hospital, resource: 'Payment', resourceId: payment._id })
     return res.json({ success: true, data: { payment } })

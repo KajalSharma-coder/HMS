@@ -10,6 +10,8 @@ import { getPortalMessages } from '../i18n/portal'
 import { loadLanguagePreference, saveLanguagePreference, formatCurrency, formatDateTime, formatNumber, translate } from '../i18n/messages'
 import { themes } from '../customization/presets'
 import { readableText } from '../customization/colors'
+import { PushNotificationsControl } from './PushNotificationsControl'
+import { unsubscribeCurrentDevice } from '../utils/webPush'
 import './PatientPortal.css'
 
 const lifecycleServices = [
@@ -908,6 +910,12 @@ export default function PatientPortal() {
   }
 
   function logout() {
+    if (token && slug) {
+      const auth = { Authorization: `Bearer ${token}` }
+      void unsubscribeCurrentDevice()
+        .then((ep) => ep && api.delete(`/notifications/portal/${slug}/push/subscribe`, { headers: auth, data: { endpoint: ep } }))
+        .catch(() => {})
+    }
     setToken('')
     setPatientId('')
     setRegisteredId('')
@@ -980,6 +988,17 @@ export default function PatientPortal() {
         <button className="portal-language" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}>
           <Languages size={17} />{lang === 'en' ? 'हिन्दी' : 'English'}
         </button>
+        {token && (
+          <button
+            type="button"
+            className="portal-language"
+            onClick={() => setStep('communications')}
+            aria-label={t.communicationPreferences}
+          >
+            <Bell size={16} />
+            {notificationHistory.length > 0 && <span style={{ fontWeight: 700, fontSize: 12 }}>{notificationHistory.length}</span>}
+          </button>
+        )}
         {token && (
           <button className="portal-logout" onClick={() => setLogoutConfirmOpen(true)} aria-label={lang === 'hi' ? 'लॉग आउट' : 'Log out'}>
             <LogOut size={16} /><span>{lang === 'hi' ? 'लॉग आउट' : 'Log out'}</span>
@@ -1414,6 +1433,9 @@ export default function PatientPortal() {
           <p>{t.communicationPreferencesHelp}</p>
           {communicationsLoading ? <p className="portal-message" role="status">{t.loadingPreferences}</p> : communicationsFeedback?.reason === 'load' ? <p className="portal-message" role="alert">{t.preferencesLoadFailed}</p> : (
             <>
+              <div style={{ marginBottom: 14 }}>
+                <PushNotificationsControl mode="patient" slug={slug} authHeaders={{ Authorization: `Bearer ${token}` }} lang={lang} />
+              </div>
               <form className="portal-form portal-communications-form" onSubmit={saveNotificationPreferences}>
                 <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.email)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, email: e.target.checked })} />{lang === 'hi' ? 'ईमेल सूचनाएं' : 'Email notifications'}</label>
                 <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.whatsapp)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsapp: e.target.checked })} />{t.whatsappNotifications}</label>

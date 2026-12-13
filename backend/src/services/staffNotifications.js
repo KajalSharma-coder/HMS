@@ -11,6 +11,9 @@ const serviceEventMap = {
   payment: 'staff_payment',
   pharmacy: 'staff_pharmacy',
   activation: 'staff_activation',
+  hr: 'staff_hr',
+  task: 'staff_hr',
+  announcement: 'staff_admin_alert',
 }
 
 async function resolveVerifiedStaffRecipients({ hospitalId, recipientUser, targetRoles = [] }) {
@@ -18,14 +21,13 @@ async function resolveVerifiedStaffRecipients({ hospitalId, recipientUser, targe
     const user = await User.findOne({ _id: recipientUser, hospital: hospitalId, isActive: true })
       .select('_id name employeeId mobile email role')
       .lean()
-    return user && (user.mobile || user.email) ? [user] : []
+    return user ? [user] : []
   }
   if (!Array.isArray(targetRoles) || !targetRoles.length) return []
   return User.find({
     hospital: hospitalId,
     isActive: true,
     role: { $in: targetRoles },
-    $or: [{ mobile: { $exists: true, $ne: '' } }, { email: { $exists: true, $ne: '' } }],
   })
     .select('_id name employeeId mobile email role')
     .limit(10)

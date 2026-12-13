@@ -46,7 +46,7 @@ const statusTone = {
 const titleFromKey = (value) => String(value || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 const slugifyCategory = (label) => String(label || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 38) || `ward_${Date.now().toString(36)}`
 
-export default function AdmissionDischargePage({ initialTab = 'overview', initialOpenWizard = false, initialStatus = '' }) {
+export default function AdmissionDischargePage({ initialTab = 'overview', initialOpenWizard = false, initialStatus = '', initialAdmissionId = '', initialDischargeId = '' }) {
   const { user } = useAuth()
   const { config, t } = useCustomization()
   const superAdmin = user?.role === 'super_admin'
@@ -87,10 +87,10 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const [busy, setBusy] = useState(false)
 
   // Filters
-  const [admSearch, setAdmSearch] = useState('')
+  const [admSearch, setAdmSearch] = useState(initialAdmissionId || '')
   const [admStatus, setAdmStatus] = useState(initialStatus)
-  const [disSearch, setDisSearch] = useState('')
-  const [disQueue, setDisQueue] = useState('requested')
+  const [disSearch, setDisSearch] = useState(initialDischargeId || '')
+  const [disQueue, setDisQueue] = useState(initialDischargeId ? 'all' : 'requested')
   const [selectedRoomId, setSelectedRoomId] = useState('')
 
   // Modals

@@ -21,9 +21,12 @@ const pharmacyError = (error, fallback) => {
 }
 
 const endpoint = {
-  Pharmacy: '/operations/medicines', 'Medicine Directory': '/operations/medicines', Dispensing: '/operations/dispensings',
-  Suppliers: '/operations/suppliers', 'Purchase Orders': '/operations/purchase-orders', Warehouses: '/operations/warehouses',
-  Inventory: '/operations/stock', 'Stock Transfers': '/operations/transfers', 'Financial Reports': '/operations/reports/financial',
+  Pharmacy: '/operations/medicines', 'Medicine Directory': '/operations/medicines', 'Medicine Availability': '/operations/medicines',
+  Prescriptions: '/operations/prescriptions', Dispensing: '/operations/dispensings', 'Pharmacy Bills': '/operations/dispensings',
+  Returns: '/operations/dispensings', 'Pharmacy Stock Requests': '/operations/stock-requests', 'Inventory Stock Requests': '/operations/stock-requests',
+  Suppliers: '/operations/suppliers', 'Purchase Orders': '/operations/purchase-orders', 'Goods Receipt': '/operations/purchase-orders',
+  Warehouses: '/operations/warehouses', Inventory: '/operations/stock', 'Expiry Alerts': '/operations/stock',
+  'Stock Movements': '/operations/movements', 'Stock Transfers': '/operations/transfers', 'Financial Reports': '/operations/reports/financial',
   'Hospital Analytics': '/operations/analytics', 'Audit Logs': '/operations/audit', 'General Inventory': '/operations/inventory-items',
 }
 const titleCase = (value) => { const label = String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()); return tr(label) }
@@ -40,7 +43,7 @@ const auditError = (error, fallback) => {
   return auditApiErrors.has(message) ? tr(message) : tr(fallback)
 }
 
-export default function OperationsPage({ view }) {
+export default function OperationsPage({ view, navIntent = null }) {
   const { user } = useAuth()
   const { config } = useCustomization()
   const language = config.language
@@ -51,7 +54,7 @@ export default function OperationsPage({ view }) {
   const [hospitalId, setHospitalId] = useState(user?.hospital?.id || '')
   const [items, setItems] = useState([])
   const [data, setData] = useState(null)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(navIntent?.receiptNumber || navIntent?.orderNumber || '')
   const [statusFilter, setStatusFilter] = useState('')
   const [page, setPage] = useState(1)
   const [pageInfo, setPageInfo] = useState({ total: 0, limit: 25 })
@@ -64,13 +67,17 @@ export default function OperationsPage({ view }) {
   const [form, setForm] = useState({})
   const [editing, setEditing] = useState(null)
   const [dispenseRefresh, setDispenseRefresh] = useState(0)
+  const [returnTarget, setReturnTarget] = useState(null)
+  const [returnForm, setReturnForm] = useState({ medicine: '', quantity: '1', reason: '' })
+  const [reqCreate, setReqCreate] = useState({ medicine: '', requestedQuantity: '10', reason: '' })
+  const [reqMedicines, setReqMedicines] = useState([])
   const [busy, setBusy] = useState(false)
   const path = endpoint[view]
   const analytics = view === 'Hospital Analytics'
   const financial = view === 'Financial Reports'
   const audit = view === 'Audit Logs'
-  const pharmacyView = ['Pharmacy', 'Medicine Directory', 'Dispensing'].includes(view)
-  const inventoryView = ['Inventory', 'General Inventory', 'Stock Transfers', 'Warehouses'].includes(view)
+  const pharmacyView = ['Pharmacy', 'Prescriptions', 'Medicine Directory', 'Medicine Availability', 'Dispensing', 'Pharmacy Bills', 'Returns', 'Pharmacy Stock Requests'].includes(view)
+  const inventoryView = ['Inventory', 'General Inventory', 'Inventory Stock Requests', 'Purchase Orders', 'Goods Receipt', 'Suppliers', 'Stock Movements', 'Expiry Alerts', 'Stock Transfers', 'Warehouses'].includes(view)
 
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => { if (isSuperAdmin) hospitalService.getHospitals({ limit: 100 }).then(({ data }) => { const list=data.data?.hospitals||[];setHospitals(list);if(!hospitalId&&list[0]&&view!=='Hospital Analytics')setHospitalId(list[0]._id) }).catch(() => setError(financial ? pharmacyError({ message: 'Unable to load hospitals.' }, 'Unable to load hospitals.') : audit ? auditError({ message: 'Unable to load hospitals.' }, 'Unable to load hospitals.') : 'Unable to load hospitals.')) }, [isSuperAdmin, view, hospitalId, financial, audit])
@@ -90,6 +97,12 @@ export default function OperationsPage({ view }) {
   }, [path, start, end, search, page, hospitalId, isSuperAdmin, analytics, financial, period, audit, auditFilters, statusFilter, pharmacyView, inventoryView])
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => { load() }, [load])
+  useEffect(() => {
+    if (view !== 'Pharmacy Stock Requests') return
+    api.get('/operations/medicines', hospitalId ? { params: { hospital: hospitalId, limit: 100 } } : { params: { limit: 100 } })
+      .then((r) => setReqMedicines((r.data.items || []).filter((m) => m.isActive !== false)))
+      .catch(() => {})
+  }, [view, hospitalId])
 
   async function create(event) {
     event.preventDefault(); setBusy(true)
@@ -99,7 +112,7 @@ export default function OperationsPage({ view }) {
         const resource = view === 'Suppliers' ? 'suppliers' : view === 'Warehouses' ? 'warehouses' : view === 'General Inventory' ? 'inventory-items' : 'medicines'
         await api.patch(`/operations/${resource}/${editing._id}`, payload)
       }
-      else if (view === 'Medicine Directory' || view === 'Pharmacy') await api.post('/operations/medicines', { ...payload, sellingPrice: Number(payload.sellingPrice), purchasePrice: Number(payload.purchasePrice || 0) })
+      else if (view === 'Medicine Directory' || view === 'Medicine Availability' || view === 'Pharmacy') await api.post('/operations/medicines', { ...payload, sellingPrice: Number(payload.sellingPrice), purchasePrice: Number(payload.purchasePrice || 0) })
       else if (view === 'Suppliers') await api.post('/operations/suppliers', payload)
       else if (view === 'Warehouses') await api.post('/operations/warehouses', payload)
       else if (view === 'General Inventory') await api.post('/operations/inventory-items', payload)
@@ -125,11 +138,71 @@ export default function OperationsPage({ view }) {
     try { await api.post('/operations/dispensings', { prescriptionId: item._id, ...(itemSelection ? { items: itemSelection } : {}), ...(hospitalId ? { hospital: hospitalId } : {}) }, { headers: { 'Idempotency-Key': crypto.randomUUID() } }); setDispenseRefresh(v=>v+1); await load() }
     catch (e) { setError(pharmacyError(e, 'Dispensing failed.')) }
   }
+  async function downloadDispenseReceipt(disp) {
+    try {
+      const { data: blob } = await api.get(`/operations/dispensings/${disp._id}/receipt`, { responseType: 'blob' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${disp.receiptNumber || 'receipt'}.pdf`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (e) { setError(pharmacyError(e, 'Receipt download failed.')) }
+  }
+  async function submitReturn(e) {
+    e.preventDefault()
+    if (!returnTarget) return
+    setBusy(true); setError('')
+    try {
+      await api.post(`/operations/dispensings/${returnTarget._id}/returns`, {
+        medicine: returnForm.medicine,
+        quantity: Number(returnForm.quantity),
+        reason: returnForm.reason.trim(),
+        ...(hospitalId ? { hospital: hospitalId } : {}),
+      }, { headers: { 'Idempotency-Key': crypto.randomUUID() } })
+      toast.success(tr('Return recorded and quarantined'))
+      setReturnTarget(null)
+      setReturnForm({ medicine: '', quantity: '1', reason: '' })
+      await load()
+    } catch (err) { setError(pharmacyError(err, 'Return failed.')) }
+    finally { setBusy(false) }
+  }
+  async function submitPharmacyStockRequest(e) {
+    e.preventDefault()
+    const qty = Number(reqCreate.requestedQuantity)
+    if (!reqCreate.medicine || !Number.isInteger(qty) || qty < 1) { setError(tr('Select medicine and positive whole quantity.')); return }
+    setBusy(true); setError('')
+    try {
+      await api.post('/operations/stock-requests', {
+        medicine: reqCreate.medicine,
+        requestedQuantity: qty,
+        reason: reqCreate.reason.trim() || 'Pharmacy replenishment request',
+        ...(hospitalId ? { hospital: hospitalId } : {}),
+      })
+      toast.success(tr('Stock request sent'))
+      setReqCreate({ medicine: '', requestedQuantity: '10', reason: '' })
+      await load()
+    } catch (err) { setError(pharmacyError(err, 'Could not submit stock request.')) }
+    finally { setBusy(false) }
+  }
 
   const fields = view === 'Suppliers' ? [['name','Supplier name'],['contactPerson','Contact person'],['phone','Phone'],['email','Email'],['address','Address'],['gstin','GSTIN'],['notes','Notes']] : view === 'Warehouses' ? [['name','Location name'],['code','Code'],['type','Type'],['address','Address']] : view === 'General Inventory' ? [['code','Code'],['name','Item name'],['type','Type'],['category','Category'],['unit','Unit'],['minimumStock','Minimum stock'],['reorderLevel','Reorder level']] : [['code','Medicine code'],['name','Medicine name'],['genericName','Generic name'],['brand','Brand'],['category','Category'],['manufacturer','Manufacturer'],['dosageForm','Dosage form'],['strength','Strength'],['unit','Unit'],['purchasePrice','Purchase price'],['sellingPrice','Selling price'],['minimumStock','Minimum stock'],['reorderLevel','Reorder level'],['taxRate','Configured tax rate']]
-  const canCreate = ['Medicine Directory','Pharmacy','Suppliers','Warehouses','General Inventory'].includes(view)
-  const rows = items.filter((item) => !search || JSON.stringify(item).toLowerCase().includes(search.toLowerCase()))
-  const columns = audit ? ['When','User','Action','Module','Reference'] : view === 'Inventory' ? ['Medicine','Batch','Warehouse','Available','Expiry','Status'] : view === 'Dispensing' ? ['Receipt','Patient','Items','Total','Dispensed'] : view === 'Purchase Orders' ? ['Order','Supplier','Status','Items','Created','Actions'] : view === 'Stock Transfers' ? ['Transfer','Medicine','Source → destination','Quantity','Status'] : view === 'General Inventory' ? ['Item','Code / type','Available by location','Status','Actions'] : ['Name','Code / details','Status','Actions']
+  const canCreate = ['Medicine Directory','Medicine Availability','Pharmacy','Suppliers','Warehouses','General Inventory'].includes(view)
+  const baseRows = view === 'Expiry Alerts'
+    ? items.filter((b) => b.expired || b.nearExpiry || b.stockStatus === 'low_stock')
+    : view === 'Goods Receipt'
+      ? items.filter((po) => ['submitted', 'partially_received'].includes(po.status))
+      : items
+  const rows = baseRows.filter((item) => !search || JSON.stringify(item).toLowerCase().includes(search.toLowerCase()))
+  const hideMainTable = ['Prescriptions', 'Pharmacy Stock Requests', 'Inventory Stock Requests'].includes(view)
+  const columns = audit ? ['When','User','Action','Module','Reference']
+    : ['Inventory', 'Expiry Alerts'].includes(view) ? ['Medicine','Batch','Warehouse','Available','Expiry','Status']
+    : view === 'Stock Movements' ? ['When','Medicine','Kind','Change','Warehouse','Reason']
+    : ['Dispensing', 'Pharmacy Bills', 'Returns'].includes(view) ? ['Receipt','Patient','Items','Total','Dispensed','Actions']
+    : ['Purchase Orders', 'Goods Receipt'].includes(view) ? ['Order','Supplier','Status','Items','Created']
+    : view === 'Stock Transfers' ? ['Transfer','Medicine','Source → destination','Quantity','Status']
+    : view === 'General Inventory' ? ['Item','Code / type','Available by location','Status','Actions']
+    : ['Name','Code / details','Status','Actions']
   return <section className={`panel${analytics ? ' analytics-page' : ''}`} style={{ padding: 24, minHeight: 480 }}>
     <div className="panel-header"><div><h2>{tr(view)}</h2><p>{tr(analytics ? 'Hospital level operational indicators' : financial ? 'Database-only financial report; pharmacy purchases are received purchase orders, separate from the Accounts ledger.' : audit ? 'Append-only activity. Sensitive fields are redacted.' : 'Hospital scoped operations and immutable stock history.')}</p></div>{(financial||audit)&&<button className="btn-secondary" onClick={async()=>{try{const {data}=await api.get(path,{params:{start,end,period,hospital:hospitalId,format:'csv',...(audit?auditFilters:{})},responseType:'blob'});const url=URL.createObjectURL(data);const a=document.createElement('a');a.href=url;a.download=`${audit?'audit-log':'financial-report'}.csv`;a.click();URL.revokeObjectURL(url)}catch(e){setError(audit ? auditError(e, 'Export failed.') : financial ? pharmacyError(e, 'Export failed.') : tr(e.response?.data?.message||'Export failed.'))}}}>{tr("Export CSV")}</button>}</div>
     {isSuperAdmin && <div className="ops-filter-row"><label className="ops-date-label">{tr("Hospital")} <select className="ops-field" value={hospitalId} onChange={e=>setHospitalId(e.target.value)}><option value="">{analytics ? tr('All hospitals') : tr('Select a hospital')}</option>{hospitals.map(h=><option key={h._id} value={h._id}>{h.name}</option>)}</select></label></div>}
@@ -139,10 +212,45 @@ export default function OperationsPage({ view }) {
     {canCreate && <form onSubmit={create} onInvalid={(event)=>{if(pharmacyView || inventoryView){event.preventDefault();setError(tr('Required field'))}}} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 20 }}>{fields.map(([key,label]) => key==='type'&&view==='General Inventory' ? <select className="ops-field" key={key} aria-label={tr(label)} value={form[key]||''} onChange={e=>setForm({...form,[key]:e.target.value})} required><option value="">{tr("Inventory type")}</option>{[['medical_consumable','Medical consumable'],['laboratory_supply','Laboratory supply'],['general_supply','General supply'],['equipment_asset','Equipment / asset']].map(([v,l])=><option key={v} value={v}>{tr(l)}</option>)}</select> : <input className="ops-field" key={key} aria-label={tr(label)} placeholder={tr(label)} type={key==='email'?'email':(['purchasePrice','sellingPrice','taxRate','minimumStock','reorderLevel'].includes(key)?'number':'text')} step={pharmacyView&&['purchasePrice','sellingPrice','taxRate'].includes(key)?'0.01':undefined} min={['purchasePrice','sellingPrice','taxRate','minimumStock','reorderLevel'].includes(key)?0:undefined} value={form[key] ?? ''} onChange={e => setForm({ ...form, [key]: e.target.value })} required={['name','code','sellingPrice'].includes(key)} />)}<button className="primary-btn" disabled={busy}>{busy ? tr('Saving…') : editing ? tr('Save changes') : tr(view === 'Suppliers' ? 'Add supplier' : view === 'Warehouses' ? 'Add location' : view === 'General Inventory' ? 'Add item' : 'Add medicine')}</button>{editing&&<button type="button" className="btn-secondary" onClick={()=>{setEditing(null);setForm({})}}>{tr("Cancel edit")}</button>}</form>}
     {!analytics && !financial && <div className="ops-filter-row"><input className="ops-field" aria-label={tr("Search records")} placeholder={tr("Search records")} value={search} onChange={e => {setSearch(e.target.value);setPage(1)}} style={{ minWidth: 260, maxWidth: 360 }} />{['Suppliers','Warehouses','General Inventory'].includes(view)&&<select className="ops-field" aria-label={tr("Filter active status")} value={statusFilter} onChange={e=>{setStatusFilter(e.target.value);setPage(1)}}><option value="">{tr("All statuses")}</option><option value="active">{tr("Active")}</option><option value="inactive">{tr("Inactive")}</option></select>}</div>}
     {error && <div role="alert" style={{ color: '#a11', padding: 12 }}>{error}</div>}
-    {loading ? <p role={pharmacyView || inventoryView || analytics || audit ? 'status' : undefined}>{tr("Loading…")}</p> : analytics ? <Analytics data={data} language={language} timeZone={timeZone} currency={currency} /> : financial ? <Financial data={data} language={language} timeZone={timeZone} currency={currency} /> : <div className="ops-table-wrap"><table className="ops-table"><thead><tr>{columns.map(x => <th key={x}>{tr(x)}</th>)}</tr></thead><tbody>{rows.map(item => <tr key={item._id}>{view === 'Audit Logs' ? <><td>{shortDate(item.createdAt, language, timeZone)}</td><td>{item.actor?.name || '—'}</td><td>{item.action ? tr(item.action) : '—'}</td><td>{auditResourceLabel(item.resource)}</td><td><details className="ops-details"><summary>{item.resourceId||tr('Details')}</summary><pre>{JSON.stringify(item.metadata||{},null,2)}</pre></details></td></> : view === 'Inventory' ? <><td>{item.medicine?.name}</td><td>{item.batchNumber}</td><td>{item.warehouse?.name}</td><td>{formatNumber(item.availableQuantity, language)}</td><td>{shortDate(item.expiryDate, language, timeZone)}</td><td>{titleCase(item.stockStatus)}</td></> : view === 'Dispensing' ? <><td>{item.receiptNumber}</td><td>{item.patient?.patientId}</td><td>{formatNumber(item.items?.length || 0, language)}</td><td>{formatCurrency(item.totalAmount, language, currency)} · {tr(item.paymentStatus || 'pending')}</td><td>{shortDate(item.occurredAt||item.createdAt, language, timeZone)}</td></> : view === 'Purchase Orders' ? <><td>{item.orderNumber}</td><td>{item.supplier?.name}</td><td>{tr(({ draft: 'Draft', submitted: 'Submitted', partially_received: 'Partially Received', received: 'Received', cancelled: 'Cancelled' })[item.status] || item.status)}</td><td>{formatNumber(item.items?.length || 0, language)}</td><td>{shortDate(item.createdAt, language, timeZone)}</td></> : view === 'Stock Transfers' ? <><td>{item.transferNumber}</td><td>{item.medicine?.name}</td><td>{item.source?.name} → {item.destination?.name}</td><td>{formatNumber(item.quantity, language)}</td><td>{titleCase(item.status)}</td></> : <><td>{item.name}</td><td>{item.code || item.email || item.phone || item.type || item.genericName || item._id}</td><td>{view === 'General Inventory' ? (item.stock || []).map(stock => `${stock.warehouse?.name || tr('Warehouse')}: ${formatNumber(stock.quantity, language)}`).join(' · ') || tr('No stock') : tr(item.isActive === false ? 'Inactive' : 'Active')}</td><td>{['Suppliers','Warehouses','General Inventory','Medicine Directory','Pharmacy'].includes(view) && <div className="admin-actions-row"><button className="admin-action-btn" onClick={()=>beginEdit(item)}>{tr("Edit")}</button><button className="admin-action-btn" onClick={()=>updateStatus(item)}>{tr(item.isActive ? 'Deactivate' : 'Activate')}</button></div>}</td></>}</tr>)}</tbody></table>{!rows.length && <p style={{ padding: 20 }}>{tr("No records found.")}</p>}</div>}
-    {!analytics&&!financial&&pageInfo.total>pageInfo.limit&&<div style={{display:'flex',justifyContent:'flex-end',gap:12,alignItems:'center',marginTop:14}}><span>{(pharmacyView || audit) ? tr('Page {page} of {pages}', { page: formatNumber(page, language), pages: formatNumber(Math.ceil(pageInfo.total/pageInfo.limit), language) }) : `Page ${page} of ${Math.ceil(pageInfo.total/pageInfo.limit)}`}</span><button className="btn-secondary" disabled={page<=1} onClick={()=>setPage(n=>n-1)}>{tr("Previous")}</button><button className="btn-secondary" disabled={page>=Math.ceil(pageInfo.total/pageInfo.limit)} onClick={()=>setPage(n=>n+1)}>{tr("Next")}</button></div>}
-    {view === 'Dispensing' && !loading && <div style={{ marginTop: 20 }}><h3>{tr("Eligible prescriptions")}</h3><PrescriptionQueue onDispense={dispense} hospitalId={hospitalId} refresh={dispenseRefresh} /><PrescriptionAuthoring user={user} hospitalId={hospitalId} onSaved={load} /></div>}
-    {['Purchase Orders','Stock Transfers','Inventory','General Inventory'].includes(view) && <OperationsWorkflow view={view} rows={items} onDone={load} hospitalId={hospitalId} />}
+    <div className="ws-header" style={{ marginBottom: 14 }}>
+      <div>
+        <span className="ws-eyebrow">{tr(pharmacyView ? 'Pharmacy workspace' : inventoryView ? 'Inventory & procurement workspace' : 'Hospital operations')}</span>
+        <h2 style={{ margin: '2px 0 0', fontSize: 18 }}>{tr(view)}</h2>
+      </div>
+    </div>
+    {['Prescriptions', 'Dispensing'].includes(view) && !loading && <div className="ws-panel" style={{ marginBottom: 18 }}><h3 style={{ marginTop: 0 }}>{tr("Eligible prescriptions")}</h3><PrescriptionQueue onDispense={dispense} hospitalId={hospitalId} refresh={dispenseRefresh} /><PrescriptionAuthoring user={user} hospitalId={hospitalId} onSaved={load} /></div>}
+    {view === 'Pharmacy Stock Requests' && (
+      <div className="ws-panel" style={{ marginBottom: 18 }}>
+        <form onSubmit={submitPharmacyStockRequest} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
+          <select required aria-label={tr('Medicine')} value={reqCreate.medicine} onChange={(e) => setReqCreate({ ...reqCreate, medicine: e.target.value })}>
+            <option value="">{tr('Select medicine')}</option>
+            {reqMedicines.map((m) => <option key={m._id} value={m._id}>{m.name} ({m.code})</option>)}
+          </select>
+          <input type="number" min="1" required aria-label={tr('Requested quantity')} value={reqCreate.requestedQuantity} onChange={(e) => setReqCreate({ ...reqCreate, requestedQuantity: e.target.value })} style={{ width: 110 }} />
+          <input placeholder={tr('Reason')} value={reqCreate.reason} onChange={(e) => setReqCreate({ ...reqCreate, reason: e.target.value })} style={{ flex: '1 1 200px' }} />
+          <button type="submit" className="primary-btn" disabled={busy}>{tr('Request stock')}</button>
+        </form>
+        <StockRequestsPanel hospitalId={hospitalId} user={user} onDone={load} />
+      </div>
+    )}
+    {view === 'Inventory Stock Requests' && <StockRequestsPanel hospitalId={hospitalId} user={user} onDone={load} />}
+    {returnTarget && (
+      <form onSubmit={submitReturn} className="ws-panel" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16 }}>
+        <strong>{tr('Return items')}: {returnTarget.receiptNumber}</strong>
+        <select required aria-label={tr('Medicine')} value={returnForm.medicine} onChange={(e) => setReturnForm({ ...returnForm, medicine: e.target.value })}>
+          <option value="">{tr('Select medicine')}</option>
+          {(returnTarget.items || []).map((line) => <option key={line.medicine} value={line.medicine}>{line.medicineName || line.medicine} ({tr('Dispensed')}: {line.quantity})</option>)}
+        </select>
+        <input type="number" min="1" required aria-label={tr('Quantity')} value={returnForm.quantity} onChange={(e) => setReturnForm({ ...returnForm, quantity: e.target.value })} style={{ width: 100 }} />
+        <input required minLength={3} placeholder={tr('Return reason')} value={returnForm.reason} onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })} style={{ flex: '1 1 200px' }} />
+        <button type="submit" className="primary-btn" disabled={busy}>{tr('Confirm return')}</button>
+        <button type="button" className="btn-secondary" onClick={() => setReturnTarget(null)}>{tr('Cancel')}</button>
+      </form>
+    )}
+    {hideMainTable ? null : loading ? <p role={pharmacyView || inventoryView || analytics || audit ? 'status' : undefined}>{tr("Loading…")}</p> : analytics ? <Analytics data={data} language={language} timeZone={timeZone} currency={currency} /> : financial ? <Financial data={data} language={language} timeZone={timeZone} currency={currency} /> : <div className="ops-table-wrap"><table className="ops-table"><thead><tr>{columns.map(x => <th key={x}>{tr(x)}</th>)}</tr></thead><tbody>{rows.map(item => <tr key={item._id}>{view === 'Audit Logs' ? <><td>{shortDate(item.createdAt, language, timeZone)}</td><td>{item.actor?.name || '—'}</td><td>{item.action ? tr(item.action) : '—'}</td><td>{auditResourceLabel(item.resource)}</td><td><details className="ops-details"><summary>{item.resourceId||tr('Details')}</summary><pre>{JSON.stringify(item.metadata||{},null,2)}</pre></details></td></> : ['Inventory', 'Expiry Alerts'].includes(view) ? <><td>{item.medicine?.name}</td><td>{item.batchNumber}</td><td>{item.warehouse?.name}</td><td>{formatNumber(item.availableQuantity, language)}</td><td>{shortDate(item.expiryDate, language, timeZone)}</td><td>{titleCase(item.stockStatus)}</td></> : view === 'Stock Movements' ? <><td>{shortDate(item.occurredAt || item.createdAt, language, timeZone)}</td><td>{item.medicine?.name || '—'}</td><td>{titleCase(item.kind)}</td><td>{item.quantityDelta > 0 ? `+${item.quantityDelta}` : item.quantityDelta}</td><td>{item.warehouse?.name || '—'}</td><td>{item.reason || '—'}</td></> : ['Dispensing', 'Pharmacy Bills', 'Returns'].includes(view) ? <><td>{item.receiptNumber}</td><td>{item.patient?.patientId}</td><td>{formatNumber(item.items?.length || 0, language)}</td><td>{formatCurrency(item.totalAmount, language, currency)} · {tr(item.paymentStatus || 'pending')}</td><td>{shortDate(item.occurredAt||item.createdAt, language, timeZone)}</td><td><div className="admin-actions-row"><button type="button" className="admin-action-btn" onClick={() => downloadDispenseReceipt(item)}>{tr('Receipt PDF')}</button>{view === 'Returns' && <button type="button" className="admin-action-btn" onClick={() => { setReturnTarget(item); setReturnForm({ medicine: item.items?.[0]?.medicine || '', quantity: '1', reason: '' }) }}>{tr('Return')}</button>}</div></td></> : ['Purchase Orders', 'Goods Receipt'].includes(view) ? <><td>{item.orderNumber}</td><td>{item.supplier?.name}</td><td>{tr(({ draft: 'Draft', submitted: 'Submitted', partially_received: 'Partially Received', received: 'Received', cancelled: 'Cancelled' })[item.status] || item.status)}</td><td>{formatNumber(item.items?.length || 0, language)}</td><td>{shortDate(item.createdAt, language, timeZone)}</td></> : view === 'Stock Transfers' ? <><td>{item.transferNumber}</td><td>{item.medicine?.name}</td><td>{item.source?.name} → {item.destination?.name}</td><td>{formatNumber(item.quantity, language)}</td><td>{titleCase(item.status)}</td></> : <><td>{item.name}</td><td>{item.code || item.email || item.phone || item.type || item.genericName || item._id}</td><td>{view === 'General Inventory' ? (item.stock || []).map(stock => `${stock.warehouse?.name || tr('Warehouse')}: ${formatNumber(stock.quantity, language)}`).join(' · ') || tr('No stock') : tr(item.isActive === false ? 'Inactive' : 'Active')}</td><td>{['Suppliers','Warehouses','General Inventory','Medicine Directory','Medicine Availability','Pharmacy'].includes(view) && <div className="admin-actions-row"><button className="admin-action-btn" onClick={()=>beginEdit(item)}>{tr("Edit")}</button><button className="admin-action-btn" onClick={()=>updateStatus(item)}>{tr(item.isActive ? 'Deactivate' : 'Activate')}</button></div>}</td></>}</tr>)}</tbody></table>{!rows.length && <p style={{ padding: 20 }}>{tr("No records found.")}</p>}</div>}
+    {!hideMainTable&&!analytics&&!financial&&pageInfo.total>pageInfo.limit&&<div style={{display:'flex',justifyContent:'flex-end',gap:12,alignItems:'center',marginTop:14}}><span>{(pharmacyView || audit) ? tr('Page {page} of {pages}', { page: formatNumber(page, language), pages: formatNumber(Math.ceil(pageInfo.total/pageInfo.limit), language) }) : `Page ${page} of ${Math.ceil(pageInfo.total/pageInfo.limit)}`}</span><button className="btn-secondary" disabled={page<=1} onClick={()=>setPage(n=>n-1)}>{tr("Previous")}</button><button className="btn-secondary" disabled={page>=Math.ceil(pageInfo.total/pageInfo.limit)} onClick={()=>setPage(n=>n+1)}>{tr("Next")}</button></div>}
+    {['Purchase Orders','Goods Receipt','Stock Transfers','Inventory','General Inventory'].includes(view) && <OperationsWorkflow view={view === 'Goods Receipt' ? 'Purchase Orders' : view} rows={baseRows} onDone={load} hospitalId={hospitalId} />}
+    {view === 'Purchase Orders' && <StockRequestsPanel hospitalId={hospitalId} user={user} onDone={load} />}
     {view === 'General Inventory' && <GeneralInventoryActions items={items} hospitalId={hospitalId} onDone={load} timeZone={timeZone} />}
   </section>
 }
@@ -150,19 +258,152 @@ export default function OperationsPage({ view }) {
 function PrescriptionQueue({ onDispense, hospitalId, refresh }) {
   const requestKey=`${hospitalId||''}:${refresh}`
   const [items,setItems]=useState([]),[quantities,setQuantities]=useState({}),[loadedKey,setLoadedKey]=useState(''),[error,setError]=useState('')
+  const [reqForm,setReqForm]=useState(null),[reqBusy,setReqBusy]=useState(false)
   const loading=loadedKey!==requestKey
   useEffect(()=>{let live=true;api.get('/operations/prescriptions',hospitalId?{params:{hospital:hospitalId}}:undefined).then(r=>{if(live){setItems(r.data.items||[]);setError('')}}).catch(e=>{if(live){setItems([]);setError(pharmacyError(e,'Prescriptions could not be loaded.'))}}).finally(()=>live&&setLoadedKey(requestKey));return()=>{live=false}},[hospitalId,refresh,requestKey])
   if(loading)return <p role="status">{tr('Loading prescriptions…')}</p>
   if(error)return <p role="alert">{error}</p>
-  async function requestReplenish(line) {
+  async function submitReplenish(e) {
+    e.preventDefault()
+    if (!reqForm || reqBusy) return
+    const qty = Number(reqForm.requestedQuantity)
+    if (!Number.isInteger(qty) || qty < 1) { toast.error(tr('Choose a medicine, dosage, and positive whole quantity.')); return }
+    setReqBusy(true)
     try {
-      await api.post('/operations/stock-requests', { medicine: line.medicine, requestedQuantity: Math.max(10, line.remainingQuantity || 10), reason: 'Low stock during prescription dispensing', ...(hospitalId ? { hospital: hospitalId } : {}) })
-      window.alert(tr('Stock request sent'))
-    } catch (e) {
-      window.alert(pharmacyError(e, 'Could not submit stock request.'))
+      await api.post('/operations/stock-requests', {
+        medicine: reqForm.medicine,
+        requestedQuantity: qty,
+        reason: String(reqForm.reason || '').trim() || 'Low stock during prescription dispensing',
+        ...(hospitalId ? { hospital: hospitalId } : {}),
+      })
+      toast.success(tr('Stock request sent'))
+      setReqForm(null)
+    } catch (err) {
+      toast.error(pharmacyError(err, 'Could not submit stock request.'))
+    } finally {
+      setReqBusy(false)
     }
   }
-  return items.length?<div className="pharmacy-prescription-queue" style={{display:'grid',gap:10}}>{items.map(p=><div key={p._id} style={{padding:12,border:'1px solid #e6eaf0'}}><div><b>{p.patient?.patientId} · {p.patient?.fullName}</b><small style={{display:'block'}}>{p.doctor?.fullName}</small></div>{p.items?.map(line=><div className="pharmacy-queue-line" key={line.medicine} style={{display:'flex',gap:8,alignItems:'center',marginTop:8,flexWrap:'wrap'}}><span>{line.medicineName} · {tr('Prescribed')}: {formatNumber(line.quantity,document.documentElement.lang)}, {tr('Dispensed')}: {formatNumber(line.dispensedQuantity,document.documentElement.lang)}, {tr('Remaining')}: {formatNumber(line.remainingQuantity,document.documentElement.lang)}, {tr('Available stock')}: {formatNumber(line.availableStock??0,document.documentElement.lang)}</span><input aria-label={tr('Dispense {medicineName}',{medicineName:line.medicineName})} type="number" min="0" max={line.remainingQuantity} value={quantities[`${p._id}:${line.medicine}`]??line.remainingQuantity} onChange={e=>setQuantities(v=>({...v,[`${p._id}:${line.medicine}`]:Number(e.target.value)}))}/>{(line.availableStock??0)<line.remainingQuantity&&<button type="button" className="btn-secondary" onClick={()=>requestReplenish(line)}>{tr('Request stock')}</button>}</div>)}<button className="primary-btn" style={{marginTop:10}} onClick={()=>{const selected=p.items.map(line=>({medicine:line.medicine,quantity:Number(quantities[`${p._id}:${line.medicine}`]??line.remainingQuantity)})).filter(line=>line.quantity>0);if(!selected.length){window.alert(tr('Select a positive quantity to dispense.'));return}if(window.confirm(tr('Confirm dispensing the selected prescribed quantities?')))onDispense(p,selected)}}>{tr("Dispense selected quantities")}</button></div>)}</div>:<p>{tr("No eligible prescriptions.")}</p>
+  return <>{reqForm && <form onSubmit={submitReplenish} style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',padding:12,marginBottom:12,background:'#f8fafc',border:'1px solid #cbd5e1',borderRadius:8}}><strong>{tr('Request stock')}: {reqForm.medicineName}</strong><input type="number" min="1" required aria-label={tr('Requested quantity')} value={reqForm.requestedQuantity} onChange={e=>setReqForm({...reqForm,requestedQuantity:e.target.value})} style={{width:110}} /><input placeholder={tr('Reason')} value={reqForm.reason} onChange={e=>setReqForm({...reqForm,reason:e.target.value})} style={{flex:'1 1 200px'}} /><button type="submit" className="primary-btn" disabled={reqBusy}>{reqBusy?tr('Sending…'):tr('Submit request')}</button><button type="button" className="btn-secondary" onClick={()=>setReqForm(null)}>{tr('Cancel')}</button></form>}{items.length?<div className="pharmacy-prescription-queue" style={{display:'grid',gap:10}}>{items.map(p=><div key={p._id} style={{padding:12,border:'1px solid #e6eaf0'}}><div><b>{p.patient?.patientId} · {p.patient?.fullName}</b><small style={{display:'block'}}>{p.doctor?.fullName}</small></div>{p.items?.map(line=><div className="pharmacy-queue-line" key={line.medicine} style={{display:'flex',gap:8,alignItems:'center',marginTop:8,flexWrap:'wrap'}}><span>{line.medicineName} · {tr('Prescribed')}: {formatNumber(line.quantity,document.documentElement.lang)}, {tr('Dispensed')}: {formatNumber(line.dispensedQuantity,document.documentElement.lang)}, {tr('Remaining')}: {formatNumber(line.remainingQuantity,document.documentElement.lang)}, {tr('Available stock')}: {formatNumber(line.availableStock??0,document.documentElement.lang)}</span><input aria-label={tr('Dispense {medicineName}',{medicineName:line.medicineName})} type="number" min="0" max={line.remainingQuantity} value={quantities[`${p._id}:${line.medicine}`]??line.remainingQuantity} onChange={e=>setQuantities(v=>({...v,[`${p._id}:${line.medicine}`]:Number(e.target.value)}))}/>{(line.availableStock??0)<line.remainingQuantity&&<button type="button" className="btn-secondary" onClick={()=>setReqForm({medicine:line.medicine,medicineName:line.medicineName,requestedQuantity:Math.max(1,line.remainingQuantity-(line.availableStock??0)),reason:'Low stock during prescription dispensing'})}>{tr('Request stock')}</button>}</div>)}<button className="primary-btn" style={{marginTop:10}} onClick={()=>{const selected=p.items.map(line=>({medicine:line.medicine,quantity:Number(quantities[`${p._id}:${line.medicine}`]??line.remainingQuantity)})).filter(line=>line.quantity>0);if(!selected.length){window.alert(tr('Select a positive quantity to dispense.'));return}if(window.confirm(tr('Confirm dispensing the selected prescribed quantities?')))onDispense(p,selected)}}>{tr("Dispense selected quantities")}</button></div>)}</div>:<p>{tr("No eligible prescriptions.")}</p>}</>
+}
+
+function StockRequestsPanel({ hospitalId, user, onDone }) {
+  const [requests, setRequests] = useState([])
+  const [suppliers, setSuppliers] = useState([])
+  const [warehouses, setWarehouses] = useState([])
+  const [poTarget, setPoTarget] = useState(null)
+  const [poForm, setPoForm] = useState({ supplier: '', warehouse: '', purchasePrice: '50' })
+  const [busyId, setBusyId] = useState('')
+  const canManagePurchase = user?.role === 'super_admin' || user?.permissions?.includes('*') || user?.permissions?.includes('purchase:manage')
+  const loadRequests = useCallback(async () => {
+    const params = hospitalId ? { hospital: hospitalId } : undefined
+    try {
+      const [rRes, sRes, wRes] = await Promise.all([
+        api.get('/operations/stock-requests', { params }),
+        canManagePurchase ? api.get('/operations/suppliers', { params }).catch(() => ({ data: { items: [] } })) : Promise.resolve({ data: { items: [] } }),
+        canManagePurchase ? api.get('/operations/warehouses', { params }).catch(() => ({ data: { items: [] } })) : Promise.resolve({ data: { items: [] } }),
+      ])
+      setRequests(rRes.data.items || [])
+      setSuppliers((sRes.data.items || []).filter((x) => x.isActive !== false))
+      setWarehouses((wRes.data.items || []).filter((x) => x.isActive !== false))
+    } catch {}
+  }, [hospitalId, canManagePurchase])
+  // oxlint-disable-next-line react/set-state-in-effect
+  useEffect(() => { loadRequests() }, [loadRequests])
+  async function updateReqStatus(id, status, extra = {}) {
+    setBusyId(id)
+    try {
+      await api.patch(`/operations/stock-requests/${id}/status`, { status, ...extra, ...(hospitalId ? { hospital: hospitalId } : {}) })
+      toast.success(tr('Stock request updated'))
+      await loadRequests()
+      if (onDone) onDone()
+    } catch (e) {
+      toast.error(pharmacyError(e, 'Could not update stock request.'))
+    } finally {
+      setBusyId('')
+    }
+  }
+  async function createPoFromRequest(e) {
+    e.preventDefault()
+    if (!poTarget || !poForm.supplier || !poForm.warehouse) { toast.error(tr('Select supplier and warehouse')); return }
+    setBusyId(poTarget._id)
+    try {
+      const poRes = await api.post('/operations/purchase-orders', {
+        supplier: poForm.supplier,
+        warehouse: poForm.warehouse,
+        items: [{ medicine: poTarget.medicine?._id || poTarget.medicine, quantity: poTarget.requestedQuantity, purchasePrice: Number(poForm.purchasePrice || 0) }],
+        ...(hospitalId ? { hospital: hospitalId } : {}),
+      })
+      const poId = poRes.data?.item?._id
+      await api.patch(`/operations/stock-requests/${poTarget._id}/status`, { status: 'ordered', purchaseOrder: poId, ...(hospitalId ? { hospital: hospitalId } : {}) })
+      toast.success(tr('Purchase order created for stock request'))
+      setPoTarget(null)
+      await loadRequests()
+      if (onDone) onDone()
+    } catch (err) {
+      toast.error(pharmacyError(err, 'Could not create purchase order.'))
+    } finally {
+      setBusyId('')
+    }
+  }
+  if (!requests.length) return null
+  return (
+    <div style={{ marginTop: 20 }}>
+      <h3>{tr('Incoming stock requests')}</h3>
+      {poTarget && (
+        <form onSubmit={createPoFromRequest} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', padding: 12, marginBottom: 12, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8 }}>
+          <strong>{poTarget.requestNumber} · {poTarget.medicine?.name} ({poTarget.requestedQuantity})</strong>
+          <select required aria-label={tr('Supplier')} value={poForm.supplier} onChange={(e) => setPoForm({ ...poForm, supplier: e.target.value })}>
+            <option value="">{tr('Select supplier')}</option>
+            {suppliers.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+          </select>
+          <select required aria-label={tr('Warehouse')} value={poForm.warehouse} onChange={(e) => setPoForm({ ...poForm, warehouse: e.target.value })}>
+            <option value="">{tr('Select warehouse')}</option>
+            {warehouses.map((w) => <option key={w._id} value={w._id}>{w.name}</option>)}
+          </select>
+          <input type="number" min="0" step="0.01" required aria-label={tr('Purchase price')} placeholder={tr('Unit cost')} value={poForm.purchasePrice} onChange={(e) => setPoForm({ ...poForm, purchasePrice: e.target.value })} style={{ width: 110 }} />
+          <button type="submit" className="primary-btn" disabled={busyId === poTarget._id}>{tr('Create PO')}</button>
+          <button type="button" className="btn-secondary" onClick={() => setPoTarget(null)}>{tr('Cancel')}</button>
+        </form>
+      )}
+      <div className="ops-table-wrap">
+        <table className="ops-table">
+          <thead><tr><th>{tr('Request')}</th><th>{tr('Medicine')}</th><th>{tr('Quantity')}</th><th>{tr('Requested by')}</th><th>{tr('Reason')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></tr></thead>
+          <tbody>
+            {requests.map((r) => (
+              <tr key={r._id}>
+                <td><b>{r.requestNumber}</b></td>
+                <td>{r.medicine?.name} <small>{r.medicine?.code}</small></td>
+                <td>
+                  {formatNumber(r.requestedQuantity, document.documentElement.lang)}
+                  {(r.receivedQuantity > 0 || r.status === 'partially_fulfilled') && (
+                    <small style={{ display: 'block', color: '#475569' }}>
+                      {tr('Received')}: {formatNumber(r.receivedQuantity || 0, document.documentElement.lang)} · {tr('Remaining')}: {formatNumber(r.remainingQuantity ?? Math.max(0, r.requestedQuantity - (r.receivedQuantity || 0)), document.documentElement.lang)}
+                    </small>
+                  )}
+                </td>
+                <td>{r.requestedBy?.name || '—'}</td>
+                <td>{r.reason || '—'}</td>
+                <td>{titleCase(r.status)}</td>
+                <td>
+                  {canManagePurchase && (
+                    <div className="admin-actions-row">
+                      {r.status === 'requested' && <><button type="button" className="admin-action-btn" disabled={busyId === r._id} onClick={() => updateReqStatus(r._id, 'approved')}>{tr('Approve')}</button><button type="button" className="admin-action-btn" disabled={busyId === r._id} onClick={() => updateReqStatus(r._id, 'rejected')}>{tr('Reject')}</button></>}
+                      {['requested', 'approved'].includes(r.status) && <button type="button" className="admin-action-btn" disabled={busyId === r._id} onClick={() => { setPoTarget(r); setPoForm({ supplier: suppliers[0]?._id || '', warehouse: warehouses[0]?._id || '', purchasePrice: '50' }) }}>{tr('Create PO')}</button>}
+                      {['ordered', 'partially_fulfilled'].includes(r.status) && <>
+                        <button type="button" className="admin-action-btn" disabled={busyId === r._id} onClick={() => updateReqStatus(r._id, 'partially_fulfilled')}>{tr('Sync partial')}</button>
+                        <button type="button" className="admin-action-btn" disabled={busyId === r._id} onClick={() => updateReqStatus(r._id, 'received')}>{tr('Mark received')}</button>
+                      </>}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
 }
 
 function PrescriptionAuthoring({ user, hospitalId, onSaved }) {

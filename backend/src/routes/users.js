@@ -151,6 +151,10 @@ router.put('/:id', requirePermission('users:edit'), [body('name').optional().tri
       await AuditLog.create([{ actor: req.user._id, hospital: user.hospital, action: previousDepartment !== nextDepartment ? 'user.department.transfer' : permissionsChanged ? 'user.permissions.update' : 'user.update', resource: 'User', resourceId: user._id.toString(), ip: req.ip, metadata: { fields: Object.keys(req.body).filter(key => ['name','email','mobile','jobTitle','employeeId','role','department','permissions','customRole','permissionOverrides'].includes(key)), ...(permissionsChanged ? { role: user.role, customRole: user.customRole, permissions: effectiveAssignment, overrides: user.permissionOverrides } : {}), ...(previousDepartment !== nextDepartment ? { fromDepartment: previousDepartment || null, toDepartment: nextDepartment || null } : {}) } }], { session })
       updated = user
     })
+    if (!updated.isActive) {
+      const { revokeAllSubscriptionsForSubject } = require('../services/webPush')
+      await revokeAllSubscriptionsForSubject({ subjectType: 'staff', staffUserId: updated._id, reason: 'suspended' }).catch(() => {})
+    }
     await updated.populate([{ path: 'department', select: 'name isActive' }, { path: 'customRole', select: 'name permissions isActive hospital' }])
     return res.json({ success: true, data: { user: publicUser(updated) } })
   } catch (error) {
@@ -174,6 +178,10 @@ router.patch('/:id/toggle-status', requirePermission('users:manage'), async (req
       await AuditLog.create([{ actor: req.user._id, hospital: user.hospital, action: user.isActive ? 'user.activate' : 'user.deactivate', resource: 'User', resourceId: user._id.toString(), ip: req.ip }], { session })
       updated = user
     })
+    if (!updated.isActive) {
+      const { revokeAllSubscriptionsForSubject } = require('../services/webPush')
+      await revokeAllSubscriptionsForSubject({ subjectType: 'staff', staffUserId: updated._id, reason: 'suspended' }).catch(() => {})
+    }
     await updated.populate([{ path: 'department', select: 'name isActive' }, { path: 'customRole', select: 'name permissions isActive hospital' }])
     return res.json({ success: true, data: { user: publicUser(updated) } })
   } catch (error) { return next(error) }

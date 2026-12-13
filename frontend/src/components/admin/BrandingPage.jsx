@@ -3,6 +3,7 @@ import { ImagePlus, Save, Building2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { hospitalService } from '../../services/hospital.service'
 import { useCustomization } from '../../customization/useCustomization'
+import './BrandingPage.css'
 
 const empty = { displayName: '', email: '', phone: '', address: '', primaryColor: '#176c75', secondaryColor: '#56b6a5', welcomeMessage: '', logoUrl: '', bannerUrl: '' }
 const accepted = new Set(['image/png', 'image/jpeg'])

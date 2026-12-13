@@ -108,7 +108,7 @@ async function seedDemo({ uri, publicPortalBase = 'http://192.168.0.114:3000' } 
       const staffAccounts = [
         { role: 'receptionist', email: `reception@${hSpec.domain}`, name: `${hSpec.code} Reception`, perms: ['dashboard:view', 'patients:view', 'patients:create', 'patients:edit', 'appointments:view', 'appointments:create', 'appointments:edit', 'revisits:view', 'doctors:view', 'departments:view', 'tests:view', 'tests:create'] },
         { role: 'lab_staff', email: `lab@${hSpec.domain}`, name: `${hSpec.code} Lab Staff`, perms: ['dashboard:view', 'tests:view', 'tests:edit', 'tests:manage', 'tests:approve'] },
-        { role: 'ward_manager', email: `ward@${hSpec.domain}`, name: `${hSpec.code} Admission & Discharge`, perms: ['dashboard:view', 'admissions:view', 'admissions:edit', 'admissions:manage', 'discharges:view', 'discharges:edit', 'discharges:manage', 'nursing:view', 'nursing:manage'] },
+        { role: 'ward_manager', email: `ward@${hSpec.domain}`, name: `${hSpec.code} Admission & Discharge`, perms: ['dashboard:view', 'patients:view', 'doctors:view', 'admissions:view', 'admissions:create', 'admissions:edit', 'admissions:manage', 'discharges:view', 'discharges:create', 'discharges:edit', 'discharges:manage', 'nursing:view', 'nursing:manage'] },
         { role: 'nursing_staff', email: `nurse@${hSpec.domain}`, name: `${hSpec.code} Nursing Staff`, perms: [], assignedWardCategories: ['general_ward'] },
         { role: 'hr_manager', email: `hr@${hSpec.domain}`, name: `${hSpec.code} HR Manager`, perms: [] },
         { role: 'accountant', email: `accounts@${hSpec.domain}`, name: `${hSpec.code} Accounts`, perms: ['dashboard:view', 'accounts:view', 'accounts:create', 'accounts:edit', 'accounts:manage', 'reports:view', 'discharges:view'] },
@@ -117,7 +117,7 @@ async function seedDemo({ uri, publicPortalBase = 'http://192.168.0.114:3000' } 
         const existingStaff = await User.findOne({ email: s.email })
         if (!existingStaff) {
           await User.create({ name: s.name, email: s.email, password: hashPass, role: s.role, hospital: hospital._id, customPermissions: s.perms, ...(s.assignedWardCategories ? { assignedWardCategories: s.assignedWardCategories } : {}) })
-        } else if ((s.role === 'receptionist' && !existingStaff.customPermissions?.includes('tests:create')) || (s.role === 'accountant' && !existingStaff.customPermissions?.includes('accounts:create')) || (s.role === 'ward_manager' && !existingStaff.customPermissions?.includes('nursing:manage'))) {
+        } else if ((s.role === 'receptionist' && !existingStaff.customPermissions?.includes('tests:create')) || (s.role === 'accountant' && !existingStaff.customPermissions?.includes('accounts:create')) || (s.role === 'ward_manager' && (!existingStaff.customPermissions?.includes('nursing:manage') || !existingStaff.customPermissions?.includes('admissions:create')))) {
           existingStaff.customPermissions = s.perms
           await existingStaff.save()
         }

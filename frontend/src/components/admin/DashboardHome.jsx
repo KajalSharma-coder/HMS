@@ -21,6 +21,7 @@ const DEDICATED_ROLES = new Set([
   'lab_staff',
   'pharmacist',
   'ward_manager',
+  'nursing_staff',
   'accountant',
   'inventory_manager',
   'hr_manager',
@@ -53,8 +54,8 @@ export default function DashboardHome({ user, stats, loading, error, onRetry, on
     { key: 'admissions', label: t('Pending admissions'), nav: 'Admission & Discharge', tab: 'Admissions', intent: { status: 'requested' }, permission: 'admissions:view', moduleKey: 'admissions', icon: BedDouble },
     { key: 'discharges', label: t('Pending discharges'), nav: 'Admission & Discharge', tab: 'Discharges', intent: {}, permission: 'discharges:view', moduleKey: 'discharges', icon: FileCheck2 },
     { key: 'laboratory', label: t('Pending lab tests'), nav: 'Laboratory', tab: '', intent: {}, permission: 'tests:view', moduleKey: 'tests', icon: FlaskConical },
-    { key: 'pharmacy', label: t('Active prescriptions'), nav: 'Pharmacy & Inventory', tab: 'Dispensing', intent: {}, permission: 'pharmacy:view', moduleKey: 'pharmacy', icon: ClipboardList },
-    { key: 'inventory', label: t('Inventory alerts'), nav: 'Pharmacy & Inventory', tab: 'Inventory', intent: {}, permission: 'inventory:view', moduleKey: 'inventory', icon: Clock3 },
+    { key: 'pharmacy', label: t('Active prescriptions'), nav: 'Pharmacy', tab: 'Prescriptions', intent: {}, permission: 'pharmacy:view', moduleKey: 'pharmacy', icon: ClipboardList },
+    { key: 'inventory', label: t('Inventory alerts'), nav: 'Inventory', tab: 'Expiry Alerts', intent: {}, permission: 'inventory:view', moduleKey: 'inventory', icon: Clock3 },
   ].filter((item) => allowed(item.permission) && moduleEnabled(item.moduleKey))
 
   const todayList = Array.isArray(stats?.todayAppointmentsList) ? stats.todayAppointmentsList : []
@@ -74,15 +75,13 @@ export default function DashboardHome({ user, stats, loading, error, onRetry, on
         </div>
       )}
 
-      {DEDICATED_ROLES.has(user?.role) ? (
+      {(DEDICATED_ROLES.has(user?.role) || (user?.role && !['hospital_admin', 'super_admin'].includes(user.role))) ? (
         <RoleDashboardContent
-          role={user.role}
+          user={user}
           stats={stats}
           loading={loading}
           error={error}
           onNavigate={onNavigate}
-          allowed={allowed}
-          moduleEnabled={moduleEnabled}
           language={language}
           t={t}
         />

@@ -12,6 +12,7 @@ const Doctor = require('../src/models/Doctor')
 const Patient = require('../src/models/Patient')
 const Appointment = require('../src/models/Appointment')
 const Payment = require('../src/models/Payment')
+const Refund = require('../src/models/Refund')
 const StaffNotification = require('../src/models/StaffNotification')
 const { ShiftDefinition, DutyAssignment, AttendanceRecord, LeaveRequest, InternalTask } = require('../src/models/HrOperations')
 
@@ -188,6 +189,16 @@ describe('Phase 24 HR, Attendance, Duty Rosters, Leave, Tasks & Reconciliation',
     assert.equal(excList.status, 200)
     assert.ok((await excList.json()).data.exceptions.some(e => String(e._id) === String(latePayment._id) && !e.resolved))
 
+    await Refund.create({
+      hospital: hospital._id,
+      payment: latePayment._id,
+      patient: patient1._id,
+      refundId: `REF24-${Date.now()}`,
+      amountPaise: latePayment.amountPaise || 50000,
+      reason: 'Issued offline refund to patient',
+      status: 'processed',
+      requestedBy: nurseUser._id,
+    })
     const resExc = await api(`/accounts/reconciliation/exceptions/${latePayment._id}/resolve`, 'POST', { resolution: 'refunded', note: 'Issued offline refund to patient' }, acctCookie)
     assert.equal(resExc.status, 200)
     const dupExc = await api(`/accounts/reconciliation/exceptions/${latePayment._id}/resolve`, 'POST', { resolution: 'credited', note: 'Duplicate' }, acctCookie)
