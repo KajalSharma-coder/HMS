@@ -27,6 +27,12 @@ test('Phase 38B: public routes return HTTP 200 with static crawler-readable cont
     assert.match(privacyHtml, /Limited Use/i)
     assert.match(privacyHtml, /not<\/strong>\s*read/i)
     assert.match(privacyHtml, /myaccount\.google\.com\/permissions/i)
+    assert.match(privacyHtml, /staging mode/i)
+    assert.match(privacyHtml, /Patients Do Not Authorize Personal Gmail Accounts/i)
+    assert.match(privacyHtml, /providerMessageId/i)
+    assert.match(privacyHtml, /hms_token/i)
+    assert.match(privacyHtml, /Authorized Gmail Sender Account Owners/i)
+    assert.ok(!privacyHtml.includes('<div id="root"></div>'), 'privacy-policy should not serve an empty React root')
 
     for (const route of ['/terms-of-service', '/refund-policy', '/contact', '/about', '/services']) {
       const res = await fetch(`${baseUrl}${route}`)

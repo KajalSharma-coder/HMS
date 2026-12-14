@@ -65,64 +65,79 @@ const PUBLIC_PAGES = {
   },
   '/privacy-policy': {
     title: 'Privacy Policy — Careflow HMS',
-    description: 'Careflow HMS Privacy Policy detailing patient and staff data practices, Gmail API gmail.send Limited Use compliance, security safeguards, retention, and deletion procedures.',
+    description: 'Careflow HMS Privacy Policy covering staging status, Gmail API gmail.send Limited Use compliance, OAuth token handling, patient/employee/sender rights, cookies, PWA caching, payments, and security safeguards.',
     body: `
       ${NAV_LINKS_HTML}
       <main>
         <h1>Privacy Policy — Careflow HMS</h1>
-        <p><strong>Effective Date:</strong> December 2026 | <strong>Platform:</strong> Careflow HMS</p>
-        <p><strong>Owner Confirmation Required Before Commercial Publication:</strong> Legal entity name, registered office address, and official privacy/DPO contact email must be confirmed by the platform owner prior to commercial launch.</p>
+        <p><strong>Effective Date:</strong> December 14, 2026 | <strong>Platform:</strong> Careflow HMS (<code>https://hms-1ddd.onrender.com/</code>)</p>
+        <p><strong>Current Environment Status:</strong> This deployment is currently operating in <strong>staging mode</strong> for hospital workflow testing, Google OAuth verification, and Razorpay Test Mode verification. No live real-money payments are processed in staging.</p>
+        <p><strong>Owner Information Pending Confirmation:</strong> Official legal entity/operator name, registered business address, and dedicated privacy support email/phone have not yet been published and require owner confirmation prior to commercial launch.</p>
 
         <h2>1. Careflow HMS Identity &amp; Purpose</h2>
-        <p>Careflow HMS is a multi-tenant hospital management software platform enabling hospitals and clinics to manage appointments, laboratory workflows, pharmacy dispensing, inpatient care, billing, and QR patient portals. Participating hospitals are the primary data controllers of their patient records; Careflow HMS provides the software platform and authorized notification delivery. Careflow HMS does not provide medical advice, diagnosis, or clinical treatment.</p>
+        <p>Careflow HMS is a multi-tenant Hospital Management System (HMS) software platform that helps participating hospitals and clinics manage appointments, OPD token queues, laboratory workflows, pharmacy dispensing, inpatient nursing, discharge billing, and QR-based patient portals. Each participating hospital acts as the primary controller of its patient clinical and billing records; Careflow HMS provides the software platform and authorized notification delivery. Careflow HMS does not provide medical advice, diagnosis, or treatment.</p>
 
-        <h2>2. Types of Data Collected</h2>
+        <h2>2. Data Collected &amp; Processed</h2>
         <h3>2.1 Patient Registration &amp; Authentication Data</h3>
         <ul>
-          <li>Patient full name, mobile number, verified email address, date of birth/age, gender, and hospital-generated Patient ID.</li>
-          <li>One-time verification passcodes (OTPs), which are stored strictly as salted cryptographic hashes with short expiration windows and rate limits.</li>
-          <li>HTTP-only authentication session cookies used to keep authorized portal sessions active.</li>
+          <li>Patient full name, mobile number, verified email address, date of birth/age, gender, and hospital-issued Patient ID.</li>
+          <li>One-time verification passcodes (OTPs) for QR Patient Portal registration, login, and Patient ID recovery. OTPs are stored strictly as salted cryptographic hashes with short expiration windows, attempt limits, and resend cooldowns.</li>
         </ul>
         <h3>2.2 Healthcare &amp; Administrative Information</h3>
         <ul>
-          <li>Appointments, OPD token queue status, vitals, consultation notes, prescriptions, and recommended diagnostic tests.</li>
-          <li>Laboratory test orders, sample tracking identifiers, and verified laboratory reports.</li>
-          <li>Admission, ward/bed assignment, nursing observations, medication administration records, and discharge summaries.</li>
-          <li>Billing quotes, server-calculated INR invoice totals, payment order/transaction IDs, refunds, and ledger records (Careflow HMS does not store raw card numbers or UPI PINs).</li>
-          <li>Hospital employee accounts (employee ID, name, email, department, role/permissions, and salted password hashes) and optional Web Push subscription endpoints.</li>
+          <li>Appointments, OPD check-in and queue status, vitals, consultation notes, prescriptions, and recommended diagnostic tests.</li>
+          <li>Laboratory test orders, sample identifiers, and verified laboratory reports.</li>
+          <li>Admissions, ward/bed assignments, nursing observations, medication administration records (MAR), shift handovers, and discharge summaries.</li>
+          <li>Server-calculated INR billing quotes, invoice numbers, payment gateway order/payment IDs, refunds, and ledger records (Careflow HMS does not store raw card numbers or UPI PINs).</li>
+          <li>Hospital employee accounts (employee ID, name, email, department, role/permissions, and bcrypt-hashed passwords) and optional Web Push subscription endpoints.</li>
         </ul>
 
-        <h2>3. Google Gmail API Data Access &amp; Limited Use Disclosure</h2>
-        <p><strong>Google API Services User Data Policy:</strong> Careflow HMS&apos;s use and transfer to any other app of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements.</p>
+        <h2>3. Google Gmail API Data Access &amp; Limited Use Compliance</h2>
+        <p><strong>Google API Services User Data Policy:</strong> Careflow HMS&apos;s use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
         <ul>
-          <li><strong>Requested Scope:</strong> <code>https://www.googleapis.com/auth/gmail.send</code> only.</li>
-          <li><strong>Exact Purpose:</strong> Used exclusively to send patient verification OTPs and authorized hospital transactional emails (registration welcome and Patient ID, login alerts, appointment confirmations/reschedules/cancellations/reminders, lab booking and report availability notices, payment confirmations/receipts, admission/revisit/discharge notices, and staff activation instructions).</li>
-          <li><strong>No Inbox Reading or Modification:</strong> Careflow HMS does <strong>not</strong> read, search, index, modify, or delete any emails, drafts, attachments, or contacts in the sender&apos;s Gmail account.</li>
+          <li><strong>Patients Do Not Authorize Personal Gmail Accounts:</strong> Patients are <strong>not</strong> asked or required to sign in with Google or grant Gmail access to their personal Gmail accounts. Only the hospital/platform&apos;s configured sender Gmail account authorizes Gmail API access.</li>
+          <li><strong>Exact Scope Requested:</strong> <code>https://www.googleapis.com/auth/gmail.send</code> only.</li>
+          <li><strong>Exact Purpose:</strong> Used exclusively to send patient verification OTPs and authorized hospital transactional emails (registration welcome and Patient ID, login notifications, appointment confirmations/reschedules/cancellations/reminders, lab booking and report availability alerts, payment confirmations/receipts, admission/revisit/discharge notices, and staff activation instructions).</li>
+          <li><strong>No Inbox Reading or Modification:</strong> Careflow HMS does <strong>not</strong> read, search, index, list, modify, or delete any emails, drafts, attachments, or contacts in the sender&apos;s Gmail account.</li>
+          <li><strong>OAuth Access &amp; Refresh Token Handling:</strong> The OAuth client ID, client secret, and refresh token are stored strictly in protected server-side environment variables and are never exposed to client browsers, API responses, or logs. Short-lived OAuth access tokens are requested via <code>https://oauth2.googleapis.com/token</code>, cached only in server memory until near expiry, and never written to the database or browser storage.</li>
+          <li><strong>Gmail Message IDs &amp; Delivery Metadata:</strong> When the Gmail API sends a message, it returns a Gmail message ID (<code>id</code>). Careflow HMS stores the delivery status, provider message ID (<code>providerMessageId</code>), and sanitized error categories (never OTPs, tokens, or credentials) in MongoDB notification records for delivery tracking, duplicate prevention, and bounded retries.</li>
           <li><strong>No Prohibited Use:</strong> Google user data is never used for advertising, marketing, user profiling, or AI/ML model training, and is never sold or transferred to third parties.</li>
-          <li><strong>OAuth Credential Storage &amp; Protection:</strong> OAuth credentials (client ID, client secret, refresh token) are stored exclusively in protected server-side environment variables and are never exposed to client browsers, API responses, or application logs.</li>
         </ul>
 
-        <h2>4. Data Usage, Sharing &amp; Third-Party Service Providers</h2>
-        <p>Data is strictly isolated per hospital tenant and accessed only by authorized staff members according to backend-enforced role-based access control (RBAC) permissions. Careflow HMS does not sell personal or medical data. Limited infrastructure providers are used solely to operate the platform:</p>
+        <h2>4. Cookies, Browser Storage &amp; PWA Caching</h2>
         <ul>
-          <li><strong>MongoDB Atlas:</strong> Encrypted cloud database storage with strict tenant scoping.</li>
-          <li><strong>Google Gmail API:</strong> Transactional email and OTP delivery via <code>gmail.send</code>.</li>
-          <li><strong>Razorpay:</strong> Online payment checkout and verification when enabled by a participating hospital.</li>
-          <li><strong>Cloud Hosting &amp; Web Push:</strong> Application hosting and browser push endpoints for users who explicitly opt in.</li>
+          <li><strong>Authentication Cookies:</strong> Staff and administrator sessions use an HTTP-only cookie (<code>hms_token</code>, 24-hour expiry, <code>SameSite=Lax</code>, and <code>Secure</code> in production HTTPS).</li>
+          <li><strong>Browser Storage:</strong> <code>localStorage</code> is used only for UI preferences (language, theme/layout preset) and, when signed into the QR Patient Portal, the active portal session token and hospital slug.</li>
+          <li><strong>PWA Service Worker Caching:</strong> The Progressive Web App service worker caches only non-sensitive static assets (<code>/manifest.webmanifest</code>, app icons, and <code>/assets/*</code>). It explicitly excludes all <code>/api/</code> and <code>/uploads/</code> routes, patient records, reports, OTPs, and payment endpoints.</li>
         </ul>
 
-        <h2>5. Data Retention, Deletion &amp; Google OAuth Revocation</h2>
+        <h2>5. Third-Party Service Providers &amp; Data Sharing</h2>
+        <p>Hospital data is strictly isolated per hospital tenant and accessed only by authorized staff via backend-enforced role-based access control (RBAC). We do not sell personal or medical data. Infrastructure providers used solely to operate Careflow HMS are:</p>
         <ul>
-          <li><strong>Retention:</strong> Clinical and financial records are preserved by the hospital in accordance with applicable healthcare record-keeping obligations [Owner Confirmation Required: specific jurisdiction retention schedule]. Delivery audit metadata is retained for operational troubleshooting.</li>
-          <li><strong>Deletion &amp; Correction Requests:</strong> Patients and staff may request correction or deletion of personal information through their treating hospital&apos;s administrator or our privacy support contact, subject to legal medical/financial record retention rules.</li>
-          <li><strong>Google OAuth Revocation:</strong> An authorized account owner may revoke Careflow HMS&apos;s Gmail send permission at any time via Google Account security settings (<code>https://myaccount.google.com/permissions</code>) and by removing the OAuth environment credentials from the server.</li>
+          <li><strong>MongoDB Atlas:</strong> Cloud database hosting with tenant-scoped collections.</li>
+          <li><strong>Google Gmail API:</strong> Outbound transactional email and OTP delivery via <code>gmail.send</code>.</li>
+          <li><strong>Razorpay:</strong> Payment checkout and server-side signature verification (currently configured in Razorpay Test Mode in staging).</li>
+          <li><strong>Render &amp; Web Push (VAPID):</strong> Cloud application hosting and browser push endpoints for users who explicitly opt in.</li>
         </ul>
 
-        <h2>6. User Privacy Rights &amp; Security Safeguards</h2>
-        <p>Users have the right to request access to their records, correction of inaccurate contact details, and opt-out of optional notification channels. Safeguards include TLS encryption in transit, bcrypt password hashing, hashed time-limited OTPs, HTTP-only session cookies, CSRF origin validation, backend RBAC enforcement, PHI/secret redaction in audit logs, and exclusion of authenticated/clinical API responses from PWA offline caches.</p>
+        <h2>6. Retention, Deletion &amp; Privacy Rights by User Type</h2>
+        <h3>6.1 Patients</h3>
+        <p>Clinical, diagnostic, and billing records are retained by the treating hospital in accordance with applicable healthcare record-keeping obligations [Owner Confirmation Required: specific retention schedule]. Patients may request access to, correction of, or deletion of personal contact data through their treating hospital&apos;s administrator, subject to mandatory medical/financial record retention rules. Patients may also manage optional notification channel preferences inside the Patient Portal.</p>
+        <h3>6.2 Hospital Employees &amp; Administrators</h3>
+        <p>Employee account profiles and audit logs are retained by the employing hospital for operational and clinical/financial accountability. Inactive employees are suspended/deactivated rather than hard-deleted when referenced by clinical or financial records. Employees may request profile corrections through their Hospital Administrator or HR Manager.</p>
+        <h3>6.3 Authorized Gmail Sender Account Owners</h3>
+        <p>The owner of the configured Gmail sender account may revoke Careflow HMS&apos;s <code>gmail.send</code> access at any time from Google Account permissions (<code>https://myaccount.google.com/permissions</code>) and by removing the OAuth credentials (<code>GMAIL_CLIENT_ID</code>, <code>GMAIL_CLIENT_SECRET</code>, <code>GMAIL_REFRESH_TOKEN</code>) from the server environment, which immediately stops all Gmail API token refreshes and email sending.</p>
 
-        <h2>7. Privacy Support Contact</h2>
-        <p>For privacy inquiries, data access/deletion requests, or OAuth revocation support, contact: <strong>[Owner Confirmation Required: Official Privacy / Support Email &amp; Address]</strong>. For medical records or hospital billing queries, please contact your treating hospital directly.</p>
+        <h2>7. Security Safeguards (Verified Against Implementation)</h2>
+        <ul>
+          <li>TLS encryption in transit (HTTPS) and Helmet security headers.</li>
+          <li>Salted bcrypt password hashing, account lockout after repeated failed logins, and backend-enforced RBAC + hospital tenant scoping on all protected APIs.</li>
+          <li>Hashed, time-limited, rate-limited OTPs and CSRF origin validation on state-changing cookie-authenticated requests.</li>
+          <li>Server-side INR billing calculations in integer paise and audit logging with redaction of secret/PHI keys.</li>
+        </ul>
+
+        <h2>8. Privacy Support Contact</h2>
+        <p>For privacy, data access/deletion, or Google OAuth revocation inquiries: <strong>[Owner Confirmation Required: Official Privacy Contact Email &amp; Registered Address]</strong>. For medical records, appointments, or hospital billing, please contact your treating hospital directly.</p>
       </main>
       ${FOOTER_HTML}
     `,

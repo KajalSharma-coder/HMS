@@ -334,9 +334,16 @@ function PrivacyPolicyPage({ lang }) {
         <h1>{lang === 'hi' ? 'गोपनीयता नीति (Privacy Policy)' : 'Privacy Policy'}</h1>
         <p className="pub-doc-meta">
           {lang === 'hi'
-            ? 'Careflow HMS सॉफ्टवेयर प्लेटफॉर्म पर लागू • प्रभावी तिथि: दिसंबर 2026'
-            : 'Applies to Careflow HMS software platform • Effective Date: December 2026'}
+            ? 'Careflow HMS सॉफ्टवेयर प्लेटफॉर्म (https://hms-1ddd.onrender.com/) • प्रभावी तिथि: 14 दिसंबर 2026 • वर्तमान स्थिति: स्टेजिंग (Staging)'
+            : 'Careflow HMS software platform (https://hms-1ddd.onrender.com/) • Effective Date: December 14, 2026 • Current Status: Staging'}
         </p>
+
+        <div className="pub-info-box">
+          <strong>{lang === 'hi' ? 'स्टेजिंग स्थिति सूचना: ' : 'Staging Environment Notice: '}</strong>
+          {lang === 'hi'
+            ? 'यह परिनियोजन वर्तमान में अस्पताल वर्कफ़्लो परीक्षण, Google OAuth सत्यापन और Razorpay Test Mode सत्यापन के लिए स्टेजिंग मोड में चल रहा है। स्टेजिंग में वास्तविक धन का कोई भुगतान नहीं होता।'
+            : 'This deployment is currently operating in staging mode for hospital workflow testing, Google OAuth verification, and Razorpay Test Mode verification. No live real-money payments are processed in staging.'}
+        </div>
 
         <OwnerConfirmationBanner
           lang={lang}
@@ -363,6 +370,12 @@ function PrivacyPolicyPage({ lang }) {
         </div>
         <ul>
           <li>
+            <strong>{lang === 'hi' ? 'रोगियों को व्यक्तिगत Gmail अनुमति नहीं देनी होती: ' : 'Patients Do Not Authorize Personal Gmail Accounts: '}</strong>
+            {lang === 'hi'
+              ? 'रोगियों को अपने व्यक्तिगत Gmail खाते से साइन इन करने या Gmail अनुमति देने की आवश्यकता नहीं होती। केवल अस्पताल/प्लेटफॉर्म का कॉन्फ़िगर किया गया प्रेषक खाता Gmail API एक्सेस को अधिकृत करता है।'
+              : 'Patients are not asked or required to sign in with Google or grant access to their personal Gmail accounts. Only the configured sender account authorizes Gmail API access.'}
+          </li>
+          <li>
             <strong>{lang === 'hi' ? 'अनुरोधित अनुमति (Scope): ' : 'Requested Scope: '}</strong>
             <code>https://www.googleapis.com/auth/gmail.send</code> {lang === 'hi' ? 'केवल।' : 'only.'}
           </li>
@@ -376,13 +389,13 @@ function PrivacyPolicyPage({ lang }) {
             <strong>{lang === 'hi' ? 'हम क्या नहीं करते: ' : 'What We Do Not Access or Do: '}</strong>
             {lang === 'hi'
               ? 'Careflow HMS आपके Gmail इनबॉक्स के ईमेल, ड्राफ्ट, संपर्क या अटैचमेंट को पढ़ता, खोजता, संशोधित या हटाता नहीं है। Google डेटा का उपयोग विज्ञापन, प्रोफाइलिंग या AI/ML प्रशिक्षण के लिए नहीं किया जाता है और न ही इसे किसी तीसरे पक्ष को बेचा जाता है।'
-              : 'Careflow HMS does not read, search, index, modify, or delete any Gmail inbox messages, drafts, or contacts. Google user data is never used for advertising, profiling, or AI/ML model training, and is never sold or shared with third parties except as strictly required for Google API transport.'}
+              : 'Careflow HMS does not read, search, index, list, modify, or delete any Gmail inbox messages, drafts, attachments, or contacts. Google user data is never used for advertising, profiling, or AI/ML model training, and is never sold or shared with third parties.'}
           </li>
           <li>
-            <strong>{lang === 'hi' ? 'भंडारण और निरस्तीकरण (Storage & Deletion): ' : 'Storage, Revocation & Deletion: '}</strong>
+            <strong>{lang === 'hi' ? 'OAuth टोकन और संदेश आईडी प्रबंधन: ' : 'OAuth Token Handling & Gmail Message IDs: '}</strong>
             {lang === 'hi'
-              ? 'OAuth क्रेडेंशियल (client ID, client secret, refresh token) केवल एन्क्रिप्टेड सर्वर एनवायरनमेंट वेरिएबल में संग्रहीत होते हैं और ब्राउज़र या लॉग में कभी उजागर नहीं होते। आप अपने Google खाते की सुरक्षा सेटिंग्स से कभी भी एक्सेस रद्द कर सकते हैं।'
-              : 'OAuth credentials (client ID, client secret, refresh token) are stored strictly in protected server-side environment configuration and are never exposed to client browsers or diagnostic logs. Access may be revoked at any time from Google Account permissions and by removing server credentials.'}
+              ? 'OAuth client ID, client secret और refresh token केवल सुरक्षित सर्वर एनवायरनमेंट वेरिएबल में संग्रहीत होते हैं। अल्पकालिक access token केवल सर्वर मेमोरी में रखे जाते हैं और कभी डेटाबेस, ब्राउज़र या लॉग में नहीं लिखे जाते। ईमेल भेजने पर Gmail API द्वारा लौटाया गया संदेश आईडी (providerMessageId) और वितरण स्थिति केवल डिलीवरी ट्रैकिंग और पुनः प्रयास के लिए MongoDB में सहेजी जाती है।'
+              : 'OAuth client ID, client secret, and refresh token are stored strictly in protected server-side environment variables. Short-lived access tokens are held only in server memory and never written to the database, browser storage, or logs. When Gmail API sends a message, the returned Gmail message ID (providerMessageId), delivery status, and sanitized failure category (never OTPs or tokens) are stored in MongoDB for delivery tracking and bounded retries.'}
           </li>
         </ul>
 
@@ -394,31 +407,38 @@ function PrivacyPolicyPage({ lang }) {
           <li>{lang === 'hi' ? 'स्टाफ खाता विवरण (कर्मचारी आईडी, नाम, ईमेल, भूमिका/अनुमतियां, और हैश्ड पासवर्ड)।' : 'Hospital staff account records (employee ID, name, email, role/permissions, and salted cryptographic password hashes).'}</li>
         </ul>
 
-        <h2>{lang === 'hi' ? '4. तृतीय-पक्ष सेवा प्रदाता (Third-Party Service Providers)' : '4. Third-Party Service Providers & Data Sharing'}</h2>
+        <h2>{lang === 'hi' ? '4. कुकीज़, ब्राउज़र स्टोरेज और PWA कैशिंग' : '4. Cookies, Browser Storage & PWA Caching'}</h2>
+        <ul>
+          <li><strong>{lang === 'hi' ? 'प्रमाणीकरण कुकीज़: ' : 'Authentication Cookies: '}</strong>{lang === 'hi' ? 'स्टाफ सत्र HTTP-only कुकी (hms_token, 24 घंटे की अवधि, SameSite=Lax, HTTPS में Secure) का उपयोग करते हैं।' : 'Staff sessions use an HTTP-only cookie (hms_token, 24-hour expiry, SameSite=Lax, and Secure over HTTPS).'}</li>
+          <li><strong>{lang === 'hi' ? 'ब्राउज़र स्टोरेज: ' : 'Browser Storage: '}</strong>{lang === 'hi' ? 'localStorage का उपयोग केवल भाषा/थीम वरीयता और सक्रिय QR पेशेंट पोर्टल सत्र टोकन के लिए किया जाता है।' : 'localStorage is used only for UI preferences (language, theme/layout) and, when signed into the QR Patient Portal, the active portal session token and hospital slug.'}</li>
+          <li><strong>{lang === 'hi' ? 'PWA सर्विस वर्कर कैश: ' : 'PWA Service Worker Caching: '}</strong>{lang === 'hi' ? 'सर्विस वर्कर केवल स्थिर ऐप एसेट्स कैश करता है और सभी /api/, /uploads/, रोगी रिकॉर्ड, रिपोर्ट, OTP और भुगतान एंडपॉइंट्स को कैश से बाहर रखता है।' : 'The service worker caches only static assets (/manifest.webmanifest, app icons, /assets/*) and explicitly excludes all /api/ and /uploads/ endpoints, patient records, reports, OTPs, and payments.'}</li>
+        </ul>
+
+        <h2>{lang === 'hi' ? '5. तृतीय-पक्ष सेवा प्रदाता और डेटा साझाकरण' : '5. Third-Party Service Providers & Data Sharing'}</h2>
         <p>
           {lang === 'hi'
             ? 'डेटा प्रत्येक अस्पताल के लिए पृथक रहता है और केवल अधिकृत स्टाफ को भूमिका-आधारित अनुमतियों (RBAC) के अनुसार उपलब्ध होता है। हम डेटा बेचते नहीं हैं। प्लेटफॉर्म संचालन के लिए सीमित बुनियादी ढांचा प्रदाताओं का उपयोग किया जाता है:'
             : 'Data is strictly isolated per hospital tenant and accessed only by authorized staff via backend-enforced RBAC permissions. Careflow HMS never sells personal or medical data. Infrastructure providers used solely to operate the platform include:'}
         </p>
         <ul>
-          <li><strong>MongoDB Atlas:</strong> {lang === 'hi' ? 'टेनेंट-स्कोप्ड एन्क्रिप्टेड क्लाउड डेटाबेस संग्रहण।' : 'Encrypted cloud database storage with strict hospital tenant isolation.'}</li>
+          <li><strong>MongoDB Atlas:</strong> {lang === 'hi' ? 'टेनेंट-स्कोप्ड क्लाउड डेटाबेस संग्रहण।' : 'Cloud database storage with strict hospital tenant isolation.'}</li>
           <li><strong>Google Gmail API:</strong> {lang === 'hi' ? 'केवल gmail.send अनुमति के माध्यम से OTP और लेन-देन ईमेल वितरण।' : 'Transactional email and OTP delivery solely via the gmail.send scope.'}</li>
-          <li><strong>Razorpay:</strong> {lang === 'hi' ? 'अस्पताल द्वारा सक्षम होने पर ऑनलाइन भुगतान चेकआउट और सत्यापन।' : 'Online payment checkout and signature verification when enabled by a hospital.'}</li>
-          <li><strong>{lang === 'hi' ? 'क्लाउड होस्टिंग व वेब पुश:' : 'Cloud Hosting & Web Push:'}</strong> {lang === 'hi' ? 'एप्लिकेशन होस्टिंग और वैकल्पिक ब्राउज़र पुश सूचनाएं।' : 'Application hosting and browser push endpoints for users who explicitly opt in.'}</li>
+          <li><strong>Razorpay:</strong> {lang === 'hi' ? 'स्टेजिंग में Razorpay Test Mode के तहत भुगतान चेकआउट और सत्यापन।' : 'Online payment checkout and signature verification (configured in Razorpay Test Mode in staging).'}</li>
+          <li><strong>{lang === 'hi' ? 'Render और वेब पुश (VAPID):' : 'Render & Web Push (VAPID):'}</strong> {lang === 'hi' ? 'क्लाउड होस्टिंग और ऑप्ट-इन ब्राउज़र पुश सूचनाएं।' : 'Cloud application hosting and browser push endpoints for users who explicitly opt in.'}</li>
         </ul>
 
-        <h2>{lang === 'hi' ? '5. प्रतिधारण, विलोपन, अधिकार और OAuth निरस्तीकरण' : '5. Retention, Deletion, Privacy Rights & OAuth Revocation'}</h2>
+        <h2>{lang === 'hi' ? '6. उपयोगकर्ता-वार अधिकार, प्रतिधारण और विलोपन' : '6. Retention, Deletion & Privacy Rights by User Type'}</h2>
         <ul>
-          <li>{lang === 'hi' ? 'प्रतिधारण: क्लिनिकल व वित्तीय रिकॉर्ड अस्पताल और लागू कानून के अनुसार सुरक्षित रखे जाते हैं [स्वामी पुष्टि आवश्यक: सटीक अवधि]।' : 'Retention: Clinical and financial records are retained per hospital policy and applicable healthcare record laws [Owner Confirmation Required: specific jurisdiction schedule].'}</li>
-          <li>{lang === 'hi' ? 'अधिकार और विलोपन: उपयोगकर्ता अपने संबंधित अस्पताल प्रशासन या आधिकारिक गोपनीयता संपर्क के माध्यम से रिकॉर्ड देखने, सुधारने या हटाने का अनुरोध कर सकते हैं।' : 'User Privacy Rights & Deletion: Users may request access, correction, or deletion of personal information via their treating hospital administrator or our privacy support contact.'}</li>
-          <li>{lang === 'hi' ? 'Google OAuth निरस्तीकरण: खाता स्वामी https://myaccount.google.com/permissions से किसी भी समय Gmail भेजने की अनुमति रद्द कर सकते हैं और सर्वर क्रेडेंशियल हटा सकते हैं।' : 'Google OAuth Revocation: An authorized account owner can revoke Gmail send access at any time via https://myaccount.google.com/permissions and remove server credentials.'}</li>
+          <li><strong>{lang === 'hi' ? 'रोगी (Patients): ' : 'Patients: '}</strong>{lang === 'hi' ? 'क्लिनिकल व बिलिंग रिकॉर्ड अस्पताल द्वारा लागू नियमों के अनुसार सुरक्षित रखे जाते हैं [स्वामी पुष्टि आवश्यक: सटीक अवधि]। रोगी अपने अस्पताल व्यवस्थापक के माध्यम से संपर्क विवरण सुधार या विलोपन का अनुरोध कर सकते हैं।' : 'Clinical and billing records are retained by the treating hospital per applicable record-keeping rules [Owner Confirmation Required: specific retention schedule]. Patients may request access, correction, or deletion of personal contact data via their treating hospital administrator, subject to mandatory medical/financial retention laws.'}</li>
+          <li><strong>{lang === 'hi' ? 'अस्पताल कर्मचारी (Hospital Employees): ' : 'Hospital Employees: '}</strong>{lang === 'hi' ? 'कर्मचारी खाते व ऑडिट लॉग अस्पताल द्वारा परिचालन व ऑडिट उत्तरदायित्व के लिए रखे जाते हैं। क्लिनिकल/वित्तीय रिकॉर्ड से जुड़े निष्क्रिय कर्मचारियों को निलंबित किया जाता है, हटाया नहीं जाता।' : 'Employee profiles and audit logs are retained by the employing hospital for operational accountability; inactive staff referenced by clinical or financial records are suspended rather than hard-deleted. Staff may request profile corrections via their Hospital Administrator or HR Manager.'}</li>
+          <li><strong>{lang === 'hi' ? 'Gmail प्रेषक खाता स्वामी (Authorized Sender Owner): ' : 'Authorized Gmail Sender Account Owners: '}</strong>{lang === 'hi' ? 'कॉन्फ़िगर किए गए Gmail प्रेषक खाते के स्वामी https://myaccount.google.com/permissions से किसी भी समय gmail.send अनुमति रद्द कर सकते हैं और सर्वर एनवायरनमेंट से OAuth क्रेडेंशियल हटा सकते हैं।' : 'The owner of the configured Gmail sender account may revoke gmail.send permission at any time via https://myaccount.google.com/permissions and remove OAuth environment variables from the server.'}</li>
         </ul>
 
-        <h2>{lang === 'hi' ? '6. सुरक्षा उपाय और गोपनीयता संपर्क' : '6. Security Safeguards & Privacy Support Contact'}</h2>
+        <h2>{lang === 'hi' ? '7. सुरक्षा उपाय और गोपनीयता संपर्क' : '7. Security Safeguards & Privacy Support Contact'}</h2>
         <p>
           {lang === 'hi'
-            ? 'सुरक्षा उपायों में TLS एन्क्रिप्शन, bcrypt पासवर्ड हैशिंग, हैश्ड व समय-सीमित OTP, HTTP-only सत्र कुकीज़, CSRF जांच, ऑडिट लॉग रेडैक्शन और संवेदनशील API डेटा को कैश न करने वाला PWA सर्विस वर्कर शामिल है। गोपनीयता सहायता संपर्क: [स्वामी पुष्टि आवश्यक: आधिकारिक गोपनीयता ईमेल और पता]।'
-            : 'Security safeguards include TLS in transit, bcrypt password hashing, hashed time-limited rate-limited OTPs, HTTP-only session cookies, CSRF origin validation, backend RBAC enforcement, PHI/secret redaction in audit logs, and exclusion of authenticated/clinical API responses from PWA offline caches. Privacy support contact: [Owner Confirmation Required: Official Privacy / Support Email & Address].'}
+            ? 'सुरक्षा उपायों में HTTPS/TLS, Helmet हेडर, bcrypt पासवर्ड हैशिंग, लॉगिन लॉकआउट, हैश्ड व समय-सीमित OTP, HTTP-only कुकीज़, CSRF जांच, सर्वर-साइड INR बिलिंग गणना और ऑडिट लॉग में PHI/सीक्रेट रेडैक्शन शामिल है। गोपनीयता सहायता संपर्क: [स्वामी पुष्टि आवश्यक: आधिकारिक गोपनीयता ईमेल और पंजीकृत पता]।'
+            : 'Security safeguards include HTTPS/TLS in transit, Helmet headers, bcrypt password hashing, failed-login lockout, hashed time-limited rate-limited OTPs, HTTP-only session cookies, CSRF origin checks, backend RBAC enforcement, server-side INR billing in integer paise, and PHI/secret redaction in audit logs. Privacy support contact: [Owner Confirmation Required: Official Privacy Contact Email & Registered Address].'}
         </p>
       </article>
     </div>
