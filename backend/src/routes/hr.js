@@ -1,4 +1,5 @@
 const { Router } = require('express')
+const crypto = require('node:crypto')
 const mongoose = require('mongoose')
 const { body, validationResult } = require('express-validator')
 const User = require('../models/User')
@@ -7,11 +8,13 @@ const Department = require('../models/Department')
 const Hospital = require('../models/Hospital')
 const Appointment = require('../models/Appointment')
 const StaffNotification = require('../models/StaffNotification')
+const Announcement = require('../models/Announcement')
 const { ShiftDefinition, DutyAssignment, AttendanceRecord, LeaveRequest, InternalTask } = require('../models/HrOperations')
 const { protect, requireAnyPermission, publicUser } = require('../middleware/auth')
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const { notifyStaff } = require('../services/staffNotifications')
+const { sendEmail, sendMetaWhatsAppTemplate } = require('../services/notificationProviders')
 
 const router = Router()
 router.use(protect)
@@ -48,14 +51,33 @@ router.get('/me/workspace', async (req, res, next) => {
     if (!hospitalId) return res.status(400).json({ success: false, message: 'Hospital workspace required' })
     const hospital = await Hospital.findById(hospitalId).select('settings.timezone').lean()
     const today = localToday(hospital?.settings?.timezone)
-    const [duties, todayAttendance, attendanceHistory, leaves, tasks] = await Promise.all([
+    const userDeptId = req.user.department?._id || req.user.department || null
+    const [duties, previousDuties, todayAttendance, attendanceHistory, leaves, tasks, personalNotifications, announcements] = await Promise.all([
       DutyAssignment.find({ hospital: hospitalId, employee: req.user._id, date: { $gte: today }, status: { $ne: 'cancelled' } }).populate('shift', 'name code startTime endTime crossesMidnight').populate('department', 'name').sort({ date: 1, startAt: 1 }).limit(30).lean(),
+      DutyAssignment.find({ hospital: hospitalId, employee: req.user._id, date: { $lt: today } }).populate('shift', 'name code startTime endTime crossesMidnight').populate('department', 'name').sort({ date: -1, startAt: -1 }).limit(20).lean(),
       AttendanceRecord.findOne({ hospital: hospitalId, employee: req.user._id, date: today }).sort({ createdAt: -1 }).lean(),
       AttendanceRecord.find({ hospital: hospitalId, employee: req.user._id }).sort({ date: -1, createdAt: -1 }).limit(30).lean(),
       LeaveRequest.find({ hospital: hospitalId, employee: req.user._id }).sort({ createdAt: -1 }).limit(30).lean(),
       InternalTask.find({ hospital: hospitalId, assignedTo: req.user._id }).sort({ dueAt: 1, createdAt: -1 }).limit(30).lean(),
+      StaffNotification.find({
+        hospital: hospitalId,
+        $or: [
+          { recipientUser: req.user._id },
+          { isAnnouncement: true, $or: [{ targetRoles: req.user.role }, { targetRoles: { $size: 0 } }] },
+        ],
+      }).sort({ createdAt: -1 }).limit(30).lean(),
+      Announcement.find({
+        hospital: hospitalId,
+        $or: [
+          { targetType: 'all' },
+          { targetType: 'roles', targetRoles: req.user.role },
+          ...(userDeptId ? [{ targetType: 'departments', targetDepartments: userDeptId }] : []),
+          { targetType: 'employees', targetEmployees: req.user._id },
+        ],
+      }).sort({ createdAt: -1 }).limit(20).lean(),
     ])
-    return res.json({ success: true, data: { profile: publicUser(req.user), today, duties, todayAttendance, attendanceHistory, leaves, tasks } })
+    const todayDuty = duties.find((d) => d.date === today) || null
+    return res.json({ success: true, data: { profile: publicUser(req.user), today, todayDuty, duties, previousWorkHistory: previousDuties, todayAttendance, attendanceHistory, leaves, tasks, personalNotifications, announcements } })
   } catch (e) { return next(e) }
 })
 
@@ -241,10 +263,30 @@ router.get('/roster', requireAnyPermission('shifts:view', 'hr:view'), async (req
   } catch (e) { return next(e) }
 })
 
+function buildRecurringDates(startDate, recurrenceRule, recurrenceEndDate) {
+  if (!recurrenceRule || recurrenceRule === 'none' || !recurrenceEndDate || recurrenceEndDate < startDate) {
+    return [startDate]
+  }
+  const dates = []
+  let cur = new Date(`${startDate}T00:00:00Z`)
+  const end = new Date(`${recurrenceEndDate}T00:00:00Z`)
+  while (cur <= end && dates.length < 31) {
+    const day = cur.getUTCDay()
+    const iso = cur.toISOString().slice(0, 10)
+    if (recurrenceRule === 'daily') dates.push(iso)
+    else if (recurrenceRule === 'weekdays' && day >= 1 && day <= 5) dates.push(iso)
+    else if (recurrenceRule === 'weekly' && dates.length === 0 ? true : (recurrenceRule === 'weekly' && Math.round((cur - new Date(`${startDate}T00:00:00Z`)) / 86400000) % 7 === 0)) dates.push(iso)
+    cur = new Date(cur.getTime() + 86400000)
+  }
+  return dates.length ? dates : [startDate]
+}
+
 router.post('/roster', requireAnyPermission('shifts:manage', 'hr:manage'), [
   body('employeeId').isMongoId(),
   body('shiftId').isMongoId(),
   body('date').matches(/^\d{4}-\d{2}-\d{2}$/),
+  body('recurrenceRule').optional().isIn(['none', 'daily', 'weekly', 'weekdays']),
+  body('recurrenceEndDate').optional({ values: 'falsy' }).matches(/^\d{4}-\d{2}-\d{2}$/),
 ], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Select employee, shift, and date' })
@@ -260,52 +302,134 @@ router.post('/roster', requireAnyPermission('shifts:manage', 'hr:manage'), [
     }
     if (!shift) return res.status(404).json({ success: false, message: 'Active shift not found' })
 
-    const { startAt, endAt } = shiftWindow(req.body.date, shift.startTime, shift.endTime, shift.crossesMidnight)
-    const overlap = await DutyAssignment.exists({
-      hospital: scope.hospitalId,
-      employee: employee._id,
-      status: { $ne: 'cancelled' },
-      startAt: { $lt: endAt },
-      endAt: { $gt: startAt },
-    })
-    if (overlap) return res.status(409).json({ success: false, message: 'Conflicting or overlapping shift assignment exists for this employee' })
+    const rule = req.body.recurrenceRule || 'none'
+    const dates = buildRecurringDates(req.body.date, rule, req.body.recurrenceEndDate)
+    const recurrenceGroupId = dates.length > 1 ? `REC-${crypto.randomUUID().slice(0, 8)}` : ''
 
-    const onLeave = await LeaveRequest.exists({
-      hospital: scope.hospitalId,
-      employee: employee._id,
-      status: 'approved',
-      startDate: { $lte: req.body.date },
-      endDate: { $gte: req.body.date },
-    })
-    const duty = await DutyAssignment.create({
-      hospital: scope.hospitalId,
-      employee: employee._id,
-      department: validId(req.body.department) ? req.body.department : (employee.department || null),
-      shift: shift._id,
-      date: req.body.date,
-      startAt,
-      endAt,
-      wardCategory: String(req.body.wardCategory || '').trim(),
-      room: validId(req.body.room) ? req.body.room : null,
-      status: onLeave ? 'on_leave_conflict' : 'scheduled',
-      notes: String(req.body.notes || '').trim(),
-      createdBy: req.user._id,
-    })
-    if (employee.role === 'nursing_staff' && duty.wardCategory && !employee.assignedWardCategories.includes(duty.wardCategory)) {
-      employee.assignedWardCategories.push(duty.wardCategory)
+    for (const d of dates) {
+      const { startAt, endAt } = shiftWindow(d, shift.startTime, shift.endTime, shift.crossesMidnight)
+      const overlap = await DutyAssignment.exists({
+        hospital: scope.hospitalId,
+        employee: employee._id,
+        status: { $ne: 'cancelled' },
+        startAt: { $lt: endAt },
+        endAt: { $gt: startAt },
+      })
+      if (overlap) return res.status(409).json({ success: false, message: `Conflicting or overlapping shift assignment exists for this employee on ${d}` })
+    }
+
+    const createdDuties = []
+    for (const d of dates) {
+      const { startAt, endAt } = shiftWindow(d, shift.startTime, shift.endTime, shift.crossesMidnight)
+      const onLeave = await LeaveRequest.exists({
+        hospital: scope.hospitalId,
+        employee: employee._id,
+        status: 'approved',
+        startDate: { $lte: d },
+        endDate: { $gte: d },
+      })
+      const duty = await DutyAssignment.create({
+        hospital: scope.hospitalId,
+        employee: employee._id,
+        department: validId(req.body.department) ? req.body.department : (employee.department || null),
+        shift: shift._id,
+        date: d,
+        startAt,
+        endAt,
+        wardCategory: String(req.body.wardCategory || '').trim(),
+        room: validId(req.body.room) ? req.body.room : null,
+        taskTitle: String(req.body.taskTitle || '').trim().slice(0, 200),
+        taskDescription: String(req.body.taskDescription || '').trim().slice(0, 1000),
+        recurrenceRule: rule,
+        recurrenceGroupId,
+        status: onLeave ? 'on_leave_conflict' : 'scheduled',
+        notes: String(req.body.notes || '').trim(),
+        createdBy: req.user._id,
+      })
+      createdDuties.push(duty)
+    }
+
+    if (employee.role === 'nursing_staff' && req.body.wardCategory && !employee.assignedWardCategories.includes(String(req.body.wardCategory).trim())) {
+      employee.assignedWardCategories.push(String(req.body.wardCategory).trim())
       await employee.save()
     }
+    const firstDuty = createdDuties[0]
+    void notifyStaff({
+      hospitalId: scope.hospitalId,
+      recipientUser: employee._id,
+      serviceType: 'hr',
+      referenceId: String(firstDuty._id),
+      title: createdDuties.length > 1 ? `Recurring shifts assigned (${shift.name})` : `Shift assigned (${shift.name})`,
+      message: createdDuties.length > 1
+        ? `Assigned ${shift.name} (${shift.startTime}-${shift.endTime}) for ${createdDuties.length} dates starting ${firstDuty.date}`
+        : `Assigned ${shift.name} (${shift.startTime}-${shift.endTime}) on ${firstDuty.date}`,
+      nextAction: 'View My Workspace',
+      targetNav: 'My Workspace',
+    })
+    return res.status(201).json({ success: true, data: { duty: firstDuty, duties: createdDuties } })
+  } catch (e) { return next(e) }
+})
+
+router.patch('/roster/:id', requireAnyPermission('shifts:manage', 'hr:manage'), async (req, res, next) => {
+  try {
+    if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid duty assignment id' })
+    const scope = await resolveHospital(req, req.body?.hospital || req.query.hospital)
+    if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const duty = await DutyAssignment.findOne({ _id: req.params.id, hospital: scope.hospitalId })
+    if (!duty) return res.status(404).json({ success: false, message: 'Duty assignment not found' })
+
+    const nextEmployeeId = validId(req.body.employeeId) ? req.body.employeeId : duty.employee
+    const nextShiftId = validId(req.body.shiftId) ? req.body.shiftId : duty.shift
+    const nextDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date || '')) ? req.body.date : duty.date
+    const nextStatus = ['scheduled', 'completed', 'cancelled', 'on_leave_conflict'].includes(req.body.status) ? req.body.status : duty.status
+
+    const [employee, shift] = await Promise.all([
+      User.findOne({ _id: nextEmployeeId, hospital: scope.hospitalId }),
+      ShiftDefinition.findOne({ _id: nextShiftId, hospital: scope.hospitalId }),
+    ])
+    if (!employee || !shift) return res.status(404).json({ success: false, message: 'Employee or shift not found' })
+
+    const { startAt, endAt } = shiftWindow(nextDate, shift.startTime, shift.endTime, shift.crossesMidnight)
+    if (nextStatus !== 'cancelled') {
+      const overlap = await DutyAssignment.exists({
+        _id: { $ne: duty._id },
+        hospital: scope.hospitalId,
+        employee: employee._id,
+        status: { $ne: 'cancelled' },
+        startAt: { $lt: endAt },
+        endAt: { $gt: startAt },
+      })
+      if (overlap) return res.status(409).json({ success: false, message: 'Conflicting or overlapping shift assignment exists for this employee' })
+    }
+
+    duty.employee = employee._id
+    duty.shift = shift._id
+    duty.date = nextDate
+    duty.startAt = startAt
+    duty.endAt = endAt
+    duty.status = nextStatus
+    if (req.body.department !== undefined) duty.department = validId(req.body.department) ? req.body.department : null
+    if (req.body.wardCategory !== undefined) duty.wardCategory = String(req.body.wardCategory || '').trim()
+    if (req.body.taskTitle !== undefined) duty.taskTitle = String(req.body.taskTitle || '').trim().slice(0, 200)
+    if (req.body.taskDescription !== undefined) duty.taskDescription = String(req.body.taskDescription || '').trim().slice(0, 1000)
+    if (req.body.notes !== undefined) duty.notes = String(req.body.notes || '').trim().slice(0, 500)
+    duty.updatedBy = req.user._id
+    await duty.save()
+
     void notifyStaff({
       hospitalId: scope.hospitalId,
       recipientUser: employee._id,
       serviceType: 'hr',
       referenceId: String(duty._id),
-      title: `Shift assigned (${shift.name})`,
-      message: `Assigned ${shift.name} (${shift.startTime}-${shift.endTime}) on ${duty.date}`,
+      title: nextStatus === 'cancelled' ? `Duty cancelled (${shift.name})` : `Duty updated (${shift.name})`,
+      message: nextStatus === 'cancelled'
+        ? `Your ${shift.name} duty on ${duty.date} was cancelled.`
+        : `Your duty on ${duty.date} (${shift.startTime}-${shift.endTime}) was updated.`,
       nextAction: 'View My Workspace',
       targetNav: 'My Workspace',
     })
-    return res.status(201).json({ success: true, data: { duty } })
+    await recordAudit(req, { action: nextStatus === 'cancelled' ? 'hr.duty.cancelled' : 'hr.duty.updated', hospital: scope.hospitalId, resource: 'DutyAssignment', resourceId: duty._id })
+    return res.json({ success: true, data: { duty } })
   } catch (e) { return next(e) }
 })
 
@@ -504,26 +628,124 @@ router.patch('/tasks/:id/status', async (req, res, next) => {
   } catch (e) { return next(e) }
 })
 
+router.get('/announcements', requireAnyPermission('announcements:manage', 'hr:manage', 'dashboard:view'), async (req, res, next) => {
+  try {
+    const scope = await resolveHospital(req, req.query.hospital)
+    if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const announcements = await Announcement.find({ hospital: scope.hospitalId }).populate('createdBy', 'name role').sort({ createdAt: -1 }).limit(50).lean()
+    return res.json({ success: true, data: { announcements } })
+  } catch (e) { return next(e) }
+})
+
 router.post('/announcements', requireAnyPermission('announcements:manage', 'hr:manage'), [
   body('title').trim().isLength({ min: 3, max: 160 }),
-  body('message').trim().isLength({ min: 3, max: 400 }),
+  body('message').trim().isLength({ min: 3, max: 2000 }),
+  body('priority').optional().isIn(['low', 'normal', 'high', 'urgent']),
+  body('targetType').optional().isIn(['all', 'departments', 'roles', 'employees']),
 ], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Title and message are required' })
     const scope = await resolveHospital(req, req.body.hospital)
     if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
-    const note = await StaffNotification.create({
+
+    const targetType = req.body.targetType || 'all'
+    const targetDepartments = Array.isArray(req.body.targetDepartments) ? req.body.targetDepartments.filter(validId) : []
+    const targetRoles = Array.isArray(req.body.targetRoles) ? req.body.targetRoles.filter(Boolean) : []
+    const targetEmployees = Array.isArray(req.body.targetEmployees) ? req.body.targetEmployees.filter(validId) : []
+    const channels = {
+      inApp: req.body.channels?.inApp !== false,
+      email: Boolean(req.body.channels?.email),
+      whatsapp: Boolean(req.body.channels?.whatsapp),
+    }
+
+    const userFilter = { hospital: scope.hospitalId, isActive: true }
+    if (targetType === 'departments' && targetDepartments.length) userFilter.department = { $in: targetDepartments }
+    else if (targetType === 'roles' && targetRoles.length) userFilter.role = { $in: targetRoles }
+    else if (targetType === 'employees' && targetEmployees.length) userFilter._id = { $in: targetEmployees }
+    const recipients = await User.find(userFilter).select('_id name email mobile role department').lean()
+
+    const summary = {
+      inApp: { sent: 0, failed: 0 },
+      email: { sent: 0, failed: 0, skipped: 0 },
+      whatsapp: { sent: 0, failed: 0, skipped: 0, notConfigured: false, note: '' },
+    }
+
+    if (channels.inApp && recipients.length) {
+      await StaffNotification.create({
+        hospital: scope.hospitalId,
+        targetRoles: targetType === 'roles' && targetRoles.length ? targetRoles : [...new Set(recipients.map((r) => r.role))],
+        serviceType: 'announcement',
+        isAnnouncement: true,
+        referenceId: `ANN-${Date.now()}`,
+        title: req.body.title.trim(),
+        message: req.body.message.trim().slice(0, 400),
+        nextAction: 'Acknowledge announcement',
+        targetNav: 'My Workspace',
+      })
+      summary.inApp.sent = recipients.length
+    }
+
+    if (channels.email) {
+      for (const recipient of recipients) {
+        if (!recipient.email) { summary.email.skipped += 1; continue }
+        try {
+          await sendEmail({
+            to: recipient.email,
+            subject: `[${(req.body.priority || 'normal').toUpperCase()}] ${req.body.title.trim()}`,
+            text: `Hello ${recipient.name},\n\n${req.body.message.trim()}\n\n— Careflow HMS`,
+          })
+          summary.email.sent += 1
+        } catch {
+          summary.email.failed += 1
+        }
+      }
+    }
+
+    if (channels.whatsapp) {
+      const waConfigured = Boolean(process.env.META_WHATSAPP_TOKEN && process.env.META_WHATSAPP_PHONE_NUMBER_ID && process.env.META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME)
+      if (!waConfigured) {
+        summary.whatsapp.notConfigured = true
+        summary.whatsapp.skipped = recipients.length
+        summary.whatsapp.note = 'Meta WhatsApp Cloud API credentials (META_WHATSAPP_TOKEN, META_WHATSAPP_PHONE_NUMBER_ID, META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME) are not configured.'
+      } else {
+        for (const recipient of recipients) {
+          if (!recipient.mobile) { summary.whatsapp.skipped += 1; continue }
+          try {
+            await sendMetaWhatsAppTemplate({
+              mobile: recipient.mobile,
+              templateName: process.env.META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME,
+              parameters: [req.body.title.trim(), req.body.message.trim().slice(0, 200)],
+            })
+            summary.whatsapp.sent += 1
+          } catch {
+            summary.whatsapp.failed += 1
+          }
+        }
+      }
+    }
+
+    const status = (summary.email.failed > 0 || summary.whatsapp.failed > 0 || summary.whatsapp.notConfigured)
+      ? (summary.inApp.sent > 0 || summary.email.sent > 0 || summary.whatsapp.sent > 0 ? 'partially_failed' : 'failed')
+      : 'sent'
+
+    const announcement = await Announcement.create({
       hospital: scope.hospitalId,
-      targetRoles: Array.isArray(req.body.targetRoles) && req.body.targetRoles.length ? req.body.targetRoles : ['doctor', 'receptionist', 'lab_staff', 'ward_manager', 'nursing_staff', 'pharmacist', 'inventory_manager', 'accountant', 'hr_manager', 'hospital_admin'],
-      serviceType: 'announcement',
-      isAnnouncement: true,
-      referenceId: `ANN-${Date.now()}`,
       title: req.body.title.trim(),
       message: req.body.message.trim(),
-      nextAction: 'Acknowledge announcement',
-      targetNav: 'My Workspace',
+      priority: req.body.priority || 'normal',
+      targetType,
+      targetDepartments,
+      targetRoles,
+      targetEmployees,
+      channels,
+      scheduledFor: req.body.scheduledFor ? new Date(req.body.scheduledFor) : null,
+      status,
+      recipientCount: recipients.length,
+      deliverySummary: summary,
+      createdBy: req.user._id,
     })
-    return res.status(201).json({ success: true, data: { announcement: note } })
+    await recordAudit(req, { action: 'hr.announcement.sent', hospital: scope.hospitalId, resource: 'Announcement', resourceId: announcement._id, details: { channels, recipientCount: recipients.length, status } })
+    return res.status(201).json({ success: true, data: { announcement } })
   } catch (e) { return next(e) }
 })
 

@@ -13,6 +13,7 @@ import {
 import { useCustomization } from '../../customization/useCustomization'
 import { formatCurrency, formatDateTime, formatNumber } from '../../i18n/messages'
 import { RoleDashboardContent } from './RoleDashboards'
+import { PreviousHistoryPanel } from '../ui/PreviousHistoryPanel'
 import './DashboardHome.css'
 
 const DEDICATED_ROLES = new Set([
@@ -74,6 +75,12 @@ export default function DashboardHome({ user, stats, loading, error, onRetry, on
           <button type="button" className="btn-secondary" onClick={onRetry}>{t('Retry')}</button>
         </div>
       )}
+
+      <PreviousHistoryPanel
+        role={user?.role}
+        hospitalId={user?.hospital?._id || user?.hospital?.id}
+        onNavigate={onNavigate}
+      />
 
       {(DEDICATED_ROLES.has(user?.role) || (user?.role && !['hospital_admin', 'super_admin'].includes(user.role))) ? (
         <RoleDashboardContent

@@ -155,18 +155,55 @@ router.post('/verify', protect, requirePermission('accounts:create'), [body('raz
   } catch (error) { return next(error) }
 })
 
-router.post('/offline-payments', protect, requirePermission('accounts:create'), [body('patientId').isMongoId(), body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale']), body('serviceReference').isString().isLength({ min: 3, max: 80 }), body('amountPaise').isInt({ min: 1 }), body('paymentMethod').isIn(['cash','bank_transfer','card','upi']), body('referenceNumber').isString().trim().isLength({ min: 3, max: 100 })], async (req, res, next) => {
+const ALLOWED_OFFLINE_MODES = ['cash', 'upi', 'debit_card', 'credit_card', 'net_banking', 'bank_transfer', 'cheque', 'health_insurance', 'other', 'card']
+router.post('/offline-payments', protect, requirePermission('accounts:create'), [
+  body('patientId').isMongoId(),
+  body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale']),
+  body('serviceReference').isString().isLength({ min: 3, max: 80 }),
+  body('amountPaise').isInt({ min: 1 }),
+  body('paymentMethod').isIn(ALLOWED_OFFLINE_MODES),
+  body('referenceNumber').optional({ values: 'falsy' }).isString().trim().isLength({ min: 2, max: 100 }),
+  body('transactionDate').optional({ values: 'falsy' }).isISO8601(),
+  body('evidenceNote').optional().isString().trim().isLength({ max: 500 }),
+], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid offline payment details' })
+    const mode = req.body.paymentMethod
+    const refInput = String(req.body.referenceNumber || '').trim()
+    if (mode !== 'cash' && refInput.length < 3) {
+      return res.status(400).json({ success: false, message: 'A payment reference number (min 3 characters) is required for non-cash payments' })
+    }
     const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
     const patient = await Patient.findOne({ _id: req.body.patientId, hospital: scope.hospitalId, isActive: true }).select('_id')
     if (!patient) return res.status(404).json({ success: false, message: 'Patient not found' })
-    const reference = req.body.referenceNumber.trim(); if (await Payment.exists({ hospital: scope.hospitalId, gatewayPaymentId: `OFFLINE-${reference}` })) return res.status(409).json({ success: false, message: 'Payment reference already recorded' })
+    const reference = refInput || `CASH-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+    if (await Payment.exists({ hospital: scope.hospitalId, gatewayPaymentId: `OFFLINE-${reference}` })) return res.status(409).json({ success: false, message: 'Payment reference already recorded' })
     const quoted = await quote(req.body.serviceType, req.body.serviceReference, scope.hospitalId, patient._id)
     const amountPaise = Number(req.body.amountPaise); if (amountPaise > quoted.amountPaise) return res.status(400).json({ success: false, message: 'Offline payment exceeds the outstanding balance' })
-    const payment = await Payment.create({ paymentId: `PAY-${crypto.randomUUID()}`, hospital: scope.hospitalId, patient: patient._id, serviceType: req.body.serviceType, serviceReference: quoted.service._id, amountPaise, currency: 'INR', description: quoted.description, status: 'pending', paymentMethod: req.body.paymentMethod, referenceNumber: reference, gatewayPaymentId: `OFFLINE-${reference}`, timeline: [{ status: 'created', source: 'offline' }] })
-    const captured = await require('../services/payments').capture(payment, `OFFLINE-${reference}`, req.body.paymentMethod, 'offline')
-    await recordAudit(req, { action: 'accounts.offline_payment.record', hospital: scope.hospitalId, resource: 'Payment', resourceId: captured._id })
+    const txDate = req.body.transactionDate ? new Date(req.body.transactionDate) : new Date()
+    const normalizedMode = mode === 'card' ? 'debit_card' : mode
+    const payment = await Payment.create({
+      paymentId: `PAY-${crypto.randomUUID()}`,
+      hospital: scope.hospitalId,
+      patient: patient._id,
+      serviceType: req.body.serviceType,
+      serviceReference: quoted.service._id,
+      amountPaise,
+      currency: 'INR',
+      description: quoted.description,
+      status: 'pending',
+      paymentMethod: normalizedMode,
+      paymentMode: normalizedMode,
+      paymentReference: reference,
+      referenceNumber: reference,
+      transactionDate: txDate,
+      authorizedBy: req.user._id,
+      evidenceNote: String(req.body.evidenceNote || '').trim(),
+      gatewayPaymentId: `OFFLINE-${reference}`,
+      timeline: [{ status: 'created', source: 'offline', note: String(req.body.evidenceNote || '').trim() }],
+    })
+    const captured = await require('../services/payments').capture(payment, `OFFLINE-${reference}`, normalizedMode, 'offline')
+    await recordAudit(req, { action: 'accounts.offline_payment.record', hospital: scope.hospitalId, resource: 'Payment', resourceId: captured._id, details: { paymentMode: normalizedMode, reference } })
     return res.status(201).json({ success: true, data: { payment: captured } })
   } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'Payment reference already recorded' }); if (/not payable|no payable|not found|already paid/.test(error.message)) return res.status(400).json({ success: false, message: error.message }); return next(error) }
 })

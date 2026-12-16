@@ -6,6 +6,7 @@ import './date-filter-focus.css'
 import './AccountsLocalization.css'
 import { useCustomization } from '../../customization/useCustomization'
 import { formatCurrency, formatDateTime, formatNumber } from '../../i18n/messages'
+import { PAYMENT_MODES } from '../../config/clinicalAndPayment'
 import { translate } from '../../i18n/messages'
 import toast from 'react-hot-toast'
 const tr = (key, values) => translate(document.documentElement.lang, key, values)
@@ -118,11 +119,13 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
         amountPaise: Math.round(amountNum * 100),
         paymentMethod: collectForm.paymentMethod,
         referenceNumber: collectForm.referenceNumber.trim(),
+        transactionDate: collectForm.transactionDate || undefined,
+        evidenceNote: collectForm.evidenceNote?.trim() || undefined,
         hospitalId: hospitalId || undefined,
       })
       toast.success(tr('Payment collected'))
       setCollectTarget(null)
-      setCollectForm({ amount: '', paymentMethod: 'cash', referenceNumber: '' })
+      setCollectForm({ amount: '', paymentMethod: 'cash', referenceNumber: '', transactionDate: '', evidenceNote: '' })
       setRefresh((v) => v + 1)
     } catch (err) {
       setError(accountsError(err, 'Could not record payment'))
@@ -300,17 +303,24 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
             <input type="number" min="0.01" max={((collectTarget.amountPaise || 0) / 100).toFixed(2)} step="0.01" required value={collectForm.amount} onChange={(e) => setCollectForm({ ...collectForm, amount: e.target.value })} />
           </label>
           <label>
-            {tr('Payment method')}
+            {tr('Payment mode')}
             <select value={collectForm.paymentMethod} onChange={(e) => setCollectForm({ ...collectForm, paymentMethod: e.target.value })}>
-              <option value="cash">{tr('Cash')}</option>
-              <option value="upi">{tr('UPI')}</option>
-              <option value="card">{tr('Card')}</option>
-              <option value="bank_transfer">{tr('Bank transfer')}</option>
+              {PAYMENT_MODES.map((m) => (
+                <option key={m.value} value={m.value}>{language === 'hi' ? m.labelHi : m.label}</option>
+              ))}
             </select>
           </label>
           <label>
             {tr('Reference number')}
-            <input required minLength={3} value={collectForm.referenceNumber} onChange={(e) => setCollectForm({ ...collectForm, referenceNumber: e.target.value })} />
+            <input required={collectForm.paymentMethod !== 'cash'} minLength={collectForm.paymentMethod !== 'cash' ? 3 : 0} value={collectForm.referenceNumber} onChange={(e) => setCollectForm({ ...collectForm, referenceNumber: e.target.value })} placeholder={collectForm.paymentMethod === 'cash' ? tr('Optional receipt ref') : tr('UTR / Cheque / Card ref')} />
+          </label>
+          <label>
+            {tr('Transaction date')}
+            <input type="date" value={collectForm.transactionDate || ''} onChange={(e) => setCollectForm({ ...collectForm, transactionDate: e.target.value })} />
+          </label>
+          <label>
+            {tr('Authorization / Evidence note')}
+            <input value={collectForm.evidenceNote || ''} onChange={(e) => setCollectForm({ ...collectForm, evidenceNote: e.target.value })} placeholder={tr('Receipt / payer / authorization note')} />
           </label>
           <div className="modal-actions">
             <button type="button" className="btn-secondary" onClick={() => setCollectTarget(null)}>{tr('Cancel')}</button>

@@ -146,7 +146,7 @@ export function RoleDashboardContent({ user, stats, loading, error, onNavigate, 
     const secondary = [
       { label: t('Patient history'), nav: 'Patients', tab: '', perm: 'patients:view', mod: 'patients', icon: Users },
       { label: t('Verified lab reports'), nav: 'Laboratory', tab: '', perm: 'tests:view', mod: 'tests', icon: FlaskConical },
-      { label: t('Inpatient rounds'), nav: 'Nursing', tab: '', intent: { tab: 'notes' }, perm: 'admissions:view', mod: 'admissions', icon: BedDouble },
+      { label: t('Inpatient admissions'), nav: 'Admission & Discharge', tab: 'Admissions', perm: 'admissions:view', mod: 'admissions', icon: BedDouble },
     ].filter((a) => allowed(a.perm) && moduleEnabled(a.mod))
 
     return (

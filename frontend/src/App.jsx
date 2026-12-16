@@ -21,6 +21,7 @@ import { ConfirmDialog } from './components/ui/ConfirmDialog'
 import { PushNotificationsControl } from './components/PushNotificationsControl'
 import { subscribeDashboardInvalidation } from './utils/dashboardRefresh'
 import { unsubscribeCurrentDevice } from './utils/webPush'
+import { PreviousHistoryPanel } from './components/ui/PreviousHistoryPanel'
 import './App.css'
 import './components/admin/WorkspaceModules.css'
 import './customization/customization.css'
@@ -182,8 +183,14 @@ function Login() {
   const { login, isAuthenticated } = useAuth()
   const { t } = useCustomization()
   const navigate = useNavigate()
-  const [email, setEmail] = useState('')
+  const initParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+  const [mode, setMode] = useState(initParams?.get('resetToken') ? 'reset' : 'login')
+  const [email, setEmail] = useState(initParams?.get('email') || '')
   const [password, setPassword] = useState('')
+  const [resetCode, setResetCode] = useState('')
+  const [resetToken] = useState(initParams?.get('resetToken') || '')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [dbUnavailable, setDbUnavailable] = useState('')
 
@@ -207,6 +214,46 @@ function Login() {
     }
   }
 
+  async function requestReset(event) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    try {
+      const { data } = await api.post('/auth/forgot-password', { email })
+      toast.success(data?.message || 'If an active account exists, a reset code has been sent.')
+      setMode('reset')
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not request password reset')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function completeReset(event) {
+    event.preventDefault()
+    if (busy) return
+    if (newPassword.length < 10) { toast.error('New password must be at least 10 characters'); return }
+    if (newPassword !== confirmPassword) { toast.error('Passwords do not match'); return }
+    setBusy(true)
+    try {
+      const { data } = await api.post('/auth/reset-password', {
+        email,
+        ...(resetCode.trim() ? { code: resetCode.trim() } : { token: resetToken }),
+        newPassword,
+      })
+      toast.success(data?.message || 'Password reset. Sign in with your new password.')
+      setPassword('')
+      setResetCode('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setMode('login')
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not reset password')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <main className="login-shell">
       <section className="login-art">
@@ -222,17 +269,52 @@ function Login() {
       </section>
       <section className="login-panel">
         <div className="mobile-brand"><Brand /></div>
-        <form className="login-form" onSubmit={submit}>
-          <div className="welcome-mark"><Activity size={22} /></div>
-          <span className="eyebrow">ADMIN PORTAL</span>
-          <h2>{t('Welcome back')}</h2>
-          <p className="muted">{t('Sign in to continue to your workspace.')}</p>
-          <label>{t('Email address')}<input type="email" autoComplete="username" placeholder="you@hospital.com" required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-          <label>{t('Password')}<input type="password" autoComplete="current-password" placeholder="Enter your password" required value={password} onChange={(event) => { setPassword(event.target.value); if (dbUnavailable) setDbUnavailable('') }} /></label>
-          {dbUnavailable && <p className="field-error" role="alert" style={{ marginBottom: 10 }}>{dbUnavailable}</p>}
-          <button className="primary-btn" disabled={busy || Boolean(dbUnavailable)}>{busy ? t('Signing in...') : t('Sign in')}<ChevronRight size={17} /></button>
-          <div className="secure-note"><ShieldCheck size={15} /> Your account is protected with secure authentication</div>
-        </form>
+        {mode === 'login' && (
+          <form className="login-form" onSubmit={submit}>
+            <div className="welcome-mark"><Activity size={22} /></div>
+            <span className="eyebrow">ADMIN PORTAL</span>
+            <h2>{t('Welcome back')}</h2>
+            <p className="muted">{t('Sign in to continue to your workspace.')}</p>
+            <label>{t('Email address')}<input type="email" autoComplete="username" placeholder="you@hospital.com" required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+            <label>{t('Password')}<input type="password" autoComplete="current-password" placeholder="Enter your password" required value={password} onChange={(event) => { setPassword(event.target.value); if (dbUnavailable) setDbUnavailable('') }} /></label>
+            {dbUnavailable && <p className="field-error" role="alert" style={{ marginBottom: 10 }}>{dbUnavailable}</p>}
+            <button className="primary-btn" disabled={busy || Boolean(dbUnavailable)}>{busy ? t('Signing in...') : t('Sign in')}<ChevronRight size={17} /></button>
+            <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" className="text-link" onClick={() => setMode('forgot')}>{t('Forgot password?')}</button>
+            </div>
+            <div className="secure-note"><ShieldCheck size={15} /> Your account is protected with secure authentication</div>
+          </form>
+        )}
+        {mode === 'forgot' && (
+          <form className="login-form" onSubmit={requestReset}>
+            <div className="welcome-mark"><Activity size={22} /></div>
+            <span className="eyebrow">PASSWORD RECOVERY</span>
+            <h2>{t('Forgot password')}</h2>
+            <p className="muted">Enter your staff email to receive a 6-digit recovery code and reset link.</p>
+            <label>{t('Email address')}<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@hospital.com" /></label>
+            <button className="primary-btn" disabled={busy}>{busy ? 'Sending...' : 'Send reset code'}<ChevronRight size={17} /></button>
+            <div style={{ marginTop: 10, display: 'flex', justifyContent: 'space-between' }}>
+              <button type="button" className="text-link" onClick={() => setMode('login')}>Back to sign in</button>
+              <button type="button" className="text-link" onClick={() => setMode('reset')}>Have a code?</button>
+            </div>
+          </form>
+        )}
+        {mode === 'reset' && (
+          <form className="login-form" onSubmit={completeReset}>
+            <div className="welcome-mark"><Activity size={22} /></div>
+            <span className="eyebrow">RESET PASSWORD</span>
+            <h2>Set a new password</h2>
+            <p className="muted">Enter the 6-digit code sent to your email and choose a strong password (min 10 characters).</p>
+            <label>{t('Email address')}<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+            {!resetToken && <label>6-digit reset code<input type="text" inputMode="numeric" pattern="\d{6}" required value={resetCode} onChange={(e) => setResetCode(e.target.value)} placeholder="123456" /></label>}
+            <label>New password<input type="password" minLength={10} required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} /></label>
+            <label>Confirm new password<input type="password" minLength={10} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} /></label>
+            <button className="primary-btn" disabled={busy}>{busy ? 'Updating...' : 'Reset password'}<ChevronRight size={17} /></button>
+            <div style={{ marginTop: 10 }}>
+              <button type="button" className="text-link" onClick={() => setMode('login')}>Back to sign in</button>
+            </div>
+          </form>
+        )}
         <footer className="login-legal">
           <Link to="/">Home</Link> <span>|</span> <Link to="/privacy-policy">Privacy Policy</Link> <span>|</span> <Link to="/terms-of-service">Terms</Link> <span>|</span> <Link to="/contact">Support</Link> <span>|</span> Copyright {YEAR} Careflow
         </footer>
@@ -336,6 +418,7 @@ function Dashboard() {
   const navItems = useMemo(() => {
     if (isSuperAdmin) return SUPER_ADMIN_NAV
     return HOSPITAL_NAV.map((item) => {
+      if (user?.role === 'doctor' && item.id === 'Nursing') return null
       if (!item.tabs) {
         const visible = item.permissions.some((p) => hasPerm(user, p)) && isModuleEnabled(user, item.moduleKey)
         return visible ? item : null
@@ -864,6 +947,7 @@ function SuperAdminOverview({ language = 'en', onOpenHospitals }) {
           </article>
         ))}
       </section>
+      <PreviousHistoryPanel role="super_admin" onNavigate={() => onOpenHospitals()} />
       <section className="panel hospitals-table-panel">
         <div className="hospital-list-header">
           <div>

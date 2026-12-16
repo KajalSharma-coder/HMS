@@ -28,6 +28,11 @@ const configs = {
     ['address', 'Address', 'textarea'], ['bloodGroup', 'Blood group', 'select', false, [['A+', 'A+'], ['A-', 'A-'], ['B+', 'B+'], ['B-', 'B-'], ['AB+', 'AB+'], ['AB-', 'AB-'], ['O+', 'O+'], ['O-', 'O-']]],
     ['emergencyContactName', 'Emergency contact name', 'text'], ['emergencyContactMobile', 'Emergency contact mobile', 'tel'],
     ['guardianName', 'Guardian name', 'text'], ['guardianMobile', 'Guardian mobile', 'tel'],
+    ['visitType', 'Visit / registration type', 'select', false, [['general_illness', 'General Illness'], ['accident', 'Accident'], ['emergency', 'Emergency'], ['surgery', 'Surgery / Operation'], ['routine_checkup', 'Routine Checkup'], ['follow_up', 'Follow-up'], ['maternity', 'Maternity'], ['other', 'Other']]],
+    ['chiefComplaint', 'Chief complaint / reason for visit', 'text'],
+    ['medicalCondition', 'Medical condition / disease', 'text'],
+    ['allergyStatus', 'Allergy status', 'select', false, [['unknown', 'Unknown (Not yet assessed)'], ['none_known', 'No Known Allergies'], ['confirmed', 'Confirmed Allergies']]],
+    ['previousMedicalHistory', 'Previous medical history', 'textarea'],
   ] },
   doctors: { title: 'Doctors', singular: 'Doctor', icon: UserRound, service: doctorService, collection: 'doctors', idKey: 'doctorId', fields: [
     ['fullName', 'Full name', 'text', true], ['gender', 'Gender', 'select', false, [['female', 'Female'], ['male', 'Male'], ['other', 'Other'], ['prefer_not_to_say', 'Prefer not to say']]], ['dateOfBirth', 'Date of birth', 'date'],

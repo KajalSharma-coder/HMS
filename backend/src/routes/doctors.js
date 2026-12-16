@@ -1,8 +1,10 @@
 const { Router } = require('express')
+const express = require('express')
 const mongoose = require('mongoose')
 const { body, validationResult } = require('express-validator')
 const Doctor = require('../models/Doctor')
 const Department = require('../models/Department')
+const Hospital = require('../models/Hospital')
 const User = require('../models/User')
 const AuditLog = require('../models/AuditLog')
 const { protect, requirePermission } = require('../middleware/auth')
@@ -10,6 +12,7 @@ const { ROLE_PERMISSIONS } = require('../config/constants')
 const { hospitalFilter, resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
+const { storeDurableImage, validateExternalHttpsImageUrl } = require('../utils/hospitalBrandingFiles')
 
 const router = Router()
 router.use(protect)
@@ -28,7 +31,13 @@ const doctorFields = [
   body('mobilePublicApproved').optional().isBoolean().toBoolean(), body('emailPublicApproved').optional().isBoolean().toBoolean(),
   body('leaveDates').optional().isArray({ max: 366 }), body('leaveDates.*').optional().matches(/^\d{4}-\d{2}-\d{2}$/),
   body('blockedSlots').optional().isArray({ max: 500 }), body('blockedSlots.*.date').optional().matches(/^\d{4}-\d{2}-\d{2}$/), body('blockedSlots.*.slotStart').optional().matches(/^([01]\d|2[0-3]):[0-5]\d$/),
-  body('profilePhoto').optional({ values: 'falsy' }).isURL({ require_protocol: true, protocols: ['http', 'https'] }),
+  body('profilePhoto').optional({ values: 'falsy' }).custom((val) => {
+    if (!val) return true
+    if (String(val).startsWith('/api/v1/public/hospitals/')) return true
+    const check = validateExternalHttpsImageUrl(val)
+    if (!check.ok) throw new Error(check.message)
+    return true
+  }),
   body('availableDays').optional().isArray({ max: 7 }),
   body('availableDays.*').optional().isIn(weekdays),
   body('availableFrom').optional({ values: 'falsy' }).matches(/^([01]\d|2[0-3]):[0-5]\d$/),
@@ -55,7 +64,13 @@ const doctorUpdateFields = [
   body('mobilePublicApproved').optional().isBoolean().toBoolean(), body('emailPublicApproved').optional().isBoolean().toBoolean(),
   body('leaveDates').optional().isArray({ max: 366 }), body('leaveDates.*').optional().matches(/^\d{4}-\d{2}-\d{2}$/),
   body('blockedSlots').optional().isArray({ max: 500 }), body('blockedSlots.*.date').optional().matches(/^\d{4}-\d{2}-\d{2}$/), body('blockedSlots.*.slotStart').optional().matches(/^([01]\d|2[0-3]):[0-5]\d$/),
-  body('profilePhoto').optional({ values: 'falsy' }).isURL({ require_protocol: true, protocols: ['http', 'https'] }),
+  body('profilePhoto').optional({ values: 'falsy' }).custom((val) => {
+    if (!val) return true
+    if (String(val).startsWith('/api/v1/public/hospitals/')) return true
+    const check = validateExternalHttpsImageUrl(val)
+    if (!check.ok) throw new Error(check.message)
+    return true
+  }),
   body('availableDays').optional().isArray({ max: 7 }),
   body('availableDays.*').optional().isIn(weekdays),
   body('availableFrom').optional({ values: 'falsy' }).matches(/^([01]\d|2[0-3]):[0-5]\d$/),
@@ -237,6 +252,41 @@ router.put('/:id', requirePermission('doctors:edit'), doctorUpdateFields, async 
     if (error.name === 'ValidationError') return res.status(400).json({ success: false, message: error.message || 'Check the doctor details and try again' })
     return next(error)
   }
+})
+
+router.post('/:id/photo', requirePermission('doctors:edit'), express.raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: '2mb' }), async (req, res, next) => {
+  try {
+    if (!Buffer.isBuffer(req.body)) return res.status(400).json({ success: false, message: 'Upload a PNG, JPEG, or WebP image' })
+    const scope = await resolveHospital(req, req.query.hospital)
+    if (scope.error) return sendScopeError(res, scope)
+    const query = mongoose.isValidObjectId(req.params.id) ? { _id: req.params.id } : { doctorId: req.params.id.toUpperCase() }
+    const doctor = await Doctor.findOne({ ...query, hospital: scope.hospitalId })
+    if (!doctor) return res.status(404).json({ success: false, message: 'Doctor not found' })
+    const hospital = await Hospital.findById(scope.hospitalId).select('publicSlug').lean()
+    const stored = await storeDurableImage({
+      buffer: req.body,
+      claimedMime: req.headers['content-type']?.split(';')[0]?.trim().toLowerCase(),
+      hospitalId: scope.hospitalId,
+      kind: 'doctor_photo',
+    })
+    const photoUrl = `/api/v1/public/hospitals/${hospital.publicSlug}/doctors/${doctor.doctorId}/photo/${stored.filename}`
+    doctor.profilePhoto = photoUrl
+    await doctor.save()
+    await recordAudit(req, { action: 'doctor.photo.upload', hospital: scope.hospitalId, resource: 'Doctor', resourceId: doctor._id })
+    return res.status(201).json({ success: true, data: { profilePhoto: photoUrl, doctor } })
+  } catch (error) { return next(error) }
+})
+
+router.delete('/:id/photo', requirePermission('doctors:edit'), async (req, res, next) => {
+  try {
+    const scope = await resolveHospital(req, req.query.hospital)
+    if (scope.error) return sendScopeError(res, scope)
+    const query = mongoose.isValidObjectId(req.params.id) ? { _id: req.params.id } : { doctorId: req.params.id.toUpperCase() }
+    const doctor = await Doctor.findOneAndUpdate({ ...query, hospital: scope.hospitalId }, { $set: { profilePhoto: '' } }, { returnDocument: 'after' })
+    if (!doctor) return res.status(404).json({ success: false, message: 'Doctor not found' })
+    await recordAudit(req, { action: 'doctor.photo.remove', hospital: scope.hospitalId, resource: 'Doctor', resourceId: doctor._id })
+    return res.json({ success: true, data: { profilePhoto: '', doctor } })
+  } catch (error) { return next(error) }
 })
 
 router.patch('/:id/toggle-status', requirePermission('doctors:manage'), async (req, res, next) => {

@@ -26,8 +26,17 @@ const patientFields = [
   body('emergencyContactMobile').optional({ values: 'falsy' }).trim().matches(phoneRule),
   body('guardianName').optional().trim().isLength({ max: 100 }),
   body('guardianMobile').optional({ values: 'falsy' }).trim().matches(phoneRule),
+  body('allergyStatus').optional().isIn(['unknown', 'none_known', 'confirmed']),
+  body('allergies').optional().isArray({ max: 40 }),
+  body('allergies.*').optional().isString().trim().isLength({ max: 120 }),
+  body('chronicConditions').optional().isArray({ max: 40 }),
+  body('chronicConditions.*').optional().isString().trim().isLength({ max: 120 }),
+  body('previousMedicalHistory').optional().isString().trim().isLength({ max: 4000 }),
+  body('visitType').optional().isIn(['', 'general_illness', 'accident', 'emergency', 'surgery', 'routine_checkup', 'follow_up', 'maternity', 'other']),
+  body('chiefComplaint').optional().isString().trim().isLength({ max: 1000 }),
+  body('medicalCondition').optional().isString().trim().isLength({ max: 1000 }),
 ]
-const listProjection = 'patientId fullName dateOfBirth age gender mobile email bloodGroup isActive registrationDate createdAt'
+const listProjection = 'patientId fullName dateOfBirth age gender mobile email bloodGroup allergyStatus visitType medicalCondition isActive registrationDate createdAt'
 const profileProjection = '-__v'
 const sendScopeError = (res, scope) => res.status(scope.status).json({ success: false, message: scope.error })
 function parsePagination(query) {
@@ -87,12 +96,29 @@ router.post('/', requirePermission('patients:create'), patientFields, async (req
       }
     }
     const patientId = await nextIdentifier('HMS')
+    const allergies = Array.isArray(req.body.allergies) ? req.body.allergies.map((a) => String(a).trim()).filter(Boolean) : []
+    const allergyStatus = req.body.allergyStatus || (allergies.length ? 'confirmed' : 'unknown')
+    const chronicConditions = Array.isArray(req.body.chronicConditions) ? req.body.chronicConditions.map((c) => String(c).trim()).filter(Boolean) : []
+    const initialHistory = (req.body.visitType || req.body.chiefComplaint || req.body.medicalCondition) ? [{
+      encounterType: 'registration',
+      encounterRef: patientId,
+      visitType: req.body.visitType || '',
+      chiefComplaint: req.body.chiefComplaint || '',
+      medicalCondition: req.body.medicalCondition || '',
+      recordedBy: req.user._id,
+      recordedByRole: req.user.role,
+      recordedAt: new Date(),
+    }] : []
     const patient = await Patient.create({
       ...req.body,
       patientId,
       hospital: scope.hospitalId,
       email: req.body.email || '',
       bloodGroup: req.body.bloodGroup || '',
+      allergies: allergyStatus === 'none_known' ? [] : allergies,
+      allergyStatus,
+      chronicConditions,
+      clinicalHistory: initialHistory,
     })
     await recordAudit(req, { action: 'patient.create', hospital: scope.hospitalId, resource: 'Patient', resourceId: patient._id })
     return res.status(201).json({ success: true, data: { patient } })
@@ -123,8 +149,10 @@ router.put('/:id', requirePermission('patients:edit'), patientFields, async (req
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the patient details and try again' })
     if (req.body.dateOfBirth && new Date(req.body.dateOfBirth) > new Date()) return res.status(400).json({ success: false, message: 'Date of birth cannot be in the future' })
     const filter = patientLookup(req)
-    const editable = ['fullName', 'dateOfBirth', 'age', 'gender', 'mobile', 'alternateMobile', 'email', 'address', 'bloodGroup', 'emergencyContactName', 'emergencyContactMobile', 'guardianName', 'guardianMobile']
+    const editable = ['fullName', 'dateOfBirth', 'age', 'gender', 'mobile', 'alternateMobile', 'email', 'address', 'bloodGroup', 'emergencyContactName', 'emergencyContactMobile', 'guardianName', 'guardianMobile', 'allergyStatus', 'allergies', 'chronicConditions', 'previousMedicalHistory', 'visitType', 'chiefComplaint', 'medicalCondition']
     const updates = Object.fromEntries(Object.entries(req.body).filter(([key]) => editable.includes(key)))
+    if (updates.allergyStatus === 'none_known') updates.allergies = []
+    else if (Array.isArray(updates.allergies) && updates.allergies.length && !updates.allergyStatus) updates.allergyStatus = 'confirmed'
     if (updates.email === undefined && req.body.email === '') updates.email = ''
     if (updates.bloodGroup === undefined && req.body.bloodGroup === '') updates.bloodGroup = ''
     const patient = await Patient.findOneAndUpdate(filter, { $set: updates }, { returnDocument: 'after', runValidators: true }).select(profileProjection)

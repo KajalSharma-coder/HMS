@@ -2,9 +2,11 @@ const { Router } = require('express')
 const { rateLimit } = require('express-rate-limit')
 const { body, validationResult } = require('express-validator')
 const jwt = require('jsonwebtoken')
+const bcrypt = require('bcryptjs')
 const crypto = require('node:crypto')
 const Hospital = require('../models/Hospital')
 const PlatformSettings = require('../models/PlatformSettings')
+const PasswordResetToken = require('../models/PasswordResetToken')
 const { presets, resolveAppearance } = require('../config/appearance')
 const Department = require('../models/Department')
 const Doctor = require('../models/Doctor')
@@ -16,7 +18,7 @@ const { nextIdentifier, nextCounter } = require('../services/sequence')
 const { requirePatientPortal } = require('../middleware/patientPortal')
 const { requestOtp, requestRegistrationOtp, requestPatientIdRecoveryOtp, verifyOtp, hmac, mobileCandidates } = require('../services/patientOtp')
 const { notifyEvent, cancelPendingReminders } = require('../services/notifications')
-const { getProviderCapabilities } = require('../services/notificationProviders')
+const { getProviderCapabilities, sendEmail } = require('../services/notificationProviders')
 const { notifyStaff } = require('../services/staffNotifications')
 const { readHospitalImage } = require('../utils/hospitalBrandingFiles')
 const router = Router()
@@ -47,7 +49,7 @@ async function activeHospital(slug) {
   if (!safeSlug.test(String(slug || ''))) return null
   return Hospital.findOne({ publicSlug: slug, isActive: true })
 }
-function safeHospital(h, platform = {}) { const timezone=h.settings?.timezone||'Asia/Kolkata';const today=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const last=new Date(`${today}T00:00:00Z`);last.setUTCDate(last.getUTCDate()+90);const branding=h.settings?.branding||{};const saved=h.settings?.appearance||{};const patientAppearance=saved.patientPortal?.published||saved;const appearance=resolveAppearance(patientAppearance, {defaultTheme:platform.defaultTheme||presets.defaultTheme,defaultLayout:platform.defaultLayout||presets.defaultLayout,defaultLanguage:platform.defaultLanguage||'en',availableThemes:platform.availableThemes?.length?platform.availableThemes:presets.themes.map((item)=>item.id),availableLayouts:platform.availableLayouts?.length?platform.availableLayouts:presets.layouts.map((item)=>item.id)});return { name: branding.displayName||h.name, logoUrl: branding.logoFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/logo`:'', bannerUrl: branding.bannerFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/banner`:'', welcomeMessage:branding.welcomeMessage||'', primaryColor:branding.primaryColor||'#176c75',secondaryColor:branding.secondaryColor||'#56b6a5',theme:appearance.theme,layout:appearance.layout,defaultLanguage:appearance.language,modules:h.settings?.modules||{},paymentEnabled:Boolean(h.settings?.payment?.enabled),email: h.email || '', phone: h.phone || '', address: h.address || '', timezone, today, lastBookingDate:last.toISOString().slice(0,10) } }
+function safeHospital(h, platform = {}) { const timezone=h.settings?.timezone||'Asia/Kolkata';const today=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const last=new Date(`${today}T00:00:00Z`);last.setUTCDate(last.getUTCDate()+90);const branding=h.settings?.branding||{};const saved=h.settings?.appearance||{};const patientAppearance=saved.patientPortal?.published||saved;const appearance=resolveAppearance(patientAppearance, {defaultTheme:platform.defaultTheme||presets.defaultTheme,defaultLayout:platform.defaultLayout||presets.layouts.map((item)=>item.id),defaultLanguage:platform.defaultLanguage||'en',availableThemes:platform.availableThemes?.length?platform.availableThemes:presets.themes.map((item)=>item.id),availableLayouts:platform.availableLayouts?.length?platform.availableLayouts:presets.layouts.map((item)=>item.id)});return { name: branding.displayName||h.name, logoUrl: branding.logoFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/logo`:(h.logoUrl||''), bannerUrl: branding.bannerFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/banner`:'', welcomeMessage:branding.welcomeMessage||'', primaryColor:branding.primaryColor||'#176c75',secondaryColor:branding.secondaryColor||'#56b6a5',theme:appearance.theme,layout:appearance.layout,defaultLanguage:appearance.language,modules:h.settings?.modules||{},paymentEnabled:Boolean(h.settings?.payment?.enabled),email: h.email || '', phone: h.phone || '', address: h.address || '', timezone, today, lastBookingDate:last.toISOString().slice(0,10) } }
 function tokenFor(patient, hospital) {
   return jwt.sign({ sub: String(patient._id), hospital: String(hospital._id) }, process.env.JWT_SECRET, { expiresIn: '20m', issuer: 'careflow-hms', audience: 'hms-patient-portal' })
 }
@@ -93,6 +95,20 @@ router.get('/hospitals/:slug/branding/:asset', async (req, res, next) => {
     const filename = hospital.settings?.branding?.[`${req.params.asset}File`]
     const file = filename && await readHospitalImage(filename)
     if (!file) return res.status(404).json({ success: false, message: 'Branding image not found' })
+    res.set({ 'Content-Type': file.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=300' })
+    return res.send(file.data)
+  } catch (error) { return next(error) }
+})
+router.get('/hospitals/:slug/doctors/:doctorId/photo/:filename', async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Doctor photo not found' })
+    const doctor = await Doctor.findOne({ hospital: hospital._id, doctorId: String(req.params.doctorId).toUpperCase(), isActive: true }).select('profilePhoto').lean()
+    if (!doctor || !String(doctor.profilePhoto || '').endsWith(`/${req.params.filename}`)) {
+      return res.status(404).json({ success: false, message: 'Doctor photo not found' })
+    }
+    const file = await readHospitalImage(req.params.filename)
+    if (!file) return res.status(404).json({ success: false, message: 'Doctor photo not found' })
     res.set({ 'Content-Type': file.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=300' })
     return res.send(file.data)
   } catch (error) { return next(error) }
@@ -165,7 +181,7 @@ router.post('/hospitals/:slug/patients/request-otp', otpLimiter, [body('fullName
     return res.status(202).json({ success: true, message: 'A one-time verification code has been sent.', data: { challengeId: challenge.challengeId, channel: challenge.channel || 'email', mockCode: challenge.mockCode } })
   } catch (error) { return next(error) }
 })
-router.post('/hospitals/:slug/patients/verify-registration', verifyLimiter, [body('challengeId').isUUID(), body('code').matches(/^\d{6}$/), body('fullName').trim().isLength({ min: 2, max: 120 }), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }).toInt(), body('gender').isIn(['female','male','other','prefer_not_to_say']), body('mobile').trim().matches(phoneRule), body('email').optional({ values: 'falsy' }).isEmail().normalizeEmail()], async (req, res, next) => {
+router.post('/hospitals/:slug/patients/verify-registration', verifyLimiter, [body('challengeId').isUUID(), body('code').matches(/^\d{6}$/), body('fullName').trim().isLength({ min: 2, max: 120 }), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }).toInt(), body('gender').isIn(['female','male','other','prefer_not_to_say']), body('mobile').trim().matches(phoneRule), body('email').optional({ values: 'falsy' }).isEmail().normalizeEmail(), body('password').optional({ values: 'falsy' }).isString().isLength({ min: 8, max: 128 })], async (req, res, next) => {
   try {
     const hospital = await activeHospital(req.params.slug)
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
@@ -176,7 +192,20 @@ router.post('/hospitals/:slug/patients/verify-registration', verifyLimiter, [bod
     const duplicate = await Patient.exists({ hospital: hospital._id, mobile: req.body.mobile.trim(), fullName: new RegExp(`^${escapedName}$`, 'i'), isActive: true })
     if (duplicate) return res.status(409).json({ success: false, message: 'A patient with this name and mobile number is already registered. Please sign in as an existing patient.' })
     const computedAge = req.body.dateOfBirth ? calculateAgeFromDob(req.body.dateOfBirth) : null
-    const patient = await Patient.create({ patientId: await nextIdentifier('HMS'), hospital: hospital._id, fullName: req.body.fullName, dateOfBirth: req.body.dateOfBirth || null, age: computedAge ?? req.body.age ?? null, gender: req.body.gender, mobile: req.body.mobile.trim(), email: req.body.email || '' })
+    const passwordHash = req.body.password ? await bcrypt.hash(req.body.password, 12) : ''
+    const patient = await Patient.create({
+      patientId: await nextIdentifier('HMS'),
+      hospital: hospital._id,
+      fullName: req.body.fullName,
+      dateOfBirth: req.body.dateOfBirth || null,
+      age: computedAge ?? req.body.age ?? null,
+      gender: req.body.gender,
+      mobile: req.body.mobile.trim(),
+      email: req.body.email || '',
+      emailVerified: verified.channel === 'email' && Boolean(req.body.email),
+      passwordHash,
+      passwordSetAt: passwordHash ? new Date() : null,
+    })
     if (verified.channel === 'email' && req.body.email) {
       await NotificationPreference.findOneAndUpdate(
         { hospital: hospital._id, patient: patient._id },
@@ -200,6 +229,163 @@ router.post('/hospitals/:slug/patients/verify-registration', verifyLimiter, [bod
     return res.status(201).json({ success: true, data: { patientId: patient.patientId, accessToken: tokenFor(patient, hospital) } })
   } catch (error) { return next(error) }
 })
+router.post('/hospitals/:slug/patients/login', verifyLimiter, [
+  body('identifier').trim().isLength({ min: 3, max: 254 }),
+  body('password').isString().isLength({ min: 1, max: 128 }),
+], async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Enter your Patient ID or registered email and password' })
+    const rawId = req.body.identifier.trim()
+    const patient = await Patient.findOne({
+      hospital: hospital._id,
+      isActive: true,
+      $or: [{ patientId: rawId.toUpperCase() }, { email: rawId.toLowerCase() }],
+    }).select('+passwordHash +failedPortalLoginAttempts +portalLockUntil patientId email fullName')
+    if (!patient) return res.status(401).json({ success: false, message: 'Invalid Patient ID/email or password' })
+    if (patient.portalLockUntil && patient.portalLockUntil > new Date()) {
+      return res.status(423).json({ success: false, message: 'Too many sign-in attempts. Try again later or reset your password.' })
+    }
+    if (!patient.passwordHash) {
+      return res.status(409).json({
+        success: false,
+        code: 'PASSWORD_SETUP_REQUIRED',
+        message: 'Your account does not have a password set yet. Use Forgot / Set Password to verify your registered email and establish a password.',
+      })
+    }
+    const ok = await bcrypt.compare(req.body.password, patient.passwordHash)
+    if (!ok) {
+      patient.failedPortalLoginAttempts = (patient.failedPortalLoginAttempts || 0) + 1
+      if (patient.failedPortalLoginAttempts >= 5) {
+        patient.portalLockUntil = new Date(Date.now() + 30 * 60 * 1000)
+        patient.failedPortalLoginAttempts = 0
+      }
+      await patient.save()
+      return res.status(401).json({ success: false, message: 'Invalid Patient ID/email or password' })
+    }
+    patient.failedPortalLoginAttempts = 0
+    patient.portalLockUntil = null
+    await patient.save()
+    const loginWindow = Math.floor(Date.now() / (15 * 60_000))
+    const tz = hospital.settings?.timezone || 'Asia/Kolkata'
+    const nowDate = new Date()
+    const loginDate = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(nowDate)
+    const loginTime = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: true }).format(nowDate)
+    void notifyEvent({ hospitalId: hospital._id, patientId: patient._id, eventType: 'patient_login', referenceId: patient.patientId, idempotencyKey: `patient:${patient._id}:login:${loginWindow}`, variables: { date: loginDate, time: loginTime } })
+    await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.password_login', resource: 'Patient', resourceId: String(patient._id), ip: req.ip })
+    return res.json({ success: true, data: { accessToken: tokenFor(patient, hospital), patientId: patient.patientId } })
+  } catch (error) { return next(error) }
+})
+
+router.post('/hospitals/:slug/patients/forgot-password', otpLimiter, [body('identifier').trim().isLength({ min: 3, max: 254 })], async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Enter your Patient ID or registered email' })
+    const rawId = req.body.identifier.trim()
+    const patient = await Patient.findOne({
+      hospital: hospital._id,
+      isActive: true,
+      $or: [{ patientId: rawId.toUpperCase() }, { email: rawId.toLowerCase() }],
+    }).select('_id patientId email fullName')
+    let mockCode
+    if (patient?.email) {
+      const code = String(crypto.randomInt(100000, 1000000))
+      const rawToken = crypto.randomBytes(24).toString('base64url')
+      const hashVal = (v) => crypto.createHash('sha256').update(String(v)).digest('hex')
+      await PasswordResetToken.updateMany({ userType: 'patient', patientId: patient._id, usedAt: null }, { $set: { usedAt: new Date() } })
+      await PasswordResetToken.create({
+        userType: 'patient',
+        patientId: patient._id,
+        hospital: hospital._id,
+        emailHash: hashVal(patient.email.toLowerCase()),
+        tokenHash: hashVal(rawToken),
+        codeHash: hashVal(code),
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+        requestedIp: req.ip || '',
+      })
+      if (process.env.NODE_ENV === 'test' || (process.env.HMS_DEMO_MODE === 'true' && process.env.PATIENT_OTP_DELIVERY_MODE === 'mock')) {
+        mockCode = code
+      } else {
+        await sendEmail({
+          to: patient.email,
+          subject: `${hospital.name} — Patient Portal Password Reset Code`,
+          text: `Hello ${patient.fullName},\n\nYour password setup/reset verification code for ${hospital.name} (${patient.patientId}) is: ${code}\nIt expires in 15 minutes.`,
+        }).catch(() => {})
+      }
+      await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.password_reset_requested', resource: 'Patient', resourceId: String(patient._id), ip: req.ip })
+    }
+    return res.status(202).json({
+      success: true,
+      message: 'If a matching patient account with a registered email exists, a verification code has been sent.',
+      data: mockCode ? { mockCode } : {},
+    })
+  } catch (error) { return next(error) }
+})
+
+router.post('/hospitals/:slug/patients/reset-password', verifyLimiter, [
+  body('identifier').trim().isLength({ min: 3, max: 254 }),
+  body('code').trim().matches(/^\d{6}$/),
+  body('newPassword').isString().isLength({ min: 8, max: 128 }),
+], async (req, res, next) => {
+  try {
+    const hospital = await activeHospital(req.params.slug)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Provide your Patient ID/email, 6-digit code, and a new password (min 8 characters).' })
+    const rawId = req.body.identifier.trim()
+    const patient = await Patient.findOne({
+      hospital: hospital._id,
+      isActive: true,
+      $or: [{ patientId: rawId.toUpperCase() }, { email: rawId.toLowerCase() }],
+    }).select('+passwordHash patientId email')
+    if (!patient || !patient.email) return res.status(400).json({ success: false, message: 'Invalid or expired verification code.' })
+    const hashVal = (v) => crypto.createHash('sha256').update(String(v)).digest('hex')
+    const record = await PasswordResetToken.findOne({
+      userType: 'patient',
+      patientId: patient._id,
+      hospital: hospital._id,
+      usedAt: null,
+      expiresAt: { $gt: new Date() },
+    }).sort({ createdAt: -1 })
+    if (!record || record.attempts >= 5) return res.status(400).json({ success: false, message: 'Invalid or expired verification code.' })
+    if (hashVal(req.body.code) !== record.codeHash) {
+      record.attempts += 1
+      await record.save()
+      return res.status(400).json({ success: false, message: 'Invalid or expired verification code.' })
+    }
+    patient.passwordHash = await bcrypt.hash(req.body.newPassword, 12)
+    patient.passwordSetAt = new Date()
+    patient.emailVerified = true
+    patient.failedPortalLoginAttempts = 0
+    patient.portalLockUntil = null
+    await patient.save()
+    record.usedAt = new Date()
+    await record.save()
+    await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.password_reset_completed', resource: 'Patient', resourceId: String(patient._id), ip: req.ip })
+    return res.json({ success: true, message: 'Password updated. You can now sign in with your Patient ID or email and password.' })
+  } catch (error) { return next(error) }
+})
+
+router.post('/hospitals/:slug/patients/change-password', requirePatientPortal, [
+  body('currentPassword').isString().notEmpty(),
+  body('newPassword').isString().isLength({ min: 8, max: 128 }),
+], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'New password must be at least 8 characters' })
+    const { hospitalId, patientId } = req.patientPortal
+    const patient = await Patient.findOne({ _id: patientId, hospital: hospitalId, isActive: true }).select('+passwordHash')
+    if (!patient || !patient.passwordHash || !await bcrypt.compare(req.body.currentPassword, patient.passwordHash)) {
+      return res.status(400).json({ success: false, message: 'Current password is incorrect' })
+    }
+    patient.passwordHash = await bcrypt.hash(req.body.newPassword, 12)
+    patient.passwordSetAt = new Date()
+    await patient.save()
+    await AuditLog.create({ hospital: hospitalId, action: 'portal.patient.password_change', resource: 'Patient', resourceId: String(patient._id), ip: req.ip })
+    return res.json({ success: true, message: 'Password changed successfully.' })
+  } catch (error) { return next(error) }
+})
+
 router.get('/hospitals/:slug/portal-dashboard', requirePatientPortal, async (req, res, next) => {
   try {
     const { hospitalId, patientId } = req.patientPortal

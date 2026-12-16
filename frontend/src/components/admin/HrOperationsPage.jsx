@@ -189,13 +189,42 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
     } catch (err) { setError(err?.response?.data?.message || err.message) }
   }
 
-  async function sendAnnouncement(e) {
+  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
+  const [annResult, setAnnResult] = useState(null)
+
+  async function submitMyPasswordChange(e) {
     e.preventDefault()
     setError(''); setNotice('')
+    if (pwForm.newPassword.length < 10) { setError(t('New password must be at least 10 characters')); return }
+    if (pwForm.newPassword !== pwForm.confirmPassword) { setError(t('Passwords do not match')); return }
     try {
-      await api.post('/hr/announcements', { ...annForm, hospital: activeHospitalId || undefined })
-      setAnnForm({ title: '', message: '' })
-      setNotice(t('Announcement published'))
+      const { data } = await api.put('/auth/change-password', { currentPassword: pwForm.currentPassword, newPassword: pwForm.newPassword })
+      setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' })
+      setNotice(data?.message || t('Password changed. Please sign in again.'))
+    } catch (err) { setError(err?.response?.data?.message || err.message) }
+  }
+
+  async function sendAnnouncement(e) {
+    e.preventDefault()
+    setError(''); setNotice(''); setAnnResult(null)
+    try {
+      const payload = {
+        title: annForm.title,
+        message: annForm.message,
+        priority: annForm.priority || 'normal',
+        targetType: annForm.targetType || 'all',
+        targetRoles: annForm.targetRole ? [annForm.targetRole] : [],
+        channels: {
+          inApp: annForm.inApp !== false,
+          email: Boolean(annForm.email),
+          whatsapp: Boolean(annForm.whatsapp),
+        },
+        hospital: activeHospitalId || undefined,
+      }
+      const { data } = await api.post('/hr/announcements', payload)
+      setAnnResult(data?.data?.announcement || null)
+      setAnnForm({ title: '', message: '', priority: 'normal', targetType: 'all', targetRole: '', inApp: true, email: false, whatsapp: false })
+      setNotice(t('Announcement processed'))
     } catch (err) { setError(err?.response?.data?.message || err.message) }
   }
 
@@ -376,6 +405,15 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
         <div className="hd-two-col">
           <div className="card-panel" style={{ display: 'grid', gap: '12px' }}>
             <h3 style={{ margin: 0 }}>{t('Today Attendance')} ({workspace.today})</h3>
+            {workspace.todayDuty && (
+              <div className="hd-appt-row" style={{ background: '#f0fdfa', borderColor: '#99f6e4' }}>
+                <div className="hd-appt-main">
+                  <b>{t("Today's Assigned Duty")}: {workspace.todayDuty.shift?.name} ({workspace.todayDuty.shift?.startTime}–{workspace.todayDuty.shift?.endTime})</b>
+                  <small>{workspace.todayDuty.department?.name || workspace.todayDuty.wardCategory || 'General'}{workspace.todayDuty.taskTitle ? ` · ${workspace.todayDuty.taskTitle}` : ''}</small>
+                </div>
+                <span className="hd-status confirmed">{workspace.todayDuty.status}</span>
+              </div>
+            )}
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
               <button type="button" className="primary-btn" onClick={checkIn} disabled={Boolean(workspace.todayAttendance?.checkInAt && !workspace.todayAttendance?.checkOutAt)}>
                 {t('Check in')}
@@ -471,6 +509,56 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
                 </div>
               ))}
             </div>
+
+            <h4 style={{ margin: '10px 0 0' }}>{t('Announcements & Personal Notifications')}</h4>
+            {((workspace.announcements || []).length === 0 && (workspace.personalNotifications || []).length === 0) ? (
+              <p className="hd-empty">{t('No announcements or personal notifications.')}</p>
+            ) : (
+              <div className="hd-list">
+                {(workspace.announcements || []).slice(0, 5).map((ann) => (
+                  <div key={ann._id} className="hd-appt-row">
+                    <div className="hd-appt-main">
+                      <b>{ann.title}</b>
+                      <small>{ann.message}</small>
+                    </div>
+                    <span className="hd-status pending">{ann.priority}</span>
+                  </div>
+                ))}
+                {(workspace.personalNotifications || []).slice(0, 5).map((n) => (
+                  <div key={n._id} className="hd-appt-row">
+                    <div className="hd-appt-main">
+                      <b>{n.title}</b>
+                      <small>{n.message}</small>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <h4 style={{ margin: '10px 0 0' }}>{t('Previous Work History')}</h4>
+            {(workspace.previousWorkHistory || []).length === 0 ? (
+              <p className="hd-empty">{t('No previous duty history.')}</p>
+            ) : (
+              <div className="hd-list">
+                {(workspace.previousWorkHistory || []).slice(0, 6).map((d) => (
+                  <div key={d._id} className="hd-appt-row">
+                    <div className="hd-appt-main">
+                      <b>{d.date} · {d.shift?.name || 'Shift'}</b>
+                      <small>{d.department?.name || d.wardCategory || 'General'}</small>
+                    </div>
+                    <span className="hd-status confirmed">{d.status}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <h4 style={{ margin: '10px 0 0' }}>{t('Change Password')}</h4>
+            <form onSubmit={submitMyPasswordChange} style={{ display: 'grid', gap: '8px' }}>
+              <input type="password" required placeholder={t('Current password')} value={pwForm.currentPassword} onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })} />
+              <input type="password" required minLength={10} placeholder={t('New password (min 10 characters)')} value={pwForm.newPassword} onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })} />
+              <input type="password" required minLength={10} placeholder={t('Confirm new password')} value={pwForm.confirmPassword} onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })} />
+              <button type="submit" className="secondary-btn">{t('Update password')}</button>
+            </form>
           </div>
         </div>
       )}
@@ -723,8 +811,44 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
             <form onSubmit={sendAnnouncement} style={{ display: 'grid', gap: '8px' }}>
               <input required placeholder={t('Announcement title')} value={annForm.title} onChange={(e) => setAnnForm({ ...annForm, title: e.target.value })} />
               <textarea required rows={3} placeholder={t('Operational announcement message (no patient PHI)...')} value={annForm.message} onChange={(e) => setAnnForm({ ...annForm, message: e.target.value })} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <select value={annForm.priority || 'normal'} onChange={(e) => setAnnForm({ ...annForm, priority: e.target.value })}>
+                  <option value="low">{t('Low priority')}</option>
+                  <option value="normal">{t('Normal priority')}</option>
+                  <option value="high">{t('High priority')}</option>
+                  <option value="urgent">{t('Urgent')}</option>
+                </select>
+                <select value={annForm.targetType || 'all'} onChange={(e) => setAnnForm({ ...annForm, targetType: e.target.value })}>
+                  <option value="all">{t('All employees')}</option>
+                  <option value="roles">{t('Selected role')}</option>
+                </select>
+              </div>
+              {annForm.targetType === 'roles' && (
+                <select value={annForm.targetRole || ''} onChange={(e) => setAnnForm({ ...annForm, targetRole: e.target.value })}>
+                  <option value="">{t('Select role')}</option>
+                  {['doctor', 'receptionist', 'lab_staff', 'nursing_staff', 'ward_manager', 'pharmacist', 'inventory_manager', 'accountant', 'hr_manager'].map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              )}
+              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', fontSize: '0.88rem' }}>
+                <label><input type="checkbox" checked={annForm.inApp !== false} onChange={(e) => setAnnForm({ ...annForm, inApp: e.target.checked })} /> {t('In-App')}</label>
+                <label><input type="checkbox" checked={Boolean(annForm.email)} onChange={(e) => setAnnForm({ ...annForm, email: e.target.checked })} /> {t('Email (Gmail API)')}</label>
+                <label><input type="checkbox" checked={Boolean(annForm.whatsapp)} onChange={(e) => setAnnForm({ ...annForm, whatsapp: e.target.checked })} /> {t('WhatsApp (Meta Cloud API)')}</label>
+              </div>
               <button type="submit" className="primary-btn">{t('Publish announcement')}</button>
             </form>
+            {annResult && (
+              <div className="hd-appt-row" style={{ fontSize: '0.84rem' }}>
+                <div className="hd-appt-main">
+                  <b>{t('Delivery summary')}: {annResult.status} ({annResult.recipientCount} {t('recipients')})</b>
+                  <small>
+                    In-App: {annResult.deliverySummary?.inApp?.sent || 0} · Email: {annResult.deliverySummary?.email?.sent || 0} sent / {annResult.deliverySummary?.email?.failed || 0} failed
+                    {annResult.channels?.whatsapp ? ` · WhatsApp: ${annResult.deliverySummary?.whatsapp?.notConfigured ? 'Not configured (Meta credentials required)' : `${annResult.deliverySummary?.whatsapp?.sent || 0} sent`}` : ''}
+                  </small>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

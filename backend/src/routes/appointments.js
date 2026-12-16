@@ -12,8 +12,8 @@ const { notifyStaff } = require('../services/staffNotifications')
 const { nextIdentifier, nextCounter } = require('../services/sequence')
 const router = Router()
 router.use(protect)
-const projection = 'appointmentId hospital patient doctor department appointmentDate slotStart appointmentType tokenNumber bookingStatus queueStatus paymentStatus checkedInAt calledAt consultationStartedAt completedAt vitals notes chiefComplaints symptoms examinationFindings clinicalNotes diagnosis clinicalStatus clinicalFinalizedAt clinicalAmendments followUpDate followUpInstructions recommendedTests structuredRecommendedTests admissionRecommended admissionRecommendationReason admissionRecommendationRef bookedAt cancelledAt'
-const operationalProjection = 'appointmentId hospital patient doctor department appointmentDate slotStart appointmentType tokenNumber bookingStatus queueStatus paymentStatus clinicalStatus checkedInAt calledAt consultationStartedAt completedAt vitals followUpDate admissionRecommended admissionRecommendationRef bookedAt cancelledAt'
+const projection = 'appointmentId hospital patient doctor department appointmentDate slotStart appointmentType tokenNumber bookingStatus queueStatus paymentStatus checkedInAt calledAt consultationStartedAt completedAt vitals notes chiefComplaints visitType medicalCondition symptoms examinationFindings clinicalNotes diagnosis treatmentDetails previousMedicalHistory allergyStatus chronicConditions conditionalDetails clinicalStatus clinicalFinalizedAt clinicalAmendments followUpDate followUpInstructions recommendedTests structuredRecommendedTests admissionRecommended admissionRecommendationReason admissionRecommendationRef bookedAt cancelledAt'
+const operationalProjection = 'appointmentId hospital patient doctor department appointmentDate slotStart appointmentType tokenNumber bookingStatus queueStatus paymentStatus clinicalStatus checkedInAt calledAt consultationStartedAt completedAt vitals visitType chiefComplaints medicalCondition followUpDate admissionRecommended admissionRecommendationRef bookedAt cancelledAt'
 const isClinicalRole = (user) => ['doctor', 'hospital_admin', 'super_admin'].includes(user?.role)
 function scoped(req) {
   const filter = hospitalFilter(req, req.query.hospital)
@@ -59,6 +59,13 @@ router.post('/', requirePermission('appointments:create'), [body('patientId').is
       slotReserved: !slotTaken,
       checkedInAt: autoCheckIn ? new Date() : null,
       queueStatus: autoCheckIn ? 'waiting' : null,
+      visitType: ['general_illness', 'accident', 'emergency', 'surgery', 'routine_checkup', 'follow_up', 'maternity', 'other'].includes(req.body.visitType) ? req.body.visitType : '',
+      chiefComplaints: String(req.body.chiefComplaints || '').trim().slice(0, 1000),
+      medicalCondition: String(req.body.medicalCondition || '').trim().slice(0, 1000),
+      previousMedicalHistory: String(req.body.previousMedicalHistory || '').trim().slice(0, 4000),
+      allergyStatus: ['unknown', 'none_known', 'confirmed'].includes(req.body.allergyStatus) ? req.body.allergyStatus : 'unknown',
+      chronicConditions: Array.isArray(req.body.chronicConditions) ? req.body.chronicConditions.map(c => String(c).trim()).filter(Boolean).slice(0, 40) : [],
+      conditionalDetails: (req.body.conditionalDetails && typeof req.body.conditionalDetails === 'object' && !Array.isArray(req.body.conditionalDetails)) ? req.body.conditionalDetails : {},
     })
     await recordAudit(req, { action: appointmentType === 'walk_in' ? 'appointment.walk_in_book' : 'appointment.manual_book', hospital: doctor.hospital, resource: 'Appointment', resourceId: appointment._id })
     if (doctor.user) {
@@ -256,10 +263,17 @@ router.patch('/:id/clinical', requirePermission('appointments:edit'), [
   body('action').optional().isIn(['draft', 'finalize', 'amend']),
   body('amendmentReason').optional().isString().trim().isLength({ max: 500 }),
   body('chiefComplaints').optional().isString().trim().isLength({ max: 1000 }),
+  body('visitType').optional().isIn(['', 'general_illness', 'accident', 'emergency', 'surgery', 'routine_checkup', 'follow_up', 'maternity', 'other']),
+  body('medicalCondition').optional().isString().trim().isLength({ max: 1000 }),
   body('symptoms').optional().isString().trim().isLength({ max: 2000 }),
   body('examinationFindings').optional().isString().trim().isLength({ max: 2000 }),
   body('clinicalNotes').optional().isString().trim().isLength({ max: 4000 }),
   body('diagnosis').optional().isString().trim().isLength({ max: 1000 }),
+  body('treatmentDetails').optional().isString().trim().isLength({ max: 2000 }),
+  body('previousMedicalHistory').optional().isString().trim().isLength({ max: 4000 }),
+  body('allergyStatus').optional().isIn(['unknown', 'none_known', 'confirmed']),
+  body('chronicConditions').optional().isArray({ max: 40 }),
+  body('conditionalDetails').optional().isObject(),
   body('followUpDate').optional({ values: 'falsy' }).isISO8601(),
   body('followUpInstructions').optional().isString().trim().isLength({ max: 2000 }),
   body('vitals').optional().isObject(),
@@ -301,7 +315,7 @@ router.patch('/:id/clinical', requirePermission('appointments:edit'), [
     }
 
     const updates = {}
-    for (const key of ['chiefComplaints', 'symptoms', 'examinationFindings', 'clinicalNotes', 'diagnosis', 'followUpInstructions', 'recommendedTests', 'admissionRecommended', 'admissionRecommendationReason']) {
+    for (const key of ['chiefComplaints', 'visitType', 'medicalCondition', 'symptoms', 'examinationFindings', 'clinicalNotes', 'diagnosis', 'treatmentDetails', 'previousMedicalHistory', 'allergyStatus', 'chronicConditions', 'conditionalDetails', 'followUpInstructions', 'recommendedTests', 'admissionRecommended', 'admissionRecommendationReason']) {
       if (req.body[key] !== undefined) updates[key] = req.body[key]
     }
     if (req.body.followUpDate !== undefined) {
@@ -349,6 +363,30 @@ router.patch('/:id/clinical', requirePermission('appointments:edit'), [
     }
 
     const row = await populate(Appointment.findOneAndUpdate({ _id: existing._id }, mongoUpdate, { returnDocument: 'after', runValidators: true }).select(projection))
+    if (action === 'finalize' || action === 'amend') {
+      await Patient.updateOne(
+        { _id: row.patient._id || row.patient },
+        {
+          ...(row.allergyStatus ? { $set: { allergyStatus: row.allergyStatus } } : {}),
+          $push: {
+            clinicalHistory: {
+              encounterType: 'appointment',
+              encounterRef: row.appointmentId,
+              visitType: row.visitType || '',
+              chiefComplaint: row.chiefComplaints || '',
+              medicalCondition: row.medicalCondition || '',
+              diagnosis: row.diagnosis || '',
+              treatmentDetails: row.treatmentDetails || '',
+              clinicalNotes: row.clinicalNotes || '',
+              conditionalDetails: row.conditionalDetails || {},
+              recordedBy: req.user._id,
+              recordedByRole: req.user.role,
+              recordedAt: new Date(),
+            },
+          },
+        }
+      )
+    }
     await recordAudit(req, { action: action === 'amend' ? 'appointment.clinical.amended' : action === 'finalize' ? 'appointment.clinical.finalized' : 'appointment.clinical.draft', hospital: row.hospital, resource: 'Appointment', resourceId: row._id })
     if (action === 'finalize') {
       void notifyEvent({ hospitalId: row.hospital, patientId: row.patient._id, eventType: 'appointment_completed', referenceId: row.appointmentId, idempotencyKey: `appointment:${row._id}:completed`, variables: { date: row.appointmentDate.toISOString().slice(0, 10), time: row.slotStart } })

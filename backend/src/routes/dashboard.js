@@ -19,6 +19,7 @@ const Expense = require('../models/Expense')
 const { Medicine, StockBatch, Prescription, Dispensing, PurchaseOrder, StockTransfer, GeneralInventoryTransfer, StockRequest } = require('../models/Operations')
 const { ROLE_PERMISSIONS } = require('../config/constants')
 const { protect, requirePermission } = require('../middleware/auth')
+const { hospitalFilter } = require('../services/tenant')
 const router = Router()
 
 function localDateKey(date, timezone) {
@@ -363,6 +364,248 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
     }
     const totalBeds = (visible.availableBeds || 0) + (visible.occupiedBeds || 0)
     return res.json({ success: true, data: { totalUsers, activeHospitals, ...visible, availableDoctors: visible.activeDoctors, bedOccupancy: totalBeds ? Math.round((visible.occupiedBeds / totalBeds) * 100) : 0, timezone } })
+  } catch (error) { return next(error) }
+})
+
+router.get('/history', protect, requirePermission('dashboard:view'), async (req, res, next) => {
+  try {
+    const role = req.user.role
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1)
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 50)
+    const search = String(req.query.search || '').trim().slice(0, 80)
+    const status = String(req.query.status || '').trim()
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || '')) ? new Date(`${req.query.from}T00:00:00.000Z`) : null
+    const to = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || '')) ? new Date(`${req.query.to}T23:59:59.999Z`) : null
+    const dateRange = (from || to) ? { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) } : null
+    const re = search ? new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null
+
+    let items = []
+    let total = 0
+
+    if (role === 'super_admin') {
+      const AuditLog = require('../models/AuditLog')
+      const filter = {
+        action: { $regex: /^(hospital\.|user\.|platform\.)/i },
+        ...(dateRange ? { createdAt: dateRange } : {}),
+        ...(re ? { $or: [{ action: re }, { resource: re }] } : {}),
+      }
+      const [rows, count] = await Promise.all([
+        AuditLog.find(filter).populate('actor', 'name role').populate('hospital', 'name code').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+        AuditLog.countDocuments(filter),
+      ])
+      total = count
+      items = rows.map(r => ({
+        id: String(r._id),
+        title: r.action,
+        subtitle: `${r.hospital?.name || 'Platform'} · ${r.actor?.name || 'System'}`,
+        status: 'recorded',
+        timestamp: r.createdAt,
+        targetNav: r.resource === 'User' ? 'Administrators' : 'Hospitals',
+        recordId: r.resourceId || '',
+      }))
+    } else {
+      const tenant = hospitalFilter(req, req.query.hospital)
+      if (!tenant.hospital) return res.json({ success: true, data: { items: [], pagination: { page, limit, total: 0, pages: 0 } } })
+
+      if (role === 'doctor') {
+        const filter = {
+          ...tenant,
+          doctor: req.user.doctorProfileId || null,
+          ...(status ? { bookingStatus: status } : {}),
+          ...(dateRange ? { appointmentDate: dateRange } : {}),
+        }
+        const [rows, count] = await Promise.all([
+          Appointment.find(filter).populate('patient', 'patientId fullName').sort({ appointmentDate: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+          Appointment.countDocuments(filter),
+        ])
+        total = count
+        items = rows
+          .filter(r => !re || re.test(r.appointmentId) || re.test(r.patient?.fullName || '') || re.test(r.diagnosis || ''))
+          .map(r => ({
+            id: r.appointmentId,
+            title: `${r.patient?.fullName || 'Patient'} (${r.patient?.patientId || ''})`,
+            subtitle: `${r.appointmentId} · ${r.diagnosis || r.chiefComplaints || 'Consultation'}`,
+            status: r.clinicalStatus === 'finalized' ? 'finalized' : r.bookingStatus,
+            timestamp: r.clinicalFinalizedAt || r.appointmentDate || r.createdAt,
+            targetNav: 'Appointments',
+            targetTab: 'Appointments',
+            recordId: r.appointmentId,
+          }))
+      } else if (role === 'receptionist') {
+        const filter = {
+          ...tenant,
+          ...(status ? { bookingStatus: status } : {}),
+          ...(dateRange ? { createdAt: dateRange } : {}),
+        }
+        const [rows, count] = await Promise.all([
+          Appointment.find(filter).populate('patient', 'patientId fullName').populate('doctor', 'fullName').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+          Appointment.countDocuments(filter),
+        ])
+        total = count
+        items = rows
+          .filter(r => !re || re.test(r.appointmentId) || re.test(r.patient?.fullName || '') || re.test(r.doctor?.fullName || ''))
+          .map(r => ({
+            id: r.appointmentId,
+            title: `${r.patient?.fullName || 'Patient'} (${r.patient?.patientId || ''})`,
+            subtitle: `${r.appointmentId} · ${r.doctor?.fullName || ''} · Token #${r.tokenNumber}`,
+            status: r.bookingStatus,
+            timestamp: r.createdAt,
+            targetNav: 'Appointments',
+            targetTab: 'Appointments',
+            recordId: r.appointmentId,
+          }))
+      } else if (role === 'lab_staff') {
+        const filter = {
+          ...tenant,
+          ...(status ? { bookingStatus: status } : {}),
+          ...(dateRange ? { createdAt: dateRange } : {}),
+        }
+        const [rows, count] = await Promise.all([
+          TestBooking.find(filter).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+          TestBooking.countDocuments(filter),
+        ])
+        total = count
+        items = rows
+          .filter(r => !re || re.test(r.bookingId) || re.test(r.patient?.fullName || ''))
+          .map(r => ({
+            id: r.bookingId,
+            title: `${r.bookingId} · ${r.patient?.fullName || 'Patient'}`,
+            subtitle: (r.items || []).map(i => i.name).join(', '),
+            status: r.bookingStatus,
+            timestamp: r.updatedAt || r.createdAt,
+            targetNav: 'Laboratory',
+            recordId: r.bookingId,
+          }))
+      } else if (role === 'nursing_staff' || role === 'ward_manager') {
+        const { DutyAssignment } = require('../models/HrOperations')
+        if (role === 'nursing_staff') {
+          const filter = { ...tenant, employee: req.user._id, ...(status ? { status } : {}), ...(dateRange ? { startAt: dateRange } : {}) }
+          const [rows, count] = await Promise.all([
+            DutyAssignment.find(filter).populate('shift', 'name startTime endTime').sort({ date: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+            DutyAssignment.countDocuments(filter),
+          ])
+          total = count
+          items = rows.map(d => ({
+            id: String(d._id),
+            title: `${d.shift?.name || 'Duty'} (${d.date})`,
+            subtitle: d.taskTitle || d.wardCategory || `${d.shift?.startTime || ''}-${d.shift?.endTime || ''}`,
+            status: d.status,
+            timestamp: d.startAt || d.createdAt,
+            targetNav: 'Nursing',
+            recordId: String(d._id),
+          }))
+        } else {
+          const filter = { ...tenant, ...(status ? { status } : {}), ...(dateRange ? { createdAt: dateRange } : {}) }
+          const [rows, count] = await Promise.all([
+            Admission.find(filter).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+            Admission.countDocuments(filter),
+          ])
+          total = count
+          items = rows
+            .filter(r => !re || re.test(r.admissionId) || re.test(r.patient?.fullName || ''))
+            .map(a => ({
+              id: a.admissionId,
+              title: `${a.admissionId} · ${a.patient?.fullName || 'Patient'}`,
+              subtitle: `${a.preferredCategory} · ${a.reason || ''}`,
+              status: a.status,
+              timestamp: a.updatedAt || a.createdAt,
+              targetNav: 'Admission & Discharge',
+              targetTab: 'Admissions',
+              recordId: a.admissionId,
+            }))
+        }
+      } else if (role === 'pharmacist') {
+        const { DispensingEvent } = require('../models/Operations')
+        const filter = { ...tenant, ...(status ? { paymentStatus: status } : {}), ...(dateRange ? { createdAt: dateRange } : {}) }
+        const [rows, count] = await Promise.all([
+          DispensingEvent.find(filter).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+          DispensingEvent.countDocuments(filter),
+        ])
+        total = count
+        items = rows
+          .filter(r => !re || re.test(r.receiptNumber) || re.test(r.patient?.fullName || ''))
+          .map(d => ({
+            id: d.receiptNumber,
+            title: `${d.receiptNumber} · ${d.patient?.fullName || 'Patient'}`,
+            subtitle: `${(d.items || []).length} items · ₹${Number(d.totalAmount || 0).toFixed(2)}`,
+            status: d.paymentStatus,
+            timestamp: d.createdAt,
+            targetNav: 'Pharmacy',
+            targetTab: 'Pharmacy',
+            recordId: d.receiptNumber,
+          }))
+      } else if (role === 'inventory_manager') {
+        const { StockRequest, PurchaseOrder } = require('../models/Operations')
+        const filter = { ...tenant, ...(status ? { status } : {}), ...(dateRange ? { createdAt: dateRange } : {}) }
+        const [pos, reqs, count] = await Promise.all([
+          PurchaseOrder.find(filter).populate('supplier', 'name').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+          StockRequest.find(filter).populate('medicine', 'name').sort({ createdAt: -1 }).limit(limit).lean(),
+          PurchaseOrder.countDocuments(filter),
+        ])
+        total = count
+        items = [
+          ...pos.map(p => ({ id: p.orderNumber, title: `PO ${p.orderNumber}`, subtitle: p.supplier?.name || 'Supplier', status: p.status, timestamp: p.createdAt, targetNav: 'Inventory', targetTab: 'Purchase Orders', recordId: p.orderNumber })),
+          ...reqs.map(r => ({ id: r.requestNumber, title: `REQ ${r.requestNumber}`, subtitle: `${r.medicine?.name || 'Medicine'} (${r.requestedQuantity})`, status: r.status, timestamp: r.createdAt, targetNav: 'Inventory', targetTab: 'Inventory', recordId: r.requestNumber })),
+        ].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)).slice(0, limit)
+      } else if (role === 'accountant') {
+        const filter = { ...tenant, ...(status ? { status } : {}), ...(dateRange ? { createdAt: dateRange } : {}) }
+        const [rows, count] = await Promise.all([
+          Payment.find(filter).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+          Payment.countDocuments(filter),
+        ])
+        total = count
+        items = rows
+          .filter(r => !re || re.test(r.paymentId) || re.test(r.patient?.fullName || ''))
+          .map(p => ({
+            id: p.paymentId,
+            title: `${p.paymentId} · ₹${((p.amountPaise || 0) / 100).toFixed(2)}`,
+            subtitle: `${p.patient?.fullName || 'Patient'} · ${p.paymentMode || p.paymentMethod || p.serviceType}`,
+            status: p.status,
+            timestamp: p.capturedAt || p.createdAt,
+            targetNav: 'Accounts',
+            targetTab: 'Transactions',
+            recordId: p.paymentId,
+          }))
+      } else if (role === 'hr_manager') {
+        const { DutyAssignment } = require('../models/HrOperations')
+        const filter = { ...tenant, ...(status ? { status } : {}), ...(dateRange ? { startAt: dateRange } : {}) }
+        const [rows, count] = await Promise.all([
+          DutyAssignment.find(filter).populate('employee', 'name employeeId').populate('shift', 'name').sort({ date: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+          DutyAssignment.countDocuments(filter),
+        ])
+        total = count
+        items = rows
+          .filter(r => !re || re.test(r.employee?.name || '') || re.test(r.shift?.name || ''))
+          .map(d => ({
+            id: String(d._id),
+            title: `${d.employee?.name || 'Employee'} (${d.date})`,
+            subtitle: `${d.shift?.name || 'Shift'}${d.taskTitle ? ` · ${d.taskTitle}` : ''}`,
+            status: d.status,
+            timestamp: d.startAt || d.createdAt,
+            targetNav: 'HR & Duty Roster',
+            recordId: String(d._id),
+          }))
+      } else {
+        const AuditLog = require('../models/AuditLog')
+        const filter = { ...tenant, ...(dateRange ? { createdAt: dateRange } : {}), ...(re ? { $or: [{ action: re }, { resource: re }] } : {}) }
+        const [rows, count] = await Promise.all([
+          AuditLog.find(filter).populate('actor', 'name role').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+          AuditLog.countDocuments(filter),
+        ])
+        total = count
+        items = rows.map(r => ({
+          id: String(r._id),
+          title: r.action,
+          subtitle: `${r.actor?.name || 'Staff'} · ${r.resource || 'Operation'}`,
+          status: 'recorded',
+          timestamp: r.createdAt,
+          targetNav: 'Dashboard',
+          recordId: r.resourceId || '',
+        }))
+      }
+    }
+
+    return res.json({ success: true, data: { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } } })
   } catch (error) { return next(error) }
 })
 module.exports = router

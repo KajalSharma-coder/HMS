@@ -10,7 +10,7 @@ const Patient = require('../models/Patient')
 const Appointment = require('../models/Appointment')
 const { protect, requireRoles } = require('../middleware/auth')
 const { presets, safeTheme, safeLayout, validPaletteColor, resolveAppearance, canManageHospital } = require('../config/appearance')
-const { storeHospitalImage } = require('../utils/hospitalBrandingFiles')
+const { storeHospitalImage, storeDurableImage, validateExternalHttpsImageUrl } = require('../utils/hospitalBrandingFiles')
 const { nextIdentifier } = require('../services/sequence')
 const router = Router()
 router.use(protect)
@@ -90,11 +90,11 @@ router.put('/:id/appearance', requireRoles('super_admin', 'hospital_admin'), asy
 router.get('/:id/branding', requireRoles('super_admin', 'hospital_admin'), async (req, res, next) => {
   try {
     if (!adminCanAccess(req, req.params.id)) return res.status(404).json({ success: false, message: 'Hospital not found' })
-    const hospital = await Hospital.findById(req.params.id).select('name email phone address publicSlug settings.branding')
+    const hospital = await Hospital.findById(req.params.id).select('name email phone address publicSlug logoUrl settings.branding')
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
     const base = `/api/v1/public/hospitals/${hospital.publicSlug}/branding`
     const branding = hospital.settings?.branding || {}
-    return res.json({ success: true, data: { branding: { displayName: branding.displayName || hospital.name, email: hospital.email || '', phone: hospital.phone || '', address: hospital.address || '', primaryColor: branding.primaryColor || '#176c75', secondaryColor: branding.secondaryColor || '#56b6a5', welcomeMessage: branding.welcomeMessage || '', logoUrl: branding.logoFile ? `${base}/logo` : '', bannerUrl: branding.bannerFile ? `${base}/banner` : '' } } })
+    return res.json({ success: true, data: { branding: { displayName: branding.displayName || hospital.name, email: hospital.email || '', phone: hospital.phone || '', address: hospital.address || '', primaryColor: branding.primaryColor || '#176c75', secondaryColor: branding.secondaryColor || '#56b6a5', welcomeMessage: branding.welcomeMessage || '', logoUrl: branding.logoFile ? `${base}/logo` : (hospital.logoUrl || ''), bannerUrl: branding.bannerFile ? `${base}/banner` : '', logoSource: branding.logoFile ? 'upload' : (hospital.logoUrl ? 'url' : 'none') } } })
   } catch (error) { return next(error) }
 })
 
@@ -102,7 +102,7 @@ router.put('/:id/branding', requireRoles('super_admin', 'hospital_admin'), async
   try {
     if (!adminCanAccess(req, req.params.id)) return res.status(404).json({ success: false, message: 'Hospital not found' })
     const body = req.body || {}
-    if (Object.keys(body).some((key) => !['displayName','welcomeMessage','address','phone','email','primaryColor','secondaryColor'].includes(key))) return badFields(res)
+    if (Object.keys(body).some((key) => !['displayName','welcomeMessage','address','phone','email','primaryColor','secondaryColor','logoUrl'].includes(key))) return badFields(res)
     const stringFields = [['displayName', 2, 120], ['welcomeMessage', 0, 300], ['address', 0, 400], ['phone', 0, 24], ['email', 0, 254]]
     for (const [field, min, max] of stringFields) if (body[field] !== undefined && (typeof body[field] !== 'string' || body[field].trim().length < min || body[field].trim().length > max)) return badFields(res, `Invalid ${field}`)
     if (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)) return badFields(res, 'Invalid email')
@@ -113,24 +113,44 @@ router.put('/:id/branding', requireRoles('super_admin', 'hospital_admin'), async
     const updates = {}
     for (const field of ['displayName','primaryColor','secondaryColor','welcomeMessage']) if (body[field] !== undefined) updates[`settings.branding.${field}`] = body[field].trim()
     for (const field of ['email','phone','address']) if (body[field] !== undefined) updates[field] = body[field].trim()
+    if (body.logoUrl !== undefined) {
+      const check = validateExternalHttpsImageUrl(body.logoUrl)
+      if (!check.ok) return badFields(res, check.message)
+      updates.logoUrl = check.url
+      if (check.url) updates['settings.branding.logoFile'] = ''
+    }
     if (Object.keys(updates).length) await Hospital.updateOne({ _id: hospital._id }, { $set: updates }, { runValidators: true })
-    await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: 'hospital.branding.update', resource: 'Hospital', resourceId: String(hospital._id), ip: req.ip, metadata: { fields: Object.keys(body).filter((key) => ['displayName','primaryColor','secondaryColor','welcomeMessage','address','phone','email'].includes(key)) } })
+    await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: 'hospital.branding.update', resource: 'Hospital', resourceId: String(hospital._id), ip: req.ip, metadata: { fields: Object.keys(body).filter((key) => ['displayName','primaryColor','secondaryColor','welcomeMessage','address','phone','email','logoUrl'].includes(key)) } })
     return res.json({ success: true, data: { saved: true } })
   } catch (error) { return next(error) }
 })
 
-router.post('/:id/branding/:asset', requireRoles('super_admin', 'hospital_admin'), express.raw({ type: ['image/png', 'image/jpeg'], limit: '2mb' }), async (req, res, next) => {
+router.post('/:id/branding/:asset', requireRoles('super_admin', 'hospital_admin'), express.raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: '2mb' }), async (req, res, next) => {
   try {
     if (!['logo','banner'].includes(req.params.asset)) return badFields(res, 'Unknown branding image type')
     if (!adminCanAccess(req, req.params.id)) return res.status(404).json({ success: false, message: 'Hospital not found' })
-    if (!Buffer.isBuffer(req.body)) return badFields(res, 'Upload a PNG or JPEG image')
-    const hospital = await Hospital.findById(req.params.id).select('publicSlug settings.branding')
+    if (!Buffer.isBuffer(req.body)) return badFields(res, 'Upload a PNG, JPEG, or WebP image')
+    const hospital = await Hospital.findById(req.params.id).select('publicSlug logoUrl settings.branding')
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
-    const stored = await storeHospitalImage(req.body, req.headers['content-type']?.split(';')[0]?.trim().toLowerCase())
+    const stored = await storeDurableImage({ buffer: req.body, claimedMime: req.headers['content-type']?.split(';')[0]?.trim().toLowerCase(), hospitalId: hospital._id, kind: req.params.asset === 'logo' ? 'hospital_logo' : 'hospital_banner' })
     hospital.set(`settings.branding.${req.params.asset}File`, stored.filename)
+    if (req.params.asset === 'logo') hospital.logoUrl = ''
     await hospital.save()
     await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: `hospital.branding.${req.params.asset}.upload`, resource: 'Hospital', resourceId: String(hospital._id), ip: req.ip, metadata: { mime: stored.mime, width: stored.width, height: stored.height, size: stored.size } })
     return res.status(201).json({ success: true, data: { url: `/api/v1/public/hospitals/${hospital.publicSlug}/branding/${req.params.asset}` } })
+  } catch (error) { return next(error) }
+})
+
+router.delete('/:id/branding/:asset', requireRoles('super_admin', 'hospital_admin'), async (req, res, next) => {
+  try {
+    if (!['logo','banner'].includes(req.params.asset)) return badFields(res, 'Unknown branding image type')
+    if (!adminCanAccess(req, req.params.id)) return res.status(404).json({ success: false, message: 'Hospital not found' })
+    const updates = { [`settings.branding.${req.params.asset}File`]: '' }
+    if (req.params.asset === 'logo') updates.logoUrl = ''
+    const hospital = await Hospital.findByIdAndUpdate(req.params.id, { $set: updates }, { returnDocument: 'after' })
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
+    await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: `hospital.branding.${req.params.asset}.remove`, resource: 'Hospital', resourceId: String(hospital._id), ip: req.ip })
+    return res.json({ success: true, data: { removed: true } })
   } catch (error) { return next(error) }
 })
 

@@ -628,36 +628,46 @@ export default function PatientPortal() {
 
   const calculatedRegistrationAge = calculateAgeFromDob(form.dateOfBirth)
 
+  const [pwResetIdentifier, setPwResetIdentifier] = useState('')
+  const [pwResetCode, setPwResetCode] = useState('')
+  const [pwResetNew, setPwResetNew] = useState('')
+  const [pwResetSent, setPwResetSent] = useState(false)
+
   async function submitAuth(event) {
     event.preventDefault()
     if (busy || rateLimitCooldown > 0) return
     if (existing) {
-      if (!String(form.patientId || '').trim() || !String(form.mobile || '').trim()) {
+      if (!String(form.identifier || form.patientId || '').trim() || !String(form.password || '').trim()) {
         setMessageTone('error')
-        setMessage(lang === 'hi' ? 'रोगी ID और पंजीकृत मोबाइल नंबर दर्ज करें।' : 'Enter your Patient ID and registered mobile number.')
+        setMessage(lang === 'hi' ? 'रोगी ID या ईमेल और पासवर्ड दर्ज करें।' : 'Enter your Patient ID or registered email and password.')
         return
       }
-    } else if (calculatedRegistrationAge === null) {
-      setMessageTone('error')
-      setMessage(lang === 'hi' ? 'कृपया वैध जन्मतिथि दर्ज करें।' : 'Please enter a valid date of birth.')
-      return
+    } else {
+      if (calculatedRegistrationAge === null) {
+        setMessageTone('error')
+        setMessage(lang === 'hi' ? 'कृपया वैध जन्मतिथि दर्ज करें।' : 'Please enter a valid date of birth.')
+        return
+      }
+      if (!form.password || form.password.length < 8) {
+        setMessageTone('error')
+        setMessage(lang === 'hi' ? 'पासवर्ड कम से कम 8 अक्षरों का होना चाहिए।' : 'Password must be at least 8 characters.')
+        return
+      }
+      if (form.password !== form.confirmPassword) {
+        setMessageTone('error')
+        setMessage(lang === 'hi' ? 'पासवर्ड मेल नहीं खाते।' : 'Passwords do not match.')
+        return
+      }
     }
     setBusy(true)
     setMessage('')
     try {
       if (existing) {
-        const { data } = await api.post(`/public/hospitals/${slug}/patient-access`, {
-          patientId: form.patientId,
-          mobile: form.mobile,
-          channel: 'email',
+        const { data } = await api.post(`/public/hospitals/${slug}/patients/login`, {
+          identifier: String(form.identifier || form.patientId || '').trim(),
+          password: form.password,
         })
-        setOtpMode('login')
-        setOtpChallenge(data.data.challengeId)
-        setResendCooldown(60)
-        setOtpCode('')
-        setMessage(data.message)
-        setStep('patient-otp')
-        setMessageTone('success')
+        continueAfterPatientAuth(data.data.accessToken, data.data.patientId)
       } else {
         const { data } = await api.post(`/public/hospitals/${slug}/patients/request-otp`, {
           fullName: form.fullName,
@@ -666,7 +676,7 @@ export default function PatientPortal() {
           gender: form.gender,
           mobile: form.mobile,
           email: form.email || undefined,
-          channel: otpChannel,
+          channel: 'email',
         })
         setOtpMode('register')
         setOtpChallenge(data.data.challengeId)
@@ -677,6 +687,11 @@ export default function PatientPortal() {
         setMessageTone('success')
       }
     } catch (e) {
+      if (e.response?.data?.code === 'PASSWORD_SETUP_REQUIRED') {
+        setPwResetIdentifier(String(form.identifier || form.patientId || '').trim())
+        setPwResetSent(false)
+        setStep('patient-forgot-password')
+      }
       if (e.response?.status === 429) {
         const retryAfter = Math.max(1, Number(e.response?.data?.retryAfterSeconds || e.response?.headers?.['retry-after'] || 60))
         setRateLimitCooldown(retryAfter)
@@ -684,6 +699,56 @@ export default function PatientPortal() {
       }
       setMessageTone('error')
       setMessage(errorMessage(e, lang, t))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function requestPatientPasswordReset(event) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const { data } = await api.post(`/public/hospitals/${slug}/patients/forgot-password`, { identifier: pwResetIdentifier })
+      setPwResetSent(true)
+      setMessageTone('success')
+      setMessage(data.message)
+    } catch (e) {
+      setMessageTone('error')
+      setMessage(e.response?.data?.message || 'Could not send reset code.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function completePatientPasswordReset(event) {
+    event.preventDefault()
+    if (busy) return
+    if (pwResetNew.length < 8) {
+      setMessageTone('error')
+      setMessage(lang === 'hi' ? 'नया पासवर्ड कम से कम 8 अक्षरों का होना चाहिए।' : 'New password must be at least 8 characters.')
+      return
+    }
+    setBusy(true)
+    setMessage('')
+    try {
+      const { data } = await api.post(`/public/hospitals/${slug}/patients/reset-password`, {
+        identifier: pwResetIdentifier,
+        code: pwResetCode,
+        newPassword: pwResetNew,
+      })
+      setMessageTone('success')
+      setMessage(data.message)
+      setForm((prev) => ({ ...prev, identifier: pwResetIdentifier, password: '' }))
+      setPwResetCode('')
+      setPwResetNew('')
+      setPwResetSent(false)
+      setExisting(true)
+      setStep('auth')
+    } catch (e) {
+      setMessageTone('error')
+      setMessage(e.response?.data?.message || 'Could not reset password.')
     } finally {
       setBusy(false)
     }
@@ -705,6 +770,7 @@ export default function PatientPortal() {
           gender: form.gender,
           mobile: form.mobile,
           email: form.email || undefined,
+          password: form.password || undefined,
         })
         setRegisteredId(data.data.patientId)
         continueAfterPatientAuth(data.data.accessToken, data.data.patientId)
@@ -1021,14 +1087,16 @@ export default function PatientPortal() {
             <form className="portal-form" onSubmit={submitAuth}>
               {existing ? (
                 <>
-                  <label>{t.patientId}<input required placeholder="HMS-2026-000001" value={form.patientId || ''} onChange={(e) => setForm({ ...form, patientId: e.target.value.toUpperCase() })} /></label>
-                  <label>{t.mobile}<input required type="tel" placeholder="9876543210" value={form.mobile || ''} onChange={(e) => setForm({ ...form, mobile: e.target.value })} /></label>
+                  <label>{lang === 'hi' ? 'रोगी ID या पंजीकृत ईमेल' : 'Patient ID or registered email'}<input required placeholder="HMS-2026-000001 or you@example.com" value={form.identifier || ''} onChange={(e) => setForm({ ...form, identifier: e.target.value })} /></label>
+                  <label>{lang === 'hi' ? 'पासवर्ड' : 'Password'}<input required type="password" placeholder="Enter your password" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
                 </>
               ) : (
                 <>
                   <label>{t.name}<input required minLength={2} value={form.fullName || ''} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></label>
                   <label>{t.mobile}<input required type="tel" value={form.mobile || ''} onChange={(e) => setForm({ ...form, mobile: e.target.value })} /></label>
-                  <label>{lang === 'hi' ? 'ईमेल पता' : 'Email address'}<input required type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+                  <label>{lang === 'hi' ? 'ईमेल पता (OTP सत्यापन के लिए)' : 'Email address (verified via OTP)'}<input required type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+                  <label>{lang === 'hi' ? 'पासवर्ड बनाएं (न्यूनतम 8 अक्षर)' : 'Create password (min 8 characters)'}<input required type="password" minLength={8} value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
+                  <label>{lang === 'hi' ? 'पासवर्ड की पुष्टि करें' : 'Confirm password'}<input required type="password" minLength={8} value={form.confirmPassword || ''} onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })} /></label>
                   <label>{t.dob}<input required type="date" max={hospital.today || undefined} value={form.dateOfBirth || ''} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></label>
                   {calculatedRegistrationAge !== null && (
                     <small className="portal-hint">{lang === 'hi' ? `गणित उम्र: ${calculatedRegistrationAge} वर्ष` : `Calculated age: ${calculatedRegistrationAge} years`}</small>
@@ -1041,15 +1109,6 @@ export default function PatientPortal() {
                       <option value="other">{t.other}</option>
                     </select>
                   </label>
-                  {(hospital?.otpChannels?.email !== false || hospital?.otpChannels?.whatsapp) && (
-                    <label>
-                      {lang === 'hi' ? 'सत्यापन चैनल (OTP)' : 'OTP delivery channel'}
-                      <select value={otpChannel} onChange={(e) => setOtpChannel(e.target.value)}>
-                        {hospital?.otpChannels?.email !== false && <option value="email">{lang === 'hi' ? 'ईमेल (Email)' : 'Email'}</option>}
-                        {hospital?.otpChannels?.whatsapp !== false && <option value="whatsapp">WhatsApp</option>}
-                      </select>
-                    </label>
-                  )}
                 </>
               )}
               {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="alert">{message}</p>}
@@ -1059,12 +1118,17 @@ export default function PatientPortal() {
                 </small>
               )}
               <button className="portal-cta" disabled={busy || rateLimitCooldown > 0}>
-                <ShieldCheck size={16} /> {busy ? t.loading : rateLimitCooldown > 0 ? `${existing ? (lang === 'hi' ? 'पंजीकृत ईमेल पर OTP भेजें' : 'Send OTP to registered email') : t.register} (${rateLimitCooldown}s)` : existing ? (lang === 'hi' ? 'पंजीकृत ईमेल पर OTP भेजें' : 'Send OTP to registered email') : t.register}
+                <ShieldCheck size={16} /> {busy ? t.loading : existing ? (lang === 'hi' ? 'साइन इन करें' : 'Sign in') : (lang === 'hi' ? 'ईमेल सत्यापित करें और पंजीकरण करें' : 'Verify Email & Register')}
               </button>
               {existing && (
-                <button type="button" className="portal-receipt-link" onClick={() => { setStep('recover-id'); setMessage(''); setRecoveryChallenge(''); setRecoveryCode(''); setRecoveredIds([]) }}>
-                  {lang === 'hi' ? 'रोगी ID भूल गए?' : 'Forgot Patient ID?'}
-                </button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <button type="button" className="portal-receipt-link" onClick={() => { setStep('patient-forgot-password'); setPwResetIdentifier(form.identifier || ''); setPwResetSent(false); setMessage('') }}>
+                    {lang === 'hi' ? 'पासवर्ड भूल गए / सेट करें?' : 'Forgot / Set Password?'}
+                  </button>
+                  <button type="button" className="portal-receipt-link" onClick={() => { setStep('recover-id'); setMessage(''); setRecoveryChallenge(''); setRecoveryCode(''); setRecoveredIds([]) }}>
+                    {lang === 'hi' ? 'रोगी ID भूल गए?' : 'Forgot Patient ID?'}
+                  </button>
+                </div>
               )}
             </form>
           </section>
@@ -1075,6 +1139,27 @@ export default function PatientPortal() {
             {hospital.email && <a href={`mailto:${hospital.email}`}>{hospital.email}</a>}
           </section>
         </>
+      )}
+
+      {!token && step === 'patient-forgot-password' && (
+        <section className="portal-flow">
+          <button type="button" className="portal-back" onClick={() => { setStep('auth'); setMessage('') }}>← {t.back}</button>
+          <h2>{lang === 'hi' ? 'पासवर्ड रीसेट / सेट करें' : 'Reset or Set Password'}</h2>
+          {!pwResetSent ? (
+            <form className="portal-form" onSubmit={requestPatientPasswordReset}>
+              <label>{lang === 'hi' ? 'रोगी ID या पंजीकृत ईमेल' : 'Patient ID or registered email'}<input required value={pwResetIdentifier} onChange={(e) => setPwResetIdentifier(e.target.value)} placeholder="HMS-2026-000001" /></label>
+              {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="alert">{message}</p>}
+              <button className="portal-cta" disabled={busy}>{busy ? t.loading : (lang === 'hi' ? 'पंजीकृत ईमेल पर कोड भेजें' : 'Send verification code to registered email')}</button>
+            </form>
+          ) : (
+            <form className="portal-form" onSubmit={completePatientPasswordReset}>
+              <label>{lang === 'hi' ? '6-अंकीय सत्यापन कोड' : '6-digit verification code'}<input required inputMode="numeric" pattern="\d{6}" value={pwResetCode} onChange={(e) => setPwResetCode(e.target.value)} placeholder="123456" /></label>
+              <label>{lang === 'hi' ? 'नया पासवर्ड (न्यूनतम 8 अक्षर)' : 'New password (min 8 characters)'}<input required type="password" minLength={8} value={pwResetNew} onChange={(e) => setPwResetNew(e.target.value)} /></label>
+              {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="alert">{message}</p>}
+              <button className="portal-cta" disabled={busy}>{busy ? t.loading : (lang === 'hi' ? 'पासवर्ड अपडेट करें' : 'Update password')}</button>
+            </form>
+          )}
+        </section>
       )}
 
       {!token && step === 'recover-id' && (

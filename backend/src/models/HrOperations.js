@@ -25,9 +25,14 @@ const dutyAssignmentSchema = new Schema({
   endAt: { type: Date, required: true, index: true },
   wardCategory: { type: String, trim: true, default: '' },
   room: { type: Schema.Types.ObjectId, ref: 'Room', default: null },
+  taskTitle: { type: String, trim: true, maxlength: 200, default: '' },
+  taskDescription: { type: String, trim: true, maxlength: 1000, default: '' },
+  recurrenceRule: { type: String, enum: ['none', 'daily', 'weekly', 'weekdays'], default: 'none' },
+  recurrenceGroupId: { type: String, trim: true, maxlength: 80, default: '' },
   status: { type: String, enum: ['scheduled', 'completed', 'cancelled', 'on_leave_conflict'], default: 'scheduled', index: true },
   notes: { type: String, trim: true, maxlength: 500, default: '' },
   createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  updatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true })
 dutyAssignmentSchema.index({ hospital: 1, employee: 1, date: 1 })
 
