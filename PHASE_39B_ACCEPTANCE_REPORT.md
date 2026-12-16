@@ -83,3 +83,4 @@ Two genuine UI workflow defects in the **Laboratory** module (`Phase4AdminPage.j
 
 - **Meta WhatsApp Cloud API:** Intentionally postponed. Live WhatsApp template delivery requires Meta Business verification, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, and webhook verification setup.
 - **Razorpay Live Mode:** Kept strictly in Test Mode as required.
+

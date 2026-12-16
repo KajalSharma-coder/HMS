@@ -14,7 +14,7 @@ const { protect, requireAnyPermission, publicUser } = require('../middleware/aut
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const { notifyStaff } = require('../services/staffNotifications')
-const { sendEmail, sendMetaWhatsAppTemplate } = require('../services/notificationProviders')
+const { deliverAnnouncement } = require('../services/announcements')
 
 const router = Router()
 router.use(protect)
@@ -658,75 +658,30 @@ router.post('/announcements', requireAnyPermission('announcements:manage', 'hr:m
       whatsapp: Boolean(req.body.channels?.whatsapp),
     }
 
-    const userFilter = { hospital: scope.hospitalId, isActive: true }
-    if (targetType === 'departments' && targetDepartments.length) userFilter.department = { $in: targetDepartments }
-    else if (targetType === 'roles' && targetRoles.length) userFilter.role = { $in: targetRoles }
-    else if (targetType === 'employees' && targetEmployees.length) userFilter._id = { $in: targetEmployees }
-    const recipients = await User.find(userFilter).select('_id name email mobile role department').lean()
+    const rawIdempotency = String(req.body.idempotencyKey || '').trim()
+    const contentKey = rawIdempotency || crypto.createHash('sha256').update(JSON.stringify({
+      hospital: String(scope.hospitalId),
+      title: req.body.title.trim(),
+      message: req.body.message.trim(),
+      targetType,
+      targetDepartments,
+      targetRoles,
+      targetEmployees,
+      channels,
+      scheduledFor: req.body.scheduledFor || null,
+    })).digest('hex').slice(0, 32)
 
-    const summary = {
-      inApp: { sent: 0, failed: 0 },
-      email: { sent: 0, failed: 0, skipped: 0 },
-      whatsapp: { sent: 0, failed: 0, skipped: 0, notConfigured: false, note: '' },
+    const existingDuplicate = await Announcement.findOne({
+      hospital: scope.hospitalId,
+      idempotencyKey: contentKey,
+      ...(rawIdempotency ? {} : { createdAt: { $gte: new Date(Date.now() - 2 * 60 * 1000) } }),
+    })
+    if (existingDuplicate) {
+      return res.status(200).json({ success: true, duplicate: true, data: { announcement: existingDuplicate } })
     }
 
-    if (channels.inApp && recipients.length) {
-      await StaffNotification.create({
-        hospital: scope.hospitalId,
-        targetRoles: targetType === 'roles' && targetRoles.length ? targetRoles : [...new Set(recipients.map((r) => r.role))],
-        serviceType: 'announcement',
-        isAnnouncement: true,
-        referenceId: `ANN-${Date.now()}`,
-        title: req.body.title.trim(),
-        message: req.body.message.trim().slice(0, 400),
-        nextAction: 'Acknowledge announcement',
-        targetNav: 'My Workspace',
-      })
-      summary.inApp.sent = recipients.length
-    }
-
-    if (channels.email) {
-      for (const recipient of recipients) {
-        if (!recipient.email) { summary.email.skipped += 1; continue }
-        try {
-          await sendEmail({
-            to: recipient.email,
-            subject: `[${(req.body.priority || 'normal').toUpperCase()}] ${req.body.title.trim()}`,
-            text: `Hello ${recipient.name},\n\n${req.body.message.trim()}\n\n— Careflow HMS`,
-          })
-          summary.email.sent += 1
-        } catch {
-          summary.email.failed += 1
-        }
-      }
-    }
-
-    if (channels.whatsapp) {
-      const waConfigured = Boolean(process.env.META_WHATSAPP_TOKEN && process.env.META_WHATSAPP_PHONE_NUMBER_ID && process.env.META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME)
-      if (!waConfigured) {
-        summary.whatsapp.notConfigured = true
-        summary.whatsapp.skipped = recipients.length
-        summary.whatsapp.note = 'Meta WhatsApp Cloud API credentials (META_WHATSAPP_TOKEN, META_WHATSAPP_PHONE_NUMBER_ID, META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME) are not configured.'
-      } else {
-        for (const recipient of recipients) {
-          if (!recipient.mobile) { summary.whatsapp.skipped += 1; continue }
-          try {
-            await sendMetaWhatsAppTemplate({
-              mobile: recipient.mobile,
-              templateName: process.env.META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME,
-              parameters: [req.body.title.trim(), req.body.message.trim().slice(0, 200)],
-            })
-            summary.whatsapp.sent += 1
-          } catch {
-            summary.whatsapp.failed += 1
-          }
-        }
-      }
-    }
-
-    const status = (summary.email.failed > 0 || summary.whatsapp.failed > 0 || summary.whatsapp.notConfigured)
-      ? (summary.inApp.sent > 0 || summary.email.sent > 0 || summary.whatsapp.sent > 0 ? 'partially_failed' : 'failed')
-      : 'sent'
+    const scheduledFor = req.body.scheduledFor ? new Date(req.body.scheduledFor) : null
+    const isFutureScheduled = Boolean(scheduledFor && !Number.isNaN(scheduledFor.getTime()) && scheduledFor.getTime() > Date.now() + 5000)
 
     const announcement = await Announcement.create({
       hospital: scope.hospitalId,
@@ -738,14 +693,40 @@ router.post('/announcements', requireAnyPermission('announcements:manage', 'hr:m
       targetRoles,
       targetEmployees,
       channels,
-      scheduledFor: req.body.scheduledFor ? new Date(req.body.scheduledFor) : null,
-      status,
-      recipientCount: recipients.length,
-      deliverySummary: summary,
+      scheduledFor,
+      idempotencyKey: contentKey,
+      status: isFutureScheduled ? 'scheduled' : 'processing',
       createdBy: req.user._id,
     })
-    await recordAudit(req, { action: 'hr.announcement.sent', hospital: scope.hospitalId, resource: 'Announcement', resourceId: announcement._id, details: { channels, recipientCount: recipients.length, status } })
+
+    if (!isFutureScheduled) {
+      await deliverAnnouncement(announcement)
+    }
+
+    await recordAudit(req, {
+      action: isFutureScheduled ? 'hr.announcement.scheduled' : 'hr.announcement.sent',
+      hospital: scope.hospitalId,
+      resource: 'Announcement',
+      resourceId: announcement._id,
+      details: { channels, recipientCount: announcement.recipientCount, status: announcement.status },
+    })
     return res.status(201).json({ success: true, data: { announcement } })
+  } catch (e) { return next(e) }
+})
+
+router.post('/announcements/:id/retry', requireAnyPermission('announcements:manage', 'hr:manage'), async (req, res, next) => {
+  try {
+    if (!validId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid announcement ID' })
+    const scope = await resolveHospital(req, req.body?.hospital)
+    if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const announcement = await Announcement.findOne({ _id: req.params.id, hospital: scope.hospitalId })
+    if (!announcement) return res.status(404).json({ success: false, message: 'Announcement not found' })
+    if (!['failed', 'partially_failed'].includes(announcement.status)) {
+      return res.status(409).json({ success: false, message: 'Only failed or partially failed announcements can be retried' })
+    }
+    await deliverAnnouncement(announcement)
+    await recordAudit(req, { action: 'hr.announcement.retried', hospital: scope.hospitalId, resource: 'Announcement', resourceId: announcement._id, details: { status: announcement.status, emailAttempts: announcement.emailAttempts } })
+    return res.json({ success: true, data: { announcement } })
   } catch (e) { return next(e) }
 })
 

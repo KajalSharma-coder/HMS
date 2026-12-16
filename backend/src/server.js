@@ -47,12 +47,16 @@ async function start() {
     void runIsolatedTestsFromManagedRuntime(process.env.HMS_RUN_ISOLATED_TESTS)
   }
   const { processOne, queueDueReminders } = require('./services/notifications')
+  const { processDueAnnouncements } = require('./services/announcements')
   const isDbConnected = () => mongoose.connection.readyState === 1
   const notificationWorker = setInterval(() => {
     if (isDbConnected()) processOne().catch(() => console.error('Notification queue worker failed'))
   }, Number(process.env.NOTIFICATION_POLL_MS) || 3000)
   const reminderWorker = setInterval(() => {
-    if (isDbConnected()) queueDueReminders().catch(() => console.error('Notification reminder scan failed'))
+    if (isDbConnected()) {
+      queueDueReminders().catch(() => console.error('Notification reminder scan failed'))
+      processDueAnnouncements().catch(() => console.error('Scheduled announcement worker failed'))
+    }
   }, 60_000)
   notificationWorker.unref()
   reminderWorker.unref()

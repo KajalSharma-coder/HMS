@@ -174,6 +174,7 @@ app.get('/api/v1/health/ready', (req, res) => {
     success: true,
     service: 'careflow-hms-api',
     status: 'ready',
+    commit: process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || null,
     database: { connected: true, readyState },
   })
 })

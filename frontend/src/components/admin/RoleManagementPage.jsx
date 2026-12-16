@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Building2, Check, Plus, Save, ShieldCheck, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../hooks/useAuth'
@@ -30,14 +30,14 @@ export default function RoleManagementPage() {
     hospitalService.getHospitals({ limit: 100 }).then(({ data }) => { const rows = data.data.hospitals || []; setHospitals(rows); setHospitalId(current => current || rows.find(row => row.isActive)?._id || '') }).catch(() => setError(t('Unable to load role data')))
   }, [superAdmin, t])
 
-  async function loadRoles() {
+  const loadRoles = useCallback(async () => {
     if (!hospitalId) { setRoles([]); setLoading(false); return }
     setLoading(true); setError('')
     try { const { data } = await roleService.list({ hospital: superAdmin ? hospitalId : undefined }); setRoles(data.data.roles || []) }
     catch (requestError) { setError(requestError.response?.data?.message || t('Unable to load role data')) }
     finally { setLoading(false) }
-  }
-  useEffect(() => { loadRoles() }, [hospitalId, superAdmin])
+  }, [hospitalId, superAdmin, t])
+  useEffect(() => { void loadRoles() }, [loadRoles])
 
   function startEdit(role) { setEditing(role); setForm({ name: role.name, description: role.description || '', permissions: role.permissions || [] }); setEditorOpen(true) }
   function startCreate() { setEditing(null); setForm(blank); setEditorOpen(true) }

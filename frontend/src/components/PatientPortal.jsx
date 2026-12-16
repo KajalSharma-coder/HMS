@@ -117,7 +117,7 @@ export default function PatientPortal() {
   const [form, setForm] = useState({})
   const [otpChallenge, setOtpChallenge] = useState('')
   const [otpMode, setOtpMode] = useState('login')
-  const [otpChannel, setOtpChannel] = useState('email')
+  const otpChannel = 'email'
   const [otpCode, setOtpCode] = useState('')
   const [recoveryForm, setRecoveryForm] = useState({ mobile: '', email: '' })
   const [recoveryChallenge, setRecoveryChallenge] = useState('')
