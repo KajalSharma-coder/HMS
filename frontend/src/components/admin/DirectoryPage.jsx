@@ -406,6 +406,54 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
     const errMsg = fieldErrors[key]
     if (['permissions','allowOverrides','denyOverrides'].includes(type)) { const selected = form[key] || []; const keys = type === 'denyOverrides' ? permissionKeys : permissionKeys.filter(hasPermission); const groups = [...new Set(keys.map(permission => permission.split(':')[0]))]; const matrix = <div className="role-permission-matrix">{groups.map(group => <fieldset className="permission-field" key={group}><legend>{t(permissionModuleLabels[group] || group)}</legend><div className="permission-grid">{keys.filter(permission => permission.startsWith(`${group}:`)).map(permission => <label key={permission}><input type="checkbox" checked={selected.includes(permission)} onChange={event => setField(key, event.target.checked ? [...new Set([...selected, permission])] : selected.filter(value => value !== permission))} />{t(permissionActionLabels[permission.split(':')[1]] || permission.split(':')[1])}</label>)}</div></fieldset>)}</div>; return type === 'permissions' ? <fieldset className="permission-field full-field" key={key}><legend>{t(label)}</legend>{matrix}</fieldset> : <details className="permission-overrides-details full-field" key={key}><summary>{t(label)} ({selected.length})</summary>{matrix}</details> }
     if (type === 'checkbox') return <label className="full-field" key={key}><input type="checkbox" checked={Boolean(form[key])} onChange={(event) => setField(key, event.target.checked)} />{t(label)}</label>
+    if (module === 'doctors' && key === 'profilePhoto') {
+      const uploadDoctorPhotoFile = async (file) => {
+        if (!file) return
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+          toast.error(t('Choose a PNG, JPEG, or WebP image under 2 MB.'))
+          return
+        }
+        if (!editing?._id) {
+          toast.error(t('Save the doctor first, or enter an HTTPS image URL now and upload from device on edit.'))
+          return
+        }
+        try {
+          const buf = await file.arrayBuffer()
+          const { data } = await api.post(`/doctors/${editing._id}/photo`, buf, {
+            params: hospitalParams,
+            headers: { 'Content-Type': file.type },
+          })
+          setField('profilePhoto', data.data.profilePhoto)
+          toast.success(t('Doctor photo uploaded.'))
+        } catch (err) {
+          toast.error(err?.response?.data?.message || t('Could not upload doctor photo.'))
+        }
+      }
+      const removeDoctorPhoto = async () => {
+        if (!editing?._id) { setField('profilePhoto', ''); return }
+        try {
+          await api.delete(`/doctors/${editing._id}/photo`, { params: hospitalParams })
+          setField('profilePhoto', '')
+          toast.success(t('Doctor photo removed.'))
+        } catch {
+          toast.error(t('Could not remove doctor photo.'))
+        }
+      }
+      return (
+        <div className="field-wrap full-field" key={key}>
+          <label>{t('Doctor photo (HTTPS URL or device upload)')}</label>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            {value ? <img src={value} alt="" style={{ width: 48, height: 48, borderRadius: '50%', objectFit: 'cover', border: '1px solid #cbd5e1' }} /> : <span className="directory-avatar"><UserRound size={20} /></span>}
+            <input type="url" placeholder="https://example.com/doctor-photo.jpg" value={value} onChange={(e) => setField(key, e.target.value)} style={{ flex: '1 1 220px' }} />
+            <label className="btn-secondary" style={{ cursor: 'pointer' }}>
+              {t('Upload photo')}
+              <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => void uploadDoctorPhotoFile(e.target.files?.[0])} />
+            </label>
+            {value && <button type="button" className="btn-secondary" onClick={() => void removeDoctorPhoto()}>{t('Remove')}</button>}
+          </div>
+        </div>
+      )
+    }
     if (type === 'dateList') {
       const items = Array.isArray(value) ? value : []
       const addLeaveDate = () => {

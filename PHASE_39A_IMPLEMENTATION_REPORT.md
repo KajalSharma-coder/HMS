@@ -46,3 +46,4 @@
 
 - **WhatsApp Announcements**: Requires `META_WHATSAPP_TOKEN`, `META_WHATSAPP_PHONE_NUMBER_ID`, and `META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME` (approved Meta template). Until configured, WhatsApp delivery honestly reports `notConfigured: true`.
 - **Gmail API & Razorpay**: Preserved existing `EMAIL_PROVIDER=gmail_api` and `RAZORPAY_MODE=test` configurations without modification.
+

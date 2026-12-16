@@ -5,16 +5,22 @@ import api from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
 import { useCustomization } from '../../customization/useCustomization'
 import { formatDate, formatNumber } from '../../i18n/messages'
+import { ALLERGY_STATUSES, VISIT_TYPES } from '../../config/clinicalAndPayment'
 
 const statusLabel = { pending: 'Pending', confirmed: 'Confirmed', cancelled: 'Cancelled', completed: 'Completed', no_show: 'No show' }
 const queueLabel = { waiting: 'Waiting', called: 'Called', in_consultation: 'In consultation', completed: 'Completed', cancelled: 'Cancelled', no_show: 'No show' }
 
 const blankClinical = {
+  visitType: '',
+  medicalCondition: '',
   chiefComplaints: '',
   symptoms: '',
   examinationFindings: '',
   clinicalNotes: '',
   diagnosis: '',
+  treatmentDetails: '',
+  allergyStatus: 'unknown',
+  conditionalDetails: {},
   followUpDate: '',
   followUpInstructions: '',
   recommendedTestsText: '',
@@ -95,11 +101,16 @@ export default function AppointmentsPage({
     setAmendReason('')
     setSelectedTestCodes([])
     setClinical({
+      visitType: a.visitType || '',
+      medicalCondition: a.medicalCondition || '',
       chiefComplaints: a.chiefComplaints || '',
       symptoms: a.symptoms || '',
       examinationFindings: a.examinationFindings || '',
       clinicalNotes: a.clinicalNotes || '',
       diagnosis: a.diagnosis || '',
+      treatmentDetails: a.treatmentDetails || '',
+      allergyStatus: a.allergyStatus || 'unknown',
+      conditionalDetails: a.conditionalDetails || {},
       followUpDate: a.followUpDate ? String(a.followUpDate).slice(0, 10) : '',
       followUpInstructions: a.followUpInstructions || '',
       recommendedTestsText: (a.recommendedTests || []).join(', '),
@@ -240,11 +251,16 @@ export default function AppointmentsPage({
       const { data } = await api.patch(`/appointments/${selected.appointmentId}/clinical`, {
         action,
         amendmentReason: action === 'amend' ? amendReason.trim() : undefined,
+        visitType: clinical.visitType,
+        medicalCondition: clinical.medicalCondition,
         chiefComplaints: clinical.chiefComplaints,
         symptoms: clinical.symptoms,
         examinationFindings: clinical.examinationFindings,
         clinicalNotes: clinical.clinicalNotes,
         diagnosis: clinical.diagnosis,
+        treatmentDetails: clinical.treatmentDetails,
+        allergyStatus: clinical.allergyStatus,
+        conditionalDetails: clinical.conditionalDetails || {},
         followUpDate: clinical.followUpDate || null,
         followUpInstructions: clinical.followUpInstructions,
         vitals: clinical.vitals,
@@ -570,10 +586,37 @@ export default function AppointmentsPage({
                     <label>{t('SpO2 (%)')}<input disabled={clinicalLocked} type="number" min="40" max="100" value={clinical.vitals.spo2} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, spo2: e.target.value } })} /></label>
                     <label>{t('Weight (kg)')}<input disabled={clinicalLocked} type="number" step="0.1" min="0.5" max="500" value={clinical.vitals.weightKg} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, weightKg: e.target.value } })} /></label>
                   </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <label>{t('Visit type')}
+                      <select disabled={clinicalLocked} value={clinical.visitType} onChange={(e) => setClinical({ ...clinical, visitType: e.target.value })}>
+                        <option value="">{t('Select visit type')}</option>
+                        {VISIT_TYPES.map((vt) => <option key={vt.value} value={vt.value}>{vt.label}</option>)}
+                      </select>
+                    </label>
+                    <label>{t('Allergy status')}
+                      <select disabled={clinicalLocked} value={clinical.allergyStatus} onChange={(e) => setClinical({ ...clinical, allergyStatus: e.target.value })}>
+                        {ALLERGY_STATUSES.map((al) => <option key={al.value} value={al.value}>{al.label}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  {clinical.visitType === 'accident' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <label>{t('Accident date')}<input disabled={clinicalLocked} type="date" value={clinical.conditionalDetails?.accidentDate || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, accidentDate: e.target.value } })} /></label>
+                      <label>{t('Injury type')}<input disabled={clinicalLocked} value={clinical.conditionalDetails?.injuryType || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, injuryType: e.target.value } })} /></label>
+                    </div>
+                  )}
+                  {clinical.visitType === 'surgery' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <label>{t('Procedure name')}<input disabled={clinicalLocked} value={clinical.conditionalDetails?.procedureName || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, procedureName: e.target.value } })} /></label>
+                      <label>{t('Anesthesia type')}<input disabled={clinicalLocked} value={clinical.conditionalDetails?.anesthesiaType || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, anesthesiaType: e.target.value } })} /></label>
+                    </div>
+                  )}
                   <label>{t('Chief complaints')}<input disabled={clinicalLocked} value={clinical.chiefComplaints} onChange={(e) => setClinical({ ...clinical, chiefComplaints: e.target.value })} /></label>
+                  <label>{t('Medical condition / disease')}<input disabled={clinicalLocked} value={clinical.medicalCondition} onChange={(e) => setClinical({ ...clinical, medicalCondition: e.target.value })} /></label>
                   <label>{t('Symptoms')}<textarea disabled={clinicalLocked} rows="2" value={clinical.symptoms} onChange={(e) => setClinical({ ...clinical, symptoms: e.target.value })} /></label>
                   <label>{t('Examination findings')}<textarea disabled={clinicalLocked} rows="2" value={clinical.examinationFindings} onChange={(e) => setClinical({ ...clinical, examinationFindings: e.target.value })} /></label>
                   <label>{t('Diagnosis')}<input disabled={clinicalLocked} value={clinical.diagnosis} onChange={(e) => setClinical({ ...clinical, diagnosis: e.target.value })} /></label>
+                  <label>{t('Treatment details')}<textarea disabled={clinicalLocked} rows="2" value={clinical.treatmentDetails} onChange={(e) => setClinical({ ...clinical, treatmentDetails: e.target.value })} /></label>
                   <label>{t('Clinical notes')}<textarea disabled={clinicalLocked} rows="2" value={clinical.clinicalNotes} onChange={(e) => setClinical({ ...clinical, clinicalNotes: e.target.value })} /></label>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 8 }}>
                     <label>{t('Follow-up date')}<input disabled={clinicalLocked} type="date" min={todayIso} value={clinical.followUpDate} onChange={(e) => setClinical({ ...clinical, followUpDate: e.target.value })} /></label>
