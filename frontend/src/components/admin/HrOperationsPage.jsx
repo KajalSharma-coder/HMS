@@ -552,13 +552,17 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
               </div>
             )}
 
-            <h4 style={{ margin: '10px 0 0' }}>{t('Change Password')}</h4>
-            <form onSubmit={submitMyPasswordChange} style={{ display: 'grid', gap: '8px' }}>
-              <input type="password" required placeholder={t('Current password')} value={pwForm.currentPassword} onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })} />
-              <input type="password" required minLength={10} placeholder={t('New password (min 10 characters)')} value={pwForm.newPassword} onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })} />
-              <input type="password" required minLength={10} placeholder={t('Confirm new password')} value={pwForm.confirmPassword} onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })} />
-              <button type="submit" className="secondary-btn">{t('Update password')}</button>
-            </form>
+            {user?.role !== 'hospital_admin' && (
+              <>
+                <h4 style={{ margin: '10px 0 0' }}>{t('Change Password')}</h4>
+                <form onSubmit={submitMyPasswordChange} style={{ display: 'grid', gap: '8px' }}>
+                  <input type="password" required placeholder={t('Current password')} value={pwForm.currentPassword} onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })} />
+                  <input type="password" required minLength={10} placeholder={t('New password (min 10 characters)')} value={pwForm.newPassword} onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })} />
+                  <input type="password" required minLength={10} placeholder={t('Confirm new password')} value={pwForm.confirmPassword} onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })} />
+                  <button type="submit" className="secondary-btn">{t('Update password')}</button>
+                </form>
+              </>
+            )}
           </div>
         </div>
       )}

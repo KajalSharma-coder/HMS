@@ -99,6 +99,9 @@ async function handleChangePassword(req, res, next) {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'New password must be at least 10 characters' })
     const user = await User.findById(req.user._id).select('+password')
+    if (user.role === 'hospital_admin' && !user.mustChangePassword) {
+      return res.status(403).json({ success: false, message: 'Hospital administrators must contact a Super Admin to reset their password.' })
+    }
     if (!await user.verifyPassword(req.body.currentPassword)) return res.status(400).json({ success: false, message: 'Current password is incorrect' })
     user.password = await User.hashPassword(req.body.newPassword); user.mustChangePassword = false; user.authVersion = (user.authVersion || 0) + 1; await user.save(); clearCookie(res, req)
     await AuditLog.create({ actor: user._id, hospital: user.hospital?._id || user.hospital || null, action: 'auth.password_change', ip: req.ip })

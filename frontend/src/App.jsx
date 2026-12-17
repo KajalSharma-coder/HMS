@@ -852,7 +852,7 @@ function Dashboard() {
           <HospitalQrDialog hospitalId={user.hospital.id} onClose={() => setQrOpen(false)} />
         </Suspense>
       )}
-      {user?.mustChangePassword && (
+      {user?.mustChangePassword && user?.role !== 'hospital_admin' && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="force-pw-title">
           <div className="modal-panel modal-sm">
             <div className="modal-head"><h3 id="force-pw-title">{t('Update temporary password')}</h3></div>
@@ -1022,10 +1022,53 @@ function AppRoutes() {
   )
 }
 
+function ForcedAdminPasswordGate() {
+  const { logout } = useAuth()
+  const { t } = useCustomization()
+  const [form, setForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
+  const [saving, setSaving] = useState(false)
+
+  async function submit(event) {
+    event.preventDefault()
+    if (form.newPassword.length < 10) { toast.error(t('New password must be at least 10 characters')); return }
+    if (form.newPassword !== form.confirmPassword) { toast.error(t('Passwords do not match')); return }
+    setSaving(true)
+    try {
+      await authService.changePassword({ currentPassword: form.currentPassword, newPassword: form.newPassword })
+      toast.success(t('Password updated. Please sign in with your new password.'))
+      await logout()
+    } catch (error) {
+      toast.error(error.response?.data?.message || t('Could not update password'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <section className="login-panel" style={{ margin: '0 auto', width: '100%', maxWidth: 480 }}>
+        <form className="login-form" onSubmit={submit}>
+          <div className="welcome-mark"><Activity size={22} /></div>
+          <span className="eyebrow">SECURITY CHECK</span>
+          <h1>{t('Update temporary password')}</h1>
+          <p className="muted">{t('Your account was issued a temporary password. Set a new password (minimum 10 characters) to continue.')}</p>
+          <label>{t('Current temporary password')}<input type="password" required autoComplete="current-password" value={form.currentPassword} onChange={(e) => setForm({ ...form, currentPassword: e.target.value })} /></label>
+          <label>{t('New password')}<input type="password" required minLength={10} autoComplete="new-password" value={form.newPassword} onChange={(e) => setForm({ ...form, newPassword: e.target.value })} /></label>
+          <label>{t('Confirm new password')}<input type="password" required minLength={10} autoComplete="new-password" value={form.confirmPassword} onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })} /></label>
+          <button type="submit" className="primary-btn" disabled={saving}>{saving ? t('Saving...') : t('Update password')}</button>
+          <button type="button" className="btn-secondary" style={{ marginTop: 8 }} onClick={logout}>{t('Sign out')}</button>
+        </form>
+      </section>
+    </main>
+  )
+}
+
 function DashboardGuard() {
-  const { isAuthenticated, loading } = useAuth()
+  const { isAuthenticated, loading, user } = useAuth()
   if (loading) return <div className="loading-screen"><Activity size={26} /><span>Loading your workspace...</span></div>
-  return isAuthenticated ? <Dashboard /> : <Navigate to="/login" replace />
+  if (!isAuthenticated) return <Navigate to="/login" replace />
+  if (user?.role === 'hospital_admin' && user?.mustChangePassword) return <ForcedAdminPasswordGate />
+  return <Dashboard />
 }
 
 export default function App() {
