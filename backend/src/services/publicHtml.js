@@ -43,23 +43,20 @@ const PUBLIC_PAGES = {
     body: `
       ${NAV_LINKS_HTML}
       <main>
-        <h1>Careflow HMS — Smart Hospital Management, Simplified</h1>
-        <p>Manage patients, appointments, billing, laboratory, pharmacy, HR, and inpatient care workflows in one unified, hospital-isolated software platform.</p>
+        <h1>Careflow HMS — Better Care. Smarter Operations.</h1>
+        <p>One connected platform for hospital operations, clinical workflows, and patient experiences.</p>
         <section>
-          <h2>Core Modules</h2>
+          <h2>Core Capabilities</h2>
           <ul>
-            <li>Patient Management: Unique hospital-scoped Patient IDs, demographics, and longitudinal clinical history.</li>
-            <li>Appointments &amp; OPD Queue: Walk-in and scheduled bookings, check-in tokens, doctor consultation queues, and revisits.</li>
-            <li>Laboratory &amp; Diagnostics: Catalog-based test orders, sample tracking, report verification, and portal PDF publishing.</li>
-            <li>Admissions &amp; Discharge: Ward/bed allocation, clinical clearances, progress tracking, and itemized discharge billing.</li>
-            <li>Pharmacy &amp; Inventory: Finalized doctor prescriptions linked to FEFO dispensing, stock requests, and purchase orders.</li>
-            <li>Accounts, HR &amp; My Workspace: Server-calculated INR billing, Razorpay Test Mode checkout, weekly duty rosters, and staff attendance.</li>
-            <li>Hospital QR Patient Portal: Self-service email OTP registration, password-based routine login, secure password recovery, My Care records, and online payments.</li>
+            <li><strong>Clinical Management:</strong> Patient registration, consultations, inpatient nursing, and longitudinal clinical records.</li>
+            <li><strong>Hospital Operations:</strong> Appointments, OPD token queues, laboratory workflows, pharmacy dispensing, and ward bed management.</li>
+            <li><strong>Financial Management:</strong> Server-calculated INR billing, itemized discharge settlements, reconciliation, and Razorpay Test Mode checkout.</li>
+            <li><strong>Connected Patient Experience:</strong> Hospital QR Patient Portal with email OTP registration, password-based routine login, My Care records, and online payments.</li>
           </ul>
         </section>
         <section>
-          <h2>How Careflow HMS Helps</h2>
-          <p>Designed for Hospital Administrators, Doctors &amp; Clinical Staff, and Patients across English and Hindi workflows.</p>
+          <h2>Every Department. One Connected System.</h2>
+          <p>Registration, Consultation, Diagnostics &amp; Pharmacy, Inpatient Care, Billing, and the Patient Portal work together across English and Hindi workflows.</p>
         </section>
         <section>
           <h2>Platform Security &amp; Google Gmail API Use</h2>
