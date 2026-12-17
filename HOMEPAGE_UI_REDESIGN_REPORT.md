@@ -36,3 +36,4 @@
 
 ## 4. Remaining UI Suggestions
 - Once an organization-approved hero illustration or live anonymized product screenshots are finalized, the CSS-based `.pub-hero-mockup` and `.pub-preview-shell` can optionally be paired with WebP screenshots.
+
