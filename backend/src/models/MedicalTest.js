@@ -7,6 +7,7 @@ const schema = new mongoose.Schema({
   category: { type: String, required: true, enum: categories, index: true },
   description: { type: String, trim: true, maxlength: 1000, default: '' },
   price: { type: Number, required: true, min: 0, max: 10000000 },
+  isFree: { type: Boolean, default: false },
   preparationInstructions: { type: String, trim: true, maxlength: 2000, default: '' },
   sampleType: { type: String, trim: true, maxlength: 60, default: '' },
   parameters: [{

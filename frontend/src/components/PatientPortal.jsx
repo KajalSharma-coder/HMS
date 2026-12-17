@@ -1440,24 +1440,33 @@ export default function PatientPortal() {
         <section className="portal-flow">
           <button className="portal-back" onClick={() => setStep('home')}><ArrowLeft size={16} />{t.services}</button>
           <h2>{t.selectTests}</h2>
-          <div className="portal-search"><Search size={17} /><input placeholder={t.searchTests} value={serviceSearch} onChange={(e) => setServiceSearch(e.target.value)} /></div>
-          <select value={testCategory} onChange={(e) => setTestCategory(e.target.value)}>
-            <option value="">{t.testCategory}</option>
-            {['Blood Tests', 'Urine Tests', 'Imaging Tests', 'Heart Tests', 'Hormone Tests', 'Other Tests'].map((c) => <option key={c} value={c}>{translate(lang, c)}</option>)}
-          </select>
+          <div className="portal-test-controls">
+            <div className="portal-search"><Search size={17} /><input placeholder={t.searchTests} value={serviceSearch} onChange={(e) => setServiceSearch(e.target.value)} /></div>
+            <select aria-label={t.testCategory} value={testCategory} onChange={(e) => setTestCategory(e.target.value)}>
+              <option value="">{t.testCategory}</option>
+              {['Blood Tests', 'Urine Tests', 'Imaging Tests', 'Heart Tests', 'Hormone Tests', 'Other Tests'].map((c) => <option key={c} value={c}>{translate(lang, c)}</option>)}
+            </select>
+          </div>
           <div className="portal-test-list">
-            {serviceTests.map((test) => (
-              <label className="portal-test-card" key={test.code}>
-                <input type="checkbox" checked={testCodes.includes(test.code)} onChange={(e) => toggleTestSelection(test, e.target.checked)} />
-                <span>
-                  <b>{test.name}</b>
-                  <small>{translate(lang, test.category)} · {formatAmount(test.price)}</small>
-                  {test.description && <small>{test.description}</small>}
-                  {test.preparationInstructions && <small>{t.preparation}: {test.preparationInstructions}</small>}
-                </span>
-              </label>
-            ))}
-            {!serviceTests.length && <p role="status">{testCatalogLoading ? t.loadingTests : testCatalogFailed ? t.retry : t.noResults}</p>}
+            {serviceTests.map((test) => {
+              const checked = testCodes.includes(test.code)
+              const cleanDesc = test.description && !/^Sample catalog entry\./i.test(test.description) ? test.description : ''
+              return (
+                <label className={`portal-test-card ${checked ? 'selected' : ''}`} key={test.code}>
+                  <input type="checkbox" checked={checked} onChange={(e) => toggleTestSelection(test, e.target.checked)} />
+                  <span className="portal-test-info">
+                    <b>{test.name}</b>
+                    <small className="portal-test-cat">{translate(lang, test.category)}</small>
+                    {cleanDesc && <small>{cleanDesc}</small>}
+                    {test.preparationInstructions && <small>{t.preparation}: {test.preparationInstructions}</small>}
+                  </span>
+                  <span className="portal-test-price">
+                    {Number(test.price) === 0 ? (lang === 'hi' ? 'निःशुल्क' : 'Free') : formatAmount(test.price)}
+                  </span>
+                </label>
+              )
+            })}
+            {!serviceTests.length && <p className="portal-test-empty" role="status">{testCatalogLoading ? t.loadingTests : testCatalogFailed ? t.retry : t.noResults}</p>}
           </div>
           <label>{t.choose}<input type="date" min={today} max={portalLastDate} value={date} onChange={(e) => { setDate(e.target.value); setSlot('') }} /></label>
           {date && (
@@ -1470,11 +1479,27 @@ export default function PatientPortal() {
             </>
           )}
           <div className="portal-test-selection">
-            <strong>{t.selectedTests}: {selectedTestDetails.map((test) => test.name).join(' · ') || t.noResults}</strong>
-            <span>{t.estimatedTotal}: {formatAmount(selectedTestDetails.reduce((sum, x) => sum + Number(x.price), 0))}</span>
+            <div className="portal-test-summary-left">
+              <strong>
+                {t.selectedTests} ({selectedTestDetails.length})
+              </strong>
+              <small>{selectedTestDetails.map((test) => test.name).join(' · ') || t.noResults}</small>
+            </div>
+            <div className="portal-test-summary-right">
+              <span className="portal-test-total">{t.estimatedTotal}: {formatAmount(selectedTestDetails.reduce((sum, x) => sum + Number(x.price), 0))}</span>
+              {selectedTestDetails.length > 0 && (
+                <button
+                  type="button"
+                  className="portal-test-clear"
+                  onClick={() => { setTestCodes([]); setSelectedTestDetails([]) }}
+                >
+                  {lang === 'hi' ? 'साफ़ करें' : 'Clear'}
+                </button>
+              )}
+            </div>
           </div>
           {message && <p className="portal-message">{message}</p>}
-          <button className="portal-cta" disabled={!testCodes.length || !date || !slot} onClick={() => setStep('test-confirm')}>{t.continue}</button>
+          <button className="portal-cta" disabled={!testCodes.length || !date || !slot} onClick={() => setStep('test-confirm')}>{lang === 'hi' ? 'बुकिंग जारी रखें' : 'Continue Booking'}</button>
         </section>
       )}
 
