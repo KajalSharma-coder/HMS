@@ -316,7 +316,7 @@ function Login() {
           </form>
         )}
         <footer className="login-legal">
-          <Link to="/">Home</Link> <span>|</span> <Link to="/privacy-policy">Privacy Policy</Link> <span>|</span> <Link to="/terms-of-service">Terms</Link> <span>|</span> <Link to="/contact">Support</Link> <span>|</span> Copyright {YEAR} Careflow
+          <Link to="/">Home</Link> <span>|</span> <Link to="/privacy-policy">Privacy Policy</Link> <span>|</span> <Link to="/terms-of-service">Terms</Link> <span>|</span> <Link to="/refund-policy">Refund Policy</Link> <span>|</span> <Link to="/contact">Support</Link> <span>|</span> © {YEAR} Careflow HMS (<a href="mailto:support@digiskyit.com">support@digiskyit.com</a>)
         </footer>
       </section>
     </main>

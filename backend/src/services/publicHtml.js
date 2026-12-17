@@ -24,6 +24,8 @@ const NAV_LINKS_HTML = `
 
 const FOOTER_HTML = `
   <footer>
+    <p>Careflow HMS · Sole Proprietorship (Proprietor: Deepak Dixit) · GSTIN: 08BZHPD6066J1Z4 · <a href="mailto:info@digiskyit.com">info@digiskyit.com</a> · <a href="mailto:support@digiskyit.com">support@digiskyit.com</a> · <a href="tel:+919119115813">+91 9119115813</a></p>
+    <p>23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India</p>
     <p>Careflow HMS provides hospital management software; medical services are delivered independently by participating hospitals.</p>
     <p>
       <a href="/privacy-policy">Privacy Policy</a> |
@@ -72,7 +74,7 @@ const PUBLIC_PAGES = {
         <h1>Privacy Policy — Careflow HMS</h1>
         <p><strong>Effective Date:</strong> December 14, 2026 | <strong>Platform:</strong> Careflow HMS (<code>https://hms-1ddd.onrender.com/</code>)</p>
         <p><strong>Current Environment Status:</strong> This deployment is currently operating in <strong>staging mode</strong> for hospital workflow testing, Google OAuth verification, and Razorpay Test Mode verification. No live real-money payments are processed in staging.</p>
-        <p><strong>Owner Information Pending Confirmation:</strong> Official legal entity/operator name, registered business address, and dedicated privacy support email/phone have not yet been published and require owner confirmation prior to commercial launch.</p>
+        <p><strong>Business Ownership:</strong> Careflow HMS is operated as a Sole Proprietorship (Proprietor: Deepak Dixit, GSTIN: <code>08BZHPD6066J1Z4</code>, Correspondence Address: 23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India; exact registered trade name to be confirmed against the GST registration certificate).</p>
 
         <h2>1. Careflow HMS Identity &amp; Purpose</h2>
         <p>Careflow HMS is a multi-tenant Hospital Management System (HMS) software platform that helps participating hospitals and clinics manage appointments, OPD token queues, laboratory workflows, pharmacy dispensing, inpatient nursing, discharge billing, and QR-based patient portals. Each participating hospital acts as the primary controller of its patient clinical and billing records; Careflow HMS provides the software platform and authorized notification delivery. Careflow HMS does not provide medical advice, diagnosis, or treatment.</p>
@@ -122,7 +124,7 @@ const PUBLIC_PAGES = {
 
         <h2>6. Retention, Deletion &amp; Privacy Rights by User Type</h2>
         <h3>6.1 Patients</h3>
-        <p>Clinical, diagnostic, and billing records are retained by the treating hospital in accordance with applicable healthcare record-keeping obligations [Owner Confirmation Required: specific retention schedule]. Patients may request access to, correction of, or deletion of personal contact data through their treating hospital&apos;s administrator, subject to mandatory medical/financial record retention rules. Patients may also manage optional notification channel preferences inside the Patient Portal.</p>
+        <p>Clinical, diagnostic, and billing records are maintained by the treating hospital in accordance with applicable healthcare and financial record-keeping obligations. Patients may request access to, correction of, or deletion of personal contact data through their treating hospital&apos;s administrator or by emailing <a href="mailto:info@digiskyit.com">info@digiskyit.com</a>, subject to mandatory medical/financial record retention rules. Patients may also manage optional notification channel preferences inside the Patient Portal.</p>
         <h3>6.2 Hospital Employees &amp; Administrators</h3>
         <p>Employee account profiles and audit logs are retained by the employing hospital for operational and clinical/financial accountability. Inactive employees are suspended/deactivated rather than hard-deleted when referenced by clinical or financial records. Employees may request profile corrections through their Hospital Administrator or HR Manager.</p>
         <h3>6.3 Authorized Gmail Sender Account Owners</h3>
@@ -137,7 +139,7 @@ const PUBLIC_PAGES = {
         </ul>
 
         <h2>8. Privacy Support Contact</h2>
-        <p>For privacy, data access/deletion, or Google OAuth revocation inquiries: <strong>[Owner Confirmation Required: Official Privacy Contact Email &amp; Registered Address]</strong>. For medical records, appointments, or hospital billing, please contact your treating hospital directly.</p>
+        <p>For privacy, data access/deletion, or Google OAuth revocation inquiries: <a href="mailto:info@digiskyit.com">info@digiskyit.com</a> | <a href="tel:+919119115813">+91 9119115813</a> | 23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India. For medical records, appointments, or hospital billing, please contact your treating hospital directly.</p>
       </main>
       ${FOOTER_HTML}
     `,
@@ -149,9 +151,10 @@ const PUBLIC_PAGES = {
       ${NAV_LINKS_HTML}
       <main>
         <h1>Terms and Conditions — Careflow HMS</h1>
-        <p><strong>Owner Confirmation Required:</strong> Exact legal entity name and governing jurisdiction must be confirmed before commercial publication.</p>
+        <p><strong>Operator:</strong> Careflow HMS · Sole Proprietorship (Proprietor: Deepak Dixit) · GSTIN: <code>08BZHPD6066J1Z4</code> · Jaipur, Rajasthan, India. Governed by the laws of India.</p>
+        <p><strong>Staging &amp; Test Mode Notice:</strong> This deployment currently runs in Staging mode with Razorpay Test Mode enabled; no real-money transactions are processed.</p>
         <p>Careflow HMS provides hospital management software only and does not provide medical advice, diagnosis, or treatment. Clinical care is delivered independently by participating hospitals and licensed clinicians.</p>
-        <p>Read our <a href="/privacy-policy">Privacy Policy</a> and <a href="/refund-policy">Cancellation &amp; Refund Policy</a>.</p>
+        <p>For support, contact <a href="mailto:support@digiskyit.com">support@digiskyit.com</a> or <a href="tel:+919119115813">+91 9119115813</a>. Read our <a href="/privacy-policy">Privacy Policy</a> and <a href="/refund-policy">Cancellation &amp; Refund Policy</a>.</p>
       </main>
       ${FOOTER_HTML}
     `,
@@ -163,8 +166,9 @@ const PUBLIC_PAGES = {
       ${NAV_LINKS_HTML}
       <main>
         <h1>Cancellation and Refund Policy — Careflow HMS</h1>
-        <p><strong>Owner Confirmation Required:</strong> Standard bank settlement timelines and commercial SaaS refund terms must be confirmed before publication.</p>
-        <p>Appointment cancellations and refunds for hospital services are governed by the respective participating hospital&apos;s billing and cancellation policy and processed back to the original payment method through the configured payment gateway.</p>
+        <p><strong>Operator:</strong> Careflow HMS · Sole Proprietorship (Proprietor: Deepak Dixit) · Support: <a href="mailto:support@digiskyit.com">support@digiskyit.com</a> · <a href="tel:+919119115813">+91 9119115813</a></p>
+        <p><strong>Staging Notice:</strong> This deployment currently operates in Staging and Razorpay Test Mode; no real-money charges or settlements are processed.</p>
+        <p>Appointment cancellations and refunds for hospital services are governed by the respective participating hospital&apos;s billing and cancellation policy and processed back to the original payment method through the configured payment gateway, with actual settlement timing subject to the gateway and issuing bank.</p>
       </main>
       ${FOOTER_HTML}
     `,
@@ -176,7 +180,11 @@ const PUBLIC_PAGES = {
       ${NAV_LINKS_HTML}
       <main>
         <h1>Contact and Support — Careflow HMS</h1>
-        <p><strong>Owner Confirmation Required:</strong> Official support email, phone number, and registered address must be confirmed before publication.</p>
+        <p><strong>Business Structure:</strong> Sole Proprietorship (Proprietor: Deepak Dixit) · GSTIN: <code>08BZHPD6066J1Z4</code></p>
+        <p><strong>Official &amp; Privacy Email:</strong> <a href="mailto:info@digiskyit.com">info@digiskyit.com</a></p>
+        <p><strong>Customer Support Email:</strong> <a href="mailto:support@digiskyit.com">support@digiskyit.com</a></p>
+        <p><strong>Business Phone:</strong> <a href="tel:+919119115813">+91 9119115813</a></p>
+        <p><strong>Correspondence Address:</strong> 23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India</p>
         <p>For patient appointments, lab reports, or hospital billing, please contact your treating hospital&apos;s helpdesk directly.</p>
       </main>
       ${FOOTER_HTML}
@@ -189,6 +197,7 @@ const PUBLIC_PAGES = {
       ${NAV_LINKS_HTML}
       <main>
         <h1>About Careflow HMS</h1>
+        <p>Careflow HMS is operated as a Sole Proprietorship by Deepak Dixit (GSTIN: <code>08BZHPD6066J1Z4</code>, Jaipur, Rajasthan, India; exact registered trade name pending confirmation against the GST registration certificate).</p>
         <p>Careflow HMS is built to simplify daily hospital operations across reception, doctors, laboratory, pharmacy, nursing, ward management, accounts, inventory, and HR with strict per-hospital tenant isolation.</p>
       </main>
       ${FOOTER_HTML}
@@ -201,7 +210,7 @@ const PUBLIC_PAGES = {
       ${NAV_LINKS_HTML}
       <main>
         <h1>Available Services and Applicable Pricing — Careflow HMS</h1>
-        <p>Hospital patient charges (consultations, diagnostic tests, pharmacy, and ward/bed fees) are set independently by each hospital and shown in INR before payment. Commercial SaaS platform pricing requires owner confirmation before publication.</p>
+        <p>Hospital patient charges (consultations, diagnostic tests, pharmacy, and ward/bed fees) are set independently by each hospital and shown in INR before payment. Commercial SaaS licensing plans are not published on this staging deployment; contact <a href="mailto:info@digiskyit.com">info@digiskyit.com</a> for licensing inquiries.</p>
       </main>
       ${FOOTER_HTML}
     `,

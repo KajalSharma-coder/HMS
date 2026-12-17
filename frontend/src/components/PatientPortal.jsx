@@ -2312,6 +2312,13 @@ export default function PatientPortal() {
           </div>
         </div>
       )}
+      <footer style={{ maxWidth: 1040, margin: '24px auto 0', padding: '14px 16px 0', borderTop: '1px solid var(--portal-border, #e2e8f0)', display: 'flex', flexWrap: 'wrap', gap: '8px 14px', justifyContent: 'center', fontSize: 12, color: 'var(--portal-text-secondary, #64748b)' }}>
+        <span>Careflow HMS</span>
+        <a href="/privacy-policy" style={{ color: 'inherit' }}>{lang === 'hi' ? 'गोपनीयता नीति' : 'Privacy Policy'}</a>
+        <a href="/terms-of-service" style={{ color: 'inherit' }}>{lang === 'hi' ? 'सेवा की शर्तें' : 'Terms of Service'}</a>
+        <a href="/refund-policy" style={{ color: 'inherit' }}>{lang === 'hi' ? 'रिफंड नीति' : 'Refund Policy'}</a>
+        <a href="/contact" style={{ color: 'inherit' }}>{lang === 'hi' ? 'संपर्क' : 'Contact & Support'}</a>
+      </footer>
     </main>
   )
 }

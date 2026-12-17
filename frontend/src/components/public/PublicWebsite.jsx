@@ -211,11 +211,14 @@ export default function PublicWebsite({ page = 'home' }) {
           </div>
         </div>
         <div className="pub-footer-bottom">
-          <span>© {YEAR} Careflow HMS. {lang === 'hi' ? 'सर्वाधिकार सुरक्षित।' : 'All rights reserved.'}</span>
+          <span>© {YEAR} Careflow HMS · Sole Proprietorship (Proprietor: Deepak Dixit) · GSTIN: 08BZHPD6066J1Z4</span>
           <span>
+            <a href="mailto:info@digiskyit.com">info@digiskyit.com</a> ·{' '}
+            <a href="mailto:support@digiskyit.com">support@digiskyit.com</a> ·{' '}
+            <a href="tel:+919119115813">+91 9119115813</a> ·{' '}
             {lang === 'hi'
-              ? 'नोट: प्रकाशन से पहले कानूनी इकाई और संपर्क विवरण की पुष्टि आवश्यक है।'
-              : 'Notice: Legal entity registration and official contact details require owner confirmation before commercial publication.'}
+              ? '23, प्रथम तल, गजानंद क्लॉथ्स मार्केट, श्योपुर रोड, प्रताप नगर, जयपुर, राजस्थान – 302033, भारत'
+              : '23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India'}
           </span>
         </div>
       </footer>
@@ -318,15 +321,6 @@ function HomePage({ lang, nav, isAuthenticated }) {
   )
 }
 
-function OwnerConfirmationBanner({ lang, items }) {
-  return (
-    <div className="pub-notice" role="note">
-      <strong>{lang === 'hi' ? 'प्रकाशन से पहले स्वामी पुष्टि आवश्यक (Owner Confirmation Required): ' : 'Owner Confirmation Required Before Publication: '}</strong>
-      {items}
-    </div>
-  )
-}
-
 function PrivacyPolicyPage({ lang }) {
   return (
     <div className="pub-container">
@@ -345,20 +339,11 @@ function PrivacyPolicyPage({ lang }) {
             : 'This deployment is currently operating in staging mode for hospital workflow testing, Google OAuth verification, and Razorpay Test Mode verification. No live real-money payments are processed in staging.'}
         </div>
 
-        <OwnerConfirmationBanner
-          lang={lang}
-          items={
-            lang === 'hi'
-              ? 'कानूनी इकाई का नाम, पंजीकृत कार्यालय का पता, आधिकारिक गोपनीयता/सपोर्ट ईमेल और डेटा प्रतिधारण अवधि को व्यावसायिक प्रकाशन से पहले प्लेटफॉर्म स्वामी द्वारा भरा जाना चाहिए।'
-              : 'Legal entity name, registered office address, official privacy/DPO email, and jurisdiction-specific retention periods must be confirmed by the platform owner prior to commercial launch.'
-          }
-        />
-
-        <h2>{lang === 'hi' ? '1. प्लेटफॉर्म और डेटा भूमिकाएं' : '1. Platform Role & Scope'}</h2>
+        <h2>{lang === 'hi' ? '1. प्लेटफॉर्म स्वामित्व, व्यावसायिक पहचान और भूमिका' : '1. Platform Ownership, Business Identity & Scope'}</h2>
         <p>
           {lang === 'hi'
-            ? 'Careflow HMS अस्पतालों और क्लिनिकों के लिए एक मल्टी-टेनेंट हॉस्पिटल मैनेजमेंट सॉफ्टवेयर प्लेटफॉर्म है। प्रत्येक सहभागी अस्पताल अपने रोगियों के चिकित्सा और बिलिंग रिकॉर्ड का प्राथमिक डेटा नियंत्रक है, जबकि Careflow HMS अधिकृत सॉफ्टवेयर संचालन, प्रमाणीकरण और सूचना वितरण प्रदान करता है।'
-            : 'Careflow HMS is a multi-tenant hospital management software platform. Each participating hospital acts as the primary controller of its patient clinical and billing records, while Careflow HMS provides the software infrastructure, authentication, and authorized notification delivery.'}
+            ? 'Careflow HMS एक एकल स्वामित्व (Sole Proprietorship) व्यवसाय द्वारा संचालित सॉफ्टवेयर प्लेटफॉर्म है (स्वामी: Deepak Dixit, GSTIN: 08BZHPD6066J1Z4, पता: 23, प्रथम तल, गजानंद क्लॉथ्स मार्केट, श्योपुर रोड, प्रताप नगर, जयपुर, राजस्थान – 302033, भारत; सटीक पंजीकृत व्यापार नाम की पुष्टि GST पंजीकरण प्रमाणपत्र के अनुसार की जानी शेष है)। प्रत्येक सहभागी अस्पताल अपने रोगियों के चिकित्सा और बिलिंग रिकॉर्ड का प्राथमिक नियंत्रक है; Careflow HMS केवल सॉफ्टवेयर संचालन, प्रमाणीकरण और अधिकृत सूचना वितरण प्रदान करता है और चिकित्सा सलाह या उपचार नहीं देता।'
+            : 'Careflow HMS is operated as a Sole Proprietorship (Proprietor: Deepak Dixit, GSTIN: 08BZHPD6066J1Z4, Correspondence Address: 23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India; exact registered trade name to be confirmed against the GST registration certificate). Each participating hospital acts as the primary controller of its patient clinical and billing records, while Careflow HMS provides the software platform, authentication, and authorized notification delivery. Careflow HMS does not provide medical advice, diagnosis, or treatment.'}
         </p>
 
         <h2>{lang === 'hi' ? '2. Google API / Gmail API डेटा उपयोग और Limited Use प्रकटीकरण' : '2. Google API Services & Gmail API User Data Disclosure'}</h2>
@@ -429,7 +414,7 @@ function PrivacyPolicyPage({ lang }) {
 
         <h2>{lang === 'hi' ? '6. उपयोगकर्ता-वार अधिकार, प्रतिधारण और विलोपन' : '6. Retention, Deletion & Privacy Rights by User Type'}</h2>
         <ul>
-          <li><strong>{lang === 'hi' ? 'रोगी (Patients): ' : 'Patients: '}</strong>{lang === 'hi' ? 'क्लिनिकल व बिलिंग रिकॉर्ड अस्पताल द्वारा लागू नियमों के अनुसार सुरक्षित रखे जाते हैं [स्वामी पुष्टि आवश्यक: सटीक अवधि]। रोगी अपने अस्पताल व्यवस्थापक के माध्यम से संपर्क विवरण सुधार या विलोपन का अनुरोध कर सकते हैं।' : 'Clinical and billing records are retained by the treating hospital per applicable record-keeping rules [Owner Confirmation Required: specific retention schedule]. Patients may request access, correction, or deletion of personal contact data via their treating hospital administrator, subject to mandatory medical/financial retention laws.'}</li>
+          <li><strong>{lang === 'hi' ? 'रोगी (Patients): ' : 'Patients: '}</strong>{lang === 'hi' ? 'क्लिनिकल व बिलिंग रिकॉर्ड संबंधित अस्पताल द्वारा लागू स्वास्थ्य व वित्तीय रिकॉर्ड नियमों के अनुसार सुरक्षित रखे जाते हैं। रोगी अपने अस्पताल व्यवस्थापक या गोपनीयता संपर्क ईमेल info@digiskyit.com के माध्यम से संपर्क विवरण सुधार या विलोपन का अनुरोध कर सकते हैं।' : 'Clinical and billing records are maintained by the treating hospital in accordance with applicable healthcare and financial record-keeping obligations. Patients may request access, correction, or deletion of personal contact data via their treating hospital administrator or by emailing info@digiskyit.com, subject to mandatory medical/financial retention laws.'}</li>
           <li><strong>{lang === 'hi' ? 'अस्पताल कर्मचारी (Hospital Employees): ' : 'Hospital Employees: '}</strong>{lang === 'hi' ? 'कर्मचारी खाते व ऑडिट लॉग अस्पताल द्वारा परिचालन व ऑडिट उत्तरदायित्व के लिए रखे जाते हैं। क्लिनिकल/वित्तीय रिकॉर्ड से जुड़े निष्क्रिय कर्मचारियों को निलंबित किया जाता है, हटाया नहीं जाता।' : 'Employee profiles and audit logs are retained by the employing hospital for operational accountability; inactive staff referenced by clinical or financial records are suspended rather than hard-deleted. Staff may request profile corrections via their Hospital Administrator or HR Manager.'}</li>
           <li><strong>{lang === 'hi' ? 'Gmail प्रेषक खाता स्वामी (Authorized Sender Owner): ' : 'Authorized Gmail Sender Account Owners: '}</strong>{lang === 'hi' ? 'कॉन्फ़िगर किए गए Gmail प्रेषक खाते के स्वामी https://myaccount.google.com/permissions से किसी भी समय gmail.send अनुमति रद्द कर सकते हैं और सर्वर एनवायरनमेंट से OAuth क्रेडेंशियल हटा सकते हैं।' : 'The owner of the configured Gmail sender account may revoke gmail.send permission at any time via https://myaccount.google.com/permissions and remove OAuth environment variables from the server.'}</li>
         </ul>
@@ -437,8 +422,16 @@ function PrivacyPolicyPage({ lang }) {
         <h2>{lang === 'hi' ? '7. सुरक्षा उपाय और गोपनीयता संपर्क' : '7. Security Safeguards & Privacy Support Contact'}</h2>
         <p>
           {lang === 'hi'
-            ? 'सुरक्षा उपायों में HTTPS/TLS, Helmet हेडर, bcrypt पासवर्ड हैशिंग, लॉगिन लॉकआउट, हैश्ड व समय-सीमित OTP, HTTP-only कुकीज़, CSRF जांच, सर्वर-साइड INR बिलिंग गणना और ऑडिट लॉग में PHI/सीक्रेट रेडैक्शन शामिल है। गोपनीयता सहायता संपर्क: [स्वामी पुष्टि आवश्यक: आधिकारिक गोपनीयता ईमेल और पंजीकृत पता]।'
-            : 'Security safeguards include HTTPS/TLS in transit, Helmet headers, bcrypt password hashing, failed-login lockout, hashed time-limited rate-limited OTPs, HTTP-only session cookies, CSRF origin checks, backend RBAC enforcement, server-side INR billing in integer paise, and PHI/secret redaction in audit logs. Privacy support contact: [Owner Confirmation Required: Official Privacy Contact Email & Registered Address].'}
+            ? 'सुरक्षा उपायों में HTTPS/TLS, Helmet हेडर, bcrypt पासवर्ड हैशिंग, लॉगिन लॉकआउट, हैश्ड व समय-सीमित OTP, HTTP-only कुकीज़, CSRF जांच, सर्वर-साइड INR बिलिंग गणना और ऑडिट लॉग में PHI/सीक्रेट रेडैक्शन शामिल है।'
+            : 'Security safeguards include HTTPS/TLS in transit, Helmet headers, bcrypt password hashing, failed-login lockout, hashed time-limited rate-limited OTPs, HTTP-only session cookies, CSRF origin checks, backend RBAC enforcement, server-side INR billing in integer paise, and PHI/secret redaction in audit logs.'}
+        </p>
+        <p>
+          <strong>{lang === 'hi' ? 'गोपनीयता संपर्क: ' : 'Privacy Contact: '}</strong>
+          <a href="mailto:info@digiskyit.com">info@digiskyit.com</a> •{' '}
+          <a href="tel:+919119115813">+91 9119115813</a> •{' '}
+          {lang === 'hi'
+            ? '23, प्रथम तल, गजानंद क्लॉथ्स मार्केट, श्योपुर रोड, प्रताप नगर, जयपुर, राजस्थान – 302033, भारत'
+            : '23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India'}
         </p>
       </article>
     </div>
@@ -451,17 +444,17 @@ function TermsOfServicePage({ lang }) {
       <article className="pub-doc">
         <h1>{lang === 'hi' ? 'सेवा की शर्तें (Terms and Conditions)' : 'Terms and Conditions'}</h1>
         <p className="pub-doc-meta">
-          {lang === 'hi' ? 'Careflow HMS प्लेटफॉर्म उपयोग की शर्तें' : 'Terms governing use of the Careflow HMS platform'}
+          {lang === 'hi'
+            ? 'Careflow HMS • एकल स्वामित्व (स्वामी: Deepak Dixit) • GSTIN: 08BZHPD6066J1Z4 • जयपुर, राजस्थान, भारत'
+            : 'Careflow HMS • Sole Proprietorship (Proprietor: Deepak Dixit) • GSTIN: 08BZHPD6066J1Z4 • Jaipur, Rajasthan, India'}
         </p>
 
-        <OwnerConfirmationBanner
-          lang={lang}
-          items={
-            lang === 'hi'
-              ? 'सटीक कानूनी इकाई का नाम और लागू न्यायालय क्षेत्राधिकार प्रकाशन से पहले स्वामी द्वारा पुष्ट किया जाना चाहिए।'
-              : 'Exact legal entity name and governing law jurisdiction must be confirmed by the owner before commercial publication.'
-          }
-        />
+        <div className="pub-info-box">
+          <strong>{lang === 'hi' ? 'स्टेजिंग और टेस्ट मोड सूचना: ' : 'Staging & Test Mode Notice: '}</strong>
+          {lang === 'hi'
+            ? 'यह परिनियोजन वर्तमान में स्टेजिंग मोड और Razorpay Test Mode में संचालित है। वास्तविक धन का कोई लेन-देन संसाधित नहीं किया जाता।'
+            : 'This deployment currently operates in Staging mode with Razorpay Test Mode enabled. No live real-money transactions are processed.'}
+        </div>
 
         <h2>{lang === 'hi' ? '1. सॉफ्टवेयर सेवा बनाम चिकित्सा सेवा' : '1. Software Platform vs. Medical Services'}</h2>
         <p>
@@ -473,15 +466,15 @@ function TermsOfServicePage({ lang }) {
         <h2>{lang === 'hi' ? '2. अधिकृत उपयोग और खाता सुरक्षा' : '2. Authorized Accounts & Acceptable Use'}</h2>
         <ul>
           <li>{lang === 'hi' ? 'अस्पताल कर्मचारी खाते संबंधित अस्पताल व्यवस्थापक द्वारा भूमिका-आधारित अनुमतियों के साथ जारी किए जाते हैं।' : 'Staff accounts are provisioned by authorized hospital administrators with role-based permissions.'}</li>
-          <li>{lang === 'hi' ? 'रोगी QR पोर्टल एक्सेस के लिए सत्यापित ईमेल OTP आवश्यक है। उपयोगकर्ताओं को क्रेडेंशियल या OTP साझा नहीं करने चाहिए।' : 'Patient QR Portal access requires verified email OTP authentication. Users must keep credentials and OTP codes confidential.'}</li>
+          <li>{lang === 'hi' ? 'रोगी QR पोर्टल पंजीकरण में सत्यापित ईमेल OTP और नियमित लॉगिन में पासवर्ड सुरक्षा लागू होती है। उपयोगकर्ताओं को क्रेडेंशियल या OTP साझा नहीं करने चाहिए।' : 'Patient QR Portal registration uses verified email OTP and routine login uses password authentication. Users must keep credentials and OTP codes confidential.'}</li>
           <li>{lang === 'hi' ? 'अनधिकृत एक्सेस प्रयास, डेटा स्क्रैपिंग या अन्य अस्पताल के डेटा तक पहुंचने का प्रयास सख्त वर्जित है।' : 'Unauthorized access attempts, automated scraping, or attempts to bypass tenant isolation are prohibited.'}</li>
         </ul>
 
-        <h2>{lang === 'hi' ? '3. भुगतान और तृतीय-पक्ष सेवाएं' : '3. Payments & Third-Party Gateways'}</h2>
+        <h2>{lang === 'hi' ? '3. अपॉइंटमेंट बुकिंग, भुगतान और ग्राहक सहायता' : '3. Appointment Booking, Payments & Support'}</h2>
         <p>
           {lang === 'hi'
-            ? 'ऑनलाइन रोगी भुगतान अस्पताल द्वारा कॉन्फ़िगर किए गए अधिकृत भुगतान गेटवे (जैसे Razorpay) के माध्यम से संसाधित होते हैं। शुल्क और कर संबंधित अस्पताल द्वारा निर्धारित किए जाते हैं।'
-            : 'Online patient payments are processed via payment gateways configured by the participating hospital (such as Razorpay). Service fees and applicable charges are determined by the respective hospital.'}
+            ? 'ऑनलाइन रोगी भुगतान अस्पताल द्वारा कॉन्फ़िगर किए गए अधिकृत भुगतान गेटवे (Razorpay — वर्तमान में टेस्ट मोड) के माध्यम से संसाधित होते हैं। शुल्क और कर संबंधित अस्पताल द्वारा निर्धारित किए जाते हैं। प्लेटफॉर्म सहायता के लिए support@digiskyit.com या +91 9119115813 पर संपर्क करें। ये शर्तें भारत के कानूनों के अधीन हैं।'
+            : 'Online patient payments are processed via payment gateways configured by the participating hospital (Razorpay, currently in Test Mode in staging). Service fees and applicable charges are determined by the respective hospital. For platform support, contact support@digiskyit.com or +91 9119115813. These terms are governed by the laws of India.'}
         </p>
       </article>
     </div>
@@ -494,17 +487,17 @@ function RefundPolicyPage({ lang }) {
       <article className="pub-doc">
         <h1>{lang === 'hi' ? 'रद्दीकरण और रिफंड नीति (Cancellation & Refund Policy)' : 'Cancellation and Refund Policy'}</h1>
         <p className="pub-doc-meta">
-          {lang === 'hi' ? 'अस्पताल सेवा भुगतान और प्लेटफॉर्म शर्तें' : 'Applies to hospital service payments processed via the portal'}
+          {lang === 'hi'
+            ? 'Careflow HMS • स्वामी: Deepak Dixit (Sole Proprietorship) • सहायता: support@digiskyit.com'
+            : 'Careflow HMS • Proprietor: Deepak Dixit (Sole Proprietorship) • Support: support@digiskyit.com'}
         </p>
 
-        <OwnerConfirmationBanner
-          lang={lang}
-          items={
-            lang === 'hi'
-              ? 'मानक रिफंड प्रोसेसिंग समय-सीमा (जैसे 5–7 कार्यदिवस), गैर-वापसी योग्य शुल्क नियम और किसी भी SaaS सदस्यता रिफंड नियम की पुष्टि प्रकाशन से पहले स्वामी द्वारा की जानी चाहिए।'
-              : 'Standard bank/gateway refund settlement timelines, any non-refundable fee rules, and commercial SaaS subscription refund terms must be confirmed by the owner before publication.'
-          }
-        />
+        <div className="pub-info-box">
+          <strong>{lang === 'hi' ? 'स्टेजिंग सूचना: ' : 'Staging Notice: '}</strong>
+          {lang === 'hi'
+            ? 'वर्तमान में यह वेबसाइट स्टेजिंग और Razorpay Test Mode में है; कोई वास्तविक भुगतान या रिफंड संसाधित नहीं होता।'
+            : 'This deployment currently runs in Staging and Razorpay Test Mode; no real-money charges or settlements are processed.'}
+        </div>
 
         <h2>{lang === 'hi' ? '1. रोगी अपॉइंटमेंट और अस्पताल सेवा रद्दीकरण' : '1. Patient Appointments & Hospital Services'}</h2>
         <p>
@@ -513,11 +506,11 @@ function RefundPolicyPage({ lang }) {
             : 'Appointments booked through the Patient Portal may be cancelled within the cancellation window configured by the participating hospital. Eligibility for cancelling laboratory bookings, pharmacy bills, or admission deposits is governed by the respective hospital’s billing rules.'}
         </p>
 
-        <h2>{lang === 'hi' ? '2. रिफंड प्रक्रिया और समय-सीमा' : '2. Refund Processing'}</h2>
+        <h2>{lang === 'hi' ? '2. रिफंड प्रक्रिया और सहायता' : '2. Refund Processing & Support'}</h2>
         <ul>
           <li>{lang === 'hi' ? 'स्वीकृत रिफंड मूल भुगतान माध्यम (कार्ड/यूपीआई/नेटबैंकिंग) में भुगतान गेटवे के माध्यम से वापस किए जाते हैं।' : 'Approved refunds are credited back to the original payment method through the configured payment gateway.'}</li>
           <li>{lang === 'hi' ? 'डुप्लीकेट भुगतान या गेटवे विसंगतियों की जांच अस्पताल के अकाउंट्स विभाग द्वारा लेजर रिकॉर्ड के आधार पर की जाती है।' : 'Duplicate captures or payment discrepancies are reviewed and reconciled by the hospital’s Accounts department using server-side payment and ledger records.'}</li>
-          <li>{lang === 'hi' ? 'बैंक निपटान समय-सीमा: [स्वामी पुष्टि आवश्यक — सामान्यतः भुगतान गेटवे और जारीकर्ता बैंक पर निर्भर]।' : 'Settlement timeline: [Owner Confirmation Required — subject to payment gateway and issuing bank processing].'}</li>
+          <li>{lang === 'hi' ? 'बैंक निपटान समय-सीमा भुगतान गेटवे और जारीकर्ता बैंक की प्रक्रिया पर निर्भर करती है। सहायता के लिए support@digiskyit.com या +91 9119115813 पर संपर्क करें।' : 'Actual settlement timing depends on the payment gateway and issuing bank processing. For platform payment support, contact support@digiskyit.com or +91 9119115813.'}</li>
         </ul>
       </article>
     </div>
@@ -533,28 +526,29 @@ function ContactPage({ lang }) {
           {lang === 'hi' ? 'तकनीकी सहायता, गोपनीयता पूछताछ और अस्पताल मार्गदर्शन' : 'Technical support, privacy inquiries, and hospital guidance'}
         </p>
 
-        <OwnerConfirmationBanner
-          lang={lang}
-          items={
-            lang === 'hi'
-              ? 'लाइव प्रकाशन से पहले वास्तविक आधिकारिक सपोर्ट ईमेल, फोन नंबर, पंजीकृत व्यावसायिक पता और कार्य समय यहां अपडेट करें।'
-              : 'Replace the bracketed owner-confirmation placeholders below with your verified official support email, phone number, registered address, and support hours before publishing.'
-          }
-        />
-
         <div className="pub-grid-2">
           <div className="pub-card">
             <div className="pub-card-icon"><Mail size={20} /></div>
             <h3>{lang === 'hi' ? 'प्लेटफॉर्म तकनीकी व गोपनीयता सहायता' : 'Platform Technical & Privacy Support'}</h3>
             <p>
-              <strong>{lang === 'hi' ? 'आधिकारिक ईमेल: ' : 'Official Support Email: '}</strong>
-              [Owner Confirmation Required]
+              <strong>{lang === 'hi' ? 'व्यावसायिक संरचना: ' : 'Business Structure: '}</strong>
+              {lang === 'hi' ? 'एकल स्वामित्व (Sole Proprietorship) — Deepak Dixit' : 'Sole Proprietorship — Proprietor: Deepak Dixit'}
               <br />
-              <strong>{lang === 'hi' ? 'सपोर्ट फोन: ' : 'Support Phone: '}</strong>
-              [Owner Confirmation Required]
+              <strong>GSTIN: </strong>08BZHPD6066J1Z4
               <br />
-              <strong>{lang === 'hi' ? 'पंजीकृत पता: ' : 'Registered Address: '}</strong>
-              [Owner Confirmation Required]
+              <strong>{lang === 'hi' ? 'आधिकारिक व गोपनीयता ईमेल: ' : 'Official & Privacy Email: '}</strong>
+              <a href="mailto:info@digiskyit.com">info@digiskyit.com</a>
+              <br />
+              <strong>{lang === 'hi' ? 'ग्राहक सहायता ईमेल: ' : 'Customer Support Email: '}</strong>
+              <a href="mailto:support@digiskyit.com">support@digiskyit.com</a>
+              <br />
+              <strong>{lang === 'hi' ? 'फोन: ' : 'Business Phone: '}</strong>
+              <a href="tel:+919119115813">+91 9119115813</a>
+              <br />
+              <strong>{lang === 'hi' ? 'पत्राचार पता: ' : 'Correspondence Address: '}</strong>
+              {lang === 'hi'
+                ? '23, प्रथम तल, गजानंद क्लॉथ्स मार्केट, श्योपुर रोड, प्रताप नगर, जयपुर, राजस्थान – 302033, भारत'
+                : '23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India'}
             </p>
           </div>
 
@@ -582,20 +576,11 @@ function AboutPage({ lang }) {
           {lang === 'hi' ? 'आधुनिक अस्पतालों के लिए सरल, सुरक्षित और भूमिका-केंद्रित सॉफ्टवेयर' : 'Simple, secure, role-focused software for modern hospitals'}
         </p>
 
-        <OwnerConfirmationBanner
-          lang={lang}
-          items={
-            lang === 'hi'
-              ? 'कंपनी पंजीकरण विवरण (जैसे CIN/MSME/GSTIN यदि लागू हो) और संस्थापक विवरण स्वामी द्वारा पुष्ट किए जाने चाहिए।'
-              : 'Business registration details (such as legal entity registration or tax identifiers, if applicable) require owner confirmation before commercial publication.'
-          }
-        />
-
-        <h2>{lang === 'hi' ? 'हमारा उद्देश्य' : 'Our Focus'}</h2>
+        <h2>{lang === 'hi' ? 'हमारा उद्देश्य और व्यावसायिक विवरण' : 'Our Focus & Business Identity'}</h2>
         <p>
           {lang === 'hi'
-            ? 'Careflow HMS को अस्पताल कर्मचारियों के दैनिक कार्य को सरल बनाने के लिए डिज़ाइन किया गया है — पंजीकरण और टोकन कतार से लेकर डॉक्टर परामर्श, लैब रिपोर्ट, फार्मेसी डिस्पेंसिंग, वार्ड व नर्सिंग देखभाल, डिस्चार्ज और लेखा मिलान तक।'
-            : 'Careflow HMS is built to make daily hospital operations clear and reliable for clinical and administrative teams — from patient registration and OPD tokens to doctor consultations, laboratory reporting, pharmacy dispensing, inpatient nursing, discharge, and financial reconciliation.'}
+            ? 'Careflow HMS एक एकल स्वामित्व (Sole Proprietorship) व्यवसाय के अंतर्गत Deepak Dixit (GSTIN: 08BZHPD6066J1Z4, जयपुर, राजस्थान, भारत) द्वारा संचालित है। सटीक पंजीकृत व्यापार नाम की पुष्टि GST प्रमाणपत्र से की जानी शेष है। Careflow HMS को अस्पताल कर्मचारियों के दैनिक कार्य को सरल बनाने के लिए डिज़ाइन किया गया है — पंजीकरण और टोकन कतार से लेकर डॉक्टर परामर्श, लैब रिपोर्ट, फार्मेसी डिस्पेंसिंग, वार्ड व नर्सिंग देखभाल, डिस्चार्ज और लेखा मिलान तक।'
+            : 'Careflow HMS is operated as a Sole Proprietorship by Deepak Dixit (GSTIN: 08BZHPD6066J1Z4, Jaipur, Rajasthan, India; exact registered trade name pending confirmation against the GST registration certificate). Careflow HMS is built to make daily hospital operations clear and reliable for clinical and administrative teams — from patient registration and OPD tokens to doctor consultations, laboratory reporting, pharmacy dispensing, inpatient nursing, discharge, and financial reconciliation.'}
         </p>
 
         <div className="pub-grid-2" style={{ marginTop: 20 }}>
@@ -636,15 +621,6 @@ function ServicesPage({ lang }) {
         </p>
       </div>
 
-      <OwnerConfirmationBanner
-        lang={lang}
-        items={
-          lang === 'hi'
-            ? 'यदि Careflow HMS अस्पताल ग्राहकों से वाणिज्यिक SaaS शुल्क लेता है, तो प्रकाशन से पहले स्वीकृत प्लान मूल्य और कर विवरण यहां जोड़ें।'
-            : 'Published SaaS subscription plans, onboarding fees, and applicable tax details for hospital customers must be confirmed by the owner before commercial publication.'
-        }
-      />
-
       <div className="pub-grid-3" style={{ marginBottom: 28 }}>
         {cards.map(({ icon: Icon, title, desc, blue }) => (
           <article className="pub-card" key={title}>
@@ -670,8 +646,8 @@ function ServicesPage({ lang }) {
           <h3>{lang === 'hi' ? 'Careflow HMS सॉफ्टवेयर प्लान' : 'Careflow HMS Platform Licensing'}</h3>
           <p>
             {lang === 'hi'
-              ? 'अस्पताल ऑनबोर्डिंग और सॉफ्टवेयर लाइसेंसिंग शर्तें: [स्वामी पुष्टि आवश्यक — वाणिज्यिक मूल्य निर्धारण अभी प्रकाशित नहीं किया गया है]।'
-              : 'Hospital onboarding and software licensing terms: [Owner Confirmation Required — commercial subscription tiers and pricing are not yet published].'}
+              ? 'अस्पताल ऑनबोर्डिंग और सॉफ्टवेयर लाइसेंसिंग शर्तें वर्तमान में प्रकाशित नहीं की गई हैं। व्यावसायिक पूछताछ के लिए info@digiskyit.com या +91 9119115813 पर संपर्क करें।'
+              : 'Commercial hospital onboarding and software licensing plans are not published on this staging deployment. For licensing inquiries, contact info@digiskyit.com or +91 9119115813.'}
           </p>
         </article>
       </div>
