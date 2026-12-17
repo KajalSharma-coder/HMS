@@ -162,7 +162,13 @@ router.patch('/bookings/:id/verify-results',requirePermission('tests:approve'),r
   if(req.body?.publish&&row.bookingStatus==='processing'){row.bookingStatus='completed'}
   await row.save();await recordAudit(req,{action:'test_booking.results.verify',hospital:row.hospital,resource:'TestBooking',resourceId:row._id,details:{reportRevisions:pendingReports.map(revision=>revision.version),published:row.bookingStatus==='completed'}})
   if(row.bookingStatus==='completed'){
-    void notifyEvent({hospitalId:row.hospital,patientId:row.patient._id||row.patient,eventType:'test_results_available',idempotencyKey:`test-booking:${row._id}:results`,variables:{serviceName:row.bookingId,portalLink:`${process.env.PUBLIC_PORTAL_URL||process.env.FRONTEND_URL||''}/portal`}})
+    const latestPdf=latestVerifiedReport(row)
+    if(latestPdf?.file){
+      const {releaseDocumentForWhatsApp}=require('../services/whatsappDocumentService')
+      void releaseDocumentForWhatsApp({hospitalId:row.hospital,patientId:row.patient._id||row.patient,documentType:'lab_report',documentId:row.bookingId||String(row._id),documentVersion:latestPdf.version||1,releaseStatus:'verified',uploaderId:req.user._id,uploaderRole:req.user.role,uploaderPermissions:req.user.effectivePermissions||[],title:row.bookingId,fileBuffer:latestPdf.file,mimeType:latestPdf.contentType||'application/pdf',filename:latestPdf.fileName||`${row.bookingId}.pdf`,idempotencyKey:`test-booking:${row._id}:results`})
+    }else{
+      void notifyEvent({hospitalId:row.hospital,patientId:row.patient._id||row.patient,eventType:'test_results_available',documentType:'lab_report',documentId:row.bookingId||String(row._id),deliveryMode:'secure_link',idempotencyKey:`test-booking:${row._id}:results`,variables:{serviceName:row.bookingId,portalLink:`${process.env.PUBLIC_PORTAL_URL||process.env.FRONTEND_URL||''}/portal`}})
+    }
     if(row.referringDoctor?.user){void notifyStaff({hospitalId:row.hospital,recipientUser:row.referringDoctor.user,serviceType:'test_booking',referenceId:row.bookingId,title:`Verified lab report (${row.bookingId})`,message:`Verified report ready for ${row.patient?.fullName||'Patient'} (${row.patient?.patientId||''})`,patientName:row.patient?.fullName||'',patientId:row.patient?.patientId||'',doctorName:row.referringDoctor.fullName,serviceStatus:'completed',nextAction:'Review verified report',targetNav:'Laboratory'})}
   }
   if(row.results.some(r=>r.isCritical)){

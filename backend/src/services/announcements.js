@@ -1,7 +1,8 @@
 const User = require('../models/User')
 const StaffNotification = require('../models/StaffNotification')
 const Announcement = require('../models/Announcement')
-const { sendEmailMessage, sendMetaWhatsAppTemplate, safeFailure } = require('./notificationProviders')
+const { sendEmailMessage, getWhatsAppConfig, safeFailure } = require('./notificationProviders')
+const { notifyEvent } = require('./notifications')
 
 async function resolveAnnouncementRecipients(announcement) {
   const userFilter = { hospital: announcement.hospital, isActive: true }
@@ -101,24 +102,35 @@ async function deliverAnnouncement(announcement, { maxEmailRetries = 2 } = {}) {
   }
 
   if (channels.whatsapp) {
-    const waConfigured = Boolean(process.env.META_WHATSAPP_TOKEN && process.env.META_WHATSAPP_PHONE_NUMBER_ID && process.env.META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME)
-    if (!waConfigured) {
+    const waCfg = getWhatsAppConfig()
+    const isMockMode = process.env.NOTIFICATION_DELIVERY_MODE !== 'live' && process.env.WHATSAPP_DELIVERY_MODE !== 'live'
+    const waConfigured = Boolean(waCfg.configured && (process.env.META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME || process.env.META_WHATSAPP_TEMPLATE_EMPLOYEE_ANNOUNCEMENT))
+    if (!waConfigured && !isMockMode) {
       summary.whatsapp.notConfigured = true
       summary.whatsapp.skipped = recipients.length
-      summary.whatsapp.note = 'Meta WhatsApp Cloud API credentials (META_WHATSAPP_TOKEN, META_WHATSAPP_PHONE_NUMBER_ID, META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME) are not configured.'
+      summary.whatsapp.note = 'Meta WhatsApp Cloud API credentials (WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME) are not configured.'
     } else {
       for (const recipient of recipients) {
-        if (!recipient.mobile) { summary.whatsapp.skipped += 1; continue }
+        if (!recipient.mobile && !recipient.whatsappNumber) { summary.whatsapp.skipped += 1; continue }
         try {
-          await sendMetaWhatsAppTemplate({
-            mobile: recipient.mobile,
-            templateName: process.env.META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME,
-            parameters: [announcement.title, String(announcement.message || '').slice(0, 200)],
+          const rows = await notifyEvent({
+            hospitalId: announcement.hospital,
+            staffUserId: recipient._id,
+            eventType: 'employee_announcement',
+            referenceId: `ANN-${announcement._id}`,
+            idempotencyKey: `announcement:${announcement._id}:staff:${recipient._id}`,
+            variables: { serviceName: announcement.title },
           })
-          summary.whatsapp.sent += 1
+          const waRow = Array.isArray(rows) ? rows.find((r) => r.channel === 'whatsapp') : null
+          if (waRow) summary.whatsapp.sent += 1
+          else summary.whatsapp.skipped += 1
         } catch {
           summary.whatsapp.failed += 1
         }
+      }
+      if (!waConfigured && isMockMode && summary.whatsapp.sent === 0 && summary.whatsapp.skipped === recipients.length) {
+        summary.whatsapp.notConfigured = true
+        summary.whatsapp.note = 'Enable hospital WhatsApp notifications or configure Meta WhatsApp Cloud API credentials.'
       }
     }
   }

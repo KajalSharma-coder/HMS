@@ -143,7 +143,23 @@ router.post('/prescriptions/:id/finalize', requireAnyPermission('pharmacy:create
     if (!prescription) return error(res, 404, 'Draft prescription not found')
     await recordAudit(req, { action: 'pharmacy.prescription.finalized', hospital, resource: 'Prescription', resourceId: prescription._id })
     const { notifyStaff } = require('../services/staffNotifications')
+    const { releaseDocumentForWhatsApp } = require('../services/whatsappDocumentService')
     void notifyStaff({ hospitalId: hospital, targetRoles: ['pharmacist'], requiredPermission: 'pharmacy:dispense', serviceType: 'pharmacy', referenceId: String(prescription._id), title: `New prescription (${prescription.patient?.patientId || ''})`, message: `Finalized prescription for ${prescription.patient?.fullName || 'Patient'}`, patientName: prescription.patient?.fullName || '', patientId: prescription.patient?.patientId || '', nextAction: 'Dispense prescribed medicines', targetNav: 'Pharmacy & Inventory', targetTab: 'Dispensing' })
+    if (prescription.patient?._id || prescription.patient) {
+      void releaseDocumentForWhatsApp({
+        hospitalId: hospital,
+        patientId: prescription.patient?._id || prescription.patient,
+        documentType: 'prescription',
+        documentId: String(prescription._id),
+        documentVersion: prescription.version || 1,
+        releaseStatus: 'finalized',
+        uploaderId: req.user._id,
+        uploaderRole: req.user.role,
+        uploaderPermissions: req.user.effectivePermissions || [],
+        title: 'Finalized Prescription',
+        variables: { doctorName: req.user.name || 'Doctor' },
+      })
+    }
     return res.json({ success: true, item: prescription })
   } catch (cause) { return next(cause) }
 })
@@ -277,7 +293,20 @@ router.post('/dispensings', requirePermission('pharmacy:dispense'), async (req, 
       const item = (await DispensingEvent.create([{ hospital, prescription: p._id, patient: p.patient, admission: admissionId, dispensedBy: req.user._id, items: dItems, subtotalPaise, taxPaise, totalPaise, totalAmount: totalPaise / 100, paymentStatus: totalPaise === 0 ? 'paid' : 'pending', isEmergencyDispense: Boolean(req.body.isEmergencyDispense), receiptNumber: `DSP-${Date.now()}-${randomUUID().slice(0, 8)}`, idempotencyKey: key }], { session }))[0]
       return { item, duplicate: false }
     })
-    if (!result.duplicate) await recordAudit(req, { action: 'pharmacy.dispensing.created', hospital, resource: 'DispensingEvent', resourceId: result.item._id })
+    if (!result.duplicate) {
+      await recordAudit(req, { action: 'pharmacy.dispensing.created', hospital, resource: 'DispensingEvent', resourceId: result.item._id })
+      if (result.item?.patient) {
+        const { notifyEvent } = require('../services/notifications')
+        void notifyEvent({
+          hospitalId: hospital,
+          patientId: result.item.patient,
+          eventType: 'prescription_fulfilled',
+          referenceId: result.item.receiptNumber || String(result.item._id),
+          idempotencyKey: `dispensing:${result.item._id}:fulfilled`,
+          variables: { status: result.item.dispensingStatus || 'Dispensed' },
+        })
+      }
+    }
     return res.status(result.duplicate ? 200 : 201).json({ success: true, item: result.item, duplicate: result.duplicate })
   } catch (cause) {
     if (cause.status) return error(res, cause.status, cause.message)

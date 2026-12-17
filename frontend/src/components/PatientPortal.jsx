@@ -1924,7 +1924,12 @@ export default function PatientPortal() {
               </div>
               <form className="portal-form portal-communications-form" onSubmit={saveNotificationPreferences}>
                 <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.email)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, email: e.target.checked })} />{lang === 'hi' ? 'ईमेल सूचनाएं' : 'Email notifications'}</label>
-                <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.whatsapp)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsapp: e.target.checked })} />{t.whatsappNotifications}</label>
+                <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.whatsapp)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsapp: e.target.checked, whatsappOptOut: e.target.checked ? false : notificationPrefs.whatsappOptOut })} />{t.whatsappNotifications}</label>
+                <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.whatsappOptOut)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsappOptOut: e.target.checked, whatsapp: e.target.checked ? false : notificationPrefs.whatsapp })} />{lang === 'hi' ? 'WhatsApp संदेशों से ऑप्ट-आउट करें' : 'Opt out of WhatsApp messages'}</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: 8 }}>
+                  <label>{lang === 'hi' ? 'देश कोड' : 'Country code'}<input value={notificationPrefs.whatsappCountryCode || '+91'} maxLength={8} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsappCountryCode: e.target.value })} placeholder="+91" /></label>
+                  <label>{lang === 'hi' ? 'WhatsApp नंबर (वैकल्पिक)' : 'WhatsApp number (optional)'}<input type="tel" value={notificationPrefs.whatsappNumber || ''} maxLength={24} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsappNumber: e.target.value })} placeholder={lang === 'hi' ? 'पंजीकृत मोबाइल जैसा' : 'Same as registered mobile'} /></label>
+                </div>
                 <label>{t.language}<select value={notificationPrefs.language || 'en'} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, language: e.target.value })}><option value="en">{t.english}</option><option value="hi">{t.hindi}</option></select></label>
                 <h3>{t.optionalCategories}</h3>
                 {Object.entries({ appointments: t.appointmentUpdates, tests: t.testUpdates, admission: t.admissionUpdates, discharge: t.dischargeUpdates, payments: t.paymentUpdates, revisits: t.revisitUpdates }).map(([key, label]) => (

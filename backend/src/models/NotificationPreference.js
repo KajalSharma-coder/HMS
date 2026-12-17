@@ -7,6 +7,11 @@ const schema = new mongoose.Schema(
     staffUser: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     sms: { type: Boolean, default: false },
     whatsapp: { type: Boolean, default: false },
+    whatsappOptOut: { type: Boolean, default: false },
+    whatsappOptOutAt: { type: Date, default: null },
+    whatsappNumber: { type: String, trim: true, maxlength: 24, default: '' },
+    whatsappCountryCode: { type: String, trim: true, maxlength: 8, default: '+91' },
+    whatsappVerified: { type: Boolean, default: false },
     email: { type: Boolean, default: false },
     push: { type: Boolean, default: false },
     categories: {

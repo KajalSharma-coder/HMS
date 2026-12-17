@@ -14,11 +14,14 @@ const {
   sendMetaWhatsAppTemplate,
   sendTransactionalEmail,
   isLiveEmailNotificationEnabled,
+  isLiveWhatsAppEnabled,
   mockSendResult,
 } = require('./notificationProviders')
 const PushSubscription = require('../models/PushSubscription')
+const User = require('../models/User')
 const { sendWebPushNotification } = require('./webPush')
 const { getDefaultEmailTemplate } = require('./defaultEmailTemplates')
+const { getDefaultWhatsAppTemplate } = require('./defaultWhatsAppTemplates')
 
 const allowedVariables = new Set([
   'patientName', 'patientId', 'hospitalName', 'doctorName', 'appointmentDate',
@@ -57,6 +60,13 @@ const eventCategory = {
   revisit_eligibility: 'revisits',
   revisit_confirmation: 'revisits',
   prescription_fulfilled: 'tests',
+  document_available: 'tests',
+  payment_reminder: 'payments',
+  duty_assigned: 'staff',
+  duty_updated: 'staff',
+  leave_status: 'staff',
+  task_assigned: 'staff',
+  employee_announcement: 'staff',
   staff_activation: 'staff',
   staff_appointment: 'staff',
   staff_revisit: 'staff',
@@ -140,9 +150,22 @@ function buildSafeTargetUrl({ hospital, staffUserId, eventType, referenceId, tar
   return slug ? `/portal/${slug}?tab=my-care` : '/'
 }
 
+function resolveWhatsAppSubcategory(eventType) {
+  if (['prescription_available', 'prescription_fulfilled'].includes(eventType)) return 'prescriptions'
+  if (['test_booking_confirmation', 'test_reminder', 'test_status_update', 'test_results_available'].includes(eventType)) return 'labReports'
+  if (['appointment_booked', 'appointment_confirmed', 'appointment_rescheduled', 'appointment_cancelled', 'appointment_reminder', 'appointment_completed', 'patient_checkin', 'doctor_ready_consultation', 'revisit_eligibility', 'revisit_confirmation'].includes(eventType)) return 'appointments'
+  if (['payment_success', 'payment_failed', 'refund_initiated', 'refund_completed', 'invoice_available', 'payment_reminder'].includes(eventType)) return 'billing'
+  if (['admission_requested', 'admission_confirmation', 'bed_allocation', 'admission_status_update', 'discharge_status_update', 'discharge_completed', 'discharge_documents_available'].includes(eventType)) return 'admissionDischarge'
+  if (eventType === 'document_available') return 'documents'
+  if (['duty_assigned', 'duty_updated'].includes(eventType)) return 'employeeDuty'
+  if (eventType === 'employee_announcement') return 'announcements'
+  if (['leave_status', 'task_assigned'].includes(eventType)) return 'leaveAndTasks'
+  return null
+}
+
 function cleanValue(value) {
   const out = String(value ?? '').replace(/[<>\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()
-  if (out.length > 160) throw new Error('Template value is too long')
+  if (out.length > 512) throw new Error('Template value is too long')
   return out
 }
 
@@ -188,6 +211,14 @@ async function enqueueNotification({
   preferredLanguageOverride = '',
   targetUrl = '',
   expiresAt = null,
+  deliveryMode = 'template_text',
+  documentType = '',
+  documentId = '',
+  documentVersion = 1,
+  mediaId = '',
+  attachmentFilename = '',
+  attachmentMimeType = '',
+  requireVerifiedWhatsApp = false,
 }) {
   const category = eventCategory[eventType]
   if (!category || !idempotencyKey) return null
@@ -197,18 +228,35 @@ async function enqueueNotification({
   if (category !== 'staff' && settings.categories?.[category] === false) return null
 
   const patient = patientId
-    ? await Patient.findOne({ _id: patientId, hospital: hospitalId, isActive: true }).select('fullName patientId mobile email').lean()
+    ? await Patient.findOne({ _id: patientId, hospital: hospitalId, isActive: true })
+        .select('fullName patientId mobile whatsappNumber whatsappCountryCode whatsappVerified whatsappOptOut preferredLanguage email')
+        .lean()
     : null
   if (patientId && !patient) return null
+
+  const staffUser = staffUserId
+    ? await User.findOne({ _id: staffUserId, hospital: hospitalId, isActive: true })
+        .select('name employeeId mobile whatsappNumber whatsappCountryCode whatsappVerified whatsappOptOut preferredLanguage email')
+        .lean()
+    : null
+  if (staffUserId && !staffUser) return null
 
   const prefs = patient
     ? await NotificationPreference.findOne({ hospital: hospitalId, patient: patientId }).lean()
     : staffUserId
       ? await NotificationPreference.findOne({ hospital: hospitalId, staffUser: staffUserId }).lean()
       : null
-  const rawPhone = recipientPhone || patient?.mobile || ''
-  const rawEmail = recipientEmail || patient?.email || ''
-  const phone = rawPhone ? normalizePhone(rawPhone) : ''
+  const countryCode = prefs?.whatsappCountryCode || patient?.whatsappCountryCode || staffUser?.whatsappCountryCode || '+91'
+  const rawPhone = recipientPhone || prefs?.whatsappNumber || patient?.whatsappNumber || patient?.mobile || staffUser?.whatsappNumber || staffUser?.mobile || ''
+  const rawEmail = recipientEmail || patient?.email || staffUser?.email || ''
+  let phone = ''
+  if (rawPhone) {
+    try {
+      phone = normalizePhone(rawPhone, countryCode)
+    } catch {
+      phone = ''
+    }
+  }
   const email = rawEmail ? normalizeEmail(rawEmail) : ''
   const safeTargetUrl = buildSafeTargetUrl({ hospital, staffUserId, eventType, referenceId, targetUrl })
 
@@ -253,12 +301,25 @@ async function enqueueNotification({
     }
 
     const enabled = channel === 'whatsapp' ? settings.whatsappEnabled : channel === 'email' ? settings.emailEnabled : settings.smsEnabled
-    const consented = staffUserId ? true : (channel === 'whatsapp' ? prefs?.whatsapp : channel === 'email' ? prefs?.email : prefs?.sms)
+    const whatsappSub = channel === 'whatsapp' ? resolveWhatsAppSubcategory(eventType) : null
+    if (channel === 'whatsapp' && whatsappSub && settings.whatsappCategories?.[whatsappSub] === false) continue
+
+    const isOptedOut = channel === 'whatsapp' && Boolean(prefs?.whatsappOptOut || patient?.whatsappOptOut || staffUser?.whatsappOptOut)
+    if (isOptedOut) continue
+
+    if (channel === 'whatsapp' && requireVerifiedWhatsApp) {
+      const isVerified = Boolean(prefs?.whatsappVerified || patient?.whatsappVerified || staffUser?.whatsappVerified)
+      if (!isVerified) continue
+    }
+
+    const consented = staffUserId
+      ? (channel === 'whatsapp' ? (prefs ? prefs.whatsapp !== false : true) : true)
+      : (channel === 'whatsapp' ? prefs?.whatsapp : channel === 'email' ? prefs?.email : prefs?.sms)
     if (!enabled || !consented) continue
     if (channel === 'email' && !email) continue
     if ((channel === 'whatsapp' || channel === 'sms') && !phone) continue
 
-    const preferredLanguage = preferredLanguageOverride || prefs?.language || settings.defaultLanguage || 'en'
+    const preferredLanguage = preferredLanguageOverride || prefs?.language || patient?.preferredLanguage || staffUser?.preferredLanguage || settings.defaultLanguage || 'en'
     const languages = [preferredLanguage, ...['en', 'hi'].filter((l) => l !== preferredLanguage)]
     let template = null
     for (const language of languages) {
@@ -274,21 +335,27 @@ async function enqueueNotification({
     if (!template && channel === 'email' && process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT) {
       template = getDefaultEmailTemplate(eventType, preferredLanguage)
     }
+    if (!template && channel === 'whatsapp') {
+      template = getDefaultWhatsAppTemplate(eventType, preferredLanguage)
+    }
     if (!template) continue
     if (!staffUserId && !template.essential && !prefs?.categories?.[category]) continue
 
     const context = {
       hospitalName: hospital.name,
-      portalLink: portalUrlForHospital(hospital),
+      portalLink: targetUrl && targetUrl.startsWith('https://') ? targetUrl : portalUrlForHospital(hospital),
       ...(patient ? { patientName: patient.fullName, patientId: patient.patientId } : {}),
+      ...(staffUser ? { staffName: staffUser.name, employeeId: staffUser.employeeId || '' } : {}),
       ...variables,
     }
     const renderedText = renderTemplate(template.body, template.variables, context)
     const provider = channel === 'email'
       ? (isLiveEmailNotificationEnabled() ? (settings.emailProvider || 'smtp') : 'mock')
-      : (process.env.NOTIFICATION_DELIVERY_MODE === 'live' && process.env.HMS_DEMO_MODE !== 'true' && process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT
-        ? (channel === 'whatsapp' ? settings.whatsappProvider : settings.smsProvider)
-        : 'mock')
+      : channel === 'whatsapp'
+        ? (isLiveWhatsAppEnabled() && settings.whatsappProvider === 'meta' ? 'meta' : 'mock')
+        : (process.env.NOTIFICATION_DELIVERY_MODE === 'live' && process.env.HMS_DEMO_MODE !== 'true' && process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT
+          ? settings.smsProvider
+          : 'mock')
 
     channels.push({
       hospital: hospitalId,
@@ -300,12 +367,21 @@ async function enqueueNotification({
       eventType,
       category,
       referenceId: String(referenceId || ''),
+      targetUrl: safeTargetUrl,
       essential: template.essential,
-      template: template._id,
-      templateVersion: template.version,
+      template: template._id || null,
+      templateVersion: template.version || 1,
       language: template.language,
       templateParameters: template.variables.map((name) => cleanValue(context[name])),
       renderedText,
+      deliveryMode: channel === 'whatsapp' ? deliveryMode : 'template_text',
+      documentType: channel === 'whatsapp' ? String(documentType || '') : '',
+      documentId: channel === 'whatsapp' ? String(documentId || '') : '',
+      documentVersion: channel === 'whatsapp' ? Number(documentVersion || 1) : 1,
+      mediaId: channel === 'whatsapp' ? String(mediaId || '') : '',
+      attachmentFilename: channel === 'whatsapp' ? String(attachmentFilename || '') : '',
+      attachmentMimeType: channel === 'whatsapp' ? String(attachmentMimeType || '') : '',
+      consentCheckedAt: new Date(),
       idempotencyKey: `${idempotencyKey}:${channel}`,
       status: 'queued',
       provider,
@@ -425,11 +501,15 @@ async function providerSend(notification) {
   }
 
   if (notification.provider === 'meta') {
+    const effectiveTemplate = template || getDefaultWhatsAppTemplate(notification.eventType, notification.language)
     return sendMetaWhatsAppTemplate({
       mobile: notification.recipientPhone,
-      templateName: template?.whatsappTemplateName,
+      templateName: effectiveTemplate?.whatsappTemplateName,
       language: notification.language || 'en',
       parameters: notification.templateParameters || [],
+      headerDocument: notification.deliveryMode === 'direct_attachment' && notification.mediaId
+        ? { id: notification.mediaId, filename: notification.attachmentFilename || 'document.pdf' }
+        : null,
     })
   }
 
@@ -486,6 +566,36 @@ async function processOne(options = {}) {
     return true
   }
 
+  // Revalidate recipient consent & opt-out immediately before sending WhatsApp
+  if (notification.channel === 'whatsapp' && !notification.isTest && (notification.patient || notification.staffUser)) {
+    const prefQuery = notification.patient
+      ? { hospital: notification.hospital, patient: notification.patient }
+      : { hospital: notification.hospital, staffUser: notification.staffUser }
+    const [latestPref, latestPatient, latestStaff] = await Promise.all([
+      NotificationPreference.findOne(prefQuery).lean(),
+      notification.patient ? Patient.findOne({ _id: notification.patient, hospital: notification.hospital, isActive: true }).select('whatsappOptOut').lean() : null,
+      notification.staffUser ? User.findOne({ _id: notification.staffUser, hospital: notification.hospital, isActive: true }).select('whatsappOptOut').lean() : null,
+    ])
+    const revoked = Boolean(
+      latestPref?.whatsappOptOut ||
+      latestPatient?.whatsappOptOut ||
+      latestStaff?.whatsappOptOut ||
+      (notification.patient && !latestPatient) ||
+      (notification.staffUser && !latestStaff) ||
+      (notification.patient && !latestPref?.whatsapp) ||
+      (notification.staffUser && latestPref && latestPref.whatsapp === false),
+    )
+    if (revoked) {
+      notification.status = 'skipped'
+      notification.skippedReason = 'Recipient consent revoked or opted out'
+      notification.failureReason = 'Consent required or recipient opted out'
+      notification.lockedAt = null
+      notification.statusUpdatedAt = now
+      await notification.save()
+      return true
+    }
+  }
+
   try {
     const result = await providerSend(notification)
     const sentAt = new Date()
@@ -502,7 +612,10 @@ async function processOne(options = {}) {
     const terminal = permanent || notification.attemptCount >= notification.maxAttempts
     notification.status = terminal ? 'failed' : 'queued'
     notification.failureReason = safeFailure(error.message)
-    notification.nextAttemptAt = new Date(Date.now() + Math.min(6 * 60 * 60_000, 60_000 * (2 ** Math.max(0, notification.attemptCount - 1))))
+    const backoffMs = error.rateLimited && error.retryAfterSec > 0
+      ? Math.min(6 * 60 * 60_000, error.retryAfterSec * 1000)
+      : Math.min(6 * 60 * 60_000, 60_000 * (2 ** Math.max(0, notification.attemptCount - 1)))
+    notification.nextAttemptAt = new Date(Date.now() + backoffMs)
     notification.lockedAt = null
     notification.statusUpdatedAt = new Date()
     notification.attempts.push({ provider: notification.provider, status: 'failed', failureReason: notification.failureReason })

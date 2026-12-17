@@ -366,6 +366,19 @@ router.post('/roster', requireAnyPermission('shifts:manage', 'hr:manage'), [
       nextAction: 'View My Workspace',
       targetNav: 'My Workspace',
     })
+    const { notifyEvent } = require('../services/notifications')
+    void notifyEvent({
+      hospitalId: scope.hospitalId,
+      staffUserId: employee._id,
+      eventType: 'duty_assigned',
+      referenceId: String(firstDuty._id),
+      idempotencyKey: `duty:${firstDuty._id}:assigned`,
+      variables: {
+        date: firstDuty.date,
+        time: `${shift.startTime}-${shift.endTime}`,
+        serviceName: shift.name,
+      },
+    })
     return res.status(201).json({ success: true, data: { duty: firstDuty, duties: createdDuties } })
   } catch (e) { return next(e) }
 })
@@ -427,6 +440,19 @@ router.patch('/roster/:id', requireAnyPermission('shifts:manage', 'hr:manage'), 
         : `Your duty on ${duty.date} (${shift.startTime}-${shift.endTime}) was updated.`,
       nextAction: 'View My Workspace',
       targetNav: 'My Workspace',
+    })
+    const { notifyEvent } = require('../services/notifications')
+    void notifyEvent({
+      hospitalId: scope.hospitalId,
+      staffUserId: employee._id,
+      eventType: 'duty_updated',
+      referenceId: String(duty._id),
+      idempotencyKey: `duty:${duty._id}:updated:${duty.updatedAt?.getTime() || Date.now()}`,
+      variables: {
+        date: duty.date,
+        time: `${shift.startTime}-${shift.endTime}`,
+        status: nextStatus,
+      },
     })
     await recordAudit(req, { action: nextStatus === 'cancelled' ? 'hr.duty.cancelled' : 'hr.duty.updated', hospital: scope.hospitalId, resource: 'DutyAssignment', resourceId: duty._id })
     return res.json({ success: true, data: { duty } })
@@ -544,6 +570,18 @@ router.patch('/leaves/:id/review', requireAnyPermission('leaves:approve', 'hr:ma
       nextAction: 'View My Workspace',
       targetNav: 'My Workspace',
     })
+    const { notifyEvent } = require('../services/notifications')
+    void notifyEvent({
+      hospitalId: scope.hospitalId,
+      staffUserId: leave.employee._id,
+      eventType: 'leave_status',
+      referenceId: String(leave._id),
+      idempotencyKey: `leave:${leave._id}:${leave.status}`,
+      variables: {
+        date: `${leave.startDate} to ${leave.endDate}`,
+        status: leave.status,
+      },
+    })
     await recordAudit(req, { action: `hr.leave.${leave.status}`, hospital: scope.hospitalId, resource: 'LeaveRequest', resourceId: leave._id })
     return res.json({ success: true, data: { leave } })
   } catch (e) { return next(e) }
@@ -597,6 +635,18 @@ router.post('/tasks', requireAnyPermission('tasks:manage', 'hr:manage'), [body('
         message: task.description || `Priority: ${task.priority}`,
         nextAction: 'Acknowledge task',
         targetNav: 'My Workspace',
+      })
+      const { notifyEvent } = require('../services/notifications')
+      void notifyEvent({
+        hospitalId: scope.hospitalId,
+        staffUserId: assignedTo,
+        eventType: 'task_assigned',
+        referenceId: String(task._id),
+        idempotencyKey: `task:${task._id}:assigned`,
+        variables: {
+          serviceName: task.title,
+          date: task.dueAt ? task.dueAt.toISOString().slice(0, 10) : 'As scheduled',
+        },
       })
     }
     return res.status(201).json({ success: true, data: { task } })

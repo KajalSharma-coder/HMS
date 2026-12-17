@@ -1,11 +1,37 @@
 const crypto = require('node:crypto')
 const nodemailer = require('nodemailer')
 
-function normalizePhone(value) {
-  const digits = String(value || '').replace(/\D/g, '')
-  if (digits.length === 10) return `91${digits}`
+function normalizePhone(value, countryCode = '+91') {
+  const raw = String(value || '').trim()
+  const digits = raw.replace(/\D/g, '')
+  if (!digits) throw new Error('Recipient phone is invalid')
+  if (raw.startsWith('+') && digits.length >= 8 && digits.length <= 15) return digits
+  if (digits.length === 10) {
+    const cc = String(countryCode || '91').replace(/\D/g, '') || '91'
+    return `${cc}${digits}`
+  }
   if (digits.length >= 11 && digits.length <= 15) return digits
   throw new Error('Recipient phone is invalid')
+}
+
+function normalizeE164Phone(value, countryCode = '+91') {
+  return `+${normalizePhone(value, countryCode)}`
+}
+
+function isValidE164Phone(value, countryCode = '+91') {
+  try {
+    normalizePhone(value, countryCode)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function maskPhone(value) {
+  const digits = String(value || '').replace(/\D/g, '')
+  if (!digits) return '—'
+  if (digits.length <= 4) return `***${digits}`
+  return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`
 }
 
 function normalizeEmail(value) {
@@ -506,13 +532,103 @@ async function sendMsg91Otp({ mobile, templateId, otp, expiryMinutes = 5, sender
   return { provider: 'msg91', id: payload.request_id || payload.message_uuid || payload.message || '', status: 'sent' }
 }
 
-async function sendMetaWhatsAppTemplate({ mobile, templateName, language = 'en', parameters = [], isAuthOtp = false, otpCode = '' }) {
-  const token = process.env.META_WHATSAPP_TOKEN
-  const phoneNumberId = process.env.META_WHATSAPP_PHONE_NUMBER_ID
-  if (!token || !phoneNumberId || !templateName) {
+function getWhatsAppConfig(env = process.env) {
+  const accessToken = String(env.WHATSAPP_ACCESS_TOKEN || env.META_WHATSAPP_TOKEN || '').trim()
+  const phoneNumberId = String(env.WHATSAPP_PHONE_NUMBER_ID || env.META_WHATSAPP_PHONE_NUMBER_ID || '').trim()
+  const businessAccountId = String(env.WHATSAPP_BUSINESS_ACCOUNT_ID || env.META_WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim()
+  const webhookVerifyToken = String(env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || env.META_WEBHOOK_VERIFY_TOKEN || '').trim()
+  const appSecret = String(env.META_APP_SECRET || '').trim()
+  const authTemplateName = String(env.META_WHATSAPP_AUTH_TEMPLATE_NAME || '').trim()
+  const enabledFlag = env.WHATSAPP_ENABLED !== 'false'
+  const configured = Boolean(accessToken && phoneNumberId && enabledFlag)
+  return {
+    accessToken,
+    phoneNumberId,
+    businessAccountId,
+    webhookVerifyToken,
+    appSecret,
+    authTemplateName,
+    enabledFlag,
+    configured,
+    graphVersion: resolveGraphVersion(),
+  }
+}
+
+function isLiveWhatsAppEnabled(env = process.env) {
+  if (env.NODE_ENV === 'test' || Boolean(env.NODE_TEST_CONTEXT) || env.HMS_DEMO_MODE === 'true') {
+    return false
+  }
+  const cfg = getWhatsAppConfig(env)
+  const liveFlag = env.WHATSAPP_DELIVERY_MODE === 'live' || env.NOTIFICATION_DELIVERY_MODE === 'live'
+  return Boolean(liveFlag && cfg.configured)
+}
+
+async function uploadMetaWhatsAppMedia({ buffer, mimeType, filename }) {
+  const cfg = getWhatsAppConfig()
+  if (!cfg.configured) {
+    throw Object.assign(new Error('Meta WhatsApp is not configured'), { permanent: true })
+  }
+  if (!Buffer.isBuffer(buffer) || !buffer.length) {
+    throw Object.assign(new Error('Document buffer is empty'), { permanent: true })
+  }
+  const form = new FormData()
+  form.append('messaging_product', 'whatsapp')
+  form.append('type', mimeType || 'application/pdf')
+  form.append('file', new Blob([buffer], { type: mimeType || 'application/pdf' }), filename || 'document.pdf')
+
+  const response = await fetch(`https://graph.facebook.com/${cfg.graphVersion}/${encodeURIComponent(cfg.phoneNumberId)}/media`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${cfg.accessToken}` },
+    body: form,
+    signal: AbortSignal.timeout(12000),
+  })
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok || !payload.id) {
+    const rateLimited = response.status === 429
+    const retryAfterSec = Number(response.headers?.get('retry-after')) || 0
+    throw Object.assign(new Error(safeFailure(payload.error?.message || 'Meta media upload failed')), {
+      permanent: isPermanentHttpError(response.status),
+      rateLimited,
+      retryAfterSec,
+    })
+  }
+  return { mediaId: String(payload.id) }
+}
+
+async function sendMetaWhatsAppTemplate({
+  mobile,
+  templateName,
+  language = 'en',
+  parameters = [],
+  headerDocument = null,
+  headerImage = null,
+  buttonUrlParam = '',
+  isAuthOtp = false,
+  otpCode = '',
+}) {
+  const cfg = getWhatsAppConfig()
+  if (!cfg.configured || !templateName) {
     throw Object.assign(new Error('Meta WhatsApp is not configured with an approved template'), { permanent: true })
   }
   const components = []
+  if (headerDocument?.id) {
+    components.push({
+      type: 'header',
+      parameters: [{
+        type: 'document',
+        document: {
+          id: String(headerDocument.id),
+          ...(headerDocument.filename ? { filename: String(headerDocument.filename).slice(0, 120) } : {}),
+        },
+      }],
+    })
+  } else if (headerImage?.id) {
+    components.push({
+      type: 'header',
+      parameters: [{ type: 'image', image: { id: String(headerImage.id) } }],
+    })
+  }
+
   if (isAuthOtp) {
     components.push({ type: 'body', parameters: [{ type: 'text', text: String(otpCode) }] })
     components.push({
@@ -521,18 +637,27 @@ async function sendMetaWhatsAppTemplate({ mobile, templateName, language = 'en',
       index: '0',
       parameters: [{ type: 'text', text: String(otpCode) }],
     })
-  } else if (parameters.length) {
-    components.push({
-      type: 'body',
-      parameters: parameters.map((text) => ({ type: 'text', text: String(text ?? '') })),
-    })
+  } else {
+    if (parameters.length) {
+      components.push({
+        type: 'body',
+        parameters: parameters.map((text) => ({ type: 'text', text: String(text ?? '') })),
+      })
+    }
+    if (buttonUrlParam) {
+      components.push({
+        type: 'button',
+        sub_type: 'url',
+        index: '0',
+        parameters: [{ type: 'text', text: String(buttonUrlParam) }],
+      })
+    }
   }
 
-  const graph = resolveGraphVersion()
-  const response = await fetch(`https://graph.facebook.com/${graph}/${encodeURIComponent(phoneNumberId)}/messages`, {
+  const response = await fetch(`https://graph.facebook.com/${cfg.graphVersion}/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${cfg.accessToken}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -549,8 +674,49 @@ async function sendMetaWhatsAppTemplate({ mobile, templateName, language = 'en',
   })
   const payload = await response.json().catch(() => ({}))
   if (!response.ok) {
+    const rateLimited = response.status === 429
+    const retryAfterSec = Number(response.headers?.get('retry-after')) || 0
     throw Object.assign(new Error(safeFailure(payload.error?.message || 'Meta WhatsApp delivery failed')), {
       permanent: isPermanentHttpError(response.status),
+      rateLimited,
+      retryAfterSec,
+    })
+  }
+  return {
+    provider: 'meta',
+    id: payload.messages?.[0]?.id || '',
+    status: 'sent',
+  }
+}
+
+async function sendMetaWhatsAppText({ mobile, text }) {
+  const cfg = getWhatsAppConfig()
+  if (!cfg.configured) {
+    throw Object.assign(new Error('Meta WhatsApp is not configured'), { permanent: true })
+  }
+  const response = await fetch(`https://graph.facebook.com/${cfg.graphVersion}/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: normalizePhone(mobile),
+      type: 'text',
+      text: { preview_url: false, body: String(text || '').slice(0, 1024) },
+    }),
+    signal: AbortSignal.timeout(8000),
+  })
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const rateLimited = response.status === 429
+    const retryAfterSec = Number(response.headers?.get('retry-after')) || 0
+    throw Object.assign(new Error(safeFailure(payload.error?.message || 'Meta WhatsApp text delivery failed')), {
+      permanent: isPermanentHttpError(response.status),
+      rateLimited,
+      retryAfterSec,
     })
   }
   return {
@@ -593,14 +759,22 @@ function getProviderCapabilities() {
     (process.env.PATIENT_OTP_DELIVERY_MODE === 'live' || process.env.NOTIFICATION_DELIVERY_MODE === 'live')
   ) ? 'live' : 'mock'
   const emailConfigured = isEmailProviderConfigured()
-  const metaConfigured = Boolean(process.env.META_WHATSAPP_TOKEN && process.env.META_WHATSAPP_PHONE_NUMBER_ID)
-  const metaOtpConfigured = Boolean(metaConfigured && process.env.META_WHATSAPP_AUTH_TEMPLATE_NAME)
+  const waCfg = getWhatsAppConfig()
+  const metaConfigured = waCfg.configured
+  const metaOtpConfigured = Boolean(metaConfigured && waCfg.authTemplateName)
   return {
     mode,
     emailMode,
+    whatsappMode: isLiveWhatsAppEnabled() ? 'live' : 'mock',
     otpMode,
     email: { configured: emailConfigured, otpConfigured: emailConfigured, provider: resolveEmailProvider() },
-    meta: { configured: metaConfigured, otpConfigured: metaOtpConfigured, graphVersion: resolveGraphVersion() },
+    meta: {
+      configured: metaConfigured,
+      otpConfigured: metaOtpConfigured,
+      businessAccountConfigured: Boolean(waCfg.businessAccountId),
+      webhookConfigured: Boolean(waCfg.webhookVerifyToken && waCfg.appSecret),
+      graphVersion: waCfg.graphVersion,
+    },
     msg91: { configured: false, otpConfigured: false, inactiveOptional: true },
   }
 }
@@ -611,9 +785,15 @@ function mockSendResult(provider = 'mock') {
 
 module.exports = {
   normalizePhone,
+  normalizeE164Phone,
+  isValidE164Phone,
+  maskPhone,
   normalizeEmail,
   safeFailure,
   resolveGraphVersion,
+  getWhatsAppConfig,
+  isLiveWhatsAppEnabled,
+  uploadMetaWhatsAppMedia,
   resolveEmailProvider,
   isEmailProviderConfigured,
   classifyEmailFailure,
@@ -627,6 +807,7 @@ module.exports = {
   sendMsg91Flow,
   sendMsg91Otp,
   sendMetaWhatsAppTemplate,
+  sendMetaWhatsAppText,
   getProviderCapabilities,
   isLiveEmailNotificationEnabled,
   mockSendResult,
