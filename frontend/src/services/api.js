@@ -42,10 +42,14 @@ api.interceptors.response.use(
   },
   (error) => {
     if (error.response?.status === 401) {
+      const url = String(error.config?.url || '');
       if (window.location.pathname.startsWith('/portal/')) {
-        window.dispatchEvent(new Event('patient-portal-session-expired'));
+        const hasBearer = Boolean(error.config?.headers?.Authorization || error.config?.headers?.authorization);
+        const isPortalAuth = url.includes('/patient/login') || url.includes('/otp/verify') || url.includes('/password-');
+        if (hasBearer && !isPortalAuth && !url.includes('/auth/me') && !url.includes('/auth/login')) {
+          window.dispatchEvent(new Event('patient-portal-session-expired'));
+        }
       } else {
-        const url = String(error.config?.url || '');
         const isExcluded =
           url.includes('/auth/login') || url.includes('/auth/me') || url.includes('/public/');
         if (!isExcluded && window.location.pathname !== '/login') {
