@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CalendarDays, Search, RotateCw, ChevronLeft, ChevronRight } from 'lucide-react'
+import { CalendarDays, Search, RotateCw, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
@@ -7,8 +7,16 @@ import { useCustomization } from '../../customization/useCustomization'
 import { formatDate, formatNumber } from '../../i18n/messages'
 import { ALLERGY_STATUSES, VISIT_TYPES } from '../../config/clinicalAndPayment'
 
-const statusLabel = { pending: 'Pending', confirmed: 'Confirmed', cancelled: 'Cancelled', completed: 'Completed', no_show: 'No show' }
-const queueLabel = { waiting: 'Waiting', called: 'Called', in_consultation: 'In consultation', completed: 'Completed', cancelled: 'Cancelled', no_show: 'No show' }
+const statusLabel = { pending: 'Pending', confirmed: 'Confirmed', cancelled: 'Cancelled', completed: 'Completed', no_show: 'No Show' }
+const queueLabel = { waiting: 'Waiting', called: 'Called', in_consultation: 'In Consultation', completed: 'Completed', cancelled: 'Cancelled', no_show: 'No Show' }
+const clinicalStatusLabel = { not_started: 'Not Started', draft: 'Draft', finalized: 'Finalized', in_progress: 'In Progress', sample_collected: 'Sample Collected' }
+
+function badgeTone(val) {
+  if (['completed', 'confirmed', 'finalized', 'in_consultation'].includes(val)) return 'is-teal'
+  if (['pending', 'waiting', 'called', 'draft', 'in_progress'].includes(val)) return 'is-amber'
+  if (['cancelled', 'no_show', 'rejected'].includes(val)) return 'is-red'
+  return ''
+}
 
 const blankClinical = {
   visitType: '',
@@ -92,6 +100,13 @@ export default function AppointmentsPage({
 
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => { load() }, [load])
+
+  useEffect(() => {
+    if (!selected) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') setSelected(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selected])
 
   const openAppointmentDetails = useCallback(async (a) => {
     setSelected(a)
@@ -495,51 +510,76 @@ export default function AppointmentsPage({
       </section>
 
       {selected && (
-        <div className="appointment-scrim" onClick={() => setSelected(null)}>
-          <section className="appointment-detail panel" onClick={(e) => e.stopPropagation()} style={{ maxHeight: '90vh', overflowY: 'auto' }}>
-            <button className="appointment-close" onClick={() => setSelected(null)} aria-label={t('Close')}>×</button>
-            <span className="eyebrow">{user?.role === 'doctor' ? t('CLINICAL CONSULTATION') : t('APPOINTMENT DETAILS')}</span>
-            <h2>{selected.appointmentId}</h2>
-            <p><b>{t('Patient')}</b> · {selected.patient?.fullName} ({selected.patient?.patientId})</p>
-            <p><b>{t('Doctor')}</b> · {selected.doctor?.fullName} · {selected.department?.name}</p>
-            <p><b>{t('Visit')}</b> · {formatDate(selected.appointmentDate, config.language)} {t('at')} {selected.slotStart} · {t('Token')} #{selected.tokenNumber}</p>
-            <p>
-              <b>{t('Status')}</b> · {t(statusLabel[selected.bookingStatus])}
-              {selected.queueStatus ? ` · ${t(queueLabel[selected.queueStatus] || selected.queueStatus)}` : ''}
-              {selected.clinicalStatus ? ` · ${t(selected.clinicalStatus)}` : ''}
-            </p>
-
-            {canEditAppointments && ['pending', 'confirmed'].includes(selected.bookingStatus) && (
-              <div className="appointment-actions" style={{ marginTop: 8 }}>
-                {!selected.checkedInAt && <button type="button" className="btn-secondary" onClick={() => checkIn(selected)}>{t('Check in')}</button>}
-                {selected.queueStatus === 'waiting' && <button type="button" className="btn-secondary" onClick={() => updateQueue(selected, 'called')}>{t('Call patient')}</button>}
-                {canEditClinical && ['waiting', 'called'].includes(selected.queueStatus) && (
-                  <button type="button" className="btn-secondary" onClick={() => updateQueue(selected, 'in_consultation')}>{t('Start consultation')}</button>
-                )}
-              </div>
-            )}
-
-            {!canEditClinical && canEditAppointments && (
-              <form className="directory-form" style={{ marginTop: 12, display: 'grid', gap: 8 }} onSubmit={saveVitalsOnly}>
-                <b>{t('Record vitals')}</b>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(100px,1fr))', gap: 6 }}>
-                  <label>{t('BP')}<input placeholder="120/80" value={clinical.vitals.bloodPressure} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, bloodPressure: e.target.value } })} /></label>
-                  <label>{t('Pulse')}<input type="number" min="20" max="250" value={clinical.vitals.pulseRate} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, pulseRate: e.target.value } })} /></label>
-                  <label>{t('Temp (°C)')}<input type="number" step="0.1" min="30" max="45" value={clinical.vitals.temperatureC} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, temperatureC: e.target.value } })} /></label>
-                  <label>{t('SpO2 (%)')}<input type="number" min="40" max="100" value={clinical.vitals.spo2} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, spo2: e.target.value } })} /></label>
-                  <label>{t('Weight (kg)')}<input type="number" step="0.1" min="0.5" max="500" value={clinical.vitals.weightKg} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, weightKg: e.target.value } })} /></label>
+        <div className="apt-drawer-backdrop" role="dialog" aria-modal="true" aria-label={selected.appointmentId} onClick={(e) => { if (e.target === e.currentTarget) setSelected(null) }}>
+          <aside className="apt-drawer">
+            <header className="apt-drawer-header">
+              <div>
+                <span className="eyebrow">{user?.role === 'doctor' ? t('CLINICAL CONSULTATION') : t('APPOINTMENT DETAILS')}</span>
+                <h2>{selected.appointmentId}</h2>
+                <div className="apt-badges">
+                  <span className={`apt-status-badge ${badgeTone(selected.bookingStatus)}`}>
+                    {t(statusLabel[selected.bookingStatus] || selected.bookingStatus)}
+                  </span>
+                  {selected.queueStatus && (
+                    <span className={`apt-status-badge ${badgeTone(selected.queueStatus)}`}>
+                      {t(queueLabel[selected.queueStatus] || selected.queueStatus)}
+                    </span>
+                  )}
+                  {selected.clinicalStatus && (
+                    <span className={`apt-status-badge ${badgeTone(selected.clinicalStatus)}`}>
+                      {t(clinicalStatusLabel[selected.clinicalStatus] || selected.clinicalStatus)}
+                    </span>
+                  )}
                 </div>
-                <button className="btn-secondary" disabled={savingClinical}>{savingClinical ? t('Saving...') : t('Save vitals')}</button>
-              </form>
-            )}
+              </div>
+              <button type="button" className="ph-close-btn" onClick={() => setSelected(null)} aria-label={t('Close')}>
+                <X size={18} />
+              </button>
+            </header>
 
-            {canEditClinical && (
-              <>
-                <button type="button" className="btn-secondary" style={{ marginTop: 10 }} onClick={toggleHistory}>
-                  {historyOpen ? t('Hide patient history') : t('View patient history')}
-                </button>
-                {historyOpen && historyData && (
-                  <div className="panel" style={{ marginTop: 8, padding: 10, fontSize: 13 }}>
+            <div className="apt-drawer-body">
+              <section className="apt-section">
+                <h3 className="apt-section-title">{t('Appointment Information')}</h3>
+                <div className="apt-info-grid">
+                  <div className="apt-info-item">
+                    <small>{t('Patient')}</small>
+                    <span>{selected.patient?.fullName || '—'} ({selected.patient?.patientId || '—'})</span>
+                  </div>
+                  <div className="apt-info-item">
+                    <small>{t('Doctor & Department')}</small>
+                    <span>{selected.doctor?.fullName || '—'} · {selected.department?.name || '—'}</span>
+                  </div>
+                  <div className="apt-info-item">
+                    <small>{t('Date, Time & Token')}</small>
+                    <span>{formatDate(selected.appointmentDate, config.language)} {t('at')} {selected.slotStart} · {t('Token')} #{selected.tokenNumber}</span>
+                  </div>
+                  <div className="apt-info-item">
+                    <small>{t('Appointment Status')}</small>
+                    <span>{t(statusLabel[selected.bookingStatus] || selected.bookingStatus)}{selected.queueStatus ? ` · ${t(queueLabel[selected.queueStatus] || selected.queueStatus)}` : ''}</span>
+                  </div>
+                </div>
+
+                {(canEditAppointments || canEditClinical) && (
+                  <div className="apt-quick-actions">
+                    {canEditAppointments && ['pending', 'confirmed'].includes(selected.bookingStatus) && !selected.checkedInAt && (
+                      <button type="button" className="btn-secondary" onClick={() => checkIn(selected)}>{t('Check in')}</button>
+                    )}
+                    {canEditAppointments && ['pending', 'confirmed'].includes(selected.bookingStatus) && selected.queueStatus === 'waiting' && (
+                      <button type="button" className="btn-secondary" onClick={() => updateQueue(selected, 'called')}>{t('Call patient')}</button>
+                    )}
+                    {canEditClinical && ['pending', 'confirmed'].includes(selected.bookingStatus) && ['waiting', 'called'].includes(selected.queueStatus) && (
+                      <button type="button" className="btn-secondary" onClick={() => updateQueue(selected, 'in_consultation')}>{t('Start consultation')}</button>
+                    )}
+                    {canEditClinical && (
+                      <button type="button" className="btn-secondary" onClick={toggleHistory}>
+                        {historyOpen ? t('Hide patient history') : t('View patient history')}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {canEditClinical && historyOpen && historyData && (
+                  <div className="panel" style={{ padding: 12, fontSize: 13, background: '#f8fafc' }}>
                     <div>
                       <b>{t('Allergies')}:</b> {(historyData.patient?.allergies || []).length ? historyData.patient.allergies.join(', ') : t('None recorded')}
                       {' · '}
@@ -550,7 +590,7 @@ export default function AppointmentsPage({
                     </div>
                     {(historyData.visits || []).slice(0, 4).map((v) => (
                       <div key={v.appointmentId} style={{ marginTop: 4 }}>
-                        {v.appointmentId} ({formatDate(v.appointmentDate, config.language)}) — {v.diagnosis || v.symptoms || t(statusLabel[v.bookingStatus])}
+                        {v.appointmentId} ({formatDate(v.appointmentDate, config.language)}) — {v.diagnosis || v.symptoms || t(statusLabel[v.bookingStatus] || v.bookingStatus)}
                       </div>
                     ))}
                     {(historyData.labReports || []).slice(0, 3).map((rep) => (
@@ -560,199 +600,246 @@ export default function AppointmentsPage({
                     ))}
                   </div>
                 )}
+              </section>
 
-                {isFinalized && (
-                  <div className="panel" style={{ marginTop: 10, padding: 10, background: '#F0FDFA', border: '1px solid #99F6E4', fontSize: 13 }}>
-                    <b>{t('Consultation finalized')}</b>
-                    {Array.isArray(selected.clinicalAmendments) && selected.clinicalAmendments.length > 0 && (
-                      <div style={{ marginTop: 4 }}>{t('Amendments')}: {selected.clinicalAmendments.map((am) => `v${am.version} (${am.reason})`).join(', ')}</div>
-                    )}
-                    {!amendOpen && (
-                      <div style={{ marginTop: 6 }}>
-                        <button type="button" className="btn-secondary" onClick={() => setAmendOpen(true)}>{t('Amend consultation')}</button>
+              {!canEditClinical && canEditAppointments && (
+                <section className="apt-section">
+                  <h3 className="apt-section-title">{t('Vital Signs')}</h3>
+                  <form id="vitals-only-form" className="apt-vitals-grid" onSubmit={saveVitalsOnly}>
+                    <label className="apt-field">{t('Blood Pressure')}<input placeholder="120/80" value={clinical.vitals.bloodPressure} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, bloodPressure: e.target.value } })} /></label>
+                    <label className="apt-field">{t('Pulse')}<input type="number" min="20" max="250" value={clinical.vitals.pulseRate} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, pulseRate: e.target.value } })} /></label>
+                    <label className="apt-field">{t('Temp (°C)')}<input type="number" step="0.1" min="30" max="45" value={clinical.vitals.temperatureC} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, temperatureC: e.target.value } })} /></label>
+                    <label className="apt-field">{t('SpO2 (%)')}<input type="number" min="40" max="100" value={clinical.vitals.spo2} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, spo2: e.target.value } })} /></label>
+                    <label className="apt-field">{t('Weight (kg)')}<input type="number" step="0.1" min="0.5" max="500" value={clinical.vitals.weightKg} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, weightKg: e.target.value } })} /></label>
+                  </form>
+                </section>
+              )}
+
+              {canEditClinical && (
+                <>
+                  {isFinalized && (
+                    <div className="apt-section" style={{ background: '#F0FDFA', borderColor: '#99F6E4' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <b>{t('Consultation finalized')}</b>
+                        {!amendOpen && (
+                          <button type="button" className="btn-secondary" onClick={() => setAmendOpen(true)}>{t('Amend consultation')}</button>
+                        )}
                       </div>
-                    )}
-                  </div>
+                      {Array.isArray(selected.clinicalAmendments) && selected.clinicalAmendments.length > 0 && (
+                        <div style={{ fontSize: 13 }}>{t('Amendments')}: {selected.clinicalAmendments.map((am) => `v${am.version} (${am.reason})`).join(', ')}</div>
+                      )}
+                    </div>
+                  )}
+
+                  <form id="clinical-consultation-form" style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); void saveClinical(amendOpen ? 'amend' : 'draft') }}>
+                    <section className="apt-section">
+                      <h3 className="apt-section-title">{t('Vital Signs')}</h3>
+                      <div className="apt-vitals-grid">
+                        <label className="apt-field">{t('Blood Pressure')}<input disabled={clinicalLocked} placeholder="120/80" value={clinical.vitals.bloodPressure} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, bloodPressure: e.target.value } })} /></label>
+                        <label className="apt-field">{t('Pulse')}<input disabled={clinicalLocked} type="number" min="20" max="250" value={clinical.vitals.pulseRate} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, pulseRate: e.target.value } })} /></label>
+                        <label className="apt-field">{t('Temp (°C)')}<input disabled={clinicalLocked} type="number" step="0.1" min="30" max="45" value={clinical.vitals.temperatureC} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, temperatureC: e.target.value } })} /></label>
+                        <label className="apt-field">{t('SpO2 (%)')}<input disabled={clinicalLocked} type="number" min="40" max="100" value={clinical.vitals.spo2} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, spo2: e.target.value } })} /></label>
+                        <label className="apt-field">{t('Weight (kg)')}<input disabled={clinicalLocked} type="number" step="0.1" min="0.5" max="500" value={clinical.vitals.weightKg} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, weightKg: e.target.value } })} /></label>
+                      </div>
+                    </section>
+
+                    <section className="apt-section">
+                      <h3 className="apt-section-title">{t('Clinical Information')}</h3>
+                      <div className="apt-grid-2">
+                        {amendOpen && (
+                          <label className="apt-field full">{t('Amendment reason (required)')}<input required minLength={3} placeholder={t('Reason for clinical amendment')} value={amendReason} onChange={(e) => setAmendReason(e.target.value)} /></label>
+                        )}
+                        <label className="apt-field">{t('Visit type')}
+                          <select disabled={clinicalLocked} value={clinical.visitType} onChange={(e) => setClinical({ ...clinical, visitType: e.target.value })}>
+                            <option value="">{t('Select visit type')}</option>
+                            {VISIT_TYPES.map((vt) => <option key={vt.value} value={vt.value}>{vt.label}</option>)}
+                          </select>
+                        </label>
+                        <label className="apt-field">{t('Allergy status')}
+                          <select disabled={clinicalLocked} value={clinical.allergyStatus} onChange={(e) => setClinical({ ...clinical, allergyStatus: e.target.value })}>
+                            {ALLERGY_STATUSES.map((al) => <option key={al.value} value={al.value}>{al.label}</option>)}
+                          </select>
+                        </label>
+                        {clinical.visitType === 'accident' && (
+                          <>
+                            <label className="apt-field">{t('Accident date')}<input disabled={clinicalLocked} type="date" value={clinical.conditionalDetails?.accidentDate || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, accidentDate: e.target.value } })} /></label>
+                            <label className="apt-field">{t('Injury type')}<input disabled={clinicalLocked} value={clinical.conditionalDetails?.injuryType || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, injuryType: e.target.value } })} /></label>
+                          </>
+                        )}
+                        {clinical.visitType === 'surgery' && (
+                          <>
+                            <label className="apt-field">{t('Procedure name')}<input disabled={clinicalLocked} value={clinical.conditionalDetails?.procedureName || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, procedureName: e.target.value } })} /></label>
+                            <label className="apt-field">{t('Anesthesia type')}<input disabled={clinicalLocked} value={clinical.conditionalDetails?.anesthesiaType || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, anesthesiaType: e.target.value } })} /></label>
+                          </>
+                        )}
+                        <label className="apt-field">{t('Chief complaints')}<input disabled={clinicalLocked} value={clinical.chiefComplaints} onChange={(e) => setClinical({ ...clinical, chiefComplaints: e.target.value })} /></label>
+                        <label className="apt-field">{t('Medical condition / disease')}<input disabled={clinicalLocked} value={clinical.medicalCondition} onChange={(e) => setClinical({ ...clinical, medicalCondition: e.target.value })} /></label>
+                        <label className="apt-field full">{t('Symptoms')}<textarea disabled={clinicalLocked} rows="2" value={clinical.symptoms} onChange={(e) => setClinical({ ...clinical, symptoms: e.target.value })} /></label>
+                        <label className="apt-field full">{t('Examination findings')}<textarea disabled={clinicalLocked} rows="2" value={clinical.examinationFindings} onChange={(e) => setClinical({ ...clinical, examinationFindings: e.target.value })} /></label>
+                        <label className="apt-field full">{t('Diagnosis')}<input disabled={clinicalLocked} value={clinical.diagnosis} onChange={(e) => setClinical({ ...clinical, diagnosis: e.target.value })} /></label>
+                        <label className="apt-field full">{t('Treatment details')}<textarea disabled={clinicalLocked} rows="2" value={clinical.treatmentDetails} onChange={(e) => setClinical({ ...clinical, treatmentDetails: e.target.value })} /></label>
+                        <label className="apt-field full">{t('Clinical notes')}<textarea disabled={clinicalLocked} rows="2" value={clinical.clinicalNotes} onChange={(e) => setClinical({ ...clinical, clinicalNotes: e.target.value })} /></label>
+                        <label className="apt-field">{t('Follow-up date')}<input disabled={clinicalLocked} type="date" min={todayIso} value={clinical.followUpDate} onChange={(e) => setClinical({ ...clinical, followUpDate: e.target.value })} /></label>
+                        <label className="apt-field">{t('Follow-up instructions')}<input disabled={clinicalLocked} value={clinical.followUpInstructions} onChange={(e) => setClinical({ ...clinical, followUpInstructions: e.target.value })} /></label>
+                      </div>
+                    </section>
+                  </form>
+
+                  {user?.role === 'doctor' && (
+                    <>
+                      <section className="apt-section">
+                        <h3 className="apt-section-title">{t('Order laboratory tests')}</h3>
+                        {(selected.structuredRecommendedTests || []).length > 0 && (
+                          <div style={{ fontSize: 13, color: '#0F766E' }}>
+                            {t('Ordered')}: {selected.structuredRecommendedTests.map((st) => `${st.name} (${st.testBookingId})`).join(', ')}
+                          </div>
+                        )}
+                        {testCatalog.length > 0 ? (
+                          <>
+                            <div className="apt-grid-2" style={{ maxHeight: 160, overflowY: 'auto' }}>
+                              {testCatalog.map((tc) => {
+                                const already = orderedCodes.has(tc.code)
+                                const checked = already || selectedTestCodes.includes(tc.code)
+                                return (
+                                  <label key={tc.code} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+                                    <input
+                                      type="checkbox"
+                                      disabled={already}
+                                      checked={checked}
+                                      onChange={(e) => setSelectedTestCodes((prev) => e.target.checked ? [...prev, tc.code] : prev.filter((c) => c !== tc.code))}
+                                    />
+                                    <span>{tc.name} (₹{tc.price})</span>
+                                  </label>
+                                )
+                              })}
+                            </div>
+                            <div>
+                              <button type="button" className="btn-secondary" disabled={orderingTests || !selectedTestCodes.length} onClick={orderSelectedTests}>
+                                {orderingTests ? t('Ordering...') : t('Send test order to laboratory')}
+                              </button>
+                            </div>
+                          </>
+                        ) : <p style={{ fontSize: 13 }}>{t('No active tests in hospital catalog.')}</p>}
+                      </section>
+
+                      <section className="apt-section">
+                        <h3 className="apt-section-title">{t('Admission recommendation')}</h3>
+                        {selected.admissionRecommendationRef ? (
+                          <p style={{ fontSize: 13, color: '#0F766E', margin: 0 }}>
+                            {t('Tracked admission request')}: <b>{selected.admissionRecommendationRef}</b> — {selected.admissionRecommendationReason}
+                          </p>
+                        ) : (
+                          <div className="apt-grid-2">
+                            <label className="apt-field">
+                              {t('Preferred ward')}
+                              <select value={admissionCategory} onChange={(e) => setAdmissionCategory(e.target.value)}>
+                                <option value="general_ward">{t('General Ward')}</option>
+                                <option value="semi_private">{t('Semi-Private')}</option>
+                                <option value="private_room">{t('Private Room')}</option>
+                                <option value="icu">{t('ICU')}</option>
+                              </select>
+                            </label>
+                            <label className="apt-field">
+                              {t('Reason')}
+                              <input placeholder={t('Admission recommendation reason')} value={clinical.admissionRecommendationReason} onChange={(e) => setClinical({ ...clinical, admissionRecommended: true, admissionRecommendationReason: e.target.value })} />
+                            </label>
+                            <div className="apt-field full">
+                              <button type="button" className="btn-secondary" disabled={submittingAdmission} onClick={submitAdmissionRecommendation}>
+                                {submittingAdmission ? t('Submitting...') : t('Send admission request to ward')}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </section>
+
+                      <section className="apt-section">
+                        <h3 className="apt-section-title">{t('Digital prescription')}</h3>
+                        {patientPrescriptions.map((rx) => (
+                          <div key={rx._id} style={{ fontSize: 13, borderBottom: '1px solid #E2E8F0', paddingBottom: 6 }}>
+                            <span>{rx.consultationReference || 'Rx'} · <b>{t(clinicalStatusLabel[rx.status] || statusLabel[rx.status] || rx.status)}</b> (Rev {rx.revisionNumber || 1})</span>
+                            {rx.status === 'draft' && (
+                              <button type="button" className="text-link" style={{ marginLeft: 8 }} onClick={() => finalizeDraftPrescription(rx._id)}>{t('Finalize')}</button>
+                            )}
+                            <div>{(rx.items || []).map((it, idx) => (
+                              <span key={idx} style={{ display: 'block' }}>{it.medicineName} {it.strength} · {it.dosage} {it.frequency} {it.duration} (Qty {it.quantity})</span>
+                            ))}</div>
+                          </div>
+                        ))}
+                        {rxItems.map((item, idx) => (
+                          <div key={idx} className="apt-grid-2">
+                            <label className="apt-field">{t('Medicine')}
+                              <select value={item.medicine} onChange={(e) => { const next = [...rxItems]; const med = medicines.find((m) => m._id === e.target.value); next[idx] = { ...item, medicine: e.target.value, strength: med?.strength || item.strength }; setRxItems(next) }}>
+                                <option value="">{t('Select medicine')}</option>
+                                {medicines.map((m) => <option key={m._id} value={m._id}>{m.name} {m.strength}</option>)}
+                              </select>
+                            </label>
+                            <label className="apt-field">{t('Strength')}<input placeholder={t('Strength')} value={item.strength} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, strength: e.target.value }; setRxItems(next) }} /></label>
+                            <label className="apt-field">{t('Dosage')}<input placeholder={t('Dosage (e.g. 1 tab)')} value={item.dosage} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, dosage: e.target.value }; setRxItems(next) }} /></label>
+                            <label className="apt-field">{t('Frequency')}<input placeholder={t('Frequency (e.g. BD)')} value={item.frequency} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, frequency: e.target.value }; setRxItems(next) }} /></label>
+                            <label className="apt-field">{t('Route')}<input placeholder={t('Route')} value={item.route} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, route: e.target.value }; setRxItems(next) }} /></label>
+                            <label className="apt-field">{t('Duration')}<input placeholder={t('Duration (e.g. 5 days)')} value={item.duration} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, duration: e.target.value }; setRxItems(next) }} /></label>
+                            <label className="apt-field">{t('Qty')}<input type="number" min="1" placeholder={t('Qty')} value={item.quantity} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, quantity: e.target.value }; setRxItems(next) }} /></label>
+                            <label className="apt-field">{t('Instructions')}<input placeholder={t('Instructions')} value={item.instructions} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, instructions: e.target.value }; setRxItems(next) }} /></label>
+                          </div>
+                        ))}
+                        <div className="apt-quick-actions">
+                          <button type="button" className="btn-secondary" onClick={() => setRxItems([...rxItems, { medicine: '', strength: '', dosage: '', frequency: '', route: 'Oral', duration: '', quantity: 1, instructions: '' }])}>{t('Add medicine')}</button>
+                          <button type="button" className="btn-secondary" disabled={savingRx} onClick={() => submitPrescription('draft')}>{t('Save draft')}</button>
+                          <button type="button" className="primary-btn" disabled={savingRx} onClick={() => submitPrescription('active')}>{t('Finalize & send to pharmacy')}</button>
+                        </div>
+                      </section>
+                    </>
+                  )}
+                </>
+              )}
+
+              {['pending', 'confirmed'].includes(selected.bookingStatus) && (
+                <section className="apt-section">
+                  <h3 className="apt-section-title">{t('Reschedule Appointment')}</h3>
+                  <form className="apt-grid-2" onSubmit={saveReschedule}>
+                    <label className="apt-field">{t('Reschedule date')}<input required type="date" min={todayIso} aria-label={t('Reschedule date')} value={reschedule.date} onChange={(e) => setReschedule({ ...reschedule, date: e.target.value })} /></label>
+                    <label className="apt-field">{t('Reschedule time')}<input required type="time" aria-label={t('Reschedule time')} value={reschedule.slotStart} onChange={(e) => setReschedule({ ...reschedule, slotStart: e.target.value })} /></label>
+                    <div className="apt-field full">
+                      <button className="btn-secondary">{t('Reschedule')}</button>
+                    </div>
+                  </form>
+                </section>
+              )}
+            </div>
+
+            <footer className="apt-drawer-footer">
+              <div className="apt-footer-group">
+                {!canEditClinical && canEditAppointments && (
+                  <button type="submit" form="vitals-only-form" className="primary-btn" disabled={savingClinical}>{savingClinical ? t('Saving...') : t('Save vitals')}</button>
                 )}
-
-                <form className="directory-form" style={{ marginTop: 12, display: 'grid', gap: 8 }} onSubmit={(e) => { e.preventDefault(); void saveClinical(amendOpen ? 'amend' : 'draft') }}>
-                  {amendOpen && (
-                    <label>{t('Amendment reason (required)')}<input required minLength={3} placeholder={t('Reason for clinical amendment')} value={amendReason} onChange={(e) => setAmendReason(e.target.value)} /></label>
-                  )}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(100px,1fr))', gap: 6 }}>
-                    <label>{t('BP')}<input disabled={clinicalLocked} placeholder="120/80" value={clinical.vitals.bloodPressure} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, bloodPressure: e.target.value } })} /></label>
-                    <label>{t('Pulse')}<input disabled={clinicalLocked} type="number" min="20" max="250" value={clinical.vitals.pulseRate} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, pulseRate: e.target.value } })} /></label>
-                    <label>{t('Temp (°C)')}<input disabled={clinicalLocked} type="number" step="0.1" min="30" max="45" value={clinical.vitals.temperatureC} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, temperatureC: e.target.value } })} /></label>
-                    <label>{t('SpO2 (%)')}<input disabled={clinicalLocked} type="number" min="40" max="100" value={clinical.vitals.spo2} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, spo2: e.target.value } })} /></label>
-                    <label>{t('Weight (kg)')}<input disabled={clinicalLocked} type="number" step="0.1" min="0.5" max="500" value={clinical.vitals.weightKg} onChange={(e) => setClinical({ ...clinical, vitals: { ...clinical.vitals, weightKg: e.target.value } })} /></label>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    <label>{t('Visit type')}
-                      <select disabled={clinicalLocked} value={clinical.visitType} onChange={(e) => setClinical({ ...clinical, visitType: e.target.value })}>
-                        <option value="">{t('Select visit type')}</option>
-                        {VISIT_TYPES.map((vt) => <option key={vt.value} value={vt.value}>{vt.label}</option>)}
-                      </select>
-                    </label>
-                    <label>{t('Allergy status')}
-                      <select disabled={clinicalLocked} value={clinical.allergyStatus} onChange={(e) => setClinical({ ...clinical, allergyStatus: e.target.value })}>
-                        {ALLERGY_STATUSES.map((al) => <option key={al.value} value={al.value}>{al.label}</option>)}
-                      </select>
-                    </label>
-                  </div>
-                  {clinical.visitType === 'accident' && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                      <label>{t('Accident date')}<input disabled={clinicalLocked} type="date" value={clinical.conditionalDetails?.accidentDate || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, accidentDate: e.target.value } })} /></label>
-                      <label>{t('Injury type')}<input disabled={clinicalLocked} value={clinical.conditionalDetails?.injuryType || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, injuryType: e.target.value } })} /></label>
-                    </div>
-                  )}
-                  {clinical.visitType === 'surgery' && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                      <label>{t('Procedure name')}<input disabled={clinicalLocked} value={clinical.conditionalDetails?.procedureName || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, procedureName: e.target.value } })} /></label>
-                      <label>{t('Anesthesia type')}<input disabled={clinicalLocked} value={clinical.conditionalDetails?.anesthesiaType || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, anesthesiaType: e.target.value } })} /></label>
-                    </div>
-                  )}
-                  <label>{t('Chief complaints')}<input disabled={clinicalLocked} value={clinical.chiefComplaints} onChange={(e) => setClinical({ ...clinical, chiefComplaints: e.target.value })} /></label>
-                  <label>{t('Medical condition / disease')}<input disabled={clinicalLocked} value={clinical.medicalCondition} onChange={(e) => setClinical({ ...clinical, medicalCondition: e.target.value })} /></label>
-                  <label>{t('Symptoms')}<textarea disabled={clinicalLocked} rows="2" value={clinical.symptoms} onChange={(e) => setClinical({ ...clinical, symptoms: e.target.value })} /></label>
-                  <label>{t('Examination findings')}<textarea disabled={clinicalLocked} rows="2" value={clinical.examinationFindings} onChange={(e) => setClinical({ ...clinical, examinationFindings: e.target.value })} /></label>
-                  <label>{t('Diagnosis')}<input disabled={clinicalLocked} value={clinical.diagnosis} onChange={(e) => setClinical({ ...clinical, diagnosis: e.target.value })} /></label>
-                  <label>{t('Treatment details')}<textarea disabled={clinicalLocked} rows="2" value={clinical.treatmentDetails} onChange={(e) => setClinical({ ...clinical, treatmentDetails: e.target.value })} /></label>
-                  <label>{t('Clinical notes')}<textarea disabled={clinicalLocked} rows="2" value={clinical.clinicalNotes} onChange={(e) => setClinical({ ...clinical, clinicalNotes: e.target.value })} /></label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 8 }}>
-                    <label>{t('Follow-up date')}<input disabled={clinicalLocked} type="date" min={todayIso} value={clinical.followUpDate} onChange={(e) => setClinical({ ...clinical, followUpDate: e.target.value })} /></label>
-                    <label>{t('Follow-up instructions')}<input disabled={clinicalLocked} value={clinical.followUpInstructions} onChange={(e) => setClinical({ ...clinical, followUpInstructions: e.target.value })} /></label>
-                  </div>
-                  {!clinicalLocked && (
-                    <div className="appointment-actions">
-                      {!isFinalized && (
-                        <>
-                          <button type="submit" className="btn-secondary" disabled={savingClinical}>{savingClinical ? t('Saving...') : t('Save draft')}</button>
-                          <button type="button" className="primary-btn" disabled={savingClinical} onClick={() => saveClinical('finalize')}>{t('Finalize consultation')}</button>
-                        </>
-                      )}
-                      {amendOpen && (
-                        <>
-                          <button type="submit" className="primary-btn" disabled={savingClinical}>{t('Save amendment')}</button>
-                          <button type="button" className="btn-secondary" onClick={() => { setAmendOpen(false); setAmendReason('') }}>{t('Cancel')}</button>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </form>
-
-                {user?.role === 'doctor' && (
+                {canEditClinical && !clinicalLocked && (
                   <>
-                    <div className="panel" style={{ marginTop: 12, padding: 10 }}>
-                      <b>{t('Order laboratory tests')}</b>
-                      {(selected.structuredRecommendedTests || []).length > 0 && (
-                        <div style={{ marginTop: 6, fontSize: 13, color: '#0F766E' }}>
-                          {t('Ordered')}: {selected.structuredRecommendedTests.map((st) => `${st.name} (${st.testBookingId})`).join(', ')}
-                        </div>
-                      )}
-                      {testCatalog.length > 0 ? (
-                        <>
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 6, marginTop: 8, maxHeight: 140, overflowY: 'auto' }}>
-                            {testCatalog.map((tc) => {
-                              const already = orderedCodes.has(tc.code)
-                              const checked = already || selectedTestCodes.includes(tc.code)
-                              return (
-                                <label key={tc.code} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
-                                  <input
-                                    type="checkbox"
-                                    disabled={already}
-                                    checked={checked}
-                                    onChange={(e) => setSelectedTestCodes((prev) => e.target.checked ? [...prev, tc.code] : prev.filter((c) => c !== tc.code))}
-                                  />
-                                  <span>{tc.name} (₹{tc.price})</span>
-                                </label>
-                              )
-                            })}
-                          </div>
-                          <div style={{ marginTop: 8 }}>
-                            <button type="button" className="btn-secondary" disabled={orderingTests || !selectedTestCodes.length} onClick={orderSelectedTests}>
-                              {orderingTests ? t('Ordering...') : t('Send test order to laboratory')}
-                            </button>
-                          </div>
-                        </>
-                      ) : <p style={{ fontSize: 13, marginTop: 6 }}>{t('No active tests in hospital catalog.')}</p>}
-                    </div>
-
-                    <div className="panel" style={{ marginTop: 12, padding: 10 }}>
-                      <b>{t('Admission recommendation')}</b>
-                      {selected.admissionRecommendationRef ? (
-                        <p style={{ marginTop: 6, fontSize: 13, color: '#0F766E' }}>
-                          {t('Tracked admission request')}: <b>{selected.admissionRecommendationRef}</b> — {selected.admissionRecommendationReason}
-                        </p>
-                      ) : (
-                        <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
-                          <select value={admissionCategory} onChange={(e) => setAdmissionCategory(e.target.value)}>
-                            <option value="general_ward">{t('General Ward')}</option>
-                            <option value="semi_private">{t('Semi-Private')}</option>
-                            <option value="private_room">{t('Private Room')}</option>
-                            <option value="icu">{t('ICU')}</option>
-                          </select>
-                          <input placeholder={t('Admission recommendation reason')} value={clinical.admissionRecommendationReason} onChange={(e) => setClinical({ ...clinical, admissionRecommended: true, admissionRecommendationReason: e.target.value })} />
-                          <button type="button" className="btn-secondary" disabled={submittingAdmission} onClick={submitAdmissionRecommendation}>
-                            {submittingAdmission ? t('Submitting...') : t('Send admission request to ward')}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="panel" style={{ marginTop: 12, padding: 10 }}>
-                      <b>{t('Digital prescription')}</b>
-                      {patientPrescriptions.map((rx) => (
-                        <div key={rx._id} style={{ marginTop: 6, fontSize: 13, borderBottom: '1px solid #E2E8F0', paddingBottom: 6 }}>
-                          <span>{rx.consultationReference || 'Rx'} · <b>{rx.status}</b> (Rev {rx.revisionNumber || 1})</span>
-                          {rx.status === 'draft' && (
-                            <button type="button" className="text-link" style={{ marginLeft: 8 }} onClick={() => finalizeDraftPrescription(rx._id)}>{t('Finalize')}</button>
-                          )}
-                          <div>{(rx.items || []).map((it, idx) => (
-                            <span key={idx} style={{ display: 'block' }}>{it.medicineName} {it.strength} · {it.dosage} {it.frequency} {it.duration} (Qty {it.quantity})</span>
-                          ))}</div>
-                        </div>
-                      ))}
-                      {rxItems.map((item, idx) => (
-                        <div key={idx} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 6, marginTop: 8 }}>
-                          <select value={item.medicine} onChange={(e) => { const next = [...rxItems]; const med = medicines.find((m) => m._id === e.target.value); next[idx] = { ...item, medicine: e.target.value, strength: med?.strength || item.strength }; setRxItems(next) }}>
-                            <option value="">{t('Select medicine')}</option>
-                            {medicines.map((m) => <option key={m._id} value={m._id}>{m.name} {m.strength}</option>)}
-                          </select>
-                          <input placeholder={t('Strength')} value={item.strength} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, strength: e.target.value }; setRxItems(next) }} />
-                          <input placeholder={t('Dosage (e.g. 1 tab)')} value={item.dosage} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, dosage: e.target.value }; setRxItems(next) }} />
-                          <input placeholder={t('Frequency (e.g. BD)')} value={item.frequency} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, frequency: e.target.value }; setRxItems(next) }} />
-                          <input placeholder={t('Route')} value={item.route} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, route: e.target.value }; setRxItems(next) }} />
-                          <input placeholder={t('Duration (e.g. 5 days)')} value={item.duration} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, duration: e.target.value }; setRxItems(next) }} />
-                          <input type="number" min="1" placeholder={t('Qty')} value={item.quantity} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, quantity: e.target.value }; setRxItems(next) }} />
-                          <input placeholder={t('Instructions')} value={item.instructions} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, instructions: e.target.value }; setRxItems(next) }} />
-                        </div>
-                      ))}
-                      <div className="appointment-actions" style={{ marginTop: 8 }}>
-                        <button type="button" className="btn-secondary" onClick={() => setRxItems([...rxItems, { medicine: '', strength: '', dosage: '', frequency: '', route: 'Oral', duration: '', quantity: 1, instructions: '' }])}>{t('Add medicine')}</button>
-                        <button type="button" className="btn-secondary" disabled={savingRx} onClick={() => submitPrescription('draft')}>{t('Save draft')}</button>
-                        <button type="button" className="primary-btn" disabled={savingRx} onClick={() => submitPrescription('active')}>{t('Finalize & send to pharmacy')}</button>
-                      </div>
-                    </div>
+                    {!isFinalized && (
+                      <>
+                        <button type="submit" form="clinical-consultation-form" className="btn-secondary" disabled={savingClinical}>{savingClinical ? t('Saving...') : t('Save draft')}</button>
+                        <button type="button" className="primary-btn" disabled={savingClinical} onClick={() => saveClinical('finalize')}>{t('Finalize consultation')}</button>
+                      </>
+                    )}
+                    {amendOpen && (
+                      <>
+                        <button type="submit" form="clinical-consultation-form" className="primary-btn" disabled={savingClinical}>{t('Save amendment')}</button>
+                        <button type="button" className="btn-secondary" onClick={() => { setAmendOpen(false); setAmendReason('') }}>{t('Cancel')}</button>
+                      </>
+                    )}
                   </>
                 )}
-              </>
-            )}
-
-            {['pending', 'confirmed'].includes(selected.bookingStatus) && (
-              <>
-                <form className="appointment-actions" onSubmit={saveReschedule}>
-                  <input required type="date" min={todayIso} aria-label={t('Reschedule date')} value={reschedule.date} onChange={(e) => setReschedule({ ...reschedule, date: e.target.value })} />
-                  <input required type="time" aria-label={t('Reschedule time')} value={reschedule.slotStart} onChange={(e) => setReschedule({ ...reschedule, slotStart: e.target.value })} />
-                  <button className="btn-secondary">{t('Reschedule')}</button>
-                </form>
-                <div className="appointment-actions">
-                  <button className="hospital-action deactivate" onClick={() => changeStatus(selected, 'cancelled')}>{t('Cancel')}</button>
-                  <button className="btn-secondary" onClick={() => changeStatus(selected, 'no_show')}>{t('No show')}</button>
-                  <button className="primary-btn" onClick={() => changeStatus(selected, 'completed')}>{t('Complete')}</button>
-                </div>
-              </>
-            )}
-          </section>
+              </div>
+              <div className="apt-footer-group">
+                {['pending', 'confirmed'].includes(selected.bookingStatus) && (
+                  <>
+                    <button type="button" className="hospital-action deactivate" onClick={() => changeStatus(selected, 'cancelled')}>{t('Cancel')}</button>
+                    <button type="button" className="btn-secondary" onClick={() => changeStatus(selected, 'no_show')}>{t('No show')}</button>
+                    <button type="button" className="primary-btn" onClick={() => changeStatus(selected, 'completed')}>{t('Complete')}</button>
+                  </>
+                )}
+              </div>
+            </footer>
+          </aside>
         </div>
       )}
     </div>
