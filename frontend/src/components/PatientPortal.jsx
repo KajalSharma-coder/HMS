@@ -11,6 +11,7 @@ import { loadLanguagePreference, saveLanguagePreference, formatCurrency, formatD
 import { themes } from '../customization/presets'
 import { readableText } from '../customization/colors'
 import { PushNotificationsControl } from './PushNotificationsControl'
+import { PreviousHistoryButton, PreviousHistoryDrawer } from './ui/PreviousHistoryPanel'
 import { unsubscribeCurrentDevice } from '../utils/webPush'
 import './PatientPortal.css'
 
@@ -113,6 +114,7 @@ export default function PatientPortal() {
   const [token, setToken] = useState(() => sessionStorage.getItem(`hms_portal_token_${slug}`) || '')
   const [patientId, setPatientId] = useState(() => sessionStorage.getItem(`hms_portal_patient_${slug}`) || '')
   const [step, setStep] = useState(() => (sessionStorage.getItem(`hms_portal_token_${slug}`) ? 'home' : 'auth'))
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [existing, setExisting] = useState(true)
   const [form, setForm] = useState({})
   const [otpChallenge, setOtpChallenge] = useState('')
@@ -1138,6 +1140,51 @@ export default function PatientPortal() {
             {hospital.address && <span><MapPin size={16} />{hospital.address}</span>}
             {hospital.email && <a href={`mailto:${hospital.email}`}>{hospital.email}</a>}
           </section>
+          <PreviousHistoryDrawer
+            isOpen={historyOpen}
+            onClose={() => setHistoryOpen(false)}
+            role="patient"
+            languageOverride={lang}
+            onNavigate={(nav) => openService(nav)}
+            customItems={[
+              ...(myAppointments || []).map((a) => ({
+                id: a.appointmentId,
+                title: 'appointment.create',
+                subtitle: `${a.doctor?.fullName || t.doctors} · ${a.appointmentId}`,
+                status: a.bookingStatus || 'confirmed',
+                timestamp: a.appointmentDate || a.createdAt,
+                targetNav: 'my-care',
+                recordId: a.appointmentId,
+              })),
+              ...(myTestBookings || []).map((tb) => ({
+                id: tb.bookingId,
+                title: tb.reportStatus === 'published' ? 'lab.report.publish' : 'portal.test_booking.create',
+                subtitle: `${tb.bookingId} · ${(tb.items || []).map((i) => i.name).join(', ')}`,
+                status: tb.bookingStatus || 'pending',
+                timestamp: tb.reportPublishedAt || tb.createdAt,
+                targetNav: 'my-care',
+                recordId: tb.bookingId,
+              })),
+              ...(myAdmissions || []).map((adm) => ({
+                id: adm.admissionId,
+                title: 'portal.admission.request',
+                subtitle: `${adm.admissionId} · ${adm.preferredCategory || ''}`,
+                status: adm.status || 'pending',
+                timestamp: adm.createdAt,
+                targetNav: 'my-care',
+                recordId: adm.admissionId,
+              })),
+              ...(myPayments || []).map((pay) => ({
+                id: pay.paymentId,
+                title: 'payment.record',
+                subtitle: `${pay.paymentId} · ₹${((pay.amountPaise || 0) / 100).toFixed(2)}`,
+                status: pay.status || 'captured',
+                timestamp: pay.capturedAt || pay.createdAt,
+                targetNav: 'payments',
+                recordId: pay.paymentId,
+              })),
+            ].sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0))}
+          />
         </>
       )}
 
@@ -1229,9 +1276,20 @@ export default function PatientPortal() {
               <strong>{dashboard.patient?.fullName || portalPatient?.fullName || t.patient}</strong>
               <span>{t.patientId}: <b>{patientId}</b></span>
             </div>
-            <button type="button" className="btn-secondary" onClick={() => navigator.clipboard?.writeText(patientId)}>
-              <Copy size={14} /> {lang === 'hi' ? 'ID कॉपी करें' : 'Copy ID'}
-            </button>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button type="button" className="btn-secondary" onClick={() => navigator.clipboard?.writeText(patientId)}>
+                <Copy size={14} /> {lang === 'hi' ? 'ID कॉपी करें' : 'Copy ID'}
+              </button>
+              <PreviousHistoryButton
+                languageOverride={lang}
+                onClick={() => {
+                  setHistoryOpen(true)
+                  if (!myAppointments.length && !myTestBookings.length && !myAdmissions.length) {
+                    void loadMyCare().catch(() => {})
+                  }
+                }}
+              />
+            </div>
           </section>
 
           {dashboard.upcomingAppointment && (
@@ -1277,6 +1335,51 @@ export default function PatientPortal() {
             {hospital.address && <span><MapPin size={16} />{hospital.address}</span>}
             {hospital.email && <a href={`mailto:${hospital.email}`}>{hospital.email}</a>}
           </section>
+          <PreviousHistoryDrawer
+            isOpen={historyOpen}
+            onClose={() => setHistoryOpen(false)}
+            role="patient"
+            languageOverride={lang}
+            onNavigate={(nav) => openService(nav)}
+            customItems={[
+              ...(myAppointments || []).map((a) => ({
+                id: a.appointmentId,
+                title: 'appointment.create',
+                subtitle: `${a.doctor?.fullName || t.doctors} · ${a.appointmentId}`,
+                status: a.bookingStatus || 'confirmed',
+                timestamp: a.appointmentDate || a.createdAt,
+                targetNav: 'my-care',
+                recordId: a.appointmentId,
+              })),
+              ...(myTestBookings || []).map((tb) => ({
+                id: tb.bookingId,
+                title: tb.reportStatus === 'published' ? 'lab.report.publish' : 'portal.test_booking.create',
+                subtitle: `${tb.bookingId} · ${(tb.items || []).map((i) => i.name).join(', ')}`,
+                status: tb.bookingStatus || 'pending',
+                timestamp: tb.reportPublishedAt || tb.createdAt,
+                targetNav: 'my-care',
+                recordId: tb.bookingId,
+              })),
+              ...(myAdmissions || []).map((adm) => ({
+                id: adm.admissionId,
+                title: 'portal.admission.request',
+                subtitle: `${adm.admissionId} · ${adm.preferredCategory || ''}`,
+                status: adm.status || 'pending',
+                timestamp: adm.createdAt,
+                targetNav: 'my-care',
+                recordId: adm.admissionId,
+              })),
+              ...(myPayments || []).map((pay) => ({
+                id: pay.paymentId,
+                title: 'payment.record',
+                subtitle: `${pay.paymentId} · ₹${((pay.amountPaise || 0) / 100).toFixed(2)}`,
+                status: pay.status || 'captured',
+                timestamp: pay.capturedAt || pay.createdAt,
+                targetNav: 'payments',
+                recordId: pay.paymentId,
+              })),
+            ].sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0))}
+          />
         </>
       )}
 

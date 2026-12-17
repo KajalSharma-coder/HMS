@@ -13,7 +13,7 @@ import {
 import { useCustomization } from '../../customization/useCustomization'
 import { formatCurrency, formatDateTime, formatNumber } from '../../i18n/messages'
 import { RoleDashboardContent } from './RoleDashboards'
-import { PreviousHistoryPanel } from '../ui/PreviousHistoryPanel'
+import { PreviousHistoryButton, PreviousHistoryDrawer } from '../ui/PreviousHistoryPanel'
 import './DashboardHome.css'
 
 const DEDICATED_ROLES = new Set([
@@ -32,6 +32,7 @@ export default function DashboardHome({ user, stats, loading, error, onRetry, on
   const { t } = useCustomization()
   const timezone = user?.hospital?.settings?.timezone || 'Asia/Kolkata'
   const [today] = useState(() => formatDateTime(new Date(), language, timezone, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   const allowed = (permission) => user?.role === 'super_admin' || user?.permissions?.includes('*') || user?.permissions?.includes(permission)
   const moduleEnabled = (moduleKey) => !moduleKey || user?.hospital?.modules?.[moduleKey] !== false
@@ -66,7 +67,10 @@ export default function DashboardHome({ user, stats, loading, error, onRetry, on
       {/* 1. Hospital Overview */}
       <header className="hd-overview-bar">
         <h1>{user?.hospital?.name || t('Hospital overview')}</h1>
-        <span className="hd-date">{today}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span className="hd-date">{today}</span>
+          <PreviousHistoryButton onClick={() => setHistoryOpen(true)} />
+        </div>
       </header>
 
       {error && (
@@ -76,7 +80,9 @@ export default function DashboardHome({ user, stats, loading, error, onRetry, on
         </div>
       )}
 
-      <PreviousHistoryPanel
+      <PreviousHistoryDrawer
+        isOpen={historyOpen}
+        onClose={() => setHistoryOpen(false)}
         role={user?.role}
         hospitalId={user?.hospital?._id || user?.hospital?.id}
         onNavigate={onNavigate}

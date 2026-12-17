@@ -4,6 +4,7 @@ import api from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
 import { translate } from '../../i18n/messages'
 import { PushNotificationsControl } from '../PushNotificationsControl'
+import { PreviousHistoryButton, PreviousHistoryDrawer } from '../ui/PreviousHistoryPanel'
 import './WorkspaceModules.css'
 
 const t = (key, values) => translate(document.documentElement.lang, key, values)
@@ -25,6 +26,7 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
   const [attCorrectTarget, setAttCorrectTarget] = useState(null)
   const [attCorrectForm, setAttCorrectForm] = useState({ status: 'present', reason: '' })
   const [loading, setLoading] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -384,7 +386,7 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
                           : t('Ready for check-in')}
                     </small>
                   </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     {!checkedIn && (
                       <button type="button" className="primary-btn" onClick={checkIn}>{t('Check in')}</button>
                     )}
@@ -392,6 +394,7 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
                       <button type="button" className="primary-btn" onClick={checkOut}>{t('Check out')}</button>
                     )}
                     {checkedOut && <span className="hd-status confirmed">{t('Completed')}</span>}
+                    <PreviousHistoryButton onClick={() => setHistoryOpen(true)} />
                   </div>
                 </>
               )
@@ -535,22 +538,18 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
               </div>
             )}
 
-            <h4 style={{ margin: '10px 0 0' }}>{t('Previous Work History')}</h4>
-            {(workspace.previousWorkHistory || []).length === 0 ? (
-              <p className="hd-empty">{t('No previous duty history.')}</p>
-            ) : (
-              <div className="hd-list">
-                {(workspace.previousWorkHistory || []).slice(0, 6).map((d) => (
-                  <div key={d._id} className="hd-appt-row">
-                    <div className="hd-appt-main">
-                      <b>{d.date} · {d.shift?.name || 'Shift'}</b>
-                      <small>{d.department?.name || d.wardCategory || 'General'}</small>
-                    </div>
-                    <span className="hd-status confirmed">{d.status}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+            <PreviousHistoryDrawer
+              isOpen={historyOpen}
+              onClose={() => setHistoryOpen(false)}
+              role="employee"
+              customItems={(workspace.previousWorkHistory || []).map((d) => ({
+                id: d._id,
+                title: `${d.shift?.name || t('Shift')} (${d.date})`,
+                subtitle: d.department?.name || d.wardCategory || t('General'),
+                status: d.status || 'completed',
+                timestamp: d.startAt || d.createdAt || `${d.date}T00:00:00Z`,
+              }))}
+            />
 
             {user?.role !== 'hospital_admin' && (
               <>

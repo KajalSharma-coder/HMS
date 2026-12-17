@@ -21,7 +21,7 @@ import { ConfirmDialog } from './components/ui/ConfirmDialog'
 import { PushNotificationsControl } from './components/PushNotificationsControl'
 import { subscribeDashboardInvalidation } from './utils/dashboardRefresh'
 import { unsubscribeCurrentDevice } from './utils/webPush'
-import { PreviousHistoryPanel } from './components/ui/PreviousHistoryPanel'
+import { PreviousHistoryButton, PreviousHistoryDrawer } from './components/ui/PreviousHistoryPanel'
 import './App.css'
 import './components/admin/WorkspaceModules.css'
 import './customization/customization.css'
@@ -889,6 +889,7 @@ function SuperAdminOverview({ language = 'en', onOpenHospitals }) {
   const [hospitals, setHospitals] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   const load = async () => {
     setLoading(true)
@@ -924,9 +925,12 @@ function SuperAdminOverview({ language = 'en', onOpenHospitals }) {
           <h1>{t('Platform overview')}</h1>
           <p>{t('Monitor tenant hospitals and platform administrators.')}</p>
         </div>
-        <button className="primary-btn create-hospital-btn" onClick={onOpenHospitals}>
-          <Plus size={16} /> {t('Manage hospitals')}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <PreviousHistoryButton onClick={() => setHistoryOpen(true)} />
+          <button className="primary-btn create-hospital-btn" onClick={onOpenHospitals}>
+            <Plus size={16} /> {t('Manage hospitals')}
+          </button>
+        </div>
       </div>
       {error && (
         <div className="dashboard-error" role="alert">
@@ -947,7 +951,12 @@ function SuperAdminOverview({ language = 'en', onOpenHospitals }) {
           </article>
         ))}
       </section>
-      <PreviousHistoryPanel role="super_admin" onNavigate={() => onOpenHospitals()} />
+      <PreviousHistoryDrawer
+        isOpen={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        role="super_admin"
+        onNavigate={() => onOpenHospitals()}
+      />
       <section className="panel hospitals-table-panel">
         <div className="hospital-list-header">
           <div>

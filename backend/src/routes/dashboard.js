@@ -396,9 +396,10 @@ router.get('/history', protect, requirePermission('dashboard:view'), async (req,
       total = count
       items = rows.map(r => ({
         id: String(r._id),
+        eventKey: r.action,
         title: r.action,
         subtitle: `${r.hospital?.name || 'Platform'} · ${r.actor?.name || 'System'}`,
-        status: 'recorded',
+        status: r.action?.includes('create') ? 'completed' : r.action?.includes('reset') ? 'confirmed' : 'recorded',
         timestamp: r.createdAt,
         targetNav: r.resource === 'User' ? 'Administrators' : 'Hospitals',
         recordId: r.resourceId || '',
@@ -587,7 +588,12 @@ router.get('/history', protect, requirePermission('dashboard:view'), async (req,
           }))
       } else {
         const AuditLog = require('../models/AuditLog')
-        const filter = { ...tenant, ...(dateRange ? { createdAt: dateRange } : {}), ...(re ? { $or: [{ action: re }, { resource: re }] } : {}) }
+        const filter = {
+          ...tenant,
+          action: { $nin: ['auth.login', 'auth.logout'] },
+          ...(dateRange ? { createdAt: dateRange } : {}),
+          ...(re ? { $or: [{ action: re }, { resource: re }] } : {}),
+        }
         const [rows, count] = await Promise.all([
           AuditLog.find(filter).populate('actor', 'name role').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
           AuditLog.countDocuments(filter),
@@ -595,11 +601,12 @@ router.get('/history', protect, requirePermission('dashboard:view'), async (req,
         total = count
         items = rows.map(r => ({
           id: String(r._id),
+          eventKey: r.action,
           title: r.action,
-          subtitle: `${r.actor?.name || 'Staff'} · ${r.resource || 'Operation'}`,
-          status: 'recorded',
+          subtitle: `${r.actor?.name || 'Staff'}${r.resource ? ` · ${r.resource}` : ''}`,
+          status: r.action?.includes('create') || r.action?.includes('complete') ? 'completed' : r.action?.includes('cancel') || r.action?.includes('reject') ? 'cancelled' : 'recorded',
           timestamp: r.createdAt,
-          targetNav: 'Dashboard',
+          targetNav: r.resource === 'Patient' ? 'Patients' : r.resource === 'Appointment' ? 'Appointments' : r.resource === 'Payment' ? 'Accounts' : r.resource === 'TestBooking' ? 'Laboratory' : 'Dashboard',
           recordId: r.resourceId || '',
         }))
       }
