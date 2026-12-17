@@ -139,7 +139,7 @@ export default function PublicWebsite({ page = 'home' }) {
             <h4>{lang === 'hi' ? 'पहुंच और सहायता' : 'Access & Support'}</h4>
             <ul className="pub-footer-links">
               <li><Link to="/login">{nav.login}</Link></li>
-              <li><a href="/#portal-access">{lang === 'hi' ? 'QR पेशेंट पोर्टल' : 'QR Patient Portal'}</a></li>
+              <li><Link to="/#portal-access">{lang === 'hi' ? 'QR पेशेंट पोर्टल' : 'QR Patient Portal'}</Link></li>
               <li><a href="mailto:support@digiskyit.com">support@digiskyit.com</a></li>
               <li><a href="tel:+919119115813">+91 9119115813</a></li>
             </ul>

@@ -43,6 +43,7 @@ const RoleManagementPage = lazy(() => import('./components/admin/RoleManagementP
 const AppointmentsPage = lazy(() => import('./components/admin/AppointmentsPage'))
 const PatientPortal = lazy(() => import('./components/PatientPortal'))
 const PublicWebsite = lazy(() => import('./components/public/PublicWebsite'))
+import ScrollToTop from './components/ui/ScrollToTop'
 const CustomizationPage = lazy(() => import('./components/admin/CustomizationPage'))
 const BrandingPage = lazy(() => import('./components/admin/BrandingPage'))
 const SystemStatusPanel = lazy(() => import('./components/admin/SystemStatusPanel'))
@@ -1013,6 +1014,7 @@ function SuperAdminOverview({ language = 'en', onOpenHospitals }) {
 function AppRoutes() {
   return (
     <Suspense fallback={<div className="loading-screen"><Activity size={26} /><span>Loading...</span></div>}>
+      <ScrollToTop />
       <Routes>
         <Route path="/" element={<PublicWebsite page="home" />} />
         <Route path="/privacy-policy" element={<PublicWebsite page="privacy" />} />
