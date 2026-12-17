@@ -59,3 +59,4 @@ Supported document types mapped via `releaseDocumentForWhatsApp(...)`:
 - **Lint (`npm.cmd run lint`):** `0` errors (`49` pre-existing warnings).
 - **Production Build (`npm.cmd run build`):** Succeeded cleanly.
 - **Real Meta Device Delivery:** Blocked/pending external Meta credentials, WABA phone number, and approved templates. See `META_WHATSAPP_CONFIGURATION_GUIDE.md` for activation steps.
+

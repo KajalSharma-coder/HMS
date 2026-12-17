@@ -81,3 +81,4 @@ META_GRAPH_API_VERSION=v23.0
 4. Trigger a single test event (e.g., finalize a prescription or publish a lab report) and verify:
    - Status transitions `Queued` → `Accepted by provider` (`sent`) → `Delivered` → `Read` via Meta webhook.
    - Real WhatsApp message arrives on the authorized test device.
+
