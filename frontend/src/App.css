@@ -747,30 +747,35 @@ html[data-mode="dark"] .lifecycle-admissions-admin .room-card,html[data-mode="da
 @media (max-width:640px){.ph-drawer{width:100vw;height:100dvh}.ph-drawer-head,.ph-drawer-filters,.ph-drawer-body,.ph-drawer-foot{padding-left:14px;padding-right:14px}.modal-panel,.modal-card{padding:16px;max-height:92dvh}}
 
 .apt-drawer-backdrop{position:fixed;inset:0;z-index:1080;background:rgba(15,23,42,.48);backdrop-filter:blur(2px);display:flex;justify-content:flex-end}
-.apt-drawer{width:min(780px,100vw);height:100vh;background:#fff;display:flex;flex-direction:column;box-shadow:-14px 0 42px rgba(15,23,42,.22);overflow:hidden}
-.apt-drawer-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 24px 14px;border-bottom:1px solid #e2e8f0;background:#fff;flex-shrink:0}
+.apt-drawer{width:min(740px,100vw);height:100vh;background:#fff;display:flex;flex-direction:column;box-shadow:-14px 0 42px rgba(15,23,42,.22);overflow:hidden}
+.apt-drawer-header{position:sticky;top:0;z-index:2;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 24px 14px;border-bottom:1px solid #e2e8f0;background:#fff;flex-shrink:0}
 .apt-drawer-header h2{margin:4px 0 6px;font-size:1.25rem;color:#0f172a}
 .apt-badges{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .apt-status-badge{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:.76rem;font-weight:600;background:#f1f5f9;color:#334155;border:1px solid #e2e8f0}
 .apt-status-badge.is-teal{background:#f0fdfa;color:#0f766e;border-color:#99f6e4}
 .apt-status-badge.is-amber{background:#fffbeb;color:#b45309;border-color:#fde68a}
 .apt-status-badge.is-red{background:#fef2f2;color:#b91c1c;border-color:#fecaca}
-.apt-drawer-body{flex:1;overflow-y:auto;overflow-x:hidden;padding:18px 24px;display:grid;gap:16px;align-content:start;background:#f8fafc}
-.apt-section{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;display:grid;gap:14px}
+.apt-drawer-body{flex:1;overflow-y:auto;overflow-x:hidden;padding:20px 24px;display:grid;gap:24px;align-content:start;background:#f8fafc}
+.apt-clinical-form{display:grid;gap:24px}
+.apt-section{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;display:grid;gap:16px}
 .apt-section-title{margin:0;padding-bottom:8px;border-bottom:1px solid #f1f5f9;font-size:.82rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#0f766e}
-.apt-info-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
-.apt-info-item{display:flex;flex-direction:column;gap:2px;min-width:0}
+.apt-info-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.apt-info-item{display:flex;flex-direction:column;gap:3px;min-width:0}
 .apt-info-item small{font-size:.75rem;color:#64748b;font-weight:600}
 .apt-info-item span{font-size:.9rem;color:#0f172a;font-weight:500;word-break:break-word}
-.apt-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
-.apt-vitals-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
-.apt-field{display:flex;flex-direction:column;gap:5px;font-size:.83rem;font-weight:600;color:#334155;min-width:0}
+.apt-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.apt-vitals-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px}
+.apt-field{display:flex;flex-direction:column;gap:6px;font-size:.83rem;font-weight:600;color:#334155;min-width:0;margin:0}
 .apt-field.full{grid-column:1 / -1}
-.apt-field input,.apt-field select{height:40px;padding:8px 11px;border:1px solid #cbd5e1;border-radius:8px;font-size:.9rem;width:100%;box-sizing:border-box;background:#fff;color:#0f172a}
-.apt-field textarea{min-height:76px;padding:9px 11px;border:1px solid #cbd5e1;border-radius:8px;font-size:.9rem;width:100%;box-sizing:border-box;resize:vertical;font-family:inherit;color:#0f172a}
+.apt-field input:not([type="checkbox"]):not([type="radio"]),.apt-field select{height:40px;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:.9rem;width:100%;min-width:0;box-sizing:border-box;background:#fff;color:#0f172a}
+.apt-field textarea{min-height:84px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:.9rem;width:100%;min-width:0;box-sizing:border-box;resize:vertical;font-family:inherit;color:#0f172a;line-height:1.45}
 .apt-field input:disabled,.apt-field select:disabled,.apt-field textarea:disabled{background:#f8fafc;color:#475569;cursor:not-allowed}
-.apt-quick-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.apt-drawer-footer{flex-shrink:0;border-top:1px solid #e2e8f0;padding:12px 24px;background:#fff;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
-.apt-footer-group{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.apt-quick-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.apt-reschedule-panel{padding-top:12px;border-top:1px solid #f1f5f9}
+.apt-drawer-footer{position:sticky;bottom:0;z-index:2;flex-shrink:0;border-top:1px solid #e2e8f0;padding:14px 24px;background:#fff;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center}
+.apt-footer-group{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.apt-drawer .primary-btn,.apt-drawer .btn-secondary,.apt-btn-danger{width:auto;height:38px;min-height:38px;padding:0 15px;border-radius:9px;font-size:.86rem;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;box-sizing:border-box}
+.apt-btn-danger{border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;cursor:pointer}
+.apt-btn-danger:hover{background:#fee2e2;border-color:#fca5a5}
 @media (max-width:768px){.apt-drawer{width:100vw;height:100dvh}.apt-vitals-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.apt-drawer-header,.apt-drawer-body,.apt-drawer-footer{padding-left:16px;padding-right:16px}}
-@media (max-width:640px){.apt-grid-2,.apt-info-grid{grid-template-columns:1fr}.apt-vitals-grid{grid-template-columns:1fr}}
+@media (max-width:640px){.apt-grid-2,.apt-info-grid{grid-template-columns:1fr}.apt-vitals-grid{grid-template-columns:1fr}.apt-drawer-footer{flex-direction:column;align-items:stretch}.apt-footer-group{justify-content:flex-start}}

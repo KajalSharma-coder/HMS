@@ -2521,6 +2521,11 @@ Object.assign(messages.hi, {
   'Sample Collected': 'नमूना एकत्रित',
   'In Consultation': 'परामर्श में',
   'No Show': 'उपस्थित नहीं',
+  'Diagnosis and Treatment': 'निदान और उपचार',
+  'Clinical Notes': 'चिकित्सीय नोट्स',
+  'Follow-up Details': 'फॉलो-अप विवरण',
+  'Appointment Management Actions': 'अपॉइंटमेंट प्रबंधन कार्य',
+  'Confirm reschedule': 'पुनर्निर्धारण की पुष्टि करें',
 })
 Object.assign(messages.en, {
   'Save the doctor first, or enter an HTTPS image URL now and upload from device on edit.': 'Save the doctor first, or enter an HTTPS image URL now and upload from device on edit.',
@@ -2554,4 +2559,9 @@ Object.assign(messages.en, {
   'Sample Collected': 'Sample Collected',
   'In Consultation': 'In Consultation',
   'No Show': 'No Show',
+  'Diagnosis and Treatment': 'Diagnosis and Treatment',
+  'Clinical Notes': 'Clinical Notes',
+  'Follow-up Details': 'Follow-up Details',
+  'Appointment Management Actions': 'Appointment Management Actions',
+  'Confirm reschedule': 'Confirm reschedule',
 })

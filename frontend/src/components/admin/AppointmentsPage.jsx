@@ -62,6 +62,7 @@ export default function AppointmentsPage({
   const [manual, setManual] = useState({ patientId: '', doctorId: '', date: todayIso, slotStart: '09:00', appointmentType: 'scheduled', autoCheckIn: false })
   const [manualOpen, setManualOpen] = useState(Boolean(initialOpenCreate))
   const [reschedule, setReschedule] = useState({ date: '', slotStart: '' })
+  const [rescheduleOpen, setRescheduleOpen] = useState(false)
   const [clinical, setClinical] = useState(blankClinical)
   const [savingClinical, setSavingClinical] = useState(false)
   const [amendOpen, setAmendOpen] = useState(false)
@@ -114,6 +115,7 @@ export default function AppointmentsPage({
     setHistoryData(null)
     setAmendOpen(false)
     setAmendReason('')
+    setRescheduleOpen(false)
     setSelectedTestCodes([])
     setClinical({
       visitType: a.visitType || '',
@@ -631,7 +633,7 @@ export default function AppointmentsPage({
                     </div>
                   )}
 
-                  <form id="clinical-consultation-form" style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); void saveClinical(amendOpen ? 'amend' : 'draft') }}>
+                  <form id="clinical-consultation-form" className="apt-clinical-form" onSubmit={(e) => { e.preventDefault(); void saveClinical(amendOpen ? 'amend' : 'draft') }}>
                     <section className="apt-section">
                       <h3 className="apt-section-title">{t('Vital Signs')}</h3>
                       <div className="apt-vitals-grid">
@@ -646,9 +648,6 @@ export default function AppointmentsPage({
                     <section className="apt-section">
                       <h3 className="apt-section-title">{t('Clinical Information')}</h3>
                       <div className="apt-grid-2">
-                        {amendOpen && (
-                          <label className="apt-field full">{t('Amendment reason (required)')}<input required minLength={3} placeholder={t('Reason for clinical amendment')} value={amendReason} onChange={(e) => setAmendReason(e.target.value)} /></label>
-                        )}
                         <label className="apt-field">{t('Visit type')}
                           <select disabled={clinicalLocked} value={clinical.visitType} onChange={(e) => setClinical({ ...clinical, visitType: e.target.value })}>
                             <option value="">{t('Select visit type')}</option>
@@ -672,15 +671,36 @@ export default function AppointmentsPage({
                             <label className="apt-field">{t('Anesthesia type')}<input disabled={clinicalLocked} value={clinical.conditionalDetails?.anesthesiaType || ''} onChange={(e) => setClinical({ ...clinical, conditionalDetails: { ...clinical.conditionalDetails, anesthesiaType: e.target.value } })} /></label>
                           </>
                         )}
-                        <label className="apt-field">{t('Chief complaints')}<input disabled={clinicalLocked} value={clinical.chiefComplaints} onChange={(e) => setClinical({ ...clinical, chiefComplaints: e.target.value })} /></label>
                         <label className="apt-field">{t('Medical condition / disease')}<input disabled={clinicalLocked} value={clinical.medicalCondition} onChange={(e) => setClinical({ ...clinical, medicalCondition: e.target.value })} /></label>
+                        <label className="apt-field full">{t('Chief complaints')}<textarea disabled={clinicalLocked} rows="2" value={clinical.chiefComplaints} onChange={(e) => setClinical({ ...clinical, chiefComplaints: e.target.value })} /></label>
                         <label className="apt-field full">{t('Symptoms')}<textarea disabled={clinicalLocked} rows="2" value={clinical.symptoms} onChange={(e) => setClinical({ ...clinical, symptoms: e.target.value })} /></label>
                         <label className="apt-field full">{t('Examination findings')}<textarea disabled={clinicalLocked} rows="2" value={clinical.examinationFindings} onChange={(e) => setClinical({ ...clinical, examinationFindings: e.target.value })} /></label>
+                      </div>
+                    </section>
+
+                    <section className="apt-section">
+                      <h3 className="apt-section-title">{t('Diagnosis and Treatment')}</h3>
+                      <div className="apt-grid-2">
+                        {amendOpen && (
+                          <label className="apt-field full">{t('Amendment reason (required)')}<input required minLength={3} placeholder={t('Reason for clinical amendment')} value={amendReason} onChange={(e) => setAmendReason(e.target.value)} /></label>
+                        )}
                         <label className="apt-field full">{t('Diagnosis')}<input disabled={clinicalLocked} value={clinical.diagnosis} onChange={(e) => setClinical({ ...clinical, diagnosis: e.target.value })} /></label>
-                        <label className="apt-field full">{t('Treatment details')}<textarea disabled={clinicalLocked} rows="2" value={clinical.treatmentDetails} onChange={(e) => setClinical({ ...clinical, treatmentDetails: e.target.value })} /></label>
-                        <label className="apt-field full">{t('Clinical notes')}<textarea disabled={clinicalLocked} rows="2" value={clinical.clinicalNotes} onChange={(e) => setClinical({ ...clinical, clinicalNotes: e.target.value })} /></label>
+                        <label className="apt-field full">{t('Treatment details')}<textarea disabled={clinicalLocked} rows="3" value={clinical.treatmentDetails} onChange={(e) => setClinical({ ...clinical, treatmentDetails: e.target.value })} /></label>
+                      </div>
+                    </section>
+
+                    <section className="apt-section">
+                      <h3 className="apt-section-title">{t('Clinical Notes')}</h3>
+                      <div className="apt-grid-2">
+                        <label className="apt-field full">{t('Clinical notes')}<textarea disabled={clinicalLocked} rows="3" value={clinical.clinicalNotes} onChange={(e) => setClinical({ ...clinical, clinicalNotes: e.target.value })} /></label>
+                      </div>
+                    </section>
+
+                    <section className="apt-section">
+                      <h3 className="apt-section-title">{t('Follow-up Details')}</h3>
+                      <div className="apt-grid-2">
                         <label className="apt-field">{t('Follow-up date')}<input disabled={clinicalLocked} type="date" min={todayIso} value={clinical.followUpDate} onChange={(e) => setClinical({ ...clinical, followUpDate: e.target.value })} /></label>
-                        <label className="apt-field">{t('Follow-up instructions')}<input disabled={clinicalLocked} value={clinical.followUpInstructions} onChange={(e) => setClinical({ ...clinical, followUpInstructions: e.target.value })} /></label>
+                        <label className="apt-field full">{t('Follow-up instructions')}<textarea disabled={clinicalLocked} rows="2" value={clinical.followUpInstructions} onChange={(e) => setClinical({ ...clinical, followUpInstructions: e.target.value })} /></label>
                       </div>
                     </section>
                   </form>
@@ -795,14 +815,31 @@ export default function AppointmentsPage({
 
               {['pending', 'confirmed'].includes(selected.bookingStatus) && (
                 <section className="apt-section">
-                  <h3 className="apt-section-title">{t('Reschedule Appointment')}</h3>
-                  <form className="apt-grid-2" onSubmit={saveReschedule}>
-                    <label className="apt-field">{t('Reschedule date')}<input required type="date" min={todayIso} aria-label={t('Reschedule date')} value={reschedule.date} onChange={(e) => setReschedule({ ...reschedule, date: e.target.value })} /></label>
-                    <label className="apt-field">{t('Reschedule time')}<input required type="time" aria-label={t('Reschedule time')} value={reschedule.slotStart} onChange={(e) => setReschedule({ ...reschedule, slotStart: e.target.value })} /></label>
-                    <div className="apt-field full">
-                      <button className="btn-secondary">{t('Reschedule')}</button>
-                    </div>
-                  </form>
+                  <h3 className="apt-section-title">{t('Appointment Management Actions')}</h3>
+                  <div className="apt-quick-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setRescheduleOpen((prev) => !prev)}
+                    >
+                      {t('Reschedule')}
+                    </button>
+                    <button type="button" className="apt-btn-danger" onClick={() => changeStatus(selected, 'cancelled')}>{t('Cancel')}</button>
+                    <button type="button" className="btn-secondary" onClick={() => changeStatus(selected, 'no_show')}>{t('No show')}</button>
+                    <button type="button" className="primary-btn" onClick={() => changeStatus(selected, 'completed')}>{t('Complete')}</button>
+                  </div>
+                  {rescheduleOpen && (
+                    <form className="apt-grid-2 apt-reschedule-panel" onSubmit={saveReschedule}>
+                      <label className="apt-field">{t('Reschedule date')}<input required type="date" min={todayIso} aria-label={t('Reschedule date')} value={reschedule.date} onChange={(e) => setReschedule({ ...reschedule, date: e.target.value })} /></label>
+                      <label className="apt-field">{t('Reschedule time')}<input required type="time" aria-label={t('Reschedule time')} value={reschedule.slotStart} onChange={(e) => setReschedule({ ...reschedule, slotStart: e.target.value })} /></label>
+                      <div className="apt-field full">
+                        <div className="apt-quick-actions">
+                          <button type="submit" className="primary-btn">{t('Confirm reschedule')}</button>
+                          <button type="button" className="btn-secondary" onClick={() => setRescheduleOpen(false)}>{t('Cancel')}</button>
+                        </div>
+                      </div>
+                    </form>
+                  )}
                 </section>
               )}
             </div>
@@ -830,12 +867,14 @@ export default function AppointmentsPage({
                 )}
               </div>
               <div className="apt-footer-group">
-                {['pending', 'confirmed'].includes(selected.bookingStatus) && (
+                {['pending', 'confirmed'].includes(selected.bookingStatus) ? (
                   <>
-                    <button type="button" className="hospital-action deactivate" onClick={() => changeStatus(selected, 'cancelled')}>{t('Cancel')}</button>
+                    <button type="button" className="apt-btn-danger" onClick={() => changeStatus(selected, 'cancelled')}>{t('Cancel')}</button>
                     <button type="button" className="btn-secondary" onClick={() => changeStatus(selected, 'no_show')}>{t('No show')}</button>
                     <button type="button" className="primary-btn" onClick={() => changeStatus(selected, 'completed')}>{t('Complete')}</button>
                   </>
+                ) : (
+                  <button type="button" className="btn-secondary" onClick={() => setSelected(null)}>{t('Close')}</button>
                 )}
               </div>
             </footer>
