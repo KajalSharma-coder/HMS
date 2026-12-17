@@ -155,7 +155,7 @@ export default function PublicWebsite({ page = 'home' }) {
           </div>
         </div>
         <div className="pub-footer-bottom">
-          <span>© {YEAR} Careflow HMS · Sole Proprietorship (Proprietor: Deepak Dixit) · GSTIN: 08BZHPD6066J1Z4</span>
+          <span>© {YEAR} Careflow HMS</span>
           <span>
             {lang === 'hi'
               ? '23, प्रथम तल, गजानंद क्लॉथ्स मार्केट, श्योपुर रोड, प्रताप नगर, जयपुर, राजस्थान – 302033, भारत'

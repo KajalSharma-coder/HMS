@@ -24,7 +24,7 @@ const NAV_LINKS_HTML = `
 
 const FOOTER_HTML = `
   <footer>
-    <p>Careflow HMS · Sole Proprietorship (Proprietor: Deepak Dixit) · GSTIN: 08BZHPD6066J1Z4 · <a href="mailto:info@digiskyit.com">info@digiskyit.com</a> · <a href="mailto:support@digiskyit.com">support@digiskyit.com</a> · <a href="tel:+919119115813">+91 9119115813</a></p>
+    <p>Careflow HMS · <a href="mailto:info@digiskyit.com">info@digiskyit.com</a> · <a href="mailto:support@digiskyit.com">support@digiskyit.com</a> · <a href="tel:+919119115813">+91 9119115813</a></p>
     <p>23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India</p>
     <p>Careflow HMS provides hospital management software; medical services are delivered independently by participating hospitals.</p>
     <p>
