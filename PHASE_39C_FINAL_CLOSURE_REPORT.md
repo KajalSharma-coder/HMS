@@ -51,3 +51,4 @@ During verification, three real defects were discovered and fixed:
 1. **Render Auto-Deploy:** After pushing this commit to `origin main`, Render will deploy the new build; verify `https://hms-1ddd.onrender.com/api/v1/health/ready` returns the new `commit` SHA.
 2. **Meta WhatsApp Cloud API:** Remains intentionally inactive until `META_WHATSAPP_TOKEN`, `META_WHATSAPP_PHONE_NUMBER_ID`, `META_WHATSAPP_ANNOUNCEMENT_TEMPLATE_NAME`, `META_WHATSAPP_APP_SECRET`, and `META_WEBHOOK_VERIFY_TOKEN` are provisioned (see `WHATSAPP_CONFIGURATION_GUIDE.md`).
 3. **Razorpay Live Mode:** Kept strictly in Test Mode as required.
+
