@@ -79,9 +79,7 @@
 }
 
 .pub-brand > span:last-child {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
+  display: inline-block;
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -737,11 +735,11 @@
   max-width: 320px;
 }
 
-.pub-footer-links h4 {
-  margin: 0 0 14px;
-  font-size: 0.82rem;
+.pub-footer-inner h4 {
+  margin: 0 0 16px;
+  font-size: 0.78rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--pub-mint);
 }
