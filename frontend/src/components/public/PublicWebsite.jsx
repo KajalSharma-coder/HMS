@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Activity,
+  ArrowRight,
   BedDouble,
+  Briefcase,
   Building2,
   CalendarDays,
   CheckCircle2,
@@ -10,14 +12,19 @@ import {
   ClipboardList,
   CreditCard,
   FileText,
+  Globe,
+  HeartPulse,
   Languages,
   Lock,
   Mail,
   Menu,
+  Package,
   Pill,
   QrCode,
   ShieldCheck,
   Stethoscope,
+  UserCheck,
+  Users,
   X,
 } from 'lucide-react'
 import { useAuth } from '../../hooks/useAuth'
@@ -148,6 +155,9 @@ export default function PublicWebsite({ page = 'home' }) {
             <Link to="/about" className={page === 'about' ? 'active' : ''} onClick={() => setMenuOpen(false)}>{nav.about}</Link>
             <Link to="/contact" className={page === 'contact' ? 'active' : ''} onClick={() => setMenuOpen(false)}>{nav.contact}</Link>
             <Link to="/privacy-policy" className={page === 'privacy' ? 'active' : ''} onClick={() => setMenuOpen(false)}>{nav.privacy}</Link>
+            <Link to={isAuthenticated ? '/dashboard' : '/login'} className="pub-nav-login" onClick={() => setMenuOpen(false)}>
+              {isAuthenticated ? nav.dashboard : nav.login}
+            </Link>
           </nav>
 
           <div className="pub-header-actions">
@@ -155,6 +165,10 @@ export default function PublicWebsite({ page = 'home' }) {
               <Languages size={15} />
               <span>{lang === 'hi' ? 'English' : 'हिन्दी'}</span>
             </button>
+            <a href="/#access-portals" className="pub-portal-link">
+              <QrCode size={15} />
+              <span>{lang === 'hi' ? 'पेशेंट पोर्टल' : 'Patient Portal'}</span>
+            </a>
             <Link to={isAuthenticated ? '/dashboard' : '/login'} className="pub-login-btn">
               <span>{isAuthenticated ? nav.dashboard : nav.login}</span>
               <ChevronRight size={15} />
@@ -226,8 +240,67 @@ export default function PublicWebsite({ page = 'home' }) {
   )
 }
 
+const HOME_MODULES = {
+  en: [
+    { icon: Users, title: 'Patient Management', desc: 'Unique hospital-scoped Patient IDs, search, demographics, and longitudinal clinical history.' },
+    { icon: CalendarDays, title: 'Appointments', desc: 'Walk-in and scheduled bookings, OPD token queues, check-in, and revisit scheduling.', blue: true },
+    { icon: ClipboardList, title: 'Laboratory', desc: 'Catalog test orders, sample tracking, barcode labels, verification, and PDF report publishing.' },
+    { icon: BedDouble, title: 'Admissions & Discharge', desc: 'Ward and bed allocation, clinical clearances, progress tracking, and itemized discharge billing.', blue: true },
+    { icon: Pill, title: 'Pharmacy', desc: 'Finalized doctor prescriptions linked to FEFO dispensing, returns, and pharmacy billing.' },
+    { icon: Package, title: 'Inventory', desc: 'Medicine and general stock batches, low-stock alerts, suppliers, stock requests, and purchase orders.', blue: true },
+    { icon: CreditCard, title: 'Accounts & Billing', desc: 'Server-calculated INR billing, invoices, Razorpay Test Mode checkout, and ledger auditability.' },
+    { icon: UserCheck, title: 'HR & Duty Roster', desc: 'Employee onboarding, department staffing, weekly shift rosters, attendance, and leave approvals.', blue: true },
+    { icon: Briefcase, title: 'My Workspace', desc: 'Staff check-in/out, personal shift schedule, attendance logs, leave requests, and assigned tasks.' },
+    { icon: QrCode, title: 'Patient Portal', desc: 'Hospital QR entry for email OTP registration, password login, My Care records, and online payments.', blue: true },
+  ],
+  hi: [
+    { icon: Users, title: 'रोगी प्रबंधन', desc: 'अद्वितीय अस्पताल-आधारित रोगी ID, खोज, विवरण और संपूर्ण क्लिनिकल इतिहास।' },
+    { icon: CalendarDays, title: 'अपॉइंटमेंट और कतार', desc: 'वॉक-इन व शेड्यूल बुकिंग, OPD टोकन कतार, चेक-इन और रीविज़िट प्रबंधन।', blue: true },
+    { icon: ClipboardList, title: 'प्रयोगशाला (लैब)', desc: 'कैटलॉग टेस्ट ऑर्डर, सैंपल ट्रैकिंग, रिपोर्ट सत्यापन और PDF रिपोर्ट प्रकाशन।' },
+    { icon: BedDouble, title: 'भर्ती और डिस्चार्ज', desc: 'वार्ड व बेड आवंटन, क्लिनिकल स्वीकृति, प्रगति ट्रैकिंग और आइटमाइज्ड डिस्चार्ज बिलिंग।', blue: true },
+    { icon: Pill, title: 'फार्मेसी', desc: 'डॉक्टर के फाइनल प्रिस्क्रिप्शन से जुड़ी FEFO डिस्पेंसिंग, रिटर्न और बिलिंग।' },
+    { icon: Package, title: 'इन्वेंटरी', desc: 'दवा व सामान्य स्टॉक बैच, कम स्टॉक अलर्ट, सप्लायर और परचेज ऑर्डर।', blue: true },
+    { icon: CreditCard, title: 'अकाउंट्स और बिलिंग', desc: 'सर्वर-सत्यापित INR बिलिंग, इनवॉइस, भुगतान गेटवे और लेजर ऑडिट।' },
+    { icon: UserCheck, title: 'HR और ड्यूटी रोस्टर', desc: 'स्टाफ ऑनबोर्डिंग, विभाग आवंटन, साप्ताहिक शिफ्ट रोस्टर, उपस्थिति और अवकाश।' },
+    { icon: Briefcase, title: 'माय वर्कस्पेस', desc: 'कर्मचारी चेक-इन/आउट, व्यक्तिगत शिफ्ट, उपस्थिति इतिहास और सौंपे गए कार्य।' },
+    { icon: QrCode, title: 'पेशेंट पोर्टल', desc: 'ईमेल OTP पंजीकरण, पासवर्ड लॉगिन, माय केयर और ऑनलाइन भुगतान के लिए QR पोर्टल।', blue: true },
+  ],
+}
+
+const WORKFLOW_STEPS = {
+  en: ['Patient Registration', 'Appointment', 'Consultation', 'Lab & Pharmacy', 'Admission & Discharge', 'Billing & Receipts', 'Patient Portal'],
+  hi: ['रोगी पंजीकरण', 'अपॉइंटमेंट', 'डॉक्टर परामर्श', 'लैब और फार्मेसी', 'भर्ती व डिस्चार्ज', 'बिलिंग और रसीद', 'पेशेंट पोर्टल'],
+}
+
+const WHY_CHOOSE = {
+  en: [
+    { icon: Building2, title: 'Unified Platform', desc: 'Connects reception, doctors, lab, pharmacy, nursing, accounts, and HR without disconnected tools.' },
+    { icon: ShieldCheck, title: 'Role-Based Access', desc: 'Backend-enforced RBAC permissions and strict per-hospital tenant isolation.' },
+    { icon: Lock, title: 'Secure Authentication', desc: 'Bcrypt password hashing, HTTP-only cookies, and hashed email OTPs for registration and recovery.' },
+    { icon: QrCode, title: 'Patient-Friendly Portal', desc: 'Zero app download needed — patients scan the hospital QR to book, pay, and download reports.' },
+    { icon: Globe, title: 'Hindi + English Support', desc: 'Full bilingual interface across staff dashboards, patient portal, and transactional emails.' },
+    { icon: Activity, title: 'Responsive Design', desc: 'Clean, accessible layouts tuned for desktop workstations, tablets, and mobile phones.' },
+    { icon: HeartPulse, title: 'Operational Visibility', desc: 'Real-time database-backed queues, bed occupancy, stock alerts, and collections.' },
+    { icon: Stethoscope, title: 'Built for Hospital Workflows', desc: 'Designed around real Indian hospital processes from OPD tokens to discharge summaries.' },
+  ],
+  hi: [
+    { icon: Building2, title: 'एकीकृत प्लेटफॉर्म', desc: 'रिसेप्शन, डॉक्टर, लैब, फार्मेसी, नर्सिंग, अकाउंट्स और HR को एक सिस्टम में जोड़ता है।' },
+    { icon: ShieldCheck, title: 'भूमिका-आधारित सुरक्षा', desc: 'बैकएंड RBAC अनुमतियां और प्रत्येक अस्पताल के लिए पूर्ण डेटा आइसोलेशन।' },
+    { icon: Lock, title: 'सुरक्षित प्रमाणीकरण', desc: 'पासवर्ड हैशिंग, HTTP-only कुकीज़, और पंजीकरण व रिकवरी के लिए हैश्ड ईमेल OTP।' },
+    { icon: QrCode, title: 'सरल पेशेंट पोर्टल', desc: 'बिना ऐप डाउनलोड किए QR स्कैन से बुकिंग, भुगतान और रिपोर्ट डाउनलोड।' },
+    { icon: Globe, title: 'हिंदी + अंग्रेज़ी भाषा', desc: 'स्टाफ डैशबोर्ड, पेशेंट पोर्टल और ईमेल सूचनाओं में पूर्ण द्विभाषी समर्थन।' },
+    { icon: Activity, title: 'रिस्पॉन्सिव डिज़ाइन', desc: 'डेस्कटॉप, टैबलेट और मोबाइल फोन पर सहज और स्पष्ट संचालन।' },
+    { icon: HeartPulse, title: 'रीयल-टाइम दृश्यता', desc: 'लाइव कतार, बेड उपलब्धता, स्टॉक अलर्ट और सत्यापित संग्रह।' },
+    { icon: Stethoscope, title: 'अस्पताल कार्यप्रणाली के अनुरूप', desc: 'OPD टोकन से लेकर डिस्चार्ज सारांश तक वास्तविक अस्पताल प्रक्रियाओं पर आधारित।' },
+  ],
+}
+
 function HomePage({ lang, nav, isAuthenticated }) {
-  const cards = FEATURES[lang]
+  const modules = HOME_MODULES[lang]
+  const flow = WORKFLOW_STEPS[lang]
+  const benefits = WHY_CHOOSE[lang]
+  const [previewTab, setPreviewTab] = useState('dashboard')
+
   return (
     <>
       <section className="pub-hero">
@@ -239,82 +312,249 @@ function HomePage({ lang, nav, isAuthenticated }) {
             </span>
             <h1>
               {lang === 'hi'
-                ? 'अस्पताल संचालन, क्लिनिकल वर्कफ़्लो और पेशेंट सेवाएं — एक सुरक्षित प्लेटफॉर्म पर'
-                : 'Hospital operations, clinical workflows, and patient access in one structured platform'}
+                ? 'स्मार्ट अस्पताल प्रबंधन, अब सरल और एकीकृत'
+                : 'Smart Hospital Management, Simplified'}
             </h1>
             <p>
               {lang === 'hi'
-                ? 'Careflow HMS अस्पतालों को अपॉइंटमेंट, ओपीडी कतार, लैब, फार्मेसी, इनपेशेंट नर्सिंग, बिलिंग और QR पेशेंट पोर्टल को अलग-अलग हॉस्पिटल-स्कोप्ड वर्कस्पेस में प्रबंधित करने में मदद करता है।'
-                : 'Careflow HMS helps hospitals run appointments, OPD queues, laboratory workflows, pharmacy dispensing, inpatient nursing, billing, and QR patient portals with strict per-hospital data isolation.'}
+                ? 'Careflow HMS रोगियों, अपॉइंटमेंट, बिलिंग, लैब, फार्मेसी, HR और क्लिनिकल वर्कफ़्लो को एक सुरक्षित मल्टी-हॉस्पिटल प्लेटफॉर्म में जोड़ता है।'
+                : 'Manage patients, appointments, billing, laboratory, pharmacy, HR, and inpatient care workflows in one unified, hospital-isolated software platform.'}
             </p>
             <div className="pub-cta-row">
               <Link to={isAuthenticated ? '/dashboard' : '/login'} className="pub-btn-primary">
                 <span>{isAuthenticated ? nav.dashboard : nav.login}</span>
                 <ChevronRight size={16} />
               </Link>
-              <Link to="/services" className="pub-btn-secondary">
-                <span>{nav.services}</span>
-              </Link>
+              <a href="#access-portals" className="pub-btn-secondary">
+                <QrCode size={16} />
+                <span>{lang === 'hi' ? 'पेशेंट पोर्टल' : 'Patient Portal'}</span>
+              </a>
+              <a href="#features" className="pub-btn-ghost">
+                <span>{lang === 'hi' ? 'विशेषताएं देखें' : 'Explore Features'}</span>
+              </a>
+            </div>
+            <div className="pub-trust-strip">
+              <span><CheckCircle2 size={14} /> {lang === 'hi' ? '10+ विभाग वर्कस्पेस' : '10+ Role Workspaces'}</span>
+              <span><CheckCircle2 size={14} /> {lang === 'hi' ? 'अंग्रेज़ी और हिन्दी' : 'English & Hindi'}</span>
+              <span><CheckCircle2 size={14} /> {lang === 'hi' ? 'टेनेंट-आधारित डेटा अलगाव' : 'Per-Hospital Data Isolation'}</span>
             </div>
           </div>
 
-          <aside className="pub-hero-card">
-            <h3>{lang === 'hi' ? 'मुख्य सुरक्षा और प्लेटफॉर्म सिद्धांत' : 'Platform Security & Architecture'}</h3>
-            <ul className="pub-checklist">
-              <li>
-                <CheckCircle2 size={17} />
-                <span>
-                  {lang === 'hi'
-                    ? 'प्रत्येक अस्पताल के लिए पृथक डेटा आइसोलेशन और भूमिका-आधारित एक्सेस कंट्रोल (RBAC)।'
-                    : 'Strict hospital-scoped tenant isolation and role-based access control (RBAC).'}
-                </span>
-              </li>
-              <li>
-                <CheckCircle2 size={17} />
-                <span>
-                  {lang === 'hi'
-                    ? 'रोगी पंजीकरण और पासवर्ड रिकवरी के लिए Gmail API (gmail.send) के माध्यम से हैश्ड ईमेल OTP सत्यापन, तथा नियमित लॉगिन के लिए पासवर्ड सुरक्षा।'
-                    : 'Hashed, time-limited email OTP verification for patient registration and password recovery via Gmail API (gmail.send), with password-based routine login.'}
-                </span>
-              </li>
-              <li>
-                <CheckCircle2 size={17} />
-                <span>
-                  {lang === 'hi'
-                    ? 'सर्वर-सत्यापित बिलिंग, इनवॉइस रसीदें और अधिकृत भुगतान गेटवे एकीकरण।'
-                    : 'Server-verified billing calculations, immutable ledger records, and payment gateway integration.'}
-                </span>
-              </li>
-              <li>
-                <CheckCircle2 size={17} />
-                <span>
-                  {lang === 'hi'
-                    ? 'Careflow HMS सॉफ्टवेयर प्रदान करता है; चिकित्सा देखभाल अस्पतालों द्वारा दी जाती है।'
-                    : 'Careflow HMS provides software infrastructure; medical care is delivered independently by hospitals.'}
-                </span>
-              </li>
-            </ul>
+          <aside className="pub-hero-mockup" aria-label={lang === 'hi' ? 'उत्पाद झलक' : 'Product interface preview'}>
+            <div className="pub-mockup-bar">
+              <span className="pub-dot" /><span className="pub-dot" /><span className="pub-dot" />
+              <small>Careflow HMS · Hospital Operations</small>
+            </div>
+            <div className="pub-mockup-kpis">
+              <div><small>{lang === 'hi' ? 'आज के अपॉइंटमेंट' : "Today's Appointments"}</small><strong>42</strong></div>
+              <div><small>{lang === 'hi' ? 'उपलब्ध बेड' : 'Available Beds'}</small><strong>18</strong></div>
+              <div><small>{lang === 'hi' ? 'लैब रिपोर्ट तैयार' : 'Lab Reports Ready'}</small><strong>15</strong></div>
+            </div>
+            <div className="pub-mockup-list">
+              <div className="pub-mockup-row">
+                <span><b>OPD Queue</b> · Token #14 · Cardiology</span>
+                <span className="pub-pill teal">{lang === 'hi' ? 'परामर्श में' : 'In Consultation'}</span>
+              </div>
+              <div className="pub-mockup-row">
+                <span><b>Laboratory</b> · CBC &amp; Lipid Profile</span>
+                <span className="pub-pill blue">{lang === 'hi' ? 'सत्यापित' : 'Verified'}</span>
+              </div>
+              <div className="pub-mockup-row">
+                <span><b>QR Patient Portal</b> · Registration OTP &amp; My Care</span>
+                <span className="pub-pill teal">{lang === 'hi' ? 'सक्रिय' : 'Active'}</span>
+              </div>
+            </div>
           </aside>
         </div>
       </section>
 
-      <section className="pub-container">
+      <section id="features" className="pub-container">
         <div className="pub-section-head">
-          <h2>{lang === 'hi' ? 'अस्पताल विभागों के लिए एकीकृत मॉड्यूल' : 'Integrated Modules for Every Hospital Department'}</h2>
+          <h2>{lang === 'hi' ? 'अस्पताल के हर विभाग के लिए संपूर्ण मॉड्यूल' : 'Complete Capabilities for Every Hospital Department'}</h2>
           <p>
             {lang === 'hi'
-              ? 'डॉक्टर, रिसेप्शनिस्ट, लैब स्टाफ, फार्मासिस्ट, नर्सिंग टीम, वार्ड मैनेजर, अकाउंटेंट और एचआर के लिए समर्पित डैशबोर्ड।'
-              : 'Dedicated role-based workspaces for Doctors, Receptionists, Laboratory, Pharmacy, Nursing, Ward Management, Accounts, Inventory, and HR teams.'}
+              ? 'पंजीकरण से लेकर डिस्चार्ज और लेखा मिलान तक — प्रत्येक भूमिका के लिए स्पष्ट और व्यावहारिक कार्यक्षेत्र।'
+              : 'From front-desk registration to inpatient discharge and financial reconciliation, every team gets a focused workspace.'}
           </p>
         </div>
-        <div className="pub-grid-3">
-          {cards.map(({ icon: Icon, title, desc, blue }) => (
-            <article className="pub-card" key={title}>
+        <div className="pub-grid-modules">
+          {modules.map(({ icon: Icon, title, desc, blue }) => (
+            <article className="pub-card pub-card-hover" key={title}>
               <div className={`pub-card-icon ${blue ? 'blue' : ''}`}><Icon size={20} /></div>
               <h3>{title}</h3>
               <p>{desc}</p>
             </article>
           ))}
+        </div>
+      </section>
+
+      <section className="pub-band">
+        <div className="pub-container">
+          <div className="pub-section-head">
+            <h2>{lang === 'hi' ? 'Careflow HMS कैसे मदद करता है' : 'How Careflow HMS Helps Every Role'}</h2>
+            <p>
+              {lang === 'hi'
+                ? 'प्रशासकों, चिकित्सकों और रोगियों के लिए सरल दैनिक उपयोग के लिए निर्मित।'
+                : 'Built for everyday hospital clarity across administrators, clinical teams, and patients.'}
+            </p>
+          </div>
+          <div className="pub-grid-3">
+            <article className="pub-card">
+              <div className="pub-card-icon"><Building2 size={20} /></div>
+              <h3>{lang === 'hi' ? 'अस्पताल प्रशासक' : 'Hospital Admin'}</h3>
+              <p>
+                {lang === 'hi'
+                  ? 'विभागों, डॉक्टरों, भूमिकाओं, वार्ड शुल्क, ब्रांडिंग और दैनिक राजस्व व लंबित कार्यों की स्पष्ट निगरानी।'
+                  : 'Configure departments, staff roles, room charges, hospital branding, and monitor daily collections and queues.'}
+              </p>
+            </article>
+            <article className="pub-card">
+              <div className="pub-card-icon blue"><Stethoscope size={20} /></div>
+              <h3>{lang === 'hi' ? 'डॉक्टर और अस्पताल स्टाफ' : 'Doctors & Staff'}</h3>
+              <p>
+                {lang === 'hi'
+                  ? 'रोगी इतिहास, वाइटल्स, प्रिस्क्रिप्शन, लैब ऑर्डर, नर्सिंग MAR और शिफ्ट हैंडओवर एक ही स्थान पर।'
+                  : 'Access patient history, record vitals, finalize prescriptions, order lab tests, and manage nursing and pharmacy tasks.'}
+              </p>
+            </article>
+            <article className="pub-card">
+              <div className="pub-card-icon"><QrCode size={20} /></div>
+              <h3>{lang === 'hi' ? 'रोगी (Patients)' : 'Patients'}</h3>
+              <p>
+                {lang === 'hi'
+                  ? 'QR कोड स्कैन करके अपॉइंटमेंट व लैब टेस्ट बुक करें, सुरक्षित भुगतान करें और माय केयर में रिपोर्ट देखें।'
+                  : 'Scan the hospital QR to register with email OTP, book visits or lab tests, pay online, and download verified reports.'}
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section className="pub-container">
+        <div className="pub-section-head">
+          <h2>{lang === 'hi' ? 'एकीकृत अस्पताल कार्यप्रवाह' : 'Connected Hospital Workflow'}</h2>
+          <p>
+            {lang === 'hi'
+              ? 'प्रत्येक चरण स्वचालित रूप से अगले विभाग और रोगी पोर्टल से जुड़ा रहता है।'
+              : 'Every clinical and operational step stays synchronized across departments and the Patient Portal.'}
+          </p>
+        </div>
+        <div className="pub-workflow-rail">
+          {flow.map((stepLabel, idx) => (
+            <div className="pub-workflow-step" key={stepLabel}>
+              <span className="pub-step-num">{idx + 1}</span>
+              <strong>{stepLabel}</strong>
+              {idx < flow.length - 1 && <ArrowRight size={15} className="pub-step-arrow" aria-hidden="true" />}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="pub-band">
+        <div className="pub-container">
+          <div className="pub-section-head">
+            <h2>{lang === 'hi' ? 'Careflow HMS क्यों चुनें' : 'Why Choose Careflow HMS'}</h2>
+            <p>
+              {lang === 'hi'
+                ? 'वास्तविक अस्पताल संचालन के लिए विश्वसनीय, सुरक्षित और उपयोग में आसान सॉफ्टवेयर।'
+                : 'Practical, secure, and accessible software designed for modern Indian hospitals.'}
+            </p>
+          </div>
+          <div className="pub-grid-4">
+            {benefits.map(({ icon: Icon, title, desc }) => (
+              <article className="pub-benefit-card" key={title}>
+                <Icon size={18} className="pub-benefit-icon" />
+                <h3>{title}</h3>
+                <p>{desc}</p>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="pub-container">
+        <div className="pub-section-head">
+          <h2>{lang === 'hi' ? 'प्लेटफॉर्म झलक' : 'Product Preview'}</h2>
+          <p>
+            {lang === 'hi'
+              ? 'अस्पताल संचालन, क्लिनिकल परामर्श और रोगी पोर्टल के मुख्य इंटरफ़ेस की झलक देखें।'
+              : 'Explore the dedicated interfaces built for hospital teams and patients.'}
+          </p>
+        </div>
+        <div className="pub-preview-shell">
+          <div className="pub-preview-tabs" role="tablist" aria-label="Product preview tabs">
+            {[
+              ['dashboard', lang === 'hi' ? 'अस्पताल डैशबोर्ड' : 'Hospital Dashboard'],
+              ['consultation', lang === 'hi' ? 'क्लिनिकल परामर्श' : 'Clinical Consultation'],
+              ['portal', lang === 'hi' ? 'QR पेशेंट पोर्टल' : 'QR Patient Portal'],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={previewTab === key}
+                className={previewTab === key ? 'active' : ''}
+                onClick={() => setPreviewTab(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="pub-preview-body">
+            {previewTab === 'dashboard' && (
+              <div className="pub-preview-grid">
+                <div className="pub-preview-tile"><small>{lang === 'hi' ? 'ओपीडी और टोकन' : 'OPD & Tokens'}</small><strong>{lang === 'hi' ? 'विभाग-वार लाइव कतार' : 'Live Department Queue'}</strong><p>{lang === 'hi' ? 'चेक-इन, कॉल और परामर्श स्थिति रीयल-टाइम में अपडेट होती है।' : 'Track waiting, called, and in-consultation patients without duplicate tokens.'}</p></div>
+                <div className="pub-preview-tile"><small>{lang === 'hi' ? 'वार्ड और बेड' : 'Wards & Beds'}</small><strong>{lang === 'hi' ? 'लाइव बेड ग्रिड' : 'Visual Bed Occupancy'}</strong><p>{lang === 'hi' ? 'उपलब्ध, अधिकृत, और रखरखाव स्थिति तुरंत देखें।' : 'View available, occupied, and maintenance beds across all hospital wards.'}</p></div>
+                <div className="pub-preview-tile"><small>{lang === 'hi' ? 'अकाउंट्स और लेजर' : 'Accounts & Ledger'}</small><strong>{lang === 'hi' ? 'सत्यापित INR संग्रह' : 'Verified INR Collections'}</strong><p>{lang === 'hi' ? 'सभी 9 भुगतान माध्यम और इनवॉइस रिकॉर्ड सुरक्षित रूप से सिंक।' : 'Server-calculated invoices, receipts, refunds, and reconciliation tracking.'}</p></div>
+              </div>
+            )}
+            {previewTab === 'consultation' && (
+              <div className="pub-preview-grid">
+                <div className="pub-preview-tile"><small>{lang === 'hi' ? 'वाइटल्स और लक्षण' : 'Vitals & History'}</small><strong>{lang === 'hi' ? 'संरचित क्लिनिकल फॉर्म' : 'Structured Clinical Notes'}</strong><p>{lang === 'hi' ? 'बीपी, पल्स, तापमान, एलर्जी स्थिति और पिछले दौरे एक साथ।' : 'Record BP, pulse, SpO2, allergies, diagnosis, and follow-up instructions.'}</p></div>
+                <div className="pub-preview-tile"><small>{lang === 'hi' ? 'लैब ऑर्डर' : 'Lab Ordering'}</small><strong>{lang === 'hi' ? 'डायरेक्ट टेस्ट बुकिंग' : 'Catalog Test Orders'}</strong><p>{lang === 'hi' ? 'परामर्श से सीधे लैब को टेस्ट भेजें और सत्यापित रिपोर्ट देखें।' : 'Send diagnostic orders directly to the lab and review verified PDF reports.'}</p></div>
+                <div className="pub-preview-tile"><small>{lang === 'hi' ? 'ई-प्रिस्क्रिप्शन' : 'Digital Rx'}</small><strong>{lang === 'hi' ? 'फार्मेसी सिंक' : 'Pharmacy-Linked Rx'}</strong><p>{lang === 'hi' ? 'फाइनल प्रिस्क्रिप्शन सीधे फार्मेसी डिस्पेंसिंग कतार में जाता है।' : 'Finalized prescriptions flow straight to the pharmacy FEFO dispensing queue.'}</p></div>
+              </div>
+            )}
+            {previewTab === 'portal' && (
+              <div className="pub-preview-grid">
+                <div className="pub-preview-tile"><small>{lang === 'hi' ? 'सुरक्षित प्रवेश' : 'Secure Access'}</small><strong>{lang === 'hi' ? 'OTP पंजीकरण + पासवर्ड लॉगिन' : 'Email OTP Signup + Password'}</strong><p>{lang === 'hi' ? 'पंजीकरण व रिकवरी पर ईमेल OTP और नियमित लॉगिन पर पासवर्ड।' : 'Email OTP on registration and recovery; fast password login for returning patients.'}</p></div>
+                <div className="pub-preview-tile"><small>{lang === 'hi' ? 'माय केयर' : 'My Care'}</small><strong>{lang === 'hi' ? 'रिपोर्ट और प्रिस्क्रिप्शन' : 'Reports & Prescriptions'}</strong><p>{lang === 'hi' ? 'वेरिफाइड लैब रिपोर्ट, प्रिस्क्रिप्शन और डिस्चार्ज सारांश PDF डाउनलोड करें।' : 'Download verified lab reports, finalized prescriptions, and discharge summaries.'}</p></div>
+                <div className="pub-preview-tile"><small>{lang === 'hi' ? 'भुगतान' : 'Payments'}</small><strong>{lang === 'hi' ? 'पारदर्शी INR बिलिंग' : 'Online Checkout & Receipts'}</strong><p>{lang === 'hi' ? 'अपॉइंटमेंट, टेस्ट, रीविज़िट और डिस्चार्ज शुल्क का रसीद सहित भुगतान।' : 'Pay for appointments, lab tests, revisits, and discharge balances with PDF receipts.'}</p></div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section id="access-portals" className="pub-container">
+        <div className="pub-cta-grid">
+          <article className="pub-access-card primary">
+            <span className="pub-eyebrow">{lang === 'hi' ? 'अस्पताल टीम के लिए' : 'For Hospital Teams'}</span>
+            <h3>{lang === 'hi' ? 'स्टाफ और एडमिन लॉगिन' : 'Staff & Administrator Login'}</h3>
+            <p>
+              {lang === 'hi'
+                ? 'डॉक्टर, रिसेप्शनिस्ट, लैब, फार्मेसी, नर्सिंग, वार्ड, अकाउंट्स और HR कर्मचारी अपने अस्पताल वर्कस्पेस में लॉगिन करें।'
+                : 'Sign in to access your hospital-scoped operational dashboard, patient queues, clinical workspaces, and accounts.'}
+            </p>
+            <Link to={isAuthenticated ? '/dashboard' : '/login'} className="pub-btn-primary">
+              <span>{isAuthenticated ? nav.dashboard : nav.login}</span>
+              <ChevronRight size={16} />
+            </Link>
+          </article>
+
+          <article className="pub-access-card">
+            <span className="pub-eyebrow">{lang === 'hi' ? 'रोगियों के लिए' : 'For Patients'}</span>
+            <h3>{lang === 'hi' ? 'अस्पताल QR पेशेंट पोर्टल' : 'Hospital QR Patient Portal'}</h3>
+            <p>
+              {lang === 'hi'
+                ? 'अपने अस्पताल के रिसेप्शन या अपॉइंटमेंट रसीद पर दिए गए QR कोड / पोर्टल लिंक को खोलें। Careflow HMS सॉफ्टवेयर प्लेटफॉर्म प्रदान करता है; चिकित्सा सेवाएं आपके अस्पताल द्वारा दी जाती हैं।'
+                : 'Open your treating hospital’s unique QR code or portal link to register, book appointments or lab tests, view My Care records, and pay online.'}
+            </p>
+            <div className="pub-cta-row">
+              <Link to="/services" className="pub-btn-secondary"><span>{nav.services}</span></Link>
+              <Link to="/contact" className="pub-btn-ghost"><span>{nav.contact}</span></Link>
+            </div>
+          </article>
         </div>
       </section>
     </>

@@ -43,23 +43,28 @@ const PUBLIC_PAGES = {
     body: `
       ${NAV_LINKS_HTML}
       <main>
-        <h1>Careflow HMS — Hospital Operations, Clinical Workflows &amp; Patient Portal</h1>
-        <p>Careflow HMS is a multi-hospital management software platform designed to help hospitals manage daily clinical and administrative operations with strict per-hospital data isolation.</p>
+        <h1>Careflow HMS — Smart Hospital Management, Simplified</h1>
+        <p>Manage patients, appointments, billing, laboratory, pharmacy, HR, and inpatient care workflows in one unified, hospital-isolated software platform.</p>
         <section>
           <h2>Core Modules</h2>
           <ul>
-            <li>Appointments &amp; OPD Queue: Walk-in and scheduled bookings, check-in tokens, and doctor consultation queues.</li>
+            <li>Patient Management: Unique hospital-scoped Patient IDs, demographics, and longitudinal clinical history.</li>
+            <li>Appointments &amp; OPD Queue: Walk-in and scheduled bookings, check-in tokens, doctor consultation queues, and revisits.</li>
+            <li>Laboratory &amp; Diagnostics: Catalog-based test orders, sample tracking, report verification, and portal PDF publishing.</li>
+            <li>Admissions &amp; Discharge: Ward/bed allocation, clinical clearances, progress tracking, and itemized discharge billing.</li>
+            <li>Pharmacy &amp; Inventory: Finalized doctor prescriptions linked to FEFO dispensing, stock requests, and purchase orders.</li>
+            <li>Accounts, HR &amp; My Workspace: Server-calculated INR billing, Razorpay Test Mode checkout, weekly duty rosters, and staff attendance.</li>
             <li>Hospital QR Patient Portal: Self-service email OTP registration, password-based routine login, secure password recovery, My Care records, and online payments.</li>
-            <li>Laboratory &amp; Diagnostics: Catalog-based test orders, sample tracking, report verification, and portal publishing.</li>
-            <li>Pharmacy &amp; Inventory: Doctor prescriptions linked to FEFO dispensing, stock requests, and purchase orders.</li>
-            <li>Admission, Nursing &amp; Discharge: Ward/bed allocation, vitals, medication administration records, and itemized billing.</li>
-            <li>Accounts &amp; Notifications: Server-calculated INR billing, Razorpay checkout integration, and email/Web Push alerts.</li>
           </ul>
+        </section>
+        <section>
+          <h2>How Careflow HMS Helps</h2>
+          <p>Designed for Hospital Administrators, Doctors &amp; Clinical Staff, and Patients across English and Hindi workflows.</p>
         </section>
         <section>
           <h2>Platform Security &amp; Google Gmail API Use</h2>
           <p>Careflow HMS uses the Gmail API (<code>https://www.googleapis.com/auth/gmail.send</code>) solely to send patient registration, password recovery, and Patient ID recovery one-time passcodes (OTPs) and authorized transactional hospital notifications. Careflow HMS does not read, search, modify, or delete Gmail inbox messages. Read our full <a href="/privacy-policy">Privacy Policy</a> and <a href="/terms-of-service">Terms of Service</a>.</p>
-          <p><a href="/login">Staff &amp; Admin Login</a></p>
+          <p><a href="/login">Staff &amp; Admin Login</a> | <a href="/services">Services &amp; Pricing</a> | <a href="/contact">Contact &amp; Support</a></p>
         </section>
       </main>
       ${FOOTER_HTML}
