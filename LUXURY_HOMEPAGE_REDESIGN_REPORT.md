@@ -32,3 +32,4 @@ The Careflow HMS public website (`PublicWebsite.jsx`, `PublicWebsite.css`, and S
   - **`/services` & `/privacy-policy`**: Verified `12` cards on `/services` (10 modules + 2 pricing/licensing cards) and `gmail.send` disclosure on `/privacy-policy`.
   - **Tablet (`768×1024`) & Mobile (`390×844`)**: `0` horizontal overflow on both (`scrollWidth === innerWidth`).
   - **Page Errors**: `0`.
+
