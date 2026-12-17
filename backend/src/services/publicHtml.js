@@ -49,7 +49,7 @@ const PUBLIC_PAGES = {
           <h2>Core Modules</h2>
           <ul>
             <li>Appointments &amp; OPD Queue: Walk-in and scheduled bookings, check-in tokens, and doctor consultation queues.</li>
-            <li>Hospital QR Patient Portal: Self-service registration, verified email OTP login, My Care records, and online payments.</li>
+            <li>Hospital QR Patient Portal: Self-service email OTP registration, password-based routine login, secure password recovery, My Care records, and online payments.</li>
             <li>Laboratory &amp; Diagnostics: Catalog-based test orders, sample tracking, report verification, and portal publishing.</li>
             <li>Pharmacy &amp; Inventory: Doctor prescriptions linked to FEFO dispensing, stock requests, and purchase orders.</li>
             <li>Admission, Nursing &amp; Discharge: Ward/bed allocation, vitals, medication administration records, and itemized billing.</li>
@@ -58,7 +58,7 @@ const PUBLIC_PAGES = {
         </section>
         <section>
           <h2>Platform Security &amp; Google Gmail API Use</h2>
-          <p>Careflow HMS uses the Gmail API (<code>https://www.googleapis.com/auth/gmail.send</code>) solely to send patient one-time passcodes (OTPs) and authorized transactional hospital notifications. Careflow HMS does not read, search, modify, or delete Gmail inbox messages. Read our full <a href="/privacy-policy">Privacy Policy</a> and <a href="/terms-of-service">Terms of Service</a>.</p>
+          <p>Careflow HMS uses the Gmail API (<code>https://www.googleapis.com/auth/gmail.send</code>) solely to send patient registration, password recovery, and Patient ID recovery one-time passcodes (OTPs) and authorized transactional hospital notifications. Careflow HMS does not read, search, modify, or delete Gmail inbox messages. Read our full <a href="/privacy-policy">Privacy Policy</a> and <a href="/terms-of-service">Terms of Service</a>.</p>
           <p><a href="/login">Staff &amp; Admin Login</a></p>
         </section>
       </main>
@@ -72,7 +72,7 @@ const PUBLIC_PAGES = {
       ${NAV_LINKS_HTML}
       <main>
         <h1>Privacy Policy — Careflow HMS</h1>
-        <p><strong>Effective Date:</strong> December 14, 2026 | <strong>Platform:</strong> Careflow HMS (<code>https://hms-1ddd.onrender.com/</code>)</p>
+        <p><strong>Effective Date:</strong> December 17, 2026 | <strong>Platform:</strong> Careflow HMS (<code>https://hms-1ddd.onrender.com/</code>)</p>
         <p><strong>Current Environment Status:</strong> This deployment is currently operating in <strong>staging mode</strong> for hospital workflow testing, Google OAuth verification, and Razorpay Test Mode verification. No live real-money payments are processed in staging.</p>
         <p><strong>Business Ownership:</strong> Careflow HMS is operated as a Sole Proprietorship (Proprietor: Deepak Dixit, GSTIN: <code>08BZHPD6066J1Z4</code>, Correspondence Address: 23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India; exact registered trade name to be confirmed against the GST registration certificate).</p>
 
@@ -83,7 +83,7 @@ const PUBLIC_PAGES = {
         <h3>2.1 Patient Registration &amp; Authentication Data</h3>
         <ul>
           <li>Patient full name, mobile number, verified email address, date of birth/age, gender, and hospital-issued Patient ID.</li>
-          <li>One-time verification passcodes (OTPs) for QR Patient Portal registration, login, and Patient ID recovery. OTPs are stored strictly as salted cryptographic hashes with short expiration windows, attempt limits, and resend cooldowns.</li>
+          <li>Salted bcrypt-hashed passwords for routine Patient ID or registered email login, plus one-time verification passcodes (OTPs) for QR Patient Portal registration, existing-patient password setup, Patient ID recovery, and secure password recovery. OTPs are stored strictly as salted cryptographic hashes with short expiration windows, attempt limits, and resend cooldowns.</li>
         </ul>
         <h3>2.2 Healthcare &amp; Administrative Information</h3>
         <ul>
@@ -99,7 +99,7 @@ const PUBLIC_PAGES = {
         <ul>
           <li><strong>Patients Do Not Authorize Personal Gmail Accounts:</strong> Patients are <strong>not</strong> asked or required to sign in with Google or grant Gmail access to their personal Gmail accounts. Only the hospital/platform&apos;s configured sender Gmail account authorizes Gmail API access.</li>
           <li><strong>Exact Scope Requested:</strong> <code>https://www.googleapis.com/auth/gmail.send</code> only.</li>
-          <li><strong>Exact Purpose:</strong> Used exclusively to send patient verification OTPs and authorized hospital transactional emails (registration welcome and Patient ID, login notifications, appointment confirmations/reschedules/cancellations/reminders, lab booking and report availability alerts, payment confirmations/receipts, admission/revisit/discharge notices, and staff activation instructions).</li>
+          <li><strong>Exact Purpose:</strong> Used exclusively to send patient registration OTPs, password and Patient ID recovery codes, and authorized hospital transactional emails (registration welcome and Patient ID, login alerts, appointment confirmations/reschedules/cancellations/reminders, lab booking and report availability alerts, payment confirmations/receipts, admission/revisit/discharge notices, and staff activation instructions).</li>
           <li><strong>No Inbox Reading or Modification:</strong> Careflow HMS does <strong>not</strong> read, search, index, list, modify, or delete any emails, drafts, attachments, or contacts in the sender&apos;s Gmail account.</li>
           <li><strong>OAuth Access &amp; Refresh Token Handling:</strong> The OAuth client ID, client secret, and refresh token are stored strictly in protected server-side environment variables and are never exposed to client browsers, API responses, or logs. Short-lived OAuth access tokens are requested via <code>https://oauth2.googleapis.com/token</code>, cached only in server memory until near expiry, and never written to the database or browser storage.</li>
           <li><strong>Gmail Message IDs &amp; Delivery Metadata:</strong> When the Gmail API sends a message, it returns a Gmail message ID (<code>id</code>). Careflow HMS stores the delivery status, provider message ID (<code>providerMessageId</code>), and sanitized error categories (never OTPs, tokens, or credentials) in MongoDB notification records for delivery tracking, duplicate prevention, and bounded retries.</li>
@@ -109,7 +109,7 @@ const PUBLIC_PAGES = {
         <h2>4. Cookies, Browser Storage &amp; PWA Caching</h2>
         <ul>
           <li><strong>Authentication Cookies:</strong> Staff and administrator sessions use an HTTP-only cookie (<code>hms_token</code>, 24-hour expiry, <code>SameSite=Lax</code>, and <code>Secure</code> in production HTTPS).</li>
-          <li><strong>Browser Storage:</strong> <code>localStorage</code> is used only for UI preferences (language, theme/layout preset) and, when signed into the QR Patient Portal, the active portal session token and hospital slug.</li>
+          <li><strong>Browser Storage:</strong> <code>localStorage</code> is used only for UI preferences (language, theme/layout preset); <code>sessionStorage</code> stores the active QR Patient Portal session token and Patient ID for the current browser tab.</li>
           <li><strong>PWA Service Worker Caching:</strong> The Progressive Web App service worker caches only non-sensitive static assets (<code>/manifest.webmanifest</code>, app icons, and <code>/assets/*</code>). It explicitly excludes all <code>/api/</code> and <code>/uploads/</code> routes, patient records, reports, OTPs, and payment endpoints.</li>
         </ul>
 

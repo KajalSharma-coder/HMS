@@ -61,7 +61,7 @@ const FEATURES = {
     {
       icon: QrCode,
       title: 'Hospital QR Patient Portal',
-      desc: 'Hospital-specific QR entry for patient registration, OTP login via verified email, My Care records, and online payments.',
+      desc: 'Hospital-specific QR entry for email OTP registration, password-based login, secure password recovery, My Care records, and online payments.',
       blue: true,
     },
     {
@@ -96,7 +96,7 @@ const FEATURES = {
     {
       icon: QrCode,
       title: 'अस्पताल QR पेशेंट पोर्टल',
-      desc: 'पेशेंट पंजीकरण, सत्यापित ईमेल ओटीपी लॉगिन, माय केयर रिकॉर्ड और ऑनलाइन भुगतान के लिए अस्पताल-विशिष्ट QR पोर्टल।',
+      desc: 'ईमेल OTP पंजीकरण, पासवर्ड-आधारित लॉगिन, सुरक्षित पासवर्ड रिकवरी, माय केयर रिकॉर्ड और ऑनलाइन भुगतान के लिए अस्पताल-विशिष्ट QR पोर्टल।',
       blue: true,
     },
     {
@@ -273,8 +273,8 @@ function HomePage({ lang, nav, isAuthenticated }) {
                 <CheckCircle2 size={17} />
                 <span>
                   {lang === 'hi'
-                    ? 'पेशेंट पोर्टल के लिए हैश्ड ईमेल OTP सत्यापन (Gmail API gmail.send के माध्यम से)।'
-                    : 'Hashed, time-limited email OTP verification for Patient Portal access via Gmail API (gmail.send).'}
+                    ? 'रोगी पंजीकरण और पासवर्ड रिकवरी के लिए Gmail API (gmail.send) के माध्यम से हैश्ड ईमेल OTP सत्यापन, तथा नियमित लॉगिन के लिए पासवर्ड सुरक्षा।'
+                    : 'Hashed, time-limited email OTP verification for patient registration and password recovery via Gmail API (gmail.send), with password-based routine login.'}
                 </span>
               </li>
               <li>
@@ -328,8 +328,8 @@ function PrivacyPolicyPage({ lang }) {
         <h1>{lang === 'hi' ? 'गोपनीयता नीति (Privacy Policy)' : 'Privacy Policy'}</h1>
         <p className="pub-doc-meta">
           {lang === 'hi'
-            ? 'Careflow HMS सॉफ्टवेयर प्लेटफॉर्म (https://hms-1ddd.onrender.com/) • प्रभावी तिथि: 14 दिसंबर 2026 • वर्तमान स्थिति: स्टेजिंग (Staging)'
-            : 'Careflow HMS software platform (https://hms-1ddd.onrender.com/) • Effective Date: December 14, 2026 • Current Status: Staging'}
+            ? 'Careflow HMS सॉफ्टवेयर प्लेटफॉर्म (https://hms-1ddd.onrender.com/) • प्रभावी तिथि: 17 दिसंबर 2026 • वर्तमान स्थिति: स्टेजिंग (Staging)'
+            : 'Careflow HMS software platform (https://hms-1ddd.onrender.com/) • Effective Date: December 17, 2026 • Current Status: Staging'}
         </p>
 
         <div className="pub-info-box">
@@ -367,8 +367,8 @@ function PrivacyPolicyPage({ lang }) {
           <li>
             <strong>{lang === 'hi' ? 'उपयोग का उद्देश्य: ' : 'Purpose of Use: '}</strong>
             {lang === 'hi'
-              ? 'अधिकृत रोगी पोर्टल लॉगिन/पंजीकरण OTP और अस्पताल-अनुमोदित लेन-देन संबंधी सूचनाएं (जैसे अपॉइंटमेंट पुष्टि, लैब रिपोर्ट उपलब्धता, भुगतान रसीद लिंक और स्टाफ सक्रियण निर्देश) भेजने के लिए।'
-              : 'Used solely to send patient verification one-time passcodes (OTPs) and authorized hospital transactional notifications (such as appointment confirmations, lab report availability alerts, payment receipts, and staff activation notices) from the configured sender account.'}
+              ? 'केवल रोगी पंजीकरण OTP, पासवर्ड रिकवरी व Patient ID रिकवरी कोड, तथा अस्पताल-अनुमोदित लेन-देन संबंधी सूचनाएं (जैसे अपॉइंटमेंट पुष्टि, लैब रिपोर्ट उपलब्धता, भुगतान रसीद लिंक और स्टाफ सक्रियण निर्देश) भेजने के लिए।'
+              : 'Used solely to send patient registration OTPs, password recovery and Patient ID recovery codes, and authorized hospital transactional notifications (such as appointment confirmations, lab report availability alerts, payment receipts, and staff activation notices) from the configured sender account.'}
           </li>
           <li>
             <strong>{lang === 'hi' ? 'हम क्या नहीं करते: ' : 'What We Do Not Access or Do: '}</strong>
@@ -395,7 +395,7 @@ function PrivacyPolicyPage({ lang }) {
         <h2>{lang === 'hi' ? '4. कुकीज़, ब्राउज़र स्टोरेज और PWA कैशिंग' : '4. Cookies, Browser Storage & PWA Caching'}</h2>
         <ul>
           <li><strong>{lang === 'hi' ? 'प्रमाणीकरण कुकीज़: ' : 'Authentication Cookies: '}</strong>{lang === 'hi' ? 'स्टाफ सत्र HTTP-only कुकी (hms_token, 24 घंटे की अवधि, SameSite=Lax, HTTPS में Secure) का उपयोग करते हैं।' : 'Staff sessions use an HTTP-only cookie (hms_token, 24-hour expiry, SameSite=Lax, and Secure over HTTPS).'}</li>
-          <li><strong>{lang === 'hi' ? 'ब्राउज़र स्टोरेज: ' : 'Browser Storage: '}</strong>{lang === 'hi' ? 'localStorage का उपयोग केवल भाषा/थीम वरीयता और सक्रिय QR पेशेंट पोर्टल सत्र टोकन के लिए किया जाता है।' : 'localStorage is used only for UI preferences (language, theme/layout) and, when signed into the QR Patient Portal, the active portal session token and hospital slug.'}</li>
+          <li><strong>{lang === 'hi' ? 'ब्राउज़र स्टोरेज: ' : 'Browser Storage: '}</strong>{lang === 'hi' ? 'localStorage का उपयोग केवल भाषा/थीम वरीयता के लिए किया जाता है; सक्रिय QR पेशेंट पोर्टल सत्र टोकन और रोगी ID वर्तमान ब्राउज़र टैब के लिए sessionStorage में संग्रहीत होते हैं।' : 'localStorage is used only for UI preferences (language, theme/layout); sessionStorage stores the active QR Patient Portal session token and Patient ID for the current browser tab.'}</li>
           <li><strong>{lang === 'hi' ? 'PWA सर्विस वर्कर कैश: ' : 'PWA Service Worker Caching: '}</strong>{lang === 'hi' ? 'सर्विस वर्कर केवल स्थिर ऐप एसेट्स कैश करता है और सभी /api/, /uploads/, रोगी रिकॉर्ड, रिपोर्ट, OTP और भुगतान एंडपॉइंट्स को कैश से बाहर रखता है।' : 'The service worker caches only static assets (/manifest.webmanifest, app icons, /assets/*) and explicitly excludes all /api/ and /uploads/ endpoints, patient records, reports, OTPs, and payments.'}</li>
         </ul>
 
