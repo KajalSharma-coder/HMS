@@ -9,6 +9,7 @@ const schema = new mongoose.Schema({
   eligible: { type: Boolean, required: true }, freePeriodDays: { type: Number, required: true }, applicableFee: { type: Number, required: true, min: 0 },
   paymentStatus: { type: String, enum: ['pending','partially_paid','paid','not_required'], default: 'pending' },
   status: { type: String, enum: ['confirmed','cancelled','completed'], default: 'confirmed' },
+  reason: { type: String, trim: true, maxlength: 500, default: '' },
 }, { timestamps: true })
 schema.index({ hospital: 1, patient: 1, revisitDate: -1 })
 schema.index({ hospital: 1, patient: 1, originalAppointment: 1 }, { unique: true, partialFilterExpression: { eligible: true } })

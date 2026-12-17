@@ -56,6 +56,7 @@ function formatLifecycleStatus(status, language) {
     cancelled: 'Cancelled',
     discharged: 'Discharged',
     pending: 'Pending',
+    not_required: 'Not required',
     completed: 'Completed',
     paid: 'Paid',
     unpaid: 'Unpaid',
@@ -148,6 +149,11 @@ export default function PatientPortal() {
   const [serviceSearch, setServiceSearch] = useState('')
   const [testCategory, setTestCategory] = useState('')
   const [eligibility, setEligibility] = useState(null)
+  const [selectedConsultation, setSelectedConsultation] = useState(null)
+  const [revisitReason, setRevisitReason] = useState('')
+  const [dischargeBillingData, setDischargeBillingData] = useState(null)
+  const [dischargeLoading, setDischargeLoading] = useState(false)
+  const [expandedDischargeId, setExpandedDischargeId] = useState('')
   const [lifecycleResult, setLifecycleResult] = useState(null)
   const [myAdmissions, setMyAdmissions] = useState([])
   const [myDischarges, setMyDischarges] = useState([])
@@ -368,11 +374,43 @@ export default function PatientPortal() {
   useEffect(() => {
     if (step !== 'revisit' || !token) return
     let live = true
-    api.get(`/public/hospitals/${slug}/revisit-eligibility`, { params: { date: date || undefined }, headers: { Authorization: `Bearer ${token}` } })
-      .then(({ data }) => live && setEligibility(data.data))
+    const headers = { Authorization: `Bearer ${token}` }
+    Promise.all([
+      api.get(`/public/hospitals/${slug}/revisit-eligibility`, {
+        params: { date: date || undefined, appointmentId: selectedConsultation?.appointmentId || undefined },
+        headers,
+      }),
+      api.get(`/public/hospitals/${slug}/my-revisits`, { headers }).catch(() => ({ data: { data: { revisits: [] } } })),
+    ])
+      .then(([eligRes, revRes]) => {
+        if (!live) return
+        setEligibility(eligRes.data.data)
+        setMyRevisits(revRes.data.data.revisits || [])
+      })
       .catch(() => live && setEligibility(null))
     return () => { live = false }
-  }, [step, slug, token, date])
+  }, [step, slug, token, date, selectedConsultation?.appointmentId])
+
+  useEffect(() => {
+    if (step !== 'discharge-form' || !token) return
+    let live = true
+    const headers = { Authorization: `Bearer ${token}` }
+    setDischargeLoading(true)
+    Promise.all([
+      api.get(`/public/hospitals/${slug}/my-discharge-billing`, { headers }),
+      api.get(`/public/hospitals/${slug}/my-admissions`, { headers }),
+      api.get(`/public/hospitals/${slug}/my-discharges`, { headers }),
+    ])
+      .then(([billRes, admRes, disRes]) => {
+        if (!live) return
+        setDischargeBillingData(billRes.data.data || null)
+        setMyAdmissions(admRes.data.data.admissions || [])
+        setMyDischarges(disRes.data.data.discharges || [])
+      })
+      .catch(() => live && setMessage(t.retry))
+      .finally(() => live && setDischargeLoading(false))
+    return () => { live = false }
+  }, [step, slug, token, t.retry])
 
   const loadMyCare = async () => {
     if (!token) return
@@ -967,7 +1005,14 @@ export default function PatientPortal() {
     setBusy(true)
     setMessage('')
     try {
-      const { data } = await api.post(`/public/hospitals/${slug}/revisits`, { doctorId: doctor.doctorId, date, slotStart: slot }, { headers: { Authorization: `Bearer ${token}` } })
+      const payload = {
+        originalAppointmentId: selectedConsultation?.appointmentId || undefined,
+        doctorId: doctor.doctorId,
+        date,
+        slotStart: slot,
+        reason: revisitReason || undefined,
+      }
+      const { data } = await api.post(`/public/hospitals/${slug}/revisits`, payload, { headers: { Authorization: `Bearer ${token}` } })
       setLifecycleResult(data.data)
       setStep('lifecycle-done')
     } catch (e) {
@@ -1035,6 +1080,8 @@ export default function PatientPortal() {
     setDate('')
     setSlot('')
     setDoctor(null)
+    setSelectedConsultation(null)
+    setRevisitReason('')
     setStep(service === 'admission' ? 'admission-form' : 'revisit')
   }
 
@@ -1550,27 +1597,174 @@ export default function PatientPortal() {
         <section className="portal-flow">
           <button className="portal-back" onClick={() => setStep('home')}><ArrowLeft size={16} />{t.services}</button>
           <h2>{t.discharge}</h2>
-          {dashboard.activeAdmission?.status === 'admitted' ? (
-            <form className="portal-form" onSubmit={requestDischarge}>
-              <div className="portal-ticket">
-                <strong>{t.admission}: {dashboard.activeAdmission.admissionId}</strong>
-                <span>{t.status}: {formatLifecycleStatus(dashboard.activeAdmission.status, lang)}</span>
+          {dischargeLoading && <p role="status">{t.loading}</p>}
+
+          {!dischargeLoading && dischargeBillingData?.admission && (
+            <div className="portal-discharge-workspace">
+              <div className="portal-ticket portal-discharge-summary-card">
+                <div className="portal-card-head">
+                  <strong>{t.admission}: {dischargeBillingData.admission.admissionId}</strong>
+                  <span className="portal-badge is-teal">{formatLifecycleStatus(dischargeBillingData.admission.status, lang)}</span>
+                </div>
+                <div className="portal-meta-grid">
+                  <div><small>{lang === 'hi' ? 'भर्ती तिथि' : 'Admission date'}</small><span>{formatPortalDate(dischargeBillingData.admission.admissionDate)}</span></div>
+                  <div><small>{lang === 'hi' ? 'वार्ड / बिस्तर' : 'Ward & Bed'}</small><span>{dischargeBillingData.admission.ward} {dischargeBillingData.admission.bedNumber ? `· ${dischargeBillingData.admission.bedNumber}` : ''}</span></div>
+                  <div><small>{lang === 'hi' ? 'नियुक्त डॉक्टर' : 'Assigned doctor'}</small><span>{dischargeBillingData.admission.doctor || '—'}</span></div>
+                  <div><small>{lang === 'hi' ? 'भर्ती कारण' : 'Admission reason'}</small><span>{dischargeBillingData.admission.reason || '—'}</span></div>
+                </div>
               </div>
-              <label>
-                {lang === 'hi' ? 'डिस्चार्ज अनुरोध का कारण' : 'Reason for discharge request'}
-                <textarea required minLength={3} maxLength={1000} value={dischargeForm.reason} onChange={(e) => setDischargeForm({ ...dischargeForm, reason: e.target.value })} />
-              </label>
-              <label>
-                {lang === 'hi' ? 'अतिरिक्त टिप्पणियाँ (वैकल्पिक)' : 'Additional notes (optional)'}
-                <textarea maxLength={2000} value={dischargeForm.notes} onChange={(e) => setDischargeForm({ ...dischargeForm, notes: e.target.value })} />
-              </label>
-              {message && <p className="portal-message">{message}</p>}
-              <button className="portal-cta" disabled={busy}>{busy ? t.loading : t.sendRequest}</button>
-            </form>
-          ) : (
+
+              {dischargeBillingData.clearances && (
+                <div className="portal-ticket">
+                  <strong>{lang === 'hi' ? 'लंबित सेवाएं और स्वीकृतियां' : 'Pending Services & Clearances'}</strong>
+                  <div className="portal-meta-grid">
+                    <div><small>{lang === 'hi' ? 'डॉक्टर क्लिनिकल स्वीकृति' : 'Doctor clinical clearance'}</small><span>{formatLifecycleStatus(dischargeBillingData.clearances.doctorClearance, lang)}</span></div>
+                    <div><small>{lang === 'hi' ? 'लंबित लैब टेस्ट' : 'Pending lab tests'}</small><span>{dischargeBillingData.clearances.pendingLabTests}</span></div>
+                    <div><small>{lang === 'hi' ? 'बकाया फार्मेसी बिल' : 'Unpaid pharmacy bills'}</small><span>{dischargeBillingData.clearances.unpaidPharmacyCount}</span></div>
+                    <div><small>{lang === 'hi' ? 'डिस्चार्ज दस्तावेज़' : 'Discharge documents'}</small><span>{dischargeBillingData.clearances.documentsComplete ? (lang === 'hi' ? 'पूर्ण' : 'Complete') : (lang === 'hi' ? 'प्रक्रिया में' : 'Pending')}</span></div>
+                  </div>
+                </div>
+              )}
+
+              {dischargeBillingData.billing && (
+                <div className="portal-ticket">
+                  <div className="portal-card-head">
+                    <strong>{lang === 'hi' ? 'बिलिंग विवरण' : 'Billing Summary'}</strong>
+                    <span className="portal-badge">{formatLifecycleStatus(dischargeBillingData.billing.paymentStatus, lang)}</span>
+                  </div>
+                  <div className="portal-billing-rows">
+                    <div><span>{lang === 'hi' ? `कक्ष एवं बिस्तर शुल्क (${dischargeBillingData.billing.occupiedDays} दिन)` : `Room & bed charges (${dischargeBillingData.billing.occupiedDays} days)`}</span><b>{formatAmount(dischargeBillingData.billing.roomCharges)}</b></div>
+                    <div><span>{lang === 'hi' ? 'परामर्श शुल्क' : 'Consultation charges'}</span><b>{formatAmount(dischargeBillingData.billing.consultationCharges)}</b></div>
+                    <div><span>{lang === 'hi' ? 'प्रयोगशाला शुल्क' : 'Laboratory charges'}</span><b>{formatAmount(dischargeBillingData.billing.testCharges)}</b></div>
+                    <div><span>{lang === 'hi' ? 'फार्मेसी शुल्क' : 'Pharmacy charges'}</span><b>{formatAmount(dischargeBillingData.billing.pharmacyCharges || 0)}</b></div>
+                    {Number(dischargeBillingData.billing.otherCharges) > 0 && <div><span>{lang === 'hi' ? 'अन्य शुल्क' : 'Other charges'}</span><b>{formatAmount(dischargeBillingData.billing.otherCharges)}</b></div>}
+                    {Number(dischargeBillingData.billing.discounts) > 0 && <div><span>{lang === 'hi' ? 'छूट / समायोजन' : 'Discounts / adjustments'}</span><b>-{formatAmount(dischargeBillingData.billing.discounts)}</b></div>}
+                    <div className="is-total"><span>{t.total}</span><b>{formatAmount(dischargeBillingData.billing.totalAmount)}</b></div>
+                    <div><span>{lang === 'hi' ? 'पूर्व भुगतान' : 'Previous payments'}</span><b>{formatAmount(dischargeBillingData.billing.amountPaid)}</b></div>
+                    <div className="is-pending"><span>{lang === 'hi' ? 'बकाया राशि' : 'Outstanding balance'}</span><b>{formatAmount(dischargeBillingData.billing.pendingAmount)}</b></div>
+                  </div>
+                  {(dischargeBillingData.verifiedPayments || []).length > 0 && (
+                    <div className="portal-receipt-list">
+                      {dischargeBillingData.verifiedPayments.map((vp) => (
+                        <span key={vp.paymentId}>
+                          {vp.paymentId} · {formatAmount(vp.amountPaise / 100)}
+                          {vp.receipt && <button type="button" className="portal-receipt-link" onClick={() => downloadReceipt(vp.receipt)}><Download size={13} />{t.receipt}</button>}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {Number(dischargeBillingData.billing.pendingAmount) > 0 && dischargeBillingData.dischargeRequest && (
+                    <button
+                      type="button"
+                      className="portal-cta"
+                      disabled={busy}
+                      onClick={() => startPayment('discharge', dischargeBillingData.dischargeRequest.dischargeId)}
+                    >
+                      <CreditCard size={16} /> {lang === 'hi' ? 'बकाया राशि का भुगतान करें' : 'Pay Outstanding Balance'} ({formatAmount(dischargeBillingData.billing.pendingAmount)})
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {dischargeBillingData.dischargeRequest ? (
+                <div className="portal-ticket">
+                  <div className="portal-card-head">
+                    <strong>{lang === 'hi' ? 'डिस्चार्ज प्रगति' : 'Discharge Progress'}: {dischargeBillingData.dischargeRequest.dischargeId}</strong>
+                    <span className="portal-badge is-amber">{formatLifecycleStatus(dischargeBillingData.dischargeRequest.status, lang)}</span>
+                  </div>
+                  <ol className="portal-progress-tracker">
+                    {[
+                      { label: lang === 'hi' ? '1. अनुरोध सबमिट किया गया' : '1. Request submitted', done: true },
+                      { label: lang === 'hi' ? '2. डॉक्टर समीक्षा और क्लिनिकल स्वीकृति' : '2. Doctor review & clinical clearance', done: dischargeBillingData.dischargeRequest.doctorApproval === 'approved' || ['approved', 'completed'].includes(dischargeBillingData.dischargeRequest.status) },
+                      { label: lang === 'hi' ? '3. नर्सिंग एवं विभागीय स्वीकृतियां' : '3. Nursing & department clearances', done: ['approved', 'completed'].includes(dischargeBillingData.dischargeRequest.status) || (dischargeBillingData.clearances?.pendingLabTests === 0 && dischargeBillingData.clearances?.unpaidPharmacyCount === 0 && dischargeBillingData.dischargeRequest.doctorApproval === 'approved') },
+                      { label: lang === 'hi' ? '4. अंतिम बिलिंग और भुगतान समीक्षा' : '4. Final billing & payment review', done: dischargeBillingData.billing?.paymentStatus === 'paid' || dischargeBillingData.dischargeRequest.status === 'completed' },
+                      { label: lang === 'hi' ? '5. अधिकृत डिस्चार्ज पूर्ण' : '5. Authorized discharge completion', done: dischargeBillingData.dischargeRequest.status === 'completed' },
+                      { label: lang === 'hi' ? '6. डिस्चार्ज दस्तावेज़ उपलब्ध' : '6. Discharge documents available', done: dischargeBillingData.dischargeRequest.status === 'completed' },
+                    ].map((st) => (
+                      <li key={st.label} className={st.done ? 'done' : ''}>{st.label}</li>
+                    ))}
+                  </ol>
+                  <small>{lang === 'hi' ? 'केवल अधिकृत अस्पताल कर्मचारी ही डिस्चार्ज को स्वीकृत और पूर्ण कर सकते हैं।' : 'Only authorized hospital personnel may approve and finalize discharge.'}</small>
+                </div>
+              ) : (
+                <form className="portal-form portal-ticket" onSubmit={requestDischarge}>
+                  <strong>{lang === 'hi' ? 'डिस्चार्ज का अनुरोध करें' : 'Request Discharge'}</strong>
+                  <label>
+                    {lang === 'hi' ? 'डिस्चार्ज अनुरोध का कारण' : 'Reason for discharge request'}
+                    <textarea required minLength={3} maxLength={1000} value={dischargeForm.reason} onChange={(e) => setDischargeForm({ ...dischargeForm, reason: e.target.value })} />
+                  </label>
+                  <label>
+                    {lang === 'hi' ? 'अतिरिक्त टिप्पणियाँ (वैकल्पिक)' : 'Additional notes (optional)'}
+                    <textarea maxLength={2000} value={dischargeForm.notes} onChange={(e) => setDischargeForm({ ...dischargeForm, notes: e.target.value })} />
+                  </label>
+                  {message && <p className="portal-message">{message}</p>}
+                  <button className="portal-cta" disabled={busy}>{busy ? t.loading : t.sendRequest}</button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {!dischargeLoading && !dischargeBillingData?.admission && !myDischarges.length && !myAdmissions.length && (
             <div className="portal-ticket">
-              <p>{lang === 'hi' ? 'अभी कोई सक्रिय भर्ती नहीं है या डिस्चार्ज अनुरोध पहले से प्रक्रिया में है।' : 'No active admission eligible for a new discharge request. View your discharge status in My Care.'}</p>
+              <p>{lang === 'hi' ? 'अभी कोई सक्रिय भर्ती या पिछला डिस्चार्ज रिकॉर्ड उपलब्ध नहीं है।' : 'No active admission or discharge records found yet.'}</p>
               <button className="portal-cta" onClick={() => setStep('my-care')}>{t.requests}</button>
+            </div>
+          )}
+
+          {!dischargeLoading && (myDischarges.length > 0 || myAdmissions.length > 0) && (
+            <div className="portal-discharge-history">
+              <h3>{lang === 'hi' ? 'पिछली भर्तियाँ और डिस्चार्ज इतिहास' : 'Previous Admissions & Completed Discharges'}</h3>
+              {myDischarges.map((d) => (
+                <article className="portal-ticket" key={d.dischargeId}>
+                  <div className="portal-card-head">
+                    <strong>{d.dischargeId} {d.admission?.admissionId ? `(${d.admission.admissionId})` : ''}</strong>
+                    <span className={`portal-badge ${d.status === 'completed' ? 'is-teal' : 'is-amber'}`}>{formatLifecycleStatus(d.status, lang)}</span>
+                  </div>
+                  <span>
+                    {d.admission?.admissionDate ? `${lang === 'hi' ? 'भर्ती' : 'Admitted'}: ${formatPortalDate(d.admission.admissionDate)}` : ''}
+                    {d.dischargedAt ? ` · ${lang === 'hi' ? 'डिस्चार्ज' : 'Discharged'}: ${formatPortalDate(d.dischargedAt)}` : ''}
+                  </span>
+                  {d.doctor?.fullName && <span>{lang === 'hi' ? 'डॉक्टर' : 'Doctor'}: {d.doctor.fullName}</span>}
+                  {d.billing && <span>{t.total}: {formatAmount(d.billing.totalAmount)} · {lang === 'hi' ? 'भुगतान' : 'Paid'}: {formatAmount(d.billing.amountPaid)}</span>}
+                  <div className="portal-card-actions">
+                    {d.summaryAvailable && (
+                      <button type="button" className="portal-btn-outline" onClick={() => downloadDischargeSummary(d.dischargeId)}>
+                        {lang === 'hi' ? 'डिस्चार्ज सारांश PDF' : 'Discharge Summary PDF'}
+                      </button>
+                    )}
+                    {d.receipt?._id && (
+                      <button type="button" className="portal-btn-outline" onClick={() => downloadReceipt(d.receipt._id)}>
+                        <Download size={14} /> {lang === 'hi' ? 'अंतिम चालान' : 'Final Invoice'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="portal-btn-outline"
+                      onClick={() => setExpandedDischargeId((prev) => prev === d.dischargeId ? '' : d.dischargeId)}
+                    >
+                      {expandedDischargeId === d.dischargeId ? (lang === 'hi' ? 'विवरण छुपाएं' : 'Hide Details') : (lang === 'hi' ? 'विवरण देखें' : 'View Details')}
+                    </button>
+                  </div>
+                  {expandedDischargeId === d.dischargeId && (
+                    <div className="portal-discharge-details">
+                      {d.conditionAtDischarge && <div><b>{lang === 'hi' ? 'डिस्चार्ज के समय स्थिति' : 'Condition at discharge'}:</b> {d.conditionAtDischarge}</div>}
+                      {d.treatmentsSummary && <div><b>{lang === 'hi' ? 'उपचार सारांश' : 'Treatments summary'}:</b> {d.treatmentsSummary}</div>}
+                      {d.medicationInstructions && <div><b>{lang === 'hi' ? 'दवा निर्देश' : 'Medication instructions'}:</b> {d.medicationInstructions}</div>}
+                      {d.followUpRecommendations && <div><b>{lang === 'hi' ? 'फॉलो-अप निर्देश' : 'Follow-up instructions'}:</b> {d.followUpRecommendations}</div>}
+                      {d.dischargeInstructions && <div><b>{lang === 'hi' ? 'डिस्चार्ज निर्देश' : 'Discharge instructions'}:</b> {d.dischargeInstructions}</div>}
+                    </div>
+                  )}
+                </article>
+              ))}
+              {myAdmissions.filter((a) => !myDischarges.some((d) => d.admission?.admissionId === a.admissionId)).map((a) => (
+                <article className="portal-ticket" key={a.admissionId}>
+                  <div className="portal-card-head">
+                    <strong>{a.admissionId}</strong>
+                    <span className="portal-badge">{formatLifecycleStatus(a.status, lang)}</span>
+                  </div>
+                  <span>{formatPortalDate(a.admissionDate || a.createdAt)} · {translate(lang, a.preferredCategory)}</span>
+                </article>
+              ))}
             </div>
           )}
         </section>
@@ -1580,35 +1774,114 @@ export default function PatientPortal() {
         <section className="portal-flow">
           <button className="portal-back" onClick={() => setStep('home')}><ArrowLeft size={16} />{t.services}</button>
           <h2>{t.revisit}</h2>
-          {eligibility?.lastVisit ? (
+          {!eligibility ? (
+            <p role="status">{t.loading}</p>
+          ) : (eligibility.consultations || []).length > 0 ? (
             <>
-              <div className="portal-revisit-summary">
-                <b>{t.lastVisit}</b>
-                <span>{formatPortalDate(eligibility.lastVisit.date)} · {eligibility.lastVisit.doctor} · {eligibility.lastVisit.department}</span>
-                <strong>{eligibility.eligible ? t.free : `${t.charge}: ${formatAmount(eligibility.applicableFee)}`}</strong>
-                <small>{lang === 'hi' ? `मूल मुलाक़ात से ${eligibility.freePeriodDays} दिन की नीति` : `${eligibility.freePeriodDays}-day policy from the original visit`}</small>
-                <small>{lang === 'hi' ? 'निःशुल्क पात्रता अंतिम तारीख' : 'Free eligibility expires'}: {formatPortalDate(eligibility.expiryDate)}</small>
+              <p className="portal-hint-muted">
+                {lang === 'hi'
+                  ? `मूल परामर्श के ${eligibility.freePeriodDays} दिनों के भीतर पुनः परामर्श निःशुल्क है। नीचे से परामर्श चुनें:`
+                  : `Revisits within ${eligibility.freePeriodDays} days of the original consultation are covered under hospital revisit policy. Select a completed consultation:`}
+              </p>
+              <div className="portal-revisit-list">
+                {eligibility.consultations.map((c) => {
+                  const isSelected = selectedConsultation?.appointmentId === c.appointmentId
+                  return (
+                    <article className={`portal-revisit-card ${isSelected ? 'selected' : ''}`} key={c.appointmentId}>
+                      <div className="portal-revisit-card-top">
+                        {c.doctorPhoto ? <img src={c.doctorPhoto} alt={c.doctor} className="portal-doc-avatar" /> : <span className="doctor-placeholder"><User size={22} /></span>}
+                        <div className="portal-revisit-card-info">
+                          <strong>{c.doctor}</strong>
+                          <small>{c.department}{c.specialization ? ` · ${c.specialization}` : ''}</small>
+                          <small>{c.appointmentId} · {formatPortalDate(c.date)}</small>
+                        </div>
+                        <span className={`portal-badge ${c.eligible ? 'is-teal' : ''}`}>
+                          {c.eligible ? t.free : formatAmount(c.applicableFee)}
+                        </span>
+                      </div>
+                      {c.diagnosis && <p className="portal-revisit-note"><b>{lang === 'hi' ? 'निदान' : 'Summary'}:</b> {c.diagnosis}{c.treatmentDetails ? ` — ${c.treatmentDetails}` : ''}</p>}
+                      {(c.followUpDate || c.followUpInstructions) && (
+                        <p className="portal-revisit-note"><b>{lang === 'hi' ? 'फॉलो-अप' : 'Follow-up'}:</b> {c.followUpDate ? `${formatPortalDate(c.followUpDate)} ` : ''}{c.followUpInstructions}</p>
+                      )}
+                      <div className="portal-card-actions">
+                        <button
+                          type="button"
+                          className={isSelected ? 'portal-cta' : 'portal-btn-outline'}
+                          onClick={() => {
+                            setSelectedConsultation(c)
+                            const matched = doctors.find((d) => d.doctorId === c.doctorId)
+                            setDoctor(c.doctorAvailable && matched ? matched : null)
+                            setSlot('')
+                          }}
+                        >
+                          {isSelected ? (lang === 'hi' ? 'चयनित' : 'Selected') : (lang === 'hi' ? 'रीविज़िट बुक करें' : 'Book Revisit')}
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
               </div>
-              <h3>{t.history}</h3>
-              {eligibility.history.map((v) => <p className="portal-history-row" key={v.appointmentId}>{v.date} · {v.doctor} · {v.department}</p>)}
-              <label>{t.chooseDoctor}
-                <select value={doctor?.doctorId || ''} onChange={(e) => { const found = doctors.find((d) => d.doctorId === e.target.value); setDoctor(found || null); setSlot('') }}>
-                  <option value="" />
-                  {doctors.map((d) => <option key={d.doctorId} value={d.doctorId}>{d.fullName} · {d.specialization}</option>)}
-                </select>
-              </label>
-              <label>{t.choose}<input type="date" min={today} max={portalLastDate} value={date} onChange={(e) => { setDate(e.target.value); setSlot('') }} /></label>
-              {doctor && date && (
-                <div className="portal-slots">
-                  {slots.map((s) => <button className={slot === s ? 'selected' : ''} key={s} onClick={() => setSlot(s)}>{s}</button>)}
-                  {!slots.length && <p>{t.noSlots}</p>}
+
+              {selectedConsultation && (
+                <div className="portal-ticket portal-revisit-booking-box">
+                  <strong>{lang === 'hi' ? 'चयनित परामर्श' : 'Selected Consultation'}: {selectedConsultation.appointmentId}</strong>
+                  <span>{selectedConsultation.doctor} · {formatPortalDate(selectedConsultation.date)}</span>
+                  <span>{lang === 'hi' ? 'लागू शुल्क' : 'Applicable revisit fee'}: <b>{eligibility.eligible ? t.free : formatAmount(eligibility.applicableFee)}</b></span>
+                  {!selectedConsultation.doctorAvailable && (
+                    <p className="portal-message">
+                      {lang === 'hi'
+                        ? 'मूल डॉक्टर वर्तमान में उपलब्ध नहीं हैं। कृपया नीचे उपलब्ध वैकल्पिक डॉक्टर चुनें।'
+                        : 'The original doctor is currently unavailable. Please select an available alternative doctor below.'}
+                    </p>
+                  )}
+                  <label>{t.chooseDoctor}
+                    <select value={doctor?.doctorId || ''} onChange={(e) => { const found = doctors.find((d) => d.doctorId === e.target.value); setDoctor(found || null); setSlot('') }}>
+                      <option value="">{t.chooseDoctor}</option>
+                      {doctors.map((d) => <option key={d.doctorId} value={d.doctorId}>{d.fullName} · {d.specialization}</option>)}
+                    </select>
+                  </label>
+                  <label>{t.choose}<input type="date" min={today} max={portalLastDate} value={date} onChange={(e) => { setDate(e.target.value); setSlot('') }} /></label>
+                  <label>{lang === 'hi' ? 'पुनः परामर्श का कारण' : 'Reason for revisit'}
+                    <input maxLength={500} placeholder={lang === 'hi' ? 'लक्षण या फॉलो-अप विवरण लिखें' : 'Enter symptoms or follow-up reason'} value={revisitReason} onChange={(e) => setRevisitReason(e.target.value)} />
+                  </label>
+                  {doctor && date && (
+                    <>
+                      <h3>{t.slots}</h3>
+                      <div className="portal-slots">
+                        {slots.map((s) => <button type="button" className={slot === s ? 'selected' : ''} key={s} onClick={() => setSlot(s)}>{s}</button>)}
+                        {!slots.length && <p>{t.noSlots}</p>}
+                      </div>
+                    </>
+                  )}
+                  {message && <p className="portal-message">{message}</p>}
+                  <button className="portal-cta" disabled={busy || !doctor || !slot} onClick={bookRevisit}>{busy ? t.loading : t.confirm}</button>
                 </div>
               )}
-              {message && <p className="portal-message">{message}</p>}
-              <button className="portal-cta" disabled={busy || !doctor || !slot || !eligibility.lastVisit} onClick={bookRevisit}>{t.confirm}</button>
             </>
           ) : (
-            <p>{eligibility ? t.noHistory : t.loading}</p>
+            <div className="portal-ticket">
+              <p>{t.noHistory}</p>
+              <div className="portal-card-actions">
+                <button type="button" className="portal-cta" onClick={() => selectService('appointment')}>{t.bookAppointment}</button>
+                <button type="button" className="portal-btn-outline" onClick={() => setStep('my-care')}>{t.requests}</button>
+              </div>
+            </div>
+          )}
+
+          {myRevisits.length > 0 && (
+            <div className="portal-discharge-history">
+              <h3>{lang === 'hi' ? 'पिछली रीविज़िट बुकिंग' : 'Previous Revisit Appointments'}</h3>
+              {myRevisits.map((r) => (
+                <article className="portal-ticket" key={r.revisitId}>
+                  <div className="portal-card-head">
+                    <strong>{r.revisitId} ({r.appointmentId})</strong>
+                    <span className="portal-badge is-teal">{formatLifecycleStatus(r.status, lang)}</span>
+                  </div>
+                  <span>{r.doctor} · {formatPortalDate(r.appointmentDate)} {r.slotStart || ''}</span>
+                  <span>{t.charge}: {r.applicableFee === 0 ? t.free : formatAmount(r.applicableFee)} · {t.paymentStatus}: {translate(lang, r.paymentStatus)}</span>
+                </article>
+              ))}
+            </div>
           )}
         </section>
       )}

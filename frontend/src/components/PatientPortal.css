@@ -630,3 +630,216 @@ html:lang(hi),html:lang(hi) body{font-family:'Noto Sans Devanagari','Nirmala UI'
     font-size: 14px;
   }
 }
+
+/* Revisit & Discharge Workflows */
+.portal-hint-muted {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: var(--portal-text-secondary, #526174);
+}
+
+.portal-revisit-list,
+.portal-discharge-workspace,
+.portal-discharge-history {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.portal-revisit-card {
+  border: 1px solid var(--portal-border, #e5ecf3);
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--portal-surface, #fff);
+  display: grid;
+  gap: 10px;
+}
+
+.portal-revisit-card.selected {
+  border-color: var(--portal-primary, #147f78);
+  background: color-mix(in srgb, var(--portal-primary, #147f78) 5%, var(--portal-surface, #fff));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--portal-primary, #147f78) 20%, transparent);
+}
+
+.portal-revisit-card-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.portal-doc-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+}
+
+.portal-revisit-card-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.portal-revisit-card-info strong {
+  font-size: 15px;
+  color: var(--portal-text, #162b43);
+}
+
+.portal-revisit-card-info small {
+  font-size: 12.5px;
+  color: var(--portal-text-secondary, #526174);
+}
+
+.portal-revisit-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--portal-text-secondary, #475569);
+  line-height: 1.45;
+}
+
+.portal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.portal-badge.is-teal {
+  background: #f0fdfa;
+  color: #0f766e;
+  border: 1px solid #99f6e4;
+}
+
+.portal-badge.is-amber {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.portal-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.portal-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.portal-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--portal-primary, #147f78);
+  background: var(--portal-surface, #fff);
+  color: var(--portal-primary, #147f78);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.portal-btn-outline:hover {
+  background: color-mix(in srgb, var(--portal-primary, #147f78) 7%, transparent);
+}
+
+.portal-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+}
+
+.portal-meta-grid > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.portal-meta-grid small {
+  font-size: 12px;
+  color: var(--portal-text-secondary, #64748b);
+}
+
+.portal-meta-grid span {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--portal-text, #162b43);
+}
+
+.portal-billing-rows {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.portal-billing-rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--portal-border, #e2e8f0);
+}
+
+.portal-billing-rows > div.is-total {
+  font-size: 15px;
+  color: var(--portal-text, #0f172a);
+}
+
+.portal-billing-rows > div.is-pending {
+  border-bottom: 0;
+  color: var(--portal-primary, #0f766e);
+  font-size: 15px;
+}
+
+.portal-receipt-list,
+.portal-discharge-details {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--portal-border, #cbd5e1);
+  font-size: 13px;
+}
+
+.portal-progress-tracker {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+  display: grid;
+  gap: 8px;
+}
+
+.portal-progress-tracker li {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.portal-progress-tracker li.done {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+  color: #0f766e;
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .portal-meta-grid {
+    grid-template-columns: 1fr;
+  }
+}
