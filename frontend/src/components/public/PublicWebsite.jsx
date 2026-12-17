@@ -87,9 +87,6 @@ export default function PublicWebsite({ page = 'home' }) {
               <Languages size={14} />
               <span>{lang === 'hi' ? 'EN' : 'हिन्दी'}</span>
             </button>
-            <a href="/#portal-access" className="pub-portal-link">
-              <span>{lang === 'hi' ? 'पेशेंट पोर्टल' : 'Patient Portal'}</span>
-            </a>
             <Link to={isAuthenticated ? '/dashboard' : '/login'} className="pub-login-btn">
               <span>{isAuthenticated ? nav.dashboard : nav.login}</span>
               <ChevronRight size={15} />
@@ -317,9 +314,6 @@ function HomePage({ lang, nav, isAuthenticated }) {
                 <span>{isAuthenticated ? nav.dashboard : nav.login}</span>
                 <ChevronRight size={16} />
               </Link>
-              <a href="#portal-access" className="pub-btn-secondary">
-                <span>{lang === 'hi' ? 'पेशेंट पोर्टल' : 'Patient Portal'}</span>
-              </a>
             </div>
           </div>
           <HeroArtwork />
