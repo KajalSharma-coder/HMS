@@ -236,6 +236,7 @@
   margin-bottom: 44px;
 }
 
+.pub-section-head h1,
 .pub-section-head h2 {
   margin: 0 0 12px;
   font-size: clamp(1.75rem, 3vw, 2.5rem);

@@ -724,47 +724,50 @@ function AboutPage({ lang }) {
 function ServicesPage({ lang }) {
   const cards = HOME_MODULES[lang]
   return (
-    <div className="pub-container">
-      <div className="pub-section-head">
-        <h1>{lang === 'hi' ? 'उपलब्ध सेवाएं और मूल्य निर्धारण' : 'Available Services and Applicable Pricing'}</h1>
-        <p>
-          {lang === 'hi'
-            ? 'Careflow HMS के सभी मुख्य अस्पताल मॉड्यूल और रोगी/अस्पताल बिलिंग संरचना का पारदर्शी विवरण।'
-            : 'Overview of Careflow HMS software modules and how hospital patient charges and platform pricing apply.'}
-        </p>
-      </div>
+    <section className="pub-section pub-section-ivory">
+      <div className="pub-container">
+        <div className="pub-section-head">
+          <span className="pub-kicker">{lang === 'hi' ? 'प्लेटफॉर्म मॉड्यूल और मूल्य' : 'Modules & Pricing'}</span>
+          <h1>{lang === 'hi' ? 'उपलब्ध सेवाएं और मूल्य निर्धारण' : 'Available Services and Applicable Pricing'}</h1>
+          <p>
+            {lang === 'hi'
+              ? 'Careflow HMS के सभी मुख्य अस्पताल मॉड्यूल और रोगी/अस्पताल बिलिंग संरचना का पारदर्शी विवरण।'
+              : 'Overview of Careflow HMS software modules and how hospital patient charges and platform pricing apply.'}
+          </p>
+        </div>
 
-      <div className="pub-grid-3" style={{ marginBottom: 28 }}>
-        {cards.map(({ icon: Icon, title, desc, blue }) => (
-          <article className="pub-card" key={title}>
-            <div className={`pub-card-icon ${blue ? 'blue' : ''}`}><Icon size={20} /></div>
-            <h3>{title}</h3>
-            <p>{desc}</p>
+        <div className="pub-grid-2" style={{ marginBottom: 40 }}>
+          {cards.map(({ icon: Icon, title, desc, blue }) => (
+            <article className="pub-card" key={title}>
+              <div className={`pub-card-icon ${blue ? 'blue' : ''}`}><Icon size={20} /></div>
+              <h3>{title}</h3>
+              <p>{desc}</p>
+            </article>
+          ))}
+        </div>
+
+        <div className="pub-grid-2">
+          <article className="pub-card">
+            <div className="pub-card-icon"><FileText size={20} /></div>
+            <h3>{lang === 'hi' ? 'अस्पताल रोगी सेवा शुल्क' : 'Hospital Patient Service Charges'}</h3>
+            <p>
+              {lang === 'hi'
+                ? 'डॉक्टर परामर्श शुल्क, लैब टेस्ट शुल्क, फार्मेसी मूल्य, वार्ड/बेड दैनिक शुल्क और रीविज़िट शुल्क प्रत्येक अस्पताल द्वारा स्वतंत्र रूप से निर्धारित किए जाते हैं और भुगतान से पहले INR में स्पष्ट रूप से दिखाए जाते हैं।'
+                : 'Consultation fees, diagnostic test prices, pharmacy bills, ward/bed daily charges, and revisit fees are set independently by each participating hospital and displayed transparently in INR before payment.'}
+            </p>
           </article>
-        ))}
+          <article className="pub-card">
+            <div className="pub-card-icon blue"><Building2 size={20} /></div>
+            <h3>{lang === 'hi' ? 'Careflow HMS सॉफ्टवेयर प्लान' : 'Careflow HMS Platform Licensing'}</h3>
+            <p>
+              {lang === 'hi'
+                ? 'अस्पताल ऑनबोर्डिंग और सॉफ्टवेयर लाइसेंसिंग शर्तें वर्तमान में प्रकाशित नहीं की गई हैं। व्यावसायिक पूछताछ के लिए info@digiskyit.com या +91 9119115813 पर संपर्क करें।'
+                : 'Commercial hospital onboarding and software licensing plans are not published on this staging deployment. For licensing inquiries, contact info@digiskyit.com or +91 9119115813.'}
+            </p>
+          </article>
+        </div>
       </div>
-
-      <div className="pub-grid-2">
-        <article className="pub-card">
-          <div className="pub-card-icon"><FileText size={20} /></div>
-          <h3>{lang === 'hi' ? 'अस्पताल रोगी सेवा शुल्क' : 'Hospital Patient Service Charges'}</h3>
-          <p>
-            {lang === 'hi'
-              ? 'डॉक्टर परामर्श शुल्क, लैब टेस्ट शुल्क, फार्मेसी मूल्य, वार्ड/बेड दैनिक शुल्क और रीविज़िट शुल्क प्रत्येक अस्पताल द्वारा स्वतंत्र रूप से निर्धारित किए जाते हैं और भुगतान से पहले INR में स्पष्ट रूप से दिखाए जाते हैं।'
-              : 'Consultation fees, diagnostic test prices, pharmacy bills, ward/bed daily charges, and revisit fees are set independently by each participating hospital and displayed transparently in INR before payment.'}
-          </p>
-        </article>
-        <article className="pub-card">
-          <div className="pub-card-icon blue"><Building2 size={20} /></div>
-          <h3>{lang === 'hi' ? 'Careflow HMS सॉफ्टवेयर प्लान' : 'Careflow HMS Platform Licensing'}</h3>
-          <p>
-            {lang === 'hi'
-              ? 'अस्पताल ऑनबोर्डिंग और सॉफ्टवेयर लाइसेंसिंग शर्तें वर्तमान में प्रकाशित नहीं की गई हैं। व्यावसायिक पूछताछ के लिए info@digiskyit.com या +91 9119115813 पर संपर्क करें।'
-              : 'Commercial hospital onboarding and software licensing plans are not published on this staging deployment. For licensing inquiries, contact info@digiskyit.com or +91 9119115813.'}
-          </p>
-        </article>
-      </div>
-    </div>
+    </section>
   )
 }
 
