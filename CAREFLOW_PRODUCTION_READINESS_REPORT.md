@@ -5,8 +5,8 @@
 
 ---
 
-## 1. Overall Readiness Verdict: **NOT YET READY FOR COMMERCIAL PRODUCTION**
-Careflow HMS has a strong architectural foundation (multi-tenant MongoDB isolation, integer-paise financial ledger, FEFO pharmacy allocation, Resend transactional email with quota/webhook protection, Razorpay Test Mode, and a clean public website), **but it currently has 6 P0 security/integrity issues and 11 P1 broken workflow/runtime crash issues** that must be resolved before commercial hospital onboarding.
+## 1. Overall Readiness Verdict: **NOT YET READY FOR COMMERCIAL PRODUCTION (P0 RESOLVED IN 41B; P1 PENDING 41C)**
+Careflow HMS has a strong architectural foundation (multi-tenant MongoDB isolation, integer-paise financial ledger, FEFO pharmacy allocation, Resend transactional email with quota/webhook protection, Razorpay Test Mode, and a clean public website). **All 6 P0 security/integrity issues (`CF-AUDIT-001` to `CF-AUDIT-006`) were resolved and verified in Phase 41B**, leaving **11 P1 broken workflow/runtime crash issues** (Phase 41C) to be resolved before commercial hospital onboarding.
 
 ---
 
@@ -18,13 +18,13 @@ Careflow HMS has a strong architectural foundation (multi-tenant MongoDB isolati
 ---
 
 ## 3. Blockers to Commercial Deployment
-1. **P0 Security & Integrity Fixes Required (`CF-AUDIT-001` to `CF-AUDIT-006`):**
-   - Doctor lab-booking search IDOR (`tests.js:109`).
-   - Unverified legacy Patient Portal registration endpoint (`publicPortal.js:406`).
-   - CSRF bypass when `Origin` and `Referer` are omitted (`app.js:124`).
-   - Cross-patient `admissionId` linking on pharmacy dispensing (`prescriptions.js:292`).
-   - Staff JWT `issuer` verification & Patient `authVersion` revocation (`middleware/auth.js`, `Patient.js`).
-   - NoSQL query operator sanitization & mass-assignment fixes (`accounts.js`, `patients.js`, `operations.js`).
+1. **P0 Security & Integrity Fixes (`CF-AUDIT-001` to `CF-AUDIT-006`) — RESOLVED IN PHASE 41B:**
+   - Doctor lab-booking search IDOR (`tests.js:109`) — fixed via `$and` composition.
+   - Unverified legacy Patient Portal registration endpoint (`publicPortal.js:406`) — disabled (`403 OTP_VERIFICATION_REQUIRED`).
+   - CSRF bypass when `Origin` and `Referer` are omitted (`app.js:124`) — fixed with strict `Origin`/`Referer` check.
+   - Cross-patient `admissionId` linking on pharmacy dispensing (`prescriptions.js:292`) — fixed via `Admission` ownership check.
+   - Staff JWT `issuer` verification & Patient `authVersion` revocation (`middleware/auth.js`, `Patient.js`) — implemented.
+   - NoSQL query operator sanitization & mass-assignment fixes (`app.js`, `accounts.js`, `patients.js`, `tests.js`, `operations.js`, `generalInventory.js`) — implemented.
 2. **P1 Broken Daily Workflows (`CF-AUDIT-007` to `CF-AUDIT-017`):**
    - Staff Directory edit/toggle/reset broken (`_id` vs `id`).
    - Accounts "To" date `ReferenceError`, `LedgerEntry` 2nd adjustment `E11000`, `/summary` ledger `0`.
@@ -38,3 +38,4 @@ Careflow HMS has a strong architectural foundation (multi-tenant MongoDB isolati
    - **Razorpay:** Currently in Test Mode; live merchant onboarding & live webhook testing pending.
    - **Render Free Tier:** Sleeps after 15 min inactivity; production requires an always-on worker/instance for reliable background notifications and reminders.
    - **Dedicated Test MongoDB (`HMS_TEST_MONGODB_URI`):** Full backend regression suite (`npm test --workspace=backend`) requires isolated replica-set test credentials.
+

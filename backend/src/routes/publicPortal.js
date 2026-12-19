@@ -51,7 +51,7 @@ async function activeHospital(slug) {
 }
 function safeHospital(h, platform = {}) { const timezone=h.settings?.timezone||'Asia/Kolkata';const today=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const last=new Date(`${today}T00:00:00Z`);last.setUTCDate(last.getUTCDate()+90);const branding=h.settings?.branding||{};const saved=h.settings?.appearance||{};const patientAppearance=saved.patientPortal?.published||saved;const appearance=resolveAppearance(patientAppearance, {defaultTheme:platform.defaultTheme||presets.defaultTheme,defaultLayout:platform.defaultLayout||presets.layouts.map((item)=>item.id),defaultLanguage:platform.defaultLanguage||'en',availableThemes:platform.availableThemes?.length?platform.availableThemes:presets.themes.map((item)=>item.id),availableLayouts:platform.availableLayouts?.length?platform.availableLayouts:presets.layouts.map((item)=>item.id)});return { name: branding.displayName||h.name, logoUrl: branding.logoFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/logo`:(h.logoUrl||''), bannerUrl: branding.bannerFile?`/api/v1/public/hospitals/${h.publicSlug}/branding/banner`:'', welcomeMessage:branding.welcomeMessage||'', primaryColor:branding.primaryColor||'#176c75',secondaryColor:branding.secondaryColor||'#56b6a5',theme:appearance.theme,layout:appearance.layout,defaultLanguage:appearance.language,modules:h.settings?.modules||{},paymentEnabled:Boolean(h.settings?.payment?.enabled),email: h.email || '', phone: h.phone || '', address: h.address || '', timezone, today, lastBookingDate:last.toISOString().slice(0,10) } }
 function tokenFor(patient, hospital) {
-  return jwt.sign({ sub: String(patient._id), hospital: String(hospital._id) }, process.env.JWT_SECRET, { expiresIn: '20m', issuer: 'careflow-hms', audience: 'hms-patient-portal' })
+  return jwt.sign({ sub: String(patient._id), hospital: String(hospital._id), authVersion: Number(patient.authVersion || 0) }, process.env.JWT_SECRET, { expiresIn: '20m', issuer: 'careflow-hms', audience: 'hms-patient-portal' })
 }
 function dayName(date) { return new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'Asia/Kolkata' }).format(date) }
 function localDateAt(date, time = '00:00') {
@@ -357,12 +357,20 @@ router.post('/hospitals/:slug/patients/reset-password', verifyLimiter, [
       await record.save()
       return res.status(400).json({ success: false, message: 'Invalid or expired verification code.' })
     }
-    patient.passwordHash = await bcrypt.hash(req.body.newPassword, 12)
-    patient.passwordSetAt = new Date()
-    patient.emailVerified = true
-    patient.failedPortalLoginAttempts = 0
-    patient.portalLockUntil = null
-    await patient.save()
+    const passwordHash = await bcrypt.hash(req.body.newPassword, 12)
+    await Patient.updateOne(
+      { _id: patient._id, hospital: hospital._id },
+      {
+        $set: {
+          passwordHash,
+          passwordSetAt: new Date(),
+          emailVerified: true,
+          failedPortalLoginAttempts: 0,
+          portalLockUntil: null,
+        },
+        $inc: { authVersion: 1 },
+      },
+    )
     record.usedAt = new Date()
     await record.save()
     await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.password_reset_completed', resource: 'Patient', resourceId: String(patient._id), ip: req.ip })
@@ -381,9 +389,11 @@ router.post('/hospitals/:slug/patients/change-password', requirePatientPortal, [
     if (!patient || !patient.passwordHash || !await bcrypt.compare(req.body.currentPassword, patient.passwordHash)) {
       return res.status(400).json({ success: false, message: 'Current password is incorrect' })
     }
-    patient.passwordHash = await bcrypt.hash(req.body.newPassword, 12)
-    patient.passwordSetAt = new Date()
-    await patient.save()
+    const passwordHash = await bcrypt.hash(req.body.newPassword, 12)
+    await Patient.updateOne(
+      { _id: patient._id, hospital: hospitalId },
+      { $set: { passwordHash, passwordSetAt: new Date() }, $inc: { authVersion: 1 } },
+    )
     await AuditLog.create({ hospital: hospitalId, action: 'portal.patient.password_change', resource: 'Patient', resourceId: String(patient._id), ip: req.ip })
     return res.json({ success: true, message: 'Password changed successfully.' })
   } catch (error) { return next(error) }
@@ -403,19 +413,12 @@ router.get('/hospitals/:slug/portal-dashboard', requirePatientPortal, async (req
     return res.json({ success: true, data: { patient, upcomingAppointment, activeAdmission, notifications } })
   } catch (error) { return next(error) }
 })
-router.post('/hospitals/:slug/patients', verifyLimiter, [body('fullName').trim().isLength({ min: 2, max: 120 }), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }).toInt(), body('gender').isIn(['female','male','other','prefer_not_to_say']), body('mobile').trim().matches(phoneRule), body('email').optional({ values: 'falsy' }).isEmail().normalizeEmail()], async (req, res, next) => {
-  try {
-    const hospital = await activeHospital(req.params.slug)
-    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital portal is unavailable' })
-    if (!validationResult(req).isEmpty() || (!req.body.dateOfBirth && req.body.age === undefined)) return res.status(400).json({ success: false, message: 'Check the required patient information' })
-    if (req.body.dateOfBirth && new Date(req.body.dateOfBirth) > new Date()) return res.status(400).json({ success: false, message: 'Date of birth cannot be in the future' })
-    const escapedName = req.body.fullName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const duplicate = await Patient.exists({ hospital: hospital._id, mobile: req.body.mobile.trim(), fullName: new RegExp(`^${escapedName}$`, 'i'), isActive: true })
-    if (duplicate) return res.status(409).json({ success: false, message: 'A patient with this name and mobile number is already registered. Please sign in as an existing patient.' })
-    const patient = await Patient.create({ patientId: await nextIdentifier('HMS'), hospital: hospital._id, fullName: req.body.fullName, dateOfBirth: req.body.dateOfBirth || null, age: req.body.age ?? null, gender: req.body.gender, mobile: req.body.mobile, email: req.body.email || '' })
-    await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.register', resource: 'Patient', resourceId: patient._id.toString(), ip: req.ip })
-    return res.status(201).json({ success: true, data: { patientId: patient.patientId, accessToken: tokenFor(patient, hospital) } })
-  } catch (error) { return next(error) }
+router.post('/hospitals/:slug/patients', verifyLimiter, async (req, res) => {
+  return res.status(403).json({
+    success: false,
+    code: 'OTP_VERIFICATION_REQUIRED',
+    message: 'Direct registration without email OTP verification is disabled. Please verify your email via /patients/request-otp and /patients/verify-registration.'
+  })
 })
 router.post('/hospitals/:slug/patient-access', verifyLimiter, [body('patientId').trim().matches(/^HMS-\d{4}-\d{6}$/i), body('mobile').trim().matches(phoneRule), body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(), body('age').optional({ values: 'falsy' }).isInt({ min: 0, max: 125 }), body('channel').optional().isIn(['whatsapp', 'email'])], async (req, res, next) => {
   try {

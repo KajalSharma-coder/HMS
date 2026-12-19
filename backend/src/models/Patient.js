@@ -46,6 +46,7 @@ const patientSchema = new mongoose.Schema({
   passwordHash: { type: String, select: false, default: '' },
   emailVerified: { type: Boolean, default: false },
   passwordSetAt: { type: Date, default: null },
+  authVersion: { type: Number, default: 0 },
   failedPortalLoginAttempts: { type: Number, default: 0, select: false },
   portalLockUntil: { type: Date, default: null, select: false },
   isActive: { type: Boolean, default: true, index: true },

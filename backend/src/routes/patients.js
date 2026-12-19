@@ -109,8 +109,10 @@ router.post('/', requirePermission('patients:create'), patientFields, async (req
       recordedByRole: req.user.role,
       recordedAt: new Date(),
     }] : []
+    const allowed = ['fullName', 'dateOfBirth', 'age', 'gender', 'mobile', 'whatsappNumber', 'whatsappCountryCode', 'preferredLanguage', 'alternateMobile', 'email', 'address', 'bloodGroup', 'emergencyContactName', 'emergencyContactMobile', 'guardianName', 'guardianMobile', 'previousMedicalHistory', 'visitType', 'chiefComplaint', 'medicalCondition']
+    const payload = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)))
     const patient = await Patient.create({
-      ...req.body,
+      ...payload,
       patientId,
       hospital: scope.hospitalId,
       email: req.body.email || '',
@@ -167,6 +169,7 @@ router.patch('/:id/toggle-status', requirePermission('patients:manage'), async (
     const patient = await Patient.findOne(patientLookup(req))
     if (!patient) return res.status(404).json({ success: false, message: 'Patient not found' })
     patient.isActive = !patient.isActive
+    patient.authVersion = Number(patient.authVersion || 0) + 1
     await patient.save()
     await recordAudit(req, { action: patient.isActive ? 'patient.activate' : 'patient.deactivate', hospital: patient.hospital, resource: 'Patient', resourceId: patient._id })
     return res.json({ success: true, data: { patient: { patientId: patient.patientId, isActive: patient.isActive } } })

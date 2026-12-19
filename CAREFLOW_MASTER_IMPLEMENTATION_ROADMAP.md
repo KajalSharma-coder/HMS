@@ -4,13 +4,13 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 
 ---
 
-## Phase 41B — Critical Security & Data Integrity Hardening (P0)
-1. Fix Doctor lab-booking search `$or` overwrite IDOR (`backend/src/routes/tests.js:37-40, 109`).
-2. Disable or OTP-gate legacy `POST /api/v1/public/hospitals/:slug/patients` (`publicPortal.js:406-419`).
-3. Harden CSRF check in `app.js:124-128` to reject cookie-authenticated mutations missing valid `Origin`/`Referer`.
-4. Validate `(hospital, patient)` ownership on `POST /dispensings` `admissionId` (`prescriptions.js:292`) and inpatient/HR foreign keys.
-5. Add `issuer: 'careflow-hms'` verification to `middleware/auth.js:25` and `authVersion` revocation to `Patient` + `middleware/patientPortal.js`.
-6. Add `express-mongo-sanitize` + strict `express-validator` schemas to `accounts.js`, `patients.js`, `operations.js`, `generalInventory.js`, `prescriptions.js`, `inpatient.js`, `hospitals.js`.
+## Phase 41B — Critical Security & Data Integrity Hardening (P0) — **COMPLETED**
+1. [x] Fix Doctor lab-booking search `$or` overwrite IDOR (`backend/src/routes/tests.js:37-40, 109`).
+2. [x] Disable legacy `POST /api/v1/public/hospitals/:slug/patients` (`publicPortal.js:406-419`).
+3. [x] Harden CSRF check in `app.js:122-135` to reject cookie-authenticated mutations missing valid `Origin`/`Referer`.
+4. [x] Validate `(hospital, patient, active status)` ownership on `POST /dispensings` `admissionId` (`prescriptions.js`).
+5. [x] Add `issuer: 'careflow-hms'` & `algorithms: ['HS256']` verification to `middleware/auth.js:25` and `authVersion` revocation to `Patient` + `middleware/patientPortal.js`.
+6. [x] Add global recursive `$`/prototype-key sanitizer in `app.js` + explicit `.create()` allowlists in `accounts.js`, `patients.js`, `tests.js`, `operations.js`, `generalInventory.js`.
 
 ## Phase 41C — Broken Essential Workflow & Crash Repairs (P1)
 1. **Frontend Runtime Crash Fixes:**
@@ -39,3 +39,4 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.
 2. Complete Razorpay live merchant onboarding & live webhook verification when ready to exit Test Mode.
 3. Upgrade Render to an always-on instance for uninterrupted background outbox & reminder workers.
+

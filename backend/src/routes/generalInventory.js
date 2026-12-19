@@ -59,7 +59,9 @@ router.post('/inventory-items', requirePermission('inventory:manage'), async (re
     if (!hospital) return
     const { code, name, type } = req.body
     if (!code || !name || !allowedTypes.includes(type)) return fail(res, 400, 'Code, name, and a supported inventory type are required')
-    const item = await InventoryItem.create({ ...req.body, hospital, code: String(code).trim().toUpperCase() })
+    const allowed = ['code', 'name', 'type', 'category', 'unit', 'minimumStock', 'reorderLevel', 'description', 'isActive']
+    const payload = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)))
+    const item = await InventoryItem.create({ ...payload, hospital, code: String(code).trim().toUpperCase() })
     await recordAudit(req, { action: 'inventory.item.created', hospital, resource: 'InventoryItem', resourceId: item._id })
     return res.status(201).json({ success: true, item })
   } catch (error) {

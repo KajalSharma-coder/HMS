@@ -120,12 +120,15 @@ app.use((req, res, next) => {
     }
     const token = req.cookies?.[process.env.COOKIE_NAME || 'hms_token']
     if (token) {
+      let origin = null
       try {
-        const origin = req.headers.origin || (req.headers.referer ? new URL(req.headers.referer).origin : null)
-        if (origin && !isOriginAllowed(origin)) {
-          return res.status(403).json({ success: false, message: 'Cross-site request blocked by CSRF policy' })
-        }
-      } catch {}
+        origin = req.headers.origin || (req.headers.referer ? new URL(req.headers.referer).origin : null)
+      } catch {
+        origin = null
+      }
+      if (!origin || !isOriginAllowed(origin)) {
+        return res.status(403).json({ success: false, message: 'Cross-site request blocked by CSRF policy' })
+      }
     }
   }
   next()
@@ -135,6 +138,22 @@ app.post('/api/v1/notifications/webhooks/meta',express.raw({type:'application/js
 app.post('/api/v1/notifications/webhooks/resend',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
 app.post('/api/v1/notifications/webhooks/msg91',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
 app.use(express.json({ limit: '32kb' }))
+const PROHIBITED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+function hasProhibitedKeys(value) {
+  if (!value || typeof value !== 'object' || Buffer.isBuffer(value)) return false
+  if (Array.isArray(value)) return value.some(hasProhibitedKeys)
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (key.startsWith('$') || PROHIBITED_KEYS.has(key)) return true
+    if (hasProhibitedKeys(value[key])) return true
+  }
+  return false
+}
+app.use((req, res, next) => {
+  if (hasProhibitedKeys(req.query) || hasProhibitedKeys(req.params) || (!Buffer.isBuffer(req.body) && hasProhibitedKeys(req.body))) {
+    return res.status(400).json({ success: false, message: 'Invalid request parameters' })
+  }
+  next()
+})
 if (process.env.NODE_ENV !== 'test') app.use(morgan('tiny'))
 app.use('/api/v1', (req, res, next) => {
   if (!req.path.includes('/branding/')) {

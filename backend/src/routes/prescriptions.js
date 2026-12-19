@@ -8,6 +8,7 @@ const { Medicine, Prescription, Dispensing, DispensingEvent, StockBatch, StockMo
 const LedgerEntry = require('../models/LedgerEntry')
 const Patient = require('../models/Patient')
 const Appointment = require('../models/Appointment')
+const Admission = require('../models/Admission')
 const { createTextPdf } = require('../utils/pdf')
 
 const router = express.Router()
@@ -289,7 +290,13 @@ router.post('/dispensings', requirePermission('pharmacy:dispense'), async (req, 
       const subtotalPaise = dItems.reduce((sum, line) => sum + Math.round(line.unitPrice * 100) * line.quantity, 0)
       const totalPaise = Math.round(total * 100)
       const taxPaise = Math.max(0, totalPaise - subtotalPaise)
-      const admissionId = validId(req.body.admissionId) ? req.body.admissionId : null
+      let admissionId = null
+      if (req.body.admissionId !== undefined && req.body.admissionId !== null && req.body.admissionId !== '') {
+        if (!validId(req.body.admissionId)) throw Object.assign(new Error('Invalid admission id'), { status: 400 })
+        const admission = await Admission.findOne({ _id: req.body.admissionId, hospital, patient: p.patient, status: { $in: ['approved', 'admitted'] } }).select('_id').session(session)
+        if (!admission) throw Object.assign(new Error('Active hospital admission not found for this patient'), { status: 404 })
+        admissionId = admission._id
+      }
       const item = (await DispensingEvent.create([{ hospital, prescription: p._id, patient: p.patient, admission: admissionId, dispensedBy: req.user._id, items: dItems, subtotalPaise, taxPaise, totalPaise, totalAmount: totalPaise / 100, paymentStatus: totalPaise === 0 ? 'paid' : 'pending', isEmergencyDispense: Boolean(req.body.isEmergencyDispense), receiptNumber: `DSP-${Date.now()}-${randomUUID().slice(0, 8)}`, idempotencyKey: key }], { session }))[0]
       return { item, duplicate: false }
     })

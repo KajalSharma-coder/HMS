@@ -22,7 +22,7 @@ async function protect(req, res, next) {
   try {
     const token = req.cookies?.[process.env.COOKIE_NAME || 'hms_token']
     if (!token) return res.status(401).json({ success: false, message: 'Please sign in to continue' })
-    const payload = jwt.verify(token, process.env.JWT_SECRET)
+    const payload = jwt.verify(token, process.env.JWT_SECRET, { issuer: 'careflow-hms', algorithms: ['HS256'] })
     const user = await User.findById(payload.sub).populate('hospital', 'name code isActive settings.modules').populate('customRole')
     if (!user || !user.isActive) return res.status(401).json({ success: false, message: 'Account is unavailable' })
     if (payload.authVersion !== undefined && payload.authVersion !== user.authVersion) return res.status(401).json({ success: false, message: 'Session permissions changed. Please sign in again.' })
