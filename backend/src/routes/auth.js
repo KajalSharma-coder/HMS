@@ -135,7 +135,14 @@ router.post('/forgot-password', resetLimiter, [body('email').isEmail().normalize
       const resetLink = origin ? `${origin.replace(/\/$/, '')}/login?resetToken=${encodeURIComponent(rawToken)}&email=${encodeURIComponent(email)}` : ''
       const hospitalLabel = user.hospital?.name || 'Careflow HMS'
       const text = `Hello ${user.name},\n\nYour ${hospitalLabel} password reset code is: ${code}\nIt expires in 15 minutes.${resetLink ? `\n\nOr open: ${resetLink}` : ''}\n\nIf you did not request this, ignore this email.`
-      await sendEmail({ to: email, subject: `${hospitalLabel} — Password Reset Code`, text }).catch(() => {})
+      await sendEmail({
+        to: email,
+        subject: `${hospitalLabel} — Password Reset Code`,
+        text,
+        hospitalName: hospitalLabel,
+        priority: 'critical',
+        idempotencyKey: `staff-reset:${user._id}:${rawToken}`,
+      }).catch(() => {})
       await AuditLog.create({ actor: user._id, hospital: user.hospital?._id || null, action: 'auth.password_reset_requested', ip: req.ip })
     }
     return res.json({ success: true, message: 'If an active account exists for this email, a password reset code has been sent.' })

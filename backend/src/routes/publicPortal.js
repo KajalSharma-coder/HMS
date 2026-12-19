@@ -312,6 +312,9 @@ router.post('/hospitals/:slug/patients/forgot-password', otpLimiter, [body('iden
           to: patient.email,
           subject: `${hospital.name} — Patient Portal Password Reset Code`,
           text: `Hello ${patient.fullName},\n\nYour password setup/reset verification code for ${hospital.name} (${patient.patientId}) is: ${code}\nIt expires in 15 minutes.`,
+          hospitalName: hospital.name,
+          priority: 'critical',
+          idempotencyKey: `patient-reset:${patient._id}:${rawToken}`,
         }).catch(() => {})
       }
       await AuditLog.create({ hospital: hospital._id, action: 'portal.patient.password_reset_requested', resource: 'Patient', resourceId: String(patient._id), ip: req.ip })
