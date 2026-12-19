@@ -1,0 +1,41 @@
+# Careflow HMS — Master Implementation Roadmap
+
+This roadmap sequences the verified fixes from **Phase 41A** into concrete, testable phases.
+
+---
+
+## Phase 41B — Critical Security & Data Integrity Hardening (P0)
+1. Fix Doctor lab-booking search `$or` overwrite IDOR (`backend/src/routes/tests.js:37-40, 109`).
+2. Disable or OTP-gate legacy `POST /api/v1/public/hospitals/:slug/patients` (`publicPortal.js:406-419`).
+3. Harden CSRF check in `app.js:124-128` to reject cookie-authenticated mutations missing valid `Origin`/`Referer`.
+4. Validate `(hospital, patient)` ownership on `POST /dispensings` `admissionId` (`prescriptions.js:292`) and inpatient/HR foreign keys.
+5. Add `issuer: 'careflow-hms'` verification to `middleware/auth.js:25` and `authVersion` revocation to `Patient` + `middleware/patientPortal.js`.
+6. Add `express-mongo-sanitize` + strict `express-validator` schemas to `accounts.js`, `patients.js`, `operations.js`, `generalInventory.js`, `prescriptions.js`, `inpatient.js`, `hospitals.js`.
+
+## Phase 41C — Broken Essential Workflow & Crash Repairs (P1)
+1. **Frontend Runtime Crash Fixes:**
+   - `DirectoryPage.jsx`: Fix `row.id || row._id` across all staff CRUD actions.
+   - `AccountsPage.jsx`: Add `setTo` in `useState`.
+   - `PatientPortal.jsx`: Replace `selectService('appointment')` with `openService('doctors')` and add `'payments'` branch in `openService()`.
+   - `InpatientCareWorkspace.jsx`: Read `care?.marTasks || []`, fix `activeHospitalId` / Super Admin scoping, and restore Doctor read/note access to Nursing (`App.jsx:422`).
+   - `PreviousHistoryPanel.jsx`: Fix `onNavigate(item.targetNav, item.targetTab || '', { search: item.recordId })` and wire `HrOperationsPage.jsx`.
+   - `HrOperationsPage.jsx` & `RoleDashboards.jsx`: Align `'leaves'` and `'roster'` tab IDs and fix `activeHospitalId`.
+2. **Backend Financial, Inventory & Discharge Fixes:**
+   - `LedgerEntry.js`: Fix unique index so multiple `'adjustment'` entries per payment succeed.
+   - `accounts.js`: Fix `/summary` `ledgerFilter`, wrap `POST /refunds` in a transaction, exclude `OFFLINE-*` from Razorpay gateway reconciliation.
+   - `operations.js`: Upsert/increment `StockBatch` on transfer/PO receive to prevent `E11000`; remove 4 shadowed `/inventory-items*` routes.
+   - `dashboard.js`: Fix `StockBatch.availableQuantity` and `DispensingEvent` queries.
+   - `discharges.js`: Enforce `Hospital.settings.requireBillingClearance` and `allowBillingOverride` on `PATCH /:id/complete`.
+
+## Phase 41D — Reliability, Timezone, Indexes & UI Polish (P2 / P3)
+1. Sync `Bed.isActive` when deactivating a `Room` (`admissions.js:23`); scope `TestBooking` slot reservation by `laboratorySection`.
+2. Fix `+05:30` / UTC hardcoded timezones in `notifications.js`, `hr.js`, and `inpatient.js` to use `hospital.settings.timezone`.
+3. Pass `invoiceNumber` in `payments.js` WhatsApp events and log `notifyEvent` errors.
+4. Add missing MongoDB compound indexes (`AuditLog`, `Payment`, `Expense`, `Notification`, `Patient`, `Operations`, `AttendanceRecord`) and `.limit()` bounds on reports/searches.
+5. Clean up `AppointmentsPage.jsx` duplicate buttons/guards, `NotificationManagement.jsx` comma input/guards, `HospitalsPage.jsx` pagination, and `BrandingAsset` orphan cleanup.
+6. Configure `HMS_TEST_MONGODB_URI` in CI/local dev to unlock the complete `npm test --workspace=backend` regression suite.
+
+## Phase 42 — External Go-Live Readiness (Externally Gated)
+1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.
+2. Complete Razorpay live merchant onboarding & live webhook verification when ready to exit Test Mode.
+3. Upgrade Render to an always-on instance for uninterrupted background outbox & reminder workers.
