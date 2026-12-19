@@ -347,6 +347,102 @@ const DEFAULT_EMAIL_TEMPLATES = {
       body: 'नमस्ते {{staffName}}, {{hospitalName}} में {{patientName}} का अपॉइंटमेंट {{serviceName}} अब {{status}} स्थिति में है।',
     },
   },
+  prescription_available: {
+    essential: true,
+    variables: ['hospitalName', 'patientName', 'doctorName', 'portalLink'],
+    en: {
+      subject: '{{hospitalName}} — Finalized Prescription Available',
+      body: 'Hello {{patientName}}, your finalized prescription from {{doctorName}} at {{hospitalName}} is available in your Patient Portal: {{portalLink}}',
+    },
+    hi: {
+      subject: '{{hospitalName}} — प्रिस्क्रिप्शन उपलब्ध',
+      body: 'नमस्ते {{patientName}}, {{hospitalName}} में {{doctorName}} द्वारा आपका प्रिस्क्रिप्शन रोगी पोर्टल पर उपलब्ध है: {{portalLink}}',
+    },
+  },
+  document_available: {
+    essential: true,
+    variables: ['hospitalName', 'patientName', 'serviceName', 'portalLink'],
+    en: {
+      subject: '{{hospitalName}} — New Document Available',
+      body: 'Hello {{patientName}}, your {{serviceName}} from {{hospitalName}} is now available securely in your portal: {{portalLink}}',
+    },
+    hi: {
+      subject: '{{hospitalName}} — नया दस्तावेज़ उपलब्ध',
+      body: 'नमस्ते {{patientName}}, {{hospitalName}} से आपका {{serviceName}} अब पोर्टल में सुरक्षित रूप से उपलब्ध है: {{portalLink}}',
+    },
+  },
+  payment_reminder: {
+    essential: false,
+    variables: ['hospitalName', 'patientName', 'invoiceNumber', 'amount', 'portalLink'],
+    en: {
+      subject: '{{hospitalName}} — Payment Reminder ({{invoiceNumber}})',
+      body: 'Hello {{patientName}}, an outstanding balance of {{amount}} (Ref: {{invoiceNumber}}) is due at {{hospitalName}}. Pay securely: {{portalLink}}',
+    },
+    hi: {
+      subject: '{{hospitalName}} — भुगतान अनुस्मारक ({{invoiceNumber}})',
+      body: 'नमस्ते {{patientName}}, {{hospitalName}} में {{amount}} की बकाया राशि (संदर्भ: {{invoiceNumber}}) शेष है। सुरक्षित भुगतान करें: {{portalLink}}',
+    },
+  },
+  duty_assigned: {
+    essential: false,
+    variables: ['hospitalName', 'staffName', 'date', 'time', 'serviceName'],
+    en: {
+      subject: '{{hospitalName}} — Duty Shift Assigned ({{date}})',
+      body: 'Hello {{staffName}}, a new duty shift at {{hospitalName}} has been assigned for {{date}} ({{time}}) — {{serviceName}}.',
+    },
+    hi: {
+      subject: '{{hospitalName}} — ड्यूटी शिफ्ट असाइन की गई ({{date}})',
+      body: 'नमस्ते {{staffName}}, {{hospitalName}} में {{date}} ({{time}}) के लिए आपकी नई ड्यूटी शिफ्ट ({{serviceName}}) असाइन की गई है।',
+    },
+  },
+  duty_updated: {
+    essential: false,
+    variables: ['hospitalName', 'staffName', 'date', 'time', 'status'],
+    en: {
+      subject: '{{hospitalName}} — Duty Roster Updated ({{date}})',
+      body: 'Hello {{staffName}}, your duty roster at {{hospitalName}} for {{date}} ({{time}}) has been updated: {{status}}.',
+    },
+    hi: {
+      subject: '{{hospitalName}} — ड्यूटी रोस्टर अपडेट ({{date}})',
+      body: 'नमस्ते {{staffName}}, {{hospitalName}} में {{date}} ({{time}}) के लिए आपका ड्यूटी रोस्टर अपडेट किया गया है: {{status}}।',
+    },
+  },
+  leave_status: {
+    essential: false,
+    variables: ['hospitalName', 'staffName', 'date', 'status'],
+    en: {
+      subject: '{{hospitalName}} — Leave Request {{status}}',
+      body: 'Hello {{staffName}}, your leave request at {{hospitalName}} ({{date}}) has been {{status}}.',
+    },
+    hi: {
+      subject: '{{hospitalName}} — अवकाश अनुरोध {{status}}',
+      body: 'नमस्ते {{staffName}}, {{hospitalName}} में आपका अवकाश अनुरोध ({{date}}) {{status}} कर दिया गया है।',
+    },
+  },
+  task_assigned: {
+    essential: false,
+    variables: ['hospitalName', 'staffName', 'serviceName', 'date'],
+    en: {
+      subject: '{{hospitalName}} — Task Assigned',
+      body: 'Hello {{staffName}}, a new task ({{serviceName}}) has been assigned to you at {{hospitalName}} (Due: {{date}}).',
+    },
+    hi: {
+      subject: '{{hospitalName}} — नया कार्य सौंपा गया',
+      body: 'नमस्ते {{staffName}}, {{hospitalName}} में आपको एक नया कार्य ({{serviceName}}) सौंपा गया है (तिथि: {{date}})।',
+    },
+  },
+  employee_announcement: {
+    essential: false,
+    variables: ['hospitalName', 'staffName', 'serviceName', 'portalLink'],
+    en: {
+      subject: '{{hospitalName}} — Staff Announcement',
+      body: 'Hello {{staffName}}, {{hospitalName}} announcement: {{serviceName}}. View in Careflow: {{portalLink}}',
+    },
+    hi: {
+      subject: '{{hospitalName}} — कर्मचारी सूचना',
+      body: 'नमस्ते {{staffName}}, {{hospitalName}} की सूचना: {{serviceName}}। Careflow में देखें: {{portalLink}}',
+    },
+  },
 }
 
 function getDefaultEmailTemplate(eventType, language = 'en') {

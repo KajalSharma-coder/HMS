@@ -132,6 +132,7 @@ app.use((req, res, next) => {
 })
 app.post('/api/v1/accounts/webhook', express.raw({ type: 'application/json', limit: '1mb' }), (req, res, next) => next())
 app.post('/api/v1/notifications/webhooks/meta',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
+app.post('/api/v1/notifications/webhooks/resend',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
 app.post('/api/v1/notifications/webhooks/msg91',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
 app.use(express.json({ limit: '32kb' }))
 if (process.env.NODE_ENV !== 'test') app.use(morgan('tiny'))

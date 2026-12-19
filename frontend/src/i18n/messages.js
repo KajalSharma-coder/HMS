@@ -2591,6 +2591,10 @@ Object.assign(messages.en, {
   'task_assigned': 'task_assigned',
   'employee_announcement': 'employee_announcement',
   'skipped': 'skipped',
+  'Resend': 'Resend',
+  'Gmail API': 'Gmail API',
+  'bounced': 'bounced',
+  'complained': 'complained',
 })
 
 Object.assign(messages.hi, {
@@ -2621,4 +2625,8 @@ Object.assign(messages.hi, {
   'task_assigned': 'कार्य सौंपा गया',
   'employee_announcement': 'कर्मचारी सूचना',
   'skipped': 'छोड़ा गया',
+  'Resend': 'Resend ईमेल',
+  'Gmail API': 'Gmail API ईमेल',
+  'bounced': 'बाउंस',
+  'complained': 'शिकायत',
 })

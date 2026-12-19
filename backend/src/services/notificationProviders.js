@@ -1,5 +1,6 @@
 const crypto = require('node:crypto')
 const nodemailer = require('nodemailer')
+const { reserveEmailQuota, getEmailQuotaSnapshot } = require('../models/EmailQuotaUsage')
 
 function normalizePhone(value, countryCode = '+91') {
   const raw = String(value || '').trim()
@@ -100,10 +101,28 @@ function hasSmtpCreds(env = process.env) {
   return Boolean(String(env.SMTP_USER || '').trim() && String(env.SMTP_APP_PASSWORD || '').trim())
 }
 
+function getResendConfig(env = process.env) {
+  const apiKey = String(env.RESEND_API_KEY || '').trim()
+  const fromEmail = String(env.RESEND_FROM_EMAIL || 'noreply@notify.digiskyit.com').trim().toLowerCase()
+  const fromName = String(env.RESEND_FROM_NAME || env.SMTP_FROM_NAME || 'Careflow HMS').replace(/[\r\n<>"]/g, '').trim()
+  const replyTo = String(env.RESEND_REPLY_TO || '').trim().toLowerCase()
+  const webhookSecret = String(env.RESEND_WEBHOOK_SECRET || '').trim()
+  const timeoutMs = Math.max(2000, Math.min(30000, Number(env.RESEND_TIMEOUT_MS) || 8000))
+  const senderDomain = fromEmail.includes('@') ? fromEmail.split('@')[1] : ''
+  return { apiKey, fromEmail, fromName, replyTo, webhookSecret, timeoutMs, senderDomain }
+}
+
+function hasResendCreds(env = process.env) {
+  const cfg = getResendConfig(env)
+  return Boolean(cfg.apiKey && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.fromEmail))
+}
+
 function resolveEmailProvider(env = process.env) {
   const explicit = String(env.EMAIL_PROVIDER || '').trim().toLowerCase()
+  if (explicit === 'resend') return 'resend'
   if (['gmail_api', 'gmail-api', 'gmail'].includes(explicit)) return 'gmail_api'
   if (explicit === 'smtp') return 'smtp'
+  if (hasResendCreds(env)) return 'resend'
   if (hasGmailApiCreds(env)) return 'gmail_api'
   // Render blocks outbound SMTP ports 25/465/587; never silently fall back to SMTP on cloud runtime
   if (env.RENDER === 'true' || env.HMS_CLOUD_RUNTIME === 'true') return 'gmail_api'
@@ -112,6 +131,7 @@ function resolveEmailProvider(env = process.env) {
 
 function isEmailProviderConfigured(env = process.env) {
   const provider = resolveEmailProvider(env)
+  if (provider === 'resend') return hasResendCreds(env)
   return provider === 'gmail_api' ? hasGmailApiCreds(env) : hasSmtpCreds(env)
 }
 
@@ -354,22 +374,156 @@ function maskEmail(email) {
   return `${local.slice(0, 2)}***${local.slice(-2)}${domain}`
 }
 
-async function sendEmailMessage({ to, subject, text, html }) {
+async function sendViaResend({
+  to,
+  subject,
+  text,
+  html,
+  idempotencyKey = '',
+  replyTo = '',
+  tags = [],
+  headers = {},
+  fetchImpl = fetch,
+  env = process.env,
+}) {
+  const cfg = getResendConfig(env)
+  if (!cfg.apiKey) {
+    throw Object.assign(new Error('Resend API key is not configured'), {
+      permanent: true,
+      failureCategory: 'missing_env',
+      stage: 'config_check',
+    })
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.fromEmail)) {
+    throw Object.assign(new Error('RESEND_FROM_EMAIL is invalid'), {
+      permanent: true,
+      failureCategory: 'missing_env',
+      stage: 'config_check',
+    })
+  }
+  const recipient = normalizeEmail(to)
+  const effectiveReplyTo = replyTo || cfg.replyTo
+  const reqHeaders = {
+    Authorization: `Bearer ${cfg.apiKey}`,
+    'Content-Type': 'application/json',
+  }
+  if (idempotencyKey) {
+    reqHeaders['Idempotency-Key'] = String(idempotencyKey).slice(0, 256)
+  }
+
+  let response
+  try {
+    response = await fetchImpl('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: reqHeaders,
+      body: JSON.stringify({
+        from: `${cfg.fromName} <${cfg.fromEmail}>`,
+        to: [recipient],
+        subject: String(subject || 'Careflow HMS Notification').replace(/[\r\n]/g, ' ').slice(0, 200),
+        text: String(text || ''),
+        ...(html ? { html: String(html) } : {}),
+        ...(effectiveReplyTo && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveReplyTo) ? { reply_to: effectiveReplyTo } : {}),
+        ...(Array.isArray(tags) && tags.length ? { tags: tags.slice(0, 5) } : {}),
+        ...(headers && Object.keys(headers).length ? { headers } : {}),
+      }),
+      signal: AbortSignal.timeout(cfg.timeoutMs),
+    })
+  } catch (networkErr) {
+    const category = classifyEmailFailure(networkErr)
+    throw Object.assign(new Error(safeFailure(networkErr?.message || 'Resend API request timed out')), {
+      permanent: false,
+      failureCategory: category,
+      stage: 'resend_send',
+    })
+  }
+
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok || !payload.id) {
+    const errMsg = payload.message || payload.error?.message || `Resend API failed (${response.status})`
+    const rateLimited = response.status === 429
+    const retryAfterSec = Number(response.headers?.get?.('retry-after')) || 0
+    const category = rateLimited
+      ? 'rate_limited'
+      : (response.status === 401 || response.status === 403)
+        ? 'invalid_credentials'
+        : classifyEmailFailure({ message: errMsg }, response.status)
+    throw Object.assign(new Error(safeFailure(errMsg)), {
+      permanent: !rateLimited && isPermanentHttpError(response.status),
+      rateLimited,
+      retryAfterSec,
+      failureCategory: category,
+      stage: 'resend_send',
+    })
+  }
+
+  return {
+    provider: 'resend',
+    id: String(payload.id),
+    status: 'sent',
+  }
+}
+
+async function sendEmailMessage({
+  to,
+  subject,
+  text,
+  html,
+  idempotencyKey = '',
+  priority = 'normal',
+  replyTo = '',
+  tags = [],
+  fetchImpl = fetch,
+  env = process.env,
+}) {
   const recipient = normalizeEmail(to)
   const maskedRecipient = maskEmail(recipient)
-  const otpDeliveryMode = process.env.PATIENT_OTP_DELIVERY_MODE === 'live' ? 'live' : (process.env.NOTIFICATION_DELIVERY_MODE === 'live' ? 'live' : 'mock')
-  const isDev = process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT
-  const provider = resolveEmailProvider()
+  const otpDeliveryMode = env.PATIENT_OTP_DELIVERY_MODE === 'live' ? 'live' : (env.NOTIFICATION_DELIVERY_MODE === 'live' ? 'live' : 'mock')
+  const isDev = env.NODE_ENV !== 'production' && env.NODE_ENV !== 'test' && !env.NODE_TEST_CONTEXT
+  const provider = resolveEmailProvider(env)
   emailDiag.provider = provider
   emailDiag.lastAttemptAt = new Date().toISOString()
 
   try {
+    if (provider === 'resend') {
+      const quota = await reserveEmailQuota({ provider: 'resend', priority, env })
+      if (!quota.allowed) {
+        throw Object.assign(new Error(quota.reason || 'Email quota exceeded'), {
+          permanent: false,
+          rateLimited: true,
+          retryAfterSec: 3600,
+          failureCategory: 'quota_exceeded',
+        })
+      }
+      const result = await sendViaResend({
+        to: recipient,
+        subject,
+        text,
+        html,
+        idempotencyKey,
+        replyTo,
+        tags,
+        fetchImpl,
+        env,
+      })
+      emailDiag.authenticated = true
+      emailDiag.providerAccepted = true
+      emailDiag.lastSuccessAt = new Date().toISOString()
+      emailDiag.lastFailureCategory = null
+      emailDiag.lastFailureReason = null
+      if (isDev) {
+        console.info('[resend] Email accepted', { otpDeliveryMode, provider: 'resend', recipient: maskedRecipient, id: result.id })
+      }
+      return result
+    }
+
     if (provider === 'gmail_api') {
       const result = await sendViaGmailApi({
         to: recipient,
         subject: String(subject || 'Careflow HMS Notification').replace(/[\r\n]/g, ' ').slice(0, 200),
         text: String(text || ''),
         html,
+        fetchImpl,
+        env,
       })
       emailDiag.authenticated = true
       emailDiag.providerAccepted = true
@@ -383,8 +537,8 @@ async function sendEmailMessage({ to, subject, text, html }) {
     }
 
     const transporter = createSmtpTransporter()
-    const fromName = String(process.env.SMTP_FROM_NAME || 'Careflow HMS').replace(/[\r\n<>]/g, '').trim()
-    const fromAddr = String(process.env.SMTP_USER || '').trim()
+    const fromName = String(env.SMTP_FROM_NAME || 'Careflow HMS').replace(/[\r\n<>]/g, '').trim()
+    const fromAddr = String(env.SMTP_USER || '').trim()
     const info = await transporter.sendMail({
       from: `${fromName} <${fromAddr}>`,
       to: recipient,
@@ -432,11 +586,75 @@ async function sendEmailMessage({ to, subject, text, html }) {
       failureCategory,
       failureReason,
     })
-    throw Object.assign(new Error(failureReason), { permanent, failureCategory })
+    throw Object.assign(new Error(failureReason), {
+      permanent,
+      rateLimited: Boolean(error?.rateLimited),
+      retryAfterSec: Number(error?.retryAfterSec) || 0,
+      failureCategory,
+    })
   }
 }
 
-async function sendEmailOtp({ to, otp, hospitalName = 'Careflow HMS', language = 'en', expiryMinutes = 5 }) {
+function buildCareflowEmailHtml({
+  hospitalName = 'Careflow HMS',
+  logoUrl = '',
+  subject = 'Careflow HMS Notification',
+  text = '',
+  language = 'en',
+  actionUrl = '',
+  actionLabel = '',
+}) {
+  const safeHospital = escapeHtml(hospitalName)
+  const safeSubject = escapeHtml(subject)
+  const safeLogo = /^https:\/\/[^\s"'<>]+$/i.test(String(logoUrl || '')) ? escapeHtml(logoUrl) : ''
+  const safeAction = /^https:\/\/[^\s"'<>]+$/i.test(String(actionUrl || '')) ? escapeHtml(actionUrl) : ''
+  const isHi = language === 'hi'
+  const ctaText = escapeHtml(actionLabel || (isHi ? 'Careflow पोर्टल खोलें' : 'Open Careflow Portal'))
+  const paragraphs = String(text || '')
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => `<p style="margin:0 0 12px;font-size:15px;line-height:1.65;color:#1e293b">${escapeHtml(line)}</p>`)
+    .join('')
+
+  return `<!doctype html>
+<html lang="${isHi ? 'hi' : 'en'}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#F8F7F4;font-family:'Plus Jakarta Sans',Inter,Arial,sans-serif;color:#0B1525">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F8F7F4;padding:28px 16px">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;background:#FFFFFF;border:1px solid rgba(11,21,37,0.1);border-radius:16px;overflow:hidden">
+          <tr>
+            <td style="background:#0B1525;padding:22px 26px;color:#F8F7F4;border-bottom:3px solid #087F8C">
+              ${safeLogo ? `<img src="${safeLogo}" alt="${safeHospital}" style="max-height:34px;max-width:160px;margin-bottom:8px;display:block;border-radius:6px">` : ''}
+              <div style="font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#DCECE8">Careflow HMS</div>
+              <div style="font-size:20px;font-weight:700;margin-top:4px;color:#FFFFFF">${safeHospital}</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 26px">
+              <div style="font-size:13px;font-weight:700;color:#087F8C;margin-bottom:14px">${safeSubject}</div>
+              ${paragraphs || `<p style="margin:0;font-size:15px;line-height:1.65;color:#1e293b">${escapeHtml(text)}</p>`}
+              ${safeAction ? `<div style="margin-top:22px"><a href="${safeAction}" style="display:inline-block;background:#087F8C;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:999px">${ctaText}</a></div>` : ''}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 26px;background:#F8F7F4;border-top:1px solid rgba(11,21,37,0.08);font-size:12px;line-height:1.5;color:#475569">
+              ${isHi
+                ? `${safeHospital} की ओर से Careflow HMS द्वारा सुरक्षित रूप से भेजा गया। कृपया इस स्वचालित संदेश का उत्तर न दें।`
+                : `Sent securely on behalf of ${safeHospital} via Careflow HMS. Please do not reply to this automated transactional message.`}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`
+}
+
+async function sendEmailOtp({ to, otp, hospitalName = 'Careflow HMS', language = 'en', expiryMinutes = 5, idempotencyKey = '' }) {
   const isHi = language === 'hi'
   const subject = isHi
     ? `${hospitalName} पोर्टल कोड`
@@ -444,33 +662,27 @@ async function sendEmailOtp({ to, otp, hospitalName = 'Careflow HMS', language =
   const text = isHi
     ? `नमस्ते,\n\n${hospitalName} रोगी पोर्टल के लिए आपका कोड ${otp} है। यह ${expiryMinutes} मिनट के लिए मान्य है।\n\nयदि आपने यह अनुरोध नहीं किया है, तो कृपया इस संदेश को अनदेखा करें।`
     : `Hello,\n\nYour ${hospitalName} Patient Portal access code is ${otp}. It is valid for ${expiryMinutes} minutes.\n\nIf you did not request this, please ignore this email.`
-  return sendEmailMessage({ to, subject, text })
+  const html = buildCareflowEmailHtml({ hospitalName, subject, text, language })
+  return sendEmailMessage({ to, subject, text, html, idempotencyKey, priority: 'critical' })
 }
 
-async function sendTransactionalEmail({ to, subject, text, hospitalName = 'Careflow HMS' }) {
-  const safeHospital = escapeHtml(hospitalName)
-  const paragraphs = String(text || '')
-    .split(/\n+/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => `<p style="margin:0 0 12px;font-size:14px;line-height:1.65;color:#1e293b">${escapeHtml(line)}</p>`)
-    .join('')
-  const html = `
-    <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#f8fafc;color:#1e293b">
-      <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden">
-        <div style="background:#176c75;padding:16px 24px;color:#ffffff">
-          <div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.9">Careflow HMS</div>
-          <div style="font-size:18px;font-weight:700;margin-top:4px">${safeHospital}</div>
-        </div>
-        <div style="padding:24px">
-          ${paragraphs || `<p style="margin:0;font-size:14px;line-height:1.65;color:#1e293b">${escapeHtml(text)}</p>`}
-        </div>
-        <div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b">
-          Sent securely by ${safeHospital} via Careflow HMS. Please do not reply to this automated message.
-        </div>
-      </div>
-    </div>`
-  return sendEmailMessage({ to, subject: subject || `${hospitalName} Notification`, text, html })
+async function sendTransactionalEmail({
+  to,
+  subject,
+  text,
+  hospitalName = 'Careflow HMS',
+  logoUrl = '',
+  language = 'en',
+  actionUrl = '',
+  actionLabel = '',
+  idempotencyKey = '',
+  priority = 'normal',
+  fetchImpl = fetch,
+  env = process.env,
+}) {
+  const effectiveSubject = subject || `${hospitalName} Notification`
+  const html = buildCareflowEmailHtml({ hospitalName, logoUrl, subject: effectiveSubject, text, language, actionUrl, actionLabel })
+  return sendEmailMessage({ to, subject: effectiveSubject, text, html, idempotencyKey, priority, fetchImpl, env })
 }
 
 // Inactive optional MSG91 SMS adapter (retained for backward compatibility when explicitly enabled)
@@ -737,11 +949,15 @@ function isLiveEmailNotificationEnabled() {
 function getEmailProviderDiagnostics(env = process.env) {
   const provider = resolveEmailProvider(env)
   const configured = isEmailProviderConfigured(env)
+  const resendCfg = getResendConfig(env)
   return {
     provider,
     configured,
     authenticated: emailDiag.authenticated,
     providerAccepted: emailDiag.providerAccepted,
+    senderDomain: provider === 'resend' ? resendCfg.senderDomain : '',
+    fromEmail: provider === 'resend' ? resendCfg.fromEmail : '',
+    webhookConfigured: provider === 'resend' ? Boolean(resendCfg.webhookSecret) : false,
     lastAttemptAt: emailDiag.lastAttemptAt,
     lastSuccessAt: emailDiag.lastSuccessAt,
     lastFailureAt: emailDiag.lastFailureAt,
@@ -759,6 +975,7 @@ function getProviderCapabilities() {
     (process.env.PATIENT_OTP_DELIVERY_MODE === 'live' || process.env.NOTIFICATION_DELIVERY_MODE === 'live')
   ) ? 'live' : 'mock'
   const emailConfigured = isEmailProviderConfigured()
+  const resendCfg = getResendConfig()
   const waCfg = getWhatsAppConfig()
   const metaConfigured = waCfg.configured
   const metaOtpConfigured = Boolean(metaConfigured && waCfg.authTemplateName)
@@ -767,7 +984,14 @@ function getProviderCapabilities() {
     emailMode,
     whatsappMode: isLiveWhatsAppEnabled() ? 'live' : 'mock',
     otpMode,
-    email: { configured: emailConfigured, otpConfigured: emailConfigured, provider: resolveEmailProvider() },
+    email: {
+      configured: emailConfigured,
+      otpConfigured: emailConfigured,
+      provider: resolveEmailProvider(),
+      senderDomain: resendCfg.senderDomain,
+      fromEmail: resendCfg.fromEmail,
+      webhookConfigured: Boolean(resendCfg.webhookSecret),
+    },
     meta: {
       configured: metaConfigured,
       otpConfigured: metaOtpConfigured,
@@ -795,6 +1019,10 @@ module.exports = {
   isLiveWhatsAppEnabled,
   uploadMetaWhatsAppMedia,
   resolveEmailProvider,
+  hasResendCreds,
+  getResendConfig,
+  sendViaResend,
+  getEmailQuotaSnapshot,
   isEmailProviderConfigured,
   classifyEmailFailure,
   getGmailAccessToken,
@@ -804,6 +1032,7 @@ module.exports = {
   sendEmailMessage,
   sendEmailOtp,
   sendTransactionalEmail,
+  sendEmail: sendTransactionalEmail,
   sendMsg91Flow,
   sendMsg91Otp,
   sendMetaWhatsAppTemplate,

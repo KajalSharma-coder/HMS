@@ -126,6 +126,7 @@ async function sendCode(recipient, code, options = {}) {
       hospitalName: options.hospitalName || 'Careflow HMS',
       language: options.language === 'hi' ? 'hi' : 'en',
       expiryMinutes: otpTtlMinutes(),
+      idempotencyKey: options.challengeId ? `otp:${options.challengeId}` : '',
     })
     if (process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT) {
       console.info('[patientOtp] Live OTP dispatched', {

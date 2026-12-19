@@ -13,6 +13,7 @@ const {
   sendMsg91Flow,
   sendMetaWhatsAppTemplate,
   sendTransactionalEmail,
+  resolveEmailProvider,
   isLiveEmailNotificationEnabled,
   isLiveWhatsAppEnabled,
   mockSendResult,
@@ -350,7 +351,11 @@ async function enqueueNotification({
     }
     const renderedText = renderTemplate(template.body, template.variables, context)
     const provider = channel === 'email'
-      ? (isLiveEmailNotificationEnabled() ? (settings.emailProvider || 'smtp') : 'mock')
+      ? (isLiveEmailNotificationEnabled()
+        ? (resolveEmailProvider() === 'resend' || settings.emailProvider === 'resend'
+          ? 'resend'
+          : (settings.emailProvider && settings.emailProvider !== 'mock' ? settings.emailProvider : resolveEmailProvider()))
+        : 'mock')
       : channel === 'whatsapp'
         ? (isLiveWhatsAppEnabled() && settings.whatsappProvider === 'meta' ? 'meta' : 'mock')
         : (process.env.NOTIFICATION_DELIVERY_MODE === 'live' && process.env.HMS_DEMO_MODE !== 'true' && process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT
@@ -368,6 +373,7 @@ async function enqueueNotification({
       category,
       referenceId: String(referenceId || ''),
       targetUrl: safeTargetUrl,
+      expiresAt: expiresAt || null,
       essential: template.essential,
       template: template._id || null,
       templateVersion: template.version || 1,
@@ -513,8 +519,8 @@ async function providerSend(notification) {
     })
   }
 
-  if (notification.provider === 'smtp') {
-    const hosp = await Hospital.findById(notification.hospital).select('name').lean()
+  if (['smtp', 'resend', 'gmail_api'].includes(notification.provider)) {
+    const hosp = await Hospital.findById(notification.hospital).select('name logoUrl publicSlug').lean()
     const effectiveTemplate = template || getDefaultEmailTemplate(notification.eventType, notification.language)
     let subject = `${hosp?.name || 'Careflow HMS'} — Notification`
     if (effectiveTemplate?.subject) {
@@ -530,11 +536,19 @@ async function providerSend(notification) {
         subject = effectiveTemplate.subject.replace(/\{\{[^}]+\}\}/g, '').replace(/\s+/g, ' ').trim() || subject
       }
     }
+    const actionUrl = /^https:\/\/[^\s"'<>]+$/i.test(String(notification.targetUrl || ''))
+      ? notification.targetUrl
+      : (/^https:\/\/[^\s"'<>]+$/i.test(portalUrlForHospital(hosp)) ? portalUrlForHospital(hosp) : '')
     return sendTransactionalEmail({
       to: notification.recipientEmail,
       subject,
       text: notification.renderedText,
       hospitalName: hosp?.name || 'Careflow HMS',
+      logoUrl: hosp?.logoUrl || '',
+      language: notification.language || 'en',
+      actionUrl,
+      idempotencyKey: notification.idempotencyKey || String(notification._id),
+      priority: notification.essential ? 'critical' : 'normal',
     })
   }
 
@@ -717,11 +731,11 @@ async function queueDueReminders() {
   return appointments.length + bookings.length
 }
 
-async function updateDelivery(providerReference, status, provider) {
-  if (!providerReference || !['sent', 'delivered', 'read', 'failed'].includes(status)) return null
+async function updateDelivery(providerReference, status, provider, failureReason = '') {
+  if (!providerReference || !['sent', 'delivered', 'read', 'bounced', 'complained', 'failed'].includes(status)) return null
   const notification = await Notification.findOne({ providerReference, ...(provider ? { provider } : {}) })
   if (!notification) return null
-  const ranks = { queued: 0, processing: 0, sent: 1, failed: 1, delivered: 2, read: 3, cancelled: 4 }
+  const ranks = { queued: 0, processing: 0, sent: 1, failed: 1, delivered: 2, read: 3, bounced: 4, complained: 4, cancelled: 5 }
   if ((ranks[status] || 0) <= (ranks[notification.status] || 0)) return notification
   const now = new Date()
   notification.status = status
@@ -736,8 +750,16 @@ async function updateDelivery(providerReference, status, provider) {
     notification.readAt = notification.readAt || now
     notification.failureReason = ''
   }
-  if (status === 'failed') notification.failureReason = 'Provider reported delivery failure'
-  notification.attempts.push({ provider: notification.provider, status, providerReference })
+  if (status === 'bounced') {
+    notification.bouncedAt = notification.bouncedAt || now
+    notification.failureReason = safeFailure(failureReason || 'Email bounced by recipient server')
+  }
+  if (status === 'complained') {
+    notification.complainedAt = notification.complainedAt || now
+    notification.failureReason = safeFailure(failureReason || 'Recipient marked email as spam')
+  }
+  if (status === 'failed') notification.failureReason = safeFailure(failureReason || 'Provider reported delivery failure')
+  notification.attempts.push({ provider: notification.provider, status, providerReference, ...(notification.failureReason ? { failureReason: notification.failureReason } : {}) })
   await notification.save()
   return notification
 }

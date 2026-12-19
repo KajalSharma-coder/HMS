@@ -119,7 +119,8 @@ const PUBLIC_PAGES = {
         <p>Hospital data is strictly isolated per hospital tenant and accessed only by authorized staff via backend-enforced role-based access control (RBAC). We do not sell personal or medical data. Infrastructure providers used solely to operate Careflow HMS are:</p>
         <ul>
           <li><strong>MongoDB Atlas:</strong> Cloud database hosting with tenant-scoped collections.</li>
-          <li><strong>Google Gmail API:</strong> Outbound transactional email and OTP delivery via <code>gmail.send</code>.</li>
+          <li><strong>Resend:</strong> Outbound transactional email and OTP delivery via verified domain <code>notify.digiskyit.com</code> (minimal portal notifications without sensitive diagnoses).</li>
+          <li><strong>Google Gmail API:</strong> Optional outbound transactional email and OTP delivery via <code>gmail.send</code>.</li>
           <li><strong>Meta WhatsApp Cloud API:</strong> When explicitly enabled by the hospital and consented to by the recipient, used to deliver approved transactional utility templates, secure expiring Patient Portal document links, or permitted PDF/image documents (recipients may opt out at any time).</li>
           <li><strong>Razorpay:</strong> Payment checkout and server-side signature verification (currently configured in Razorpay Test Mode in staging).</li>
           <li><strong>Render &amp; Web Push (VAPID):</strong> Cloud application hosting and browser push endpoints for users who explicitly opt in.</li>
