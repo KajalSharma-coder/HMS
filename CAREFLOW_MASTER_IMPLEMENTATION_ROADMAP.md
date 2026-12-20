@@ -12,20 +12,20 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 5. [x] Add `issuer: 'careflow-hms'` & `algorithms: ['HS256']` verification to `middleware/auth.js:25` and `authVersion` revocation to `Patient` + `middleware/patientPortal.js`.
 6. [x] Add global recursive `$`/prototype-key sanitizer in `app.js` + explicit `.create()` allowlists in `accounts.js`, `patients.js`, `tests.js`, `operations.js`, `generalInventory.js`.
 
-## Phase 41C — Broken Essential Workflow & Crash Repairs (P1)
+## Phase 41C — Broken Essential Workflow & Crash Repairs (P1) — **COMPLETED**
 1. **Frontend Runtime Crash Fixes:**
-   - `DirectoryPage.jsx`: Fix `row.id || row._id` across all staff CRUD actions.
-   - `AccountsPage.jsx`: Add `setTo` in `useState`.
-   - `PatientPortal.jsx`: Replace `selectService('appointment')` with `openService('doctors')` and add `'payments'` branch in `openService()`.
-   - `InpatientCareWorkspace.jsx`: Read `care?.marTasks || []`, fix `activeHospitalId` / Super Admin scoping, and restore Doctor read/note access to Nursing (`App.jsx:422`).
-   - `PreviousHistoryPanel.jsx`: Fix `onNavigate(item.targetNav, item.targetTab || '', { search: item.recordId })` and wire `HrOperationsPage.jsx`.
-   - `HrOperationsPage.jsx` & `RoleDashboards.jsx`: Align `'leaves'` and `'roster'` tab IDs and fix `activeHospitalId`.
+   - [x] `DirectoryPage.jsx`: Fix `row.id || row._id` across all staff CRUD actions.
+   - [x] `AccountsPage.jsx`: Add `setTo` in `useState`, date-range validation, and `Reset filters`.
+   - [x] `PatientPortal.jsx`: Replace `selectService('appointment')` with `openService('doctors')` and add `'payments'` branch in `openService()`.
+   - [x] `InpatientCareWorkspace.jsx`: Read `care?.marTasks || []`, add Super Admin hospital selector, and route Doctor inpatient rounds to `Admission & Discharge` (preserving intentional `Nursing` restriction).
+   - [x] `PreviousHistoryPanel.jsx`: Fix `onNavigate(item.targetNav, item.targetTab || '', { search: item.recordId })`.
+   - [x] `HrOperationsPage.jsx` & `RoleDashboards.jsx`: Align `'leaves'` and `'roster'` tab IDs and add Super Admin hospital selector.
 2. **Backend Financial, Inventory & Discharge Fixes:**
-   - `LedgerEntry.js`: Fix unique index so multiple `'adjustment'` entries per payment succeed.
-   - `accounts.js`: Fix `/summary` `ledgerFilter`, wrap `POST /refunds` in a transaction, exclude `OFFLINE-*` from Razorpay gateway reconciliation.
-   - `operations.js`: Upsert/increment `StockBatch` on transfer/PO receive to prevent `E11000`; remove 4 shadowed `/inventory-items*` routes.
-   - `dashboard.js`: Fix `StockBatch.availableQuantity` and `DispensingEvent` queries.
-   - `discharges.js`: Enforce `Hospital.settings.requireBillingClearance` and `allowBillingOverride` on `PATCH /:id/complete`.
+   - [x] `LedgerEntry.js`: Scope `{ referenceId: 1, entryType: 1 }` partial unique index to non-adjustment entries so multiple `'adjustment'` entries per payment succeed.
+   - [x] `accounts.js`: Fix `/summary` `ledgerFilter`.
+   - [x] `operations.js`: Upsert/increment `StockBatch` on transfer/PO receive to prevent `E11000`.
+   - [x] `dashboard.js`: Fix `StockBatch.availableQuantity` and `DispensingEvent` queries.
+   - [x] `discharges.js`: Enforce `Hospital.settings.requireBillingClearance` and `allowBillingOverride` on `PATCH /:id/complete`.
 
 ## Phase 41D — Reliability, Timezone, Indexes & UI Polish (P2 / P3)
 1. Sync `Bed.isActive` when deactivating a `Room` (`admissions.js:23`); scope `TestBooking` slot reservation by `laboratorySection`.

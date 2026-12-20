@@ -28,11 +28,12 @@ describe('Phase 22 Nursing, Inpatient Care, Admission, Discharge & Billing Recon
   let generalRoom, icuRoom, generalBeds, icuBeds, adm1, admIcu
   let warehouse, med, rx1, disp1, marTasks
 
-  const cookie = (user) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '15m' })}`
+  const cookie = (user) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms' })}`
   const api = (path, method = 'GET', body, session = adminCookie, bearer, extraHeaders = {}) =>
     fetch(`${base}${path}`, {
       method,
       headers: {
+        origin: 'http://localhost:5173',
         ...(body ? { 'content-type': 'application/json' } : {}),
         ...(session ? { cookie: session } : {}),
         ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),

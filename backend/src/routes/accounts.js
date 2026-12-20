@@ -260,7 +260,7 @@ router.get('/summary', protect, requirePermission('accounts:view'), async (req, 
     if (req.query.serviceType && ['appointment','test_booking','admission','revisit','discharge','pharmacy_sale'].includes(req.query.serviceType)) filter.serviceType = req.query.serviceType
     const capturedFilter = { ...filter, status: { $in: ['captured','partially_refunded','refunded'] } }
     const expenseFilter = { ...hospitalFilter(req, req.query.hospitalId), status: 'approved' }; if (filter.capturedAt) expenseFilter.createdAt = filter.capturedAt
-    const ledgerFilter = hospitalFilter(req, req.query.hospitalId); if (filter.capturedAt) ledgerFilter.createdAt = filter.capturedAt
+    const ledgerFilter = hospitalFilter(req, req.query.hospitalId); if (filter.capturedAt) ledgerFilter.createdAt = filter.capturedAt; if (filter.serviceType) ledgerFilter.serviceType = filter.serviceType
     const [captured, pending, failed, refunds, todayRows, monthRows, ledger, expenses, departmentRevenue] = await Promise.all([
       Payment.aggregate([{ $match: capturedFilter }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
       Payment.aggregate([{ $match: { ...filter, status: { $in: ['created','pending','authorized'] } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
@@ -268,7 +268,7 @@ router.get('/summary', protect, requirePermission('accounts:view'), async (req, 
       Payment.aggregate([{ $match: { ...filter } }, { $group: { _id: null, total: { $sum: '$refundPaise' } } }]),
       Payment.aggregate([{ $match: { ...capturedFilter, capturedAt: { $gte: today } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
       Payment.aggregate([{ $match: { ...capturedFilter, capturedAt: { $gte: month } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
-      LedgerEntry.aggregate([{ $match: filter }, { $group: { _id: '$entryType', total: { $sum: '$amountPaise' } } }]),
+      LedgerEntry.aggregate([{ $match: ledgerFilter }, { $group: { _id: '$entryType', total: { $sum: '$amountPaise' } } }]),
       Expense.aggregate([{ $match: expenseFilter }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
       LedgerEntry.aggregate([{ $match: { ...ledgerFilter, entryType: 'payment_received' } }, { $group: { _id: '$department', amount: { $sum: '$creditPaise' } } }, { $sort: { amount: -1 } }]),
     ])
@@ -347,7 +347,8 @@ router.post('/ledger/adjustments', protect, requirePermission('accounts:manage')
     const payment=await Payment.findOne({_id:req.body.paymentId,hospital:scope.hospitalId,status:{$in:['captured','partially_refunded','refunded']}}).select('_id paymentId hospital amountPaise')
     if(!payment)return res.status(404).json({success:false,message:'Captured transaction not found'})
     const amountPaise=Number(req.body.amountPaise);if(!Number.isSafeInteger(amountPaise)||amountPaise>payment.amountPaise)return res.status(400).json({success:false,message:'Correction amount must be a positive paise amount no greater than the original capture'})
-    const adjustmentReference=`ADJ-${crypto.randomUUID()}`,session=await mongoose.startSession();let entry
+    const clientAdjRef = String(req.get('idempotency-key') || req.body.adjustmentReference || '').trim().slice(0, 80)
+    const adjustmentReference = clientAdjRef || `ADJ-${crypto.randomUUID()}`, session = await mongoose.startSession(); let entry
     try{await session.withTransaction(async()=>{[entry]=await LedgerEntry.create([{hospital:payment.hospital,entryId:`LED-${crypto.randomUUID()}`,entryType:'adjustment',referenceId:payment._id,originalTransactionReference:payment.paymentId,adjustmentReference,debitPaise:req.body.direction==='debit'?amountPaise:0,creditPaise:req.body.direction==='credit'?amountPaise:0,amountPaise,currency:'INR',description:req.body.reason.trim(),createdBy:req.user._id}],{session});await require('../models/AuditLog').create([{actor:req.user._id,hospital:payment.hospital,action:'accounts.ledger.adjustment',resource:'LedgerEntry',resourceId:String(entry._id),ip:req.ip}],{session})})}finally{await session.endSession()}
     return res.status(201).json({success:true,data:{entry}})
   }catch(error){if(error.code===11000)return res.status(409).json({success:false,message:'An adjustment already exists for this transaction'});return next(error)}

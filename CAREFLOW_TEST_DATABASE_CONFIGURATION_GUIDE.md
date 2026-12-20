@@ -1,50 +1,35 @@
 # Careflow HMS — Test Database Configuration Guide
 
-## Current Blocker
+## Overview
 
-Running `npm test --workspace=backend` invokes `backend/test/guard.js`, which blocks execution when no isolated test MongoDB URI is configured:
+`npm test --workspace=backend` invokes `backend/test/guard.js` (`backend/src/config/testTarget.js`), which prevents destructive tests from running against `careflow_hms_dev`, `careflow_hms_staging`, or `careflow_hms_prod`. Multi-document transaction suites (`phase20`–`phase25`, `phase41c`) require a **MongoDB Replica Set**.
 
-```text
-Isolated test database is not configured: set HMS_TEST_MONGODB_URI (with a dedicated restricted test user and approved test database) or local hmsP7 MONGODB_URI
+## Verified Local Replica Set Setup (Windows PowerShell)
+
+`backend/src/config/testTarget.js` explicitly supports an isolated local replica set (`hmsP7`) on `127.0.0.1:27018` with database `careflow_hms_phase7_test`.
+
+### 1. Start Isolated Local Replica Set
+```powershell
+New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\careflow-test-db\hmsP7" | Out-Null
+& "C:\Program Files\MongoDB\Server\8.2\bin\mongod.exe" --replSet hmsP7 --bind_ip 127.0.0.1 --port 27018 --dbpath "$env:LOCALAPPDATA\careflow-test-db\hmsP7"
 ```
 
-## Why This Guard Exists
-
-The guard prevents accidental execution of destructive test fixtures (`dropDatabase`, synthetic seed/cleanup) against development (`careflow_hms_dev`), staging (`careflow_hms_staging`), or production databases. Additionally, several workflow suites (`phase20`, `phase21`, `phase22`, `phase23`, `phase24`, `phase25`) use Mongoose multi-document transactions (`session.withTransaction`), which require a **MongoDB Replica Set** (standalone `mongod` instances do not support transactions).
-
-## Recommended Setup Options
-
-### Option A — Dedicated Atlas Test Cluster/Database (Recommended for CI & Staging Parity)
-1. Create a dedicated test database (e.g., `careflow_hms_test`) on MongoDB Atlas with a dedicated restricted user (`readWrite` on `careflow_hms_test` only).
-2. Add `HMS_TEST_MONGODB_URI` to your local `.env` (never commit `.env` to Git):
-   ```env
-   HMS_TEST_MONGODB_URI=mongodb+srv://<test_user>:<test_password>@<cluster>.mongodb.net/careflow_hms_test?retryWrites=true&w=majority
-   ```
-3. Ensure your current IP is allowlisted (`npm run atlas:connect` for local dev).
-4. Run the full suite:
-   ```bash
-   npm test --workspace=backend
-   ```
-
-### Option B — Local Single-Node Replica Set (Offline / Local CI)
-1. Start local `mongod` with `--replSet rs0`:
-   ```bash
-   mongod --replSet rs0 --dbpath C:\data\db-test --port 27018
-   ```
-2. Initialize the replica set once in `mongosh`:
-   ```javascript
-   rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27018" }] })
-   ```
-3. Set `HMS_TEST_MONGODB_URI` in `.env`:
-   ```env
-   HMS_TEST_MONGODB_URI=mongodb://127.0.0.1:27018/careflow_hms_test?replicaSet=rs0
-   ```
-4. Run `npm test --workspace=backend`.
-
-## Non-DB Unit & Security Suites (No MongoDB Required)
-
-While `HMS_TEST_MONGODB_URI` is unconfigured, the 12 non-DB unit/HTTP/security suites (including `backend/test/phase41b.security.test.js`) can be executed directly with `NODE_ENV=test`:
-
-```bash
-node scripts/run-env.mjs NODE_ENV=test -- node --test backend/test/phase41b.security.test.js
+### 2. Initialize Replica Set (First Run Only)
+```powershell
+node -e "const m=require('mongoose');(async()=>{await m.connect('mongodb://127.0.0.1:27018/admin?directConnection=true');console.log(await m.connection.db.admin().command({replSetInitiate:{_id:'hmsP7',members:[{_id:0,host:'127.0.0.1:27018'}]}}));await m.disconnect()})()"
 ```
+
+### 3. Run Full Backend Regression Suite
+Run sequentially (`--test-concurrency=1`) so DB-backed suites do not race on shared collections:
+```powershell
+Remove-Item Env:HMS_TEST_MONGODB_URI -ErrorAction SilentlyContinue
+$env:MONGODB_URI="mongodb://127.0.0.1:27018/careflow_hms_phase7_test?replicaSet=hmsP7"
+$env:NODE_ENV="test"
+$env:JWT_SECRET="careflow-hms-local-test-jwt-secret-min-32-chars"
+node backend/test/guard.js
+node --test --test-concurrency=1 backend/test/*.test.js
+```
+
+## Option B — Dedicated Atlas Test Cluster/Database (CI)
+1. Create a dedicated test database (`careflow_hms_test`) with a restricted `readWrite` test user whose username includes `test`.
+2. Set `HMS_TEST_MONGODB_URI` in CI secrets and ensure `MONGODB_URI` is unset.

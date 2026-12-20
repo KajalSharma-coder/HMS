@@ -183,12 +183,12 @@ export function RoleDashboardContent({ user, stats, loading, error, onNavigate, 
         <section className="hd-section">
           <div className="hd-section-head">
             <h2>{t('Inpatient rounds & follow-ups')}</h2>
-            <button type="button" className="text-link" onClick={() => onNavigate('Nursing', '', { tab: 'notes' })}>{t('View all')} <ChevronRight size={14} /></button>
+            <button type="button" className="text-link" onClick={() => onNavigate('Admission & Discharge', 'Admissions')}>{t('View all')} <ChevronRight size={14} /></button>
           </div>
           {rounds.length || followUps.length ? (
             <div className="hd-list">
               {rounds.slice(0, 4).map((adm) => (
-                <button key={adm._id} type="button" className="hd-row-btn" onClick={() => onNavigate('Nursing', '', { admissionId: adm.admissionId, tab: 'notes' })}>
+                <button key={adm._id} type="button" className="hd-row-btn" onClick={() => onNavigate('Admission & Discharge', 'Admissions', { search: adm.admissionId })}>
                   <div className="hd-appt-main">
                     <b>{adm.patient?.fullName || adm.admissionId}</b>
                     <small>{adm.room?.roomNumber || '—'} / {adm.bed?.bedNumber || '—'}</small>
@@ -778,7 +778,7 @@ export function RoleDashboardContent({ user, stats, loading, error, onNavigate, 
     const secondary = [
       { label: t('Attendance'), nav: 'HR & Duty Roster', tab: '', intent: { tab: 'attendance' }, perm: 'users:view', mod: '', icon: Clock3 },
       { label: t('Duty roster'), nav: 'HR & Duty Roster', tab: '', intent: { tab: 'roster' }, perm: 'users:view', mod: '', icon: CalendarDays },
-      { label: t('Leave approvals'), nav: 'HR & Duty Roster', tab: '', intent: { tab: 'leave' }, perm: 'users:view', mod: '', icon: CalendarCheck2 },
+      { label: t('Leave approvals'), nav: 'HR & Duty Roster', tab: '', intent: { tab: 'leaves' }, perm: 'users:view', mod: '', icon: CalendarCheck2 },
     ].filter((a) => allowed(a.perm) && moduleEnabled(a.mod))
 
     return (
@@ -788,7 +788,7 @@ export function RoleDashboardContent({ user, stats, loading, error, onNavigate, 
         <ActionBar primary={primary} secondary={secondary} onNavigate={onNavigate} />
         <WorkQueueTable
           title={t('Pending leave & HR actions')}
-          onViewAll={() => onNavigate('HR & Duty Roster', '', { tab: 'leave' })}
+          onViewAll={() => onNavigate('HR & Duty Roster', '', { tab: 'leaves' })}
           loading={loading}
           error={error}
           emptyLabel={t('No pending leave requests.')}
@@ -800,7 +800,7 @@ export function RoleDashboardContent({ user, stats, loading, error, onNavigate, 
               <td data-label={t('Dates / Role')}>{String(l.startDate || '').slice(0, 10)} → {String(l.endDate || '').slice(0, 10)}</td>
               <td data-label={t('Status')}><span className="hd-status pending">{titleFromKey(l.status)}</span></td>
               <td data-label={t('Action')}>
-                <button type="button" className="hd-row-cta" onClick={() => onNavigate('HR & Duty Roster', '', { tab: 'leave' })}>{t('Open record')}</button>
+                <button type="button" className="hd-row-cta" onClick={() => onNavigate('HR & Duty Roster', '', { tab: 'leaves' })}>{t('Open record')}</button>
               </td>
             </tr>
           ))}

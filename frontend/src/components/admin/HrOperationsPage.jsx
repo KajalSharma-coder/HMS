@@ -9,13 +9,35 @@ import './WorkspaceModules.css'
 
 const t = (key, values) => translate(document.documentElement.lang, key, values)
 
+const normalizeHrTab = (rawTab, personal) => {
+  if (personal) return 'my'
+  if (rawTab === 'leave') return 'leaves'
+  return rawTab || 'overview'
+}
+
 export default function HrOperationsPage({ initialTab = 'my' }) {
-  const { user, activeHospitalId } = useAuth()
+  const { user } = useAuth()
+  const isSuperAdmin = user?.role === 'super_admin'
+  const [hospitals, setHospitals] = useState([])
+  const [selectedHospitalId, setSelectedHospitalId] = useState('')
+  const activeHospitalId = isSuperAdmin ? selectedHospitalId : ''
+  useEffect(() => {
+    if (!isSuperAdmin) return
+    api.get('/hospitals?limit=100').then(({ data }) => {
+      const list = (data?.data?.hospitals || []).filter((h) => h.isActive !== false)
+      setHospitals(list)
+      setSelectedHospitalId((cur) => cur || list[0]?._id || list[0]?.id || '')
+    }).catch(() => {})
+  }, [isSuperAdmin])
   const perms = user?.permissions || []
   const isHrAdmin = ['super_admin', 'hospital_admin', 'hr_manager'].includes(user?.role || '') || perms.some((p) => ['hr:view', 'shifts:view', 'attendance:view', 'leaves:view'].includes(p))
   const isPersonalMode = initialTab === 'my'
 
-  const [tab, setTab] = useState(isPersonalMode ? 'my' : (initialTab === 'roster' ? 'overview' : initialTab) || 'overview')
+  const [tab, setTab] = useState(() => normalizeHrTab(initialTab, isPersonalMode))
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect
+    setTab(normalizeHrTab(initialTab, initialTab === 'my'))
+  }, [initialTab])
   const [empSearch, setEmpSearch] = useState('')
   const [empRoleFilter, setEmpRoleFilter] = useState('')
   const [empStatusFilter, setEmpStatusFilter] = useState('')
@@ -258,9 +280,16 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
           <h1>{isPersonalMode ? t('My Workspace') : t('Staff, HR, Attendance & Duty Roster')}</h1>
           <p>{workspace?.profile?.name || user?.name} · {workspace?.profile?.employeeId || user?.employeeId || '—'}</p>
         </div>
-        <button type="button" className="btn-secondary" onClick={() => void loadData()} disabled={loading}>
-          <RefreshCw size={14} /> {t('Refresh')}
-        </button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {isSuperAdmin && hospitals.length > 0 && (
+            <select aria-label={t('Select hospital')} value={selectedHospitalId} onChange={(e) => setSelectedHospitalId(e.target.value)}>
+              {hospitals.map((h) => <option key={h._id || h.id} value={h._id || h.id}>{h.name}</option>)}
+            </select>
+          )}
+          <button type="button" className="btn-secondary" onClick={() => void loadData()} disabled={loading}>
+            <RefreshCw size={14} /> {t('Refresh')}
+          </button>
+        </div>
       </div>
 
       {tabs.length > 0 && (

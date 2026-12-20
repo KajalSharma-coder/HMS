@@ -35,12 +35,13 @@ describe('Phase 23 Centralized Accounts, Financial Reconciliation & Payment Gate
   let appointment1, appointment2, test1, testBooking1, revisitPaid, revisitFree
   let room, bed, admission1, med, rx1, disp1, warehouse, marDelayed
 
-  const cookie = (user) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '15m' })}`
+  const cookie = (user) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms' })}`
   const ptToken = (pt, hosp) => jwt.sign({ sub: String(pt._id), hospital: String(hosp._id) }, process.env.JWT_SECRET, { expiresIn: '20m', issuer: 'careflow-hms', audience: 'hms-patient-portal' })
   const api = (path, method = 'GET', body, session = adminCookie, bearer, extraHeaders = {}) =>
     fetch(`${base}${path}`, {
       method,
       headers: {
+        origin: 'http://localhost:5173',
         ...(body ? { 'content-type': 'application/json' } : {}),
         ...(session ? { cookie: session } : {}),
         ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),

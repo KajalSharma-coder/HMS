@@ -205,7 +205,7 @@ export function PreviousHistoryDrawer({
                     disabled={!clickable}
                     onClick={() => {
                       if (!clickable) return
-                      onNavigate(item.targetNav, { tab: item.targetTab, search: item.recordId })
+                      onNavigate(item.targetNav, item.targetTab || '', { search: item.recordId })
                       onClose?.()
                     }}
                   >

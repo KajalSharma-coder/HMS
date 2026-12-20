@@ -30,11 +30,12 @@ describe('Phase 25 Hospital-Wide Integrated OPD, IPD, Financial & Security Audit
   let adminCookie, docCookie, recCookie, labCookie, pharmCookie, wardCookie, nurseCookie, acctCookie, otherAdminCookie
   let dept, doctor, testItem, warehouse, med, room, bed
 
-  const cookie = (user) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id), authVersion: user.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '15m' })}`
+  const cookie = (user) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id), authVersion: user.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms' })}`
   const api = (path, method = 'GET', body, session = adminCookie, bearer, extraHeaders = {}) =>
     fetch(`${base}${path}`, {
       method,
       headers: {
+        origin: 'http://localhost:5173',
         ...(body ? { 'content-type': 'application/json' } : {}),
         ...(session ? { cookie: session } : {}),
         ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),

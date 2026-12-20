@@ -1073,6 +1073,10 @@ export default function PatientPortal() {
       setStep('discharge-form')
       return
     }
+    if (service === 'payments') {
+      setStep('payments')
+      return
+    }
     if (service === 'my-care') {
       setStep('my-care')
       return
@@ -1862,7 +1866,7 @@ export default function PatientPortal() {
             <div className="portal-ticket">
               <p>{t.noHistory}</p>
               <div className="portal-card-actions">
-                <button type="button" className="portal-cta" onClick={() => selectService('appointment')}>{t.bookAppointment}</button>
+                <button type="button" className="portal-cta" onClick={() => openService('doctors')}>{t.bookAppointment}</button>
                 <button type="button" className="portal-btn-outline" onClick={() => setStep('my-care')}>{t.requests}</button>
               </div>
             </div>

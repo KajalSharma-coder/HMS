@@ -312,9 +312,11 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
       if (editing) delete payload.password
       if (!hasPermission('users:manage') && editing) { delete payload.permissionOverrides; delete payload.customRole }
     }
+    const targetId = editing?.id || editing?._id
+    if (editing && !targetId) { toast.error(t('Invalid record identifier')); return }
     setSaving(true)
     try {
-      if (editing) await config.service.update(editing._id, payload, hospitalParams)
+      if (editing) await config.service.update(targetId, payload, hospitalParams)
       else await config.service.create(payload)
       toast.success(`${config.singular} ${editing ? 'updated' : 'created'}`)
       setFieldErrors({})
@@ -338,10 +340,11 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
   }
 
   async function confirmToggle() {
-    if (!pendingToggle) return
+    const targetId = pendingToggle?.id || pendingToggle?._id
+    if (!targetId) return
     setToggling(true)
     try {
-      await config.service.toggleStatus(pendingToggle._id, hospitalParams)
+      await config.service.toggleStatus(targetId, hospitalParams)
       toast.success(`${config.singular} ${pendingToggle.isActive ? 'deactivated' : 'activated'}`)
       setPendingToggle(null)
       await loadRows()
@@ -350,25 +353,28 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
   }
 
   async function viewProfile(row) {
+    const targetId = row?.id || row?._id
+    if (!targetId) return
     try {
-      const { data } = await config.service.get(row._id, hospitalParams)
+      const { data } = await config.service.get(targetId, hospitalParams)
       setViewing(data.data.patient || data.data.doctor || data.data.department || data.data.user)
     } catch (requestError) { toast.error(requestError.response?.data?.message || 'Could not load profile') }
   }
 
   function viewDoctors(departmentRow) {
-    onViewDoctors?.(departmentRow._id)
+    onViewDoctors?.(departmentRow?.id || departmentRow?._id)
   }
-  function viewStaff(departmentRow) { onViewStaff?.(departmentRow._id) }
+  function viewStaff(departmentRow) { onViewStaff?.(departmentRow?.id || departmentRow?._id) }
   function hasPermission(permission) { return user?.role === 'super_admin' || user?.permissions?.includes('*') || user?.permissions?.includes(permission) }
 
   async function submitResetPassword(event) {
     event.preventDefault()
-    if (!resetTarget) return
+    const targetId = resetTarget?.id || resetTarget?._id
+    if (!targetId) return
     if (resetPasswordInput && resetPasswordInput.length < 10) { toast.error(t('Temporary password must be at least 10 characters')); return }
     setResetting(true)
     try {
-      const { data } = await staffService.resetPassword(resetTarget._id, resetPasswordInput ? { password: resetPasswordInput } : {}, hospitalParams)
+      const { data } = await staffService.resetPassword(targetId, resetPasswordInput ? { password: resetPasswordInput } : {}, hospitalParams)
       setResetIssuedPassword(data.data.temporaryPassword)
       toast.success(t('Temporary password issued'))
     } catch (requestError) {
@@ -379,11 +385,13 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
   }
 
   async function openActivity(row) {
+    const targetId = row?.id || row?._id
+    if (!targetId) return
     setActivityTarget(row)
     setActivityLogs([])
     setActivityLoading(true)
     try {
-      const { data } = await staffService.getActivity(row._id, hospitalParams)
+      const { data } = await staffService.getActivity(targetId, hospitalParams)
       setActivityLogs(data.data.activity || [])
     } catch (requestError) {
       toast.error(requestError.response?.data?.message || t('Could not load activity history'))
@@ -414,13 +422,14 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
           toast.error(t('Choose a PNG, JPEG, or WebP image under 2 MB.'))
           return
         }
-        if (!editing?._id) {
+        const doctorId = editing?.id || editing?._id
+        if (!doctorId) {
           toast.error(t('Save the doctor first, or enter an HTTPS image URL now and upload from device on edit.'))
           return
         }
         try {
           const buf = await file.arrayBuffer()
-          const { data } = await api.post(`/doctors/${editing._id}/photo`, buf, {
+          const { data } = await api.post(`/doctors/${doctorId}/photo`, buf, {
             params: hospitalParams,
             headers: { 'Content-Type': file.type },
           })
@@ -431,9 +440,10 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
         }
       }
       const removeDoctorPhoto = async () => {
-        if (!editing?._id) { setField('profilePhoto', ''); return }
+        const doctorId = editing?.id || editing?._id
+        if (!doctorId) { setField('profilePhoto', ''); return }
         try {
-          await api.delete(`/doctors/${editing._id}/photo`, { params: hospitalParams })
+          await api.delete(`/doctors/${doctorId}/photo`, { params: hospitalParams })
           setField('profilePhoto', '')
           toast.success(t('Doctor photo removed.'))
         } catch {

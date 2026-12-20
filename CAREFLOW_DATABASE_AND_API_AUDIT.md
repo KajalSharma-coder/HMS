@@ -7,7 +7,7 @@
 ---
 
 ## 2. Database Integrity & Index Findings
-1. **`LedgerEntry` Unique Index Collision (`LedgerEntry.js:10`, `accounts.js:351`):** `{ referenceId: 1, entryType: 1 }` prevents creating more than one `'adjustment'` entry per payment.
+1. **`LedgerEntry` Unique Index Collision (`LedgerEntry.js:10`, `accounts.js:351`) — RESOLVED IN 41C:** Scoped `{ referenceId: 1, entryType: 1 }` partial unique index to non-adjustment entries; adjustments keyed by `{ hospital: 1, adjustmentReference: 1 }`.
 2. **`TestBooking` Slot Bottleneck (`TestBooking.js:36`):** `{ hospital: 1, preferredDate: 1, slotStart: 1 }` (`slotReserved: true`) restricts an entire hospital to 1 lab booking per 30-minute slot regardless of `laboratorySection`.
 3. **Missing Compound Indexes:**
    - `AuditLog.js`: Missing `{ hospital: 1, createdAt: -1 }` and `{ hospital: 1, actor: 1, createdAt: -1 }`.
@@ -23,9 +23,10 @@
 
 ## 3. API & Backend Route Findings
 1. **Shadowed Routes (`app.js:225-226`, `operations.js:28-31`):** `generalInventory.js` shadows 4 `/inventory-items*` routes in `operations.js`.
-2. **Broken Dashboard Queries (`dashboard.js:111-118, 162-165, 192`):** Queries non-existent `StockBatch.quantity` (should be `availableQuantity`), `dispensedQuantity`, and legacy `Dispensing`.
+2. **Broken Dashboard Queries (`dashboard.js:111-118, 162-165`) — RESOLVED IN 41C:** Switched to `StockBatch.availableQuantity` and `DispensingEvent`.
 3. **Accounts API Bugs (`accounts.js:271, 315-319, 364-378`):** `/summary` passes `capturedAt` filter to `LedgerEntry` (`createdAt`) returning `0`; `POST /refunds` lacks transaction around balance check; `/reconciliation?mode=gateway` queries `OFFLINE-*` payments against Razorpay.
 4. **Discharge Clearance & Portal Divergence (`discharges.js:31`, `phase4Public.js:162-172`):** `PATCH /:id/complete` ignores `requireBillingClearance`; portal discharge skips `bedHistory`, `pharmacyCharges`, and paid-test exclusion.
 5. **Unbounded `.find()` Queries:** Found in `operationsReports.js:87-98,158-167`, `accounts.js:281`, `operations.js:32`, `admissions.js:20`, `inpatient.js:110-115,578`, `announcements.js:16`, `notifications.js:661-677`, `publicPortal.js:120,136,514`.
 6. **Validation Gaps:** `operations.js`, `generalInventory.js`, `prescriptions.js`, `operationsReports.js`, and several `inpatient.js` / `hr.js` / `hospitals.js` routes lack `express-validator` rules and `isValidObjectId` checks; `admissions.js:33` omits `validationResult(req)`.
 7. **Outbox & Timezone Gaps (`notifications.js:560,684,718`, `hr.js:35-40`, `inpatient.js:358`):** Single-row 3s outbox polling (`server.js:52`), hardcoded `+05:30` / UTC date parsing instead of `hospital.settings.timezone`, and `payments.js:145,170` missing `invoiceNumber` for default WhatsApp templates.
+

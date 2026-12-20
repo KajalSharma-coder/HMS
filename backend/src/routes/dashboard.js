@@ -16,7 +16,7 @@ const CustomRole = require('../models/CustomRole')
 const Invoice = require('../models/Invoice')
 const Refund = require('../models/Refund')
 const Expense = require('../models/Expense')
-const { Medicine, StockBatch, Prescription, Dispensing, PurchaseOrder, StockTransfer, GeneralInventoryTransfer, StockRequest } = require('../models/Operations')
+const { Medicine, StockBatch, Prescription, DispensingEvent, PurchaseOrder, StockTransfer, GeneralInventoryTransfer, StockRequest } = require('../models/Operations')
 const { ROLE_PERMISSIONS } = require('../config/constants')
 const { protect, requirePermission } = require('../middleware/auth')
 const { hospitalFilter } = require('../services/tenant')
@@ -108,10 +108,10 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
       recentTransactionsAllowed ? Payment.find(tenant).sort({ createdAt: -1 }).limit(6).select('paymentId patient serviceType amountPaise currency status paymentMethod createdAt capturedAt').populate({ path: 'patient', match: { hospital: hospitalId }, select: 'patientId fullName' }).lean() : Promise.resolve([]),
       Appointment.aggregate([{ $match: { ...apptScope, appointmentDate: { $gte: weekStart, $lt: tomorrowStart }, bookingStatus: { $ne: 'cancelled' } } }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$appointmentDate', timezone } }, value: { $sum: 1 } } }]),
       pharmacyAllowed ? Prescription.countDocuments({ ...rxScope, status: 'active' }) : Promise.resolve(null),
-      (pharmacyAllowed || inventoryAllowed) ? StockBatch.countDocuments({ ...tenant, quantity: { $gt: 0 }, expiryDate: { $lte: expiryCutoff } }) : Promise.resolve(null),
+      (pharmacyAllowed || inventoryAllowed) ? StockBatch.countDocuments({ ...tenant, availableQuantity: { $gt: 0 }, recalled: false, expiryDate: { $gt: new Date(), $lte: expiryCutoff } }) : Promise.resolve(null),
       (pharmacyAllowed || inventoryAllowed) ? Medicine.aggregate([
         { $match: { ...tenant, isActive: true, reorderLevel: { $gt: 0 } } },
-        { $lookup: { from: 'stockbatches', let: { medId: '$_id' }, pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$medicine', '$$medId'] }, { $gt: ['$quantity', 0] }] } } }, { $group: { _id: null, qty: { $sum: '$quantity' } } }], as: 'stock' } },
+        { $lookup: { from: 'stockbatches', let: { medId: '$_id', hospId: '$hospital' }, pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$medicine', '$$medId'] }, { $eq: ['$hospital', '$$hospId'] }, { $eq: ['$recalled', false] }, { $gt: ['$expiryDate', new Date()] }, { $gt: ['$availableQuantity', 0] }] } } }, { $group: { _id: null, qty: { $sum: '$availableQuantity' } } }], as: 'stock' } },
         { $addFields: { totalQty: { $ifNull: [{ $arrayElemAt: ['$stock.qty', 0] }, 0] } } },
         { $match: { $expr: { $lte: ['$totalQty', '$reorderLevel'] } } },
         { $count: 'count' },
@@ -159,10 +159,10 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
       testsAllowed ? TestBooking.countDocuments({ ...tenant, bookingStatus: 'processing' }) : Promise.resolve(null),
       testsAllowed ? TestBooking.countDocuments({ ...tenant, bookingStatus: 'completed' }) : Promise.resolve(null),
       testsAllowed ? TestBooking.find({ ...tenant, bookingStatus: { $ne: 'cancelled' } }).sort({ createdAt: -1 }).limit(6).select('bookingId bookingStatus preferredDate slotStart sampleId patient items').populate('patient', 'patientId fullName').lean() : Promise.resolve([]),
-      pharmacyAllowed ? Prescription.countDocuments({ ...rxScope, status: 'active', 'items.dispensedQuantity': { $gt: 0 } }) : Promise.resolve(null),
+      pharmacyAllowed ? DispensingEvent.distinct('prescription', { ...tenant, prescription: { $ne: null } }).then((rxIds) => rxIds.length ? Prescription.countDocuments({ ...rxScope, status: 'active', _id: { $in: rxIds } }) : 0) : Promise.resolve(null),
       pharmacyAllowed ? Medicine.countDocuments({ ...tenant, isActive: true }) : Promise.resolve(null),
-      pharmacyAllowed ? Dispensing.countDocuments({ ...tenant, createdAt: { $gte: todayStart, $lt: tomorrowStart } }) : Promise.resolve(null),
-      pharmacyAllowed ? Dispensing.find(tenant).sort({ createdAt: -1 }).limit(6).select('receiptNumber totalAmount createdAt patient items').populate('patient', 'patientId fullName').lean() : Promise.resolve([]),
+      pharmacyAllowed ? DispensingEvent.countDocuments({ ...tenant, createdAt: { $gte: todayStart, $lt: tomorrowStart } }) : Promise.resolve(null),
+      pharmacyAllowed ? DispensingEvent.find(tenant).sort({ createdAt: -1 }).limit(6).select('receiptNumber totalAmount createdAt patient items').populate('patient', 'patientId fullName').lean() : Promise.resolve([]),
       admissionsAllowed ? Admission.find({ ...admScope, status: { $in: ['requested', 'under_review', 'approved'] } }).sort({ createdAt: -1 }).limit(6).select('admissionId preferredCategory status isEmergency patient').populate('patient', 'patientId fullName').lean() : Promise.resolve([]),
       dischargesAllowed ? DischargeRequest.find({ ...disScope, status: { $in: ['requested', 'approved'] } }).sort({ createdAt: -1 }).limit(6).select('dischargeId status doctorApproval documentsComplete patient').populate('patient', 'patientId fullName').lean() : Promise.resolve([]),
       accountsAllowed ? Payment.aggregate([{ $match: { ...tenant, status: 'captured', capturedAt: { $gte: todayStart, $lt: tomorrowStart }, paymentMethod: { $in: ['cash', 'card', 'upi', 'bank_transfer', 'offline'] } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]) : Promise.resolve([]),

@@ -22,11 +22,12 @@ describe('Phase 24 HR, Attendance, Duty Rosters, Leave, Tasks & Reconciliation',
   let adminCookie, hrCookie, docCookie, nurseCookie, acctCookie, otherAdminCookie
   let dept1, dept2, doctor, docUser, nurseUser, patient1, latePayment
 
-  const cookie = (user) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id), authVersion: user.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '15m' })}`
+  const cookie = (user) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id), authVersion: user.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms' })}`
   const api = (path, method = 'GET', body, session = adminCookie) =>
     fetch(`${base}${path}`, {
       method,
       headers: {
+        origin: 'http://localhost:5173',
         ...(body ? { 'content-type': 'application/json' } : {}),
         ...(session ? { cookie: session } : {}),
       },

@@ -8,7 +8,19 @@ import './WorkspaceModules.css'
 const t = (key, values) => translate(document.documentElement.lang, key, values)
 
 export default function InpatientCareWorkspace({ initialAdmissionId = '', initialTab = 'vitals', initialMarId = '', initialHandoverId = '', onNavigate }) {
-  const { user, activeHospitalId } = useAuth()
+  const { user } = useAuth()
+  const isSuperAdmin = user?.role === 'super_admin'
+  const [hospitals, setHospitals] = useState([])
+  const [selectedHospitalId, setSelectedHospitalId] = useState('')
+  const activeHospitalId = isSuperAdmin ? selectedHospitalId : ''
+  useEffect(() => {
+    if (!isSuperAdmin) return
+    api.get('/hospitals?limit=100').then(({ data }) => {
+      const list = (data?.data?.hospitals || []).filter((h) => h.isActive !== false)
+      setHospitals(list)
+      setSelectedHospitalId((cur) => cur || list[0]?._id || list[0]?.id || '')
+    }).catch(() => {})
+  }, [isSuperAdmin])
   const role = user?.role || ''
   const isDoctor = role === 'doctor'
   const isNurse = role === 'nursing_staff'
@@ -282,6 +294,11 @@ export default function InpatientCareWorkspace({ initialAdmissionId = '', initia
             <option value="all">{t('All wards')}</option>
             {wardOptions.map((w) => <option key={w} value={w}>{w.replace(/_/g, ' ')}</option>)}
           </select>
+          {isSuperAdmin && hospitals.length > 0 && (
+            <select aria-label={t('Select hospital')} value={selectedHospitalId} onChange={(e) => setSelectedHospitalId(e.target.value)}>
+              {hospitals.map((h) => <option key={h._id || h.id} value={h._id || h.id}>{h.name}</option>)}
+            </select>
+          )}
           <button type="button" className="btn-secondary" onClick={() => { loadList(); if (selectedId) loadCareRecord(selectedId) }} disabled={loading}>
             <RefreshCw size={14} /> {t('Refresh')}
           </button>
@@ -290,7 +307,7 @@ export default function InpatientCareWorkspace({ initialAdmissionId = '', initia
 
       <div className="ws-kpi-grid">
         <article className="ws-kpi"><small>{t('Assigned patients')}</small><strong>{filteredAdmissions.length}</strong></article>
-        <article className="ws-kpi"><small>{t('Medication tasks')}</small><strong>{(care?.mar || []).filter((m) => m.status === 'scheduled' || m.status === 'delayed').length}</strong></article>
+        <article className="ws-kpi"><small>{t('Medication tasks')}</small><strong>{(care?.marTasks || []).filter((m) => m.status === 'scheduled' || m.status === 'delayed').length}</strong></article>
         <article className="ws-kpi"><small>{t('Pending care tasks')}</small><strong>{(care?.careTasks || []).filter((ct) => ct.status !== 'completed').length}</strong></article>
         <article className="ws-kpi"><small>{t('Shift handovers')}</small><strong>{handovers.length}</strong></article>
       </div>
@@ -347,7 +364,7 @@ export default function InpatientCareWorkspace({ initialAdmissionId = '', initia
                     <span className="hd-status confirmed">{adm.patient?.patientId}</span>
                     <span className="hd-status pending">{adm.admissionId}</span>
                     {(() => {
-                      const overdueCount = (care.mar || []).filter((m) => m.status === 'scheduled' && m.scheduledTime && new Date(m.scheduledTime) < new Date()).length
+                      const overdueCount = (care.marTasks || []).filter((m) => m.status === 'scheduled' && m.scheduledTime && new Date(m.scheduledTime) < new Date()).length
                       const escalatedCount = (care.vitals || []).filter((v) => v.escalatedToDoctor).length + (care.notes || []).filter((n) => n.escalatedToDoctor).length
                       return (overdueCount > 0 || escalatedCount > 0) ? (
                         <span className="hd-status" style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}>

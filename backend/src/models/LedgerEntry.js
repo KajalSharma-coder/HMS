@@ -7,7 +7,7 @@ const schema = new mongoose.Schema({
   amountPaise: { type: Number, required: true, min: 1, immutable: true }, currency: { type: String, default: 'INR', immutable: true }, description: { type: String, required: true, immutable: true }, createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, immutable: true },
   originalTransactionReference: { type: String, default: '', immutable: true }, adjustmentReference: { type: String, default: '', immutable: true },
 }, { timestamps: { createdAt: true, updatedAt: false } })
-schema.index({ referenceId: 1, entryType: 1 }, { unique: true })
+schema.index({ referenceId: 1, entryType: 1 }, { unique: true, partialFilterExpression: { entryType: { $in: ['payment_received', 'refund_issued', 'expense_recorded', 'pharmacy_sale'] } } })
 schema.index({ hospital: 1, createdAt: -1 })
 schema.index({ hospital: 1, adjustmentReference: 1 }, { unique: true, partialFilterExpression: { adjustmentReference: { $type: 'string', $gt: '' } } })
 module.exports = mongoose.models.LedgerEntry || mongoose.model('LedgerEntry', schema)
