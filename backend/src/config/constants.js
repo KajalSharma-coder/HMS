@@ -22,6 +22,7 @@ const PERMISSIONS = Object.freeze([
   'radiology:view','radiology:create','radiology:schedule','radiology:equipment','radiology:acquire','radiology:report','radiology:verify','radiology:amend','radiology:billing','radiology:reports','radiology:manage',
   'ot:view','ot:create','ot:schedule','ot:equipment','ot:team','ot:assessment','ot:consent','ot:anaesthesia','ot:clinical','ot:inventory','ot:recovery','ot:billing','ot:reports','ot:manage',
   'bloodbank:view','bloodbank:donors','bloodbank:assess','bloodbank:collect','bloodbank:screen','bloodbank:release','bloodbank:inventory','bloodbank:request','bloodbank:compatibility','bloodbank:reserve','bloodbank:issue','bloodbank:transfusion','bloodbank:recall','bloodbank:billing','bloodbank:reports','bloodbank:manage',
+  'insurance:view','insurance:providers','insurance:policies','insurance:verify','insurance:create','insurance:preauth','insurance:claims','insurance:adjudicate','insurance:settle','insurance:reconcile','insurance:documents','insurance:reports','insurance:manage',
 ])
 const ROLE_PERMISSIONS = Object.freeze({
   super_admin: ['*'],
@@ -36,6 +37,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'radiology:view', 'radiology:create', 'radiology:report', 'radiology:verify', 'radiology:amend', 'radiology:reports',
     'ot:view', 'ot:create', 'ot:assessment', 'ot:consent', 'ot:clinical', 'ot:recovery', 'ot:reports',
     'bloodbank:view', 'bloodbank:request', 'bloodbank:transfusion', 'bloodbank:reports',
+    'insurance:view',
   ],
   nursing_staff: [
     'dashboard:view', 'patients:view', 'admissions:view', 'tests:view', 'pharmacy:view',
@@ -80,6 +82,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'emergency:view', 'emergency:reports',
     'ot:view', 'ot:billing', 'ot:reports',
     'bloodbank:view', 'bloodbank:billing', 'bloodbank:reports',
+    'insurance:view', 'insurance:claims', 'insurance:adjudicate', 'insurance:settle', 'insurance:reconcile', 'insurance:reports',
   ],
   hr_manager: [
     'dashboard:view', 'users:view', 'users:create', 'users:edit', 'users:manage', 'departments:view', 'doctors:view', 'roles:view',

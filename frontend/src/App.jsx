@@ -39,6 +39,7 @@ const EmergencyPage = lazy(() => import('./components/admin/EmergencyPage'))
 const RadiologyPage = lazy(() => import('./components/admin/RadiologyPage'))
 const OperationTheatrePage = lazy(() => import('./components/admin/OperationTheatrePage'))
 const BloodBankPage = lazy(() => import('./components/admin/BloodBankPage'))
+const InsurancePage = lazy(() => import('./components/admin/InsurancePage'))
 const InpatientCareWorkspace = lazy(() => import('./components/admin/InpatientCareWorkspace'))
 const HrOperationsPage = lazy(() => import('./components/admin/HrOperationsPage'))
 const DashboardHome = lazy(() => import('./components/admin/DashboardHome'))
@@ -92,6 +93,7 @@ const HOSPITAL_NAV = [
   { id: 'Radiology', label: 'Radiology & Imaging', icon: ClipboardList, permissions: ['radiology:view'] },
   { id: 'OperationTheatre', label: 'Operation Theatre', icon: Stethoscope, permissions: ['ot:view'] },
   { id: 'BloodBank', label: 'Blood Bank', icon: HeartPulse, permissions: ['bloodbank:view'] },
+  { id: 'Insurance', label: 'Insurance & TPA', icon: ShieldCheck, permissions: ['insurance:view'] },
   {
     id: 'Admission & Discharge',
     label: 'Admission & Discharge',
@@ -615,6 +617,7 @@ function Dashboard() {
   if (view === 'Radiology') return <RadiologyPage />
   if (view === 'OperationTheatre') return <OperationTheatrePage />
   if (view === 'BloodBank') return <BloodBankPage />
+  if (view === 'Insurance') return <InsurancePage />
     if (view === 'HR & Duty Roster') return <HrOperationsPage key={`hr-${navIntent?.tab || 'roster'}`} initialTab={navIntent?.tab || 'roster'} />
     if (view === 'My Workspace') return <HrOperationsPage key="hr-my" initialTab="my" />
 

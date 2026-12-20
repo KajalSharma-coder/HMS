@@ -6,6 +6,7 @@ export const permissionKeys = [
   'radiology:view','radiology:create','radiology:schedule','radiology:equipment','radiology:acquire','radiology:report','radiology:verify','radiology:amend','radiology:billing','radiology:reports','radiology:manage',
   'ot:view','ot:create','ot:schedule','ot:equipment','ot:team','ot:assessment','ot:consent','ot:anaesthesia','ot:clinical','ot:inventory','ot:recovery','ot:billing','ot:reports','ot:manage',
   'bloodbank:view','bloodbank:donors','bloodbank:assess','bloodbank:collect','bloodbank:screen','bloodbank:release','bloodbank:inventory','bloodbank:request','bloodbank:compatibility','bloodbank:reserve','bloodbank:issue','bloodbank:transfusion','bloodbank:recall','bloodbank:billing','bloodbank:reports','bloodbank:manage',
+  'insurance:view','insurance:providers','insurance:policies','insurance:verify','insurance:create','insurance:preauth','insurance:claims','insurance:adjudicate','insurance:settle','insurance:reconcile','insurance:documents','insurance:reports','insurance:manage',
 ]
 
 export const permissionModuleLabels = {
@@ -15,6 +16,7 @@ export const permissionModuleLabels = {
   radiology: 'Radiology & Imaging',
   ot: 'Operation Theatre',
   bloodbank: 'Blood Bank',
+  insurance: 'Insurance & TPA',
 }
 
-export const permissionActionLabels = { view: 'View', create: 'Create', edit: 'Edit', approve: 'Approve', manage: 'Manage', export: 'Export', dispense: 'Dispense', adjust: 'Adjust', transfer: 'Transfer', vitals: 'Vitals', observations: 'Observations', mar: 'MAR', tasks: 'Care Tasks', handover: 'Handover', triage: 'Triage', clinical: 'Clinical', beds: 'Beds', dispose: 'Disposition', mlc: 'MLC', reports: 'Reports', schedule: 'Schedule', equipment: 'Equipment', acquire: 'Acquire', report: 'Report', verify: 'Verify', amend: 'Amend', billing: 'Billing', team: 'Team', assessment: 'Assessment', consent: 'Consent', anaesthesia: 'Anaesthesia', recovery: 'Recovery', inventory: 'Inventory', donors: 'Donors', assess: 'Assess', collect: 'Collect', screen: 'Screen', release: 'Release', request: 'Request', compatibility: 'Compatibility', reserve: 'Reserve', issue: 'Issue', transfusion: 'Transfusion', recall: 'Recall' }
+export const permissionActionLabels = { view: 'View', create: 'Create', edit: 'Edit', approve: 'Approve', manage: 'Manage', export: 'Export', dispense: 'Dispense', adjust: 'Adjust', transfer: 'Transfer', vitals: 'Vitals', observations: 'Observations', mar: 'MAR', tasks: 'Care Tasks', handover: 'Handover', triage: 'Triage', clinical: 'Clinical', beds: 'Beds', dispose: 'Disposition', mlc: 'MLC', reports: 'Reports', schedule: 'Schedule', equipment: 'Equipment', acquire: 'Acquire', report: 'Report', verify: 'Verify', amend: 'Amend', billing: 'Billing', team: 'Team', assessment: 'Assessment', consent: 'Consent', anaesthesia: 'Anaesthesia', recovery: 'Recovery', inventory: 'Inventory', donors: 'Donors', assess: 'Assess', collect: 'Collect', screen: 'Screen', release: 'Release', request: 'Request', compatibility: 'Compatibility', reserve: 'Reserve', issue: 'Issue', transfusion: 'Transfusion', recall: 'Recall', providers: 'Providers', policies: 'Policies', preauth: 'Pre-Auth', claims: 'Claims', adjudicate: 'Adjudicate', settle: 'Settle', reconcile: 'Reconcile', documents: 'Documents' }

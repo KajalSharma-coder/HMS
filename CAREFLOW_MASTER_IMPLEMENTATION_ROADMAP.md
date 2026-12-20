@@ -67,10 +67,16 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 - [x] Implemented `BloodBankConfig`, `BloodDonor`, `BloodDonation`, `BloodUnit`, `BloodBankRequest`, `BloodTransfusion`, `BloodRecall` (`backend/src/models/BloodBank.js`), `/api/v1/blood-bank` router, 16 `bloodbank:*` permissions, lazy-loaded `BloodBankPage`, and `phase41f4.bloodbank.test.js`.
 - [x] Replaced `SurgeryCase.bloodBankStub` (`active_phase_41f4`); implemented screening/quarantine gates, atomic unit-level reserve/issue (`[200, 409]`), controlled emergency release, donation-level recalls, duplicate-transfusion prevention, adverse reactions, and canonical 9-mode billing + partial refunds.
 - [x] Verified **183/183** backend tests (45 files), **13/13** frontend tests, `0` lint errors, production build, and authenticated Playwright + `@axe-core/playwright` (`0` critical/serious violations across all 7 roles).
-- [ ] Operator: run `.\staging-module-indexes.ps1 -Module bloodbank -Mode DryRun` then `-Mode Apply` on `careflow_hms_staging`.
+- [x] Operator: all 32 `bloodbank*` indexes created and verified on `careflow_hms_staging`; safety hardening live (`4d8c410`, clinical activation gate disabled by default).
 
-## Phase 41F.5 — Insurance / TPA / Backup (Future)
-- Not started yet (per Phase 41F.4 scope).
+## Phase 41F.5 — Insurance, TPA, Cashless & Claims — **IMPLEMENTED (PENDING STAGING INDEXES)**
+- [x] Implemented `InsuranceProvider`, `TpaProvider`, `InsuranceTariff`, `InsurancePolicy`, `InsuranceCase`, `InsuranceClaim`, `InsuranceSettlement` (`backend/src/models/Insurance.js`), `/api/v1/insurance` router, 13 `insurance:*` permissions, lazy-loaded `InsurancePage`, and `phase41f5.insurance.test.js`.
+- [x] Integer-paise co-pay/deductible/limit calc, pre-auth & enhancement idempotency, concurrent duplicate claim protection (`[201, 409]`), multi-payer support, settlement bulk allocation locking (`[200, 409]`), canonical `LedgerEntry` posting, Patient Portal privacy summary, and unbounded reports.
+- [x] Verified **189/189** backend tests (47 files), **13/13** frontend tests, `0` lint errors, production build, and sequential Playwright + `@axe-core/playwright` (`0` critical/serious violations across all 7 roles).
+- [ ] Operator: run `.\staging-module-indexes.ps1 -Module insurance -Mode DryRun` then `-Mode Apply` on `careflow_hms_staging`.
+
+## Phase 41F.6 — Backup & Restore Automation (Future)
+- Not started yet (per Phase 41F.5 scope).
 
 ## Phase 42 — External Go-Live Readiness (Externally Gated)
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.
