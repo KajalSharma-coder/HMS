@@ -97,6 +97,33 @@ async function capture(payment, gatewayPaymentId, method, source = 'verification
     const capturedAt = new Date()
     const updated = await Payment.findOneAndUpdate({ _id: payment._id, status: { $nin: ['captured','refunded','partially_refunded'] } }, { $set: { status: 'captured', gatewayPaymentId, paymentMethod: method || '', capturedAt, gatewayStatusAt: capturedAt }, $unset: { activeServiceKey: 1 }, $push: { timeline: { status: 'captured', source } } }, { returnDocument: 'after', session })
     if (!updated) return
+    // Shared Invoice-level concurrency guard against concurrent insurer settlement allocations
+    const linkedInvoice = await Invoice.findOneAndUpdate(
+      { hospital: updated.hospital, serviceType: updated.serviceType, serviceReference: String(updated.serviceReference) },
+      { $inc: { __v: 1 } },
+      { session, returnDocument: 'after' }
+    )
+    if (linkedInvoice) {
+      const { InsuranceClaim } = require('../models/Insurance')
+      const invClaims = await InsuranceClaim.find({ hospital: updated.hospital, invoice: linkedInvoice._id }).select('settledPaise').session(session).lean()
+      const insurerSettledPaise = invClaims.reduce((s, c) => s + Number(c.settledPaise || 0), 0)
+      if (insurerSettledPaise > 0) {
+        const otherPatPays = await Payment.find({
+          hospital: updated.hospital,
+          _id: { $ne: updated._id },
+          serviceType: updated.serviceType,
+          serviceReference: updated.serviceReference,
+          status: { $in: ['captured', 'partially_refunded'] },
+        }).select('amountPaise refundPaise').session(session).lean()
+        const otherPatNet = otherPatPays.reduce((s, p) => s + Math.max(0, Number(p.amountPaise || 0) - Number(p.refundPaise || 0)), 0)
+        if (otherPatNet + updated.amountPaise + insurerSettledPaise > Number(linkedInvoice.amountPaise || 0)) {
+          throw Object.assign(
+            new Error(`Combined patient payments (${otherPatNet + updated.amountPaise}) and insurer settlements (${insurerSettledPaise}) exceed invoice payable amount (${linkedInvoice.amountPaise})`),
+            { status: 409 }
+          )
+        }
+      }
+    }
     let department = null
     if (updated.serviceType === 'appointment') department = (await Appointment.findById(updated.serviceReference).select('department').session(session))?.department || null
     if (updated.serviceType === 'test_booking') department = (await TestBooking.findById(updated.serviceReference).populate({ path: 'items.test', select: 'department' }).session(session))?.items?.map(item => item.test?.department).find(Boolean) || null

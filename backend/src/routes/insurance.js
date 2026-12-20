@@ -18,6 +18,7 @@ const {
 } = require('../models/Insurance')
 const Patient = require('../models/Patient')
 const Hospital = require('../models/Hospital')
+const Payment = require('../models/Payment')
 const Invoice = require('../models/Invoice')
 const LedgerEntry = require('../models/LedgerEntry')
 const { protect, requirePermission } = require('../middleware/auth')
@@ -621,11 +622,21 @@ router.post('/settlements/:id/allocate', requirePermission('insurance:reconcile'
           { session, returnDocument: 'after' }
         )
         if (inv) {
-          const allInvClaims = await InsuranceClaim.find({ hospital: scope.hospitalId, invoice: inv._id }).select('settledPaise').session(session).lean()
+          const [allInvClaims, patientPayments] = await Promise.all([
+            InsuranceClaim.find({ hospital: scope.hospitalId, invoice: inv._id }).select('settledPaise').session(session).lean(),
+            Payment.find({
+              hospital: scope.hospitalId,
+              serviceType: inv.serviceType,
+              serviceReference: mongoose.isValidObjectId(inv.serviceReference) ? new mongoose.Types.ObjectId(inv.serviceReference) : inv.serviceReference,
+              status: { $in: ['captured', 'partially_refunded'] },
+            }).select('amountPaise refundPaise').session(session).lean(),
+          ])
           const totalSettledInv = allInvClaims.reduce((s, c) => s + Number(c.settledPaise || 0), 0)
-          if (totalSettledInv + amt > Number(inv.amountPaise || 0)) {
+          const patientNetPaidPaise = patientPayments.reduce((s, p) => s + Math.max(0, Number(p.amountPaise || 0) - Number(p.refundPaise || 0)), 0)
+          if (patientNetPaidPaise + totalSettledInv + amt > Number(inv.amountPaise || 0)) {
+            const maxAllowed = Math.max(0, Number(inv.amountPaise || 0) - patientNetPaidPaise - totalSettledInv)
             throw Object.assign(
-              new Error(`Combined settlements across claims (${totalSettledInv + amt} paise) exceed invoice payable amount (${inv.amountPaise} paise)`),
+              new Error(`Excess allocation prevented: patient paid ${patientNetPaidPaise} + insurer settled ${totalSettledInv} + requested ${amt} exceeds invoice ${inv.amountPaise} paise (max allowed ${maxAllowed} paise; excess remains unallocated)`),
               { status: 409 }
             )
           }
@@ -684,6 +695,10 @@ router.post('/settlements/:id/reverse', requirePermission('insurance:reconcile')
 
       for (const alloc of settlement.allocations || []) {
         const claim = await InsuranceClaim.findOneAndUpdate({ _id: alloc.claim, hospital: scope.hospitalId }, { $inc: { __v: 1 } }, { session, returnDocument: 'after' })
+        if (claim?.invoice) {
+          // Acquire the shared canonical Invoice lock during reversal
+          await Invoice.findOneAndUpdate({ _id: claim.invoice, hospital: scope.hospitalId }, { $inc: { __v: 1 } }, { session })
+        }
         if (claim) {
           claim.settledPaise = Math.max(0, Number(claim.settledPaise || 0) - Number(alloc.amountPaise || 0))
           const prev = claim.status
