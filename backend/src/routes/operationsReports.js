@@ -155,40 +155,61 @@ router.get('/reports/financial', requirePermission('reports:view'), async (req, 
     const range = dateRange(req)
     const period = ['daily', 'weekly', 'monthly', 'yearly'].includes(req.query.period) ? req.query.period : 'daily'
     const tenant = hospitalFilter(req, hospital)
-    const [payments, refunds, legacyDispensings, dispensingEvents, returns, purchases, ledger, outstanding, expenses] = await Promise.all([
-      Payment.find({ ...tenant, ...rangeFilter('capturedAt', range), status: { $in: ['captured', 'partially_refunded', 'refunded'] } }).select('serviceType amountPaise paymentMethod capturedAt').limit(10000).lean(),
-      Refund.find({ ...tenant, ...rangeFilter('processedAt', range), status: 'processed' }).select('amountPaise').limit(5000).lean(),
-      Dispensing.find({ ...tenant, ...rangeFilter('createdAt', range) }).select('totalAmount').limit(10000).lean(),
-      DispensingEvent.find({ ...tenant, ...rangeFilter('occurredAt', range) }).select('totalAmount').limit(10000).lean(),
-      StockMovement.find({ ...tenant, ...rangeFilter('createdAt', range), kind: 'return' }).select('quantityDelta unitPrice').limit(10000).lean(),
-      StockMovement.find({ ...tenant, ...rangeFilter('createdAt', range), kind: 'purchase_receipt' }).select('quantityDelta unitPrice').limit(10000).lean(),
-      LedgerEntry.find({ ...tenant, ...rangeFilter('createdAt', range) }).select('entryType amountPaise referenceId').limit(10000).lean(),
-      Payment.find({ ...tenant, status: { $in: ['created', 'pending', 'authorized'] } }).select('amountPaise').limit(5000).lean(),
-      Expense.find({ ...tenant, status: 'approved', ...rangeFilter('createdAt', range) }).select('amountPaise category').limit(5000).lean(),
+    const capturedMatch = { ...tenant, ...rangeFilter('capturedAt', range), status: { $in: ['captured', 'partially_refunded', 'refunded'] } }
+    const [
+      capturedTotalsAgg,
+      serviceRevenueAgg,
+      paymentMethodsAgg,
+      refundAgg,
+      legacyDispensingAgg,
+      dispensingEventAgg,
+      returnsAgg,
+      purchasesAgg,
+      ledgerEntryCount,
+      outstandingAgg,
+      expenseAgg,
+      paymentsForTrend,
+    ] = await Promise.all([
+      Payment.aggregate([{ $match: capturedMatch }, { $group: { _id: null, count: { $sum: 1 }, total: { $sum: '$amountPaise' } } }]),
+      Payment.aggregate([{ $match: capturedMatch }, { $group: { _id: '$serviceType', total: { $sum: '$amountPaise' } } }]),
+      Payment.aggregate([{ $match: capturedMatch }, { $group: { _id: { $ifNull: ['$paymentMethod', 'unknown'] }, total: { $sum: '$amountPaise' } } }]),
+      Refund.aggregate([{ $match: { ...tenant, ...rangeFilter('processedAt', range), status: 'processed' } }, { $group: { _id: null, count: { $sum: 1 }, total: { $sum: '$amountPaise' } } }]),
+      Dispensing.aggregate([{ $match: { ...tenant, ...rangeFilter('createdAt', range) } }, { $group: { _id: null, total: { $sum: '$totalAmount' } } }]),
+      DispensingEvent.aggregate([{ $match: { ...tenant, ...rangeFilter('occurredAt', range) } }, { $group: { _id: null, total: { $sum: '$totalAmount' } } }]),
+      StockMovement.aggregate([{ $match: { ...tenant, ...rangeFilter('createdAt', range), kind: 'return' } }, { $group: { _id: null, qty: { $sum: '$quantityDelta' }, amount: { $sum: { $multiply: ['$quantityDelta', { $ifNull: ['$unitPrice', 0] }] } } } }]),
+      StockMovement.aggregate([{ $match: { ...tenant, ...rangeFilter('createdAt', range), kind: 'purchase_receipt' } }, { $group: { _id: null, amountPaise: { $sum: { $multiply: ['$quantityDelta', { $ifNull: ['$unitPrice', 0] }, 100] } } } }]),
+      LedgerEntry.countDocuments({ ...tenant, ...rangeFilter('createdAt', range) }),
+      Payment.aggregate([{ $match: { ...tenant, status: { $in: ['created', 'pending', 'authorized'] } } }, { $group: { _id: null, count: { $sum: 1 }, total: { $sum: '$amountPaise' } } }]),
+      Expense.aggregate([{ $match: { ...tenant, status: 'approved', ...rangeFilter('createdAt', range) } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
+      Payment.find(capturedMatch).select('amountPaise capturedAt').sort({ capturedAt: -1 }).limit(10000).lean(),
     ])
-    const capturedPaise = payments.reduce((sum, item) => sum + item.amountPaise, 0)
-    const refundPaise = refunds.reduce((sum, item) => sum + item.amountPaise, 0)
-    const serviceRevenue = payments.reduce((out, payment) => { out[payment.serviceType] = (out[payment.serviceType] || 0) + payment.amountPaise; return out }, {})
-    const paymentMethods = payments.reduce((out, payment) => { const key = payment.paymentMethod || 'unknown'; out[key] = (out[key] || 0) + payment.amountPaise; return out }, {})
+    const capturedPaise = capturedTotalsAgg[0]?.total || 0
+    const capturedPaymentCount = capturedTotalsAgg[0]?.count || 0
+    const refundPaise = refundAgg[0]?.total || 0
+    const refundCount = refundAgg[0]?.count || 0
+    const serviceRevenue = Object.fromEntries(serviceRevenueAgg.map((r) => [r._id, r.total]))
+    const paymentMethods = Object.fromEntries(paymentMethodsAgg.map((r) => [r._id || 'unknown', r.total]))
     const collectionsByPeriod = {}
-    for (const payment of payments) { const bucket = bucketDate(payment.capturedAt, period); collectionsByPeriod[bucket] = (collectionsByPeriod[bucket] || 0) + payment.amountPaise }
-    const allDispensings = [...legacyDispensings, ...dispensingEvents]
-    const pharmacySales = allDispensings.reduce((sum, item) => sum + item.totalAmount, 0)
-    const pharmacyReturnQuantity = returns.reduce((sum, item) => sum + item.quantityDelta, 0)
-    const pharmacyReturnAmount = returns.reduce((sum, item) => sum + item.quantityDelta * Number(item.unitPrice || 0), 0)
-    const purchaseExpensePaise = purchases.reduce((sum, item) => sum + item.quantityDelta * Number(item.unitPrice || 0) * 100, 0)
-    const expensePaise = expenses.reduce((sum, item) => sum + item.amountPaise, 0)
+    for (const payment of paymentsForTrend) { const bucket = bucketDate(payment.capturedAt, period); collectionsByPeriod[bucket] = (collectionsByPeriod[bucket] || 0) + payment.amountPaise }
+    const pharmacySales = (legacyDispensingAgg[0]?.total || 0) + (dispensingEventAgg[0]?.total || 0)
+    const pharmacyReturnQuantity = returnsAgg[0]?.qty || 0
+    const pharmacyReturnAmount = returnsAgg[0]?.amount || 0
+    const purchaseExpensePaise = purchasesAgg[0]?.amountPaise || 0
+    const expensePaise = expenseAgg[0]?.total || 0
+    const pendingPaymentCount = outstandingAgg[0]?.count || 0
+    const pendingAmountPaise = outstandingAgg[0]?.total || 0
     const data = {
       mode: 'database_only', range, period, collectionsByPeriod,
-      capturedPaymentCount: payments.length, capturedPaise,
-      pendingPaymentCount: outstanding.length, pendingAmountPaise: outstanding.reduce((sum, item) => sum + item.amountPaise, 0),
+      collectionsByPeriodTruncated: capturedPaymentCount > paymentsForTrend.length,
+      capturedPaymentCount, capturedPaise,
+      pendingPaymentCount, pendingAmountPaise,
       failedPaymentCount: await Payment.countDocuments({ ...tenant, status: 'failed', ...rangeFilter('updatedAt', range) }),
-      refundCount: refunds.length, refundPaise, netCollectionsPaise: capturedPaise - refundPaise,
+      refundCount, refundPaise, netCollectionsPaise: capturedPaise - refundPaise,
       expensePaise, netCashFlowPaise: capturedPaise - refundPaise - expensePaise,
       serviceRevenue, paymentMethods, pharmacySales, pharmacyReturnQuantity, pharmacyReturnAmount,
       netPharmacySales: pharmacySales - pharmacyReturnAmount,
       purchaseExpensePaise, purchaseExpenseSource: 'Immutable goods-received movements; separate from Accounts ledger entries',
-      ledgerEntryCount: ledger.length,
+      ledgerEntryCount,
     }
     if (req.query.format === 'csv') {
       if (!hasPermission(req.user, 'reports:export')) return res.status(403).json({ success: false, message: 'Export permission required' })

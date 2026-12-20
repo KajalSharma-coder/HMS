@@ -25,7 +25,7 @@ Entry-chunk splitting improves caching of `index-*.js`, **not** total initial by
 - **Total JS across all 32 chunks:** **`1,865.67 KiB`** raw / **`484.28 KiB`** gzip.
 - **Initial CSS:** `99.05 KiB` raw / `19.88 KiB` gzip (Total CSS across 11 files: `170.15 KiB` raw / `36.78 KiB` gzip).
 
-> **Note on Bounded Report Queries (`operationsReports.js`):** Queries in `/analytics` and `/reports/financial` are bounded to `5,000`–`10,000` documents per collection for memory safety. For hospitals exceeding 10,000 records in a single selected date range, JavaScript `.reduce()` totals would reflect only the returned cap. Moving those totals to MongoDB `$group` aggregation pipelines is recommended for exact unbounded financial totals at high scale.
+> **Financial Report Accuracy (Phase 41F.0 Update):** `/api/v1/operations/reports/financial` now computes all authoritative totals (`capturedPaise`, `capturedPaymentCount`, `serviceRevenue`, `paymentMethods`, `refundPaise`, `refundCount`, `pendingPaymentCount`, `pendingAmountPaise`, `expensePaise`, `pharmacySales`, `pharmacyReturnQuantity`, `pharmacyReturnAmount`, `purchaseExpensePaise`, `ledgerEntryCount`) via **unbounded MongoDB `$group` aggregations** instead of capped `.find().limit(...)` calls. The daily/weekly/monthly/yearly trend series explicitly exposes `collectionsByPeriodTruncated` when `capturedPaymentCount > 10000`.
 
 ## 2. Backend Database Indexes & Query Bounds (`CF-AUDIT-034`)
 

@@ -1,11 +1,36 @@
 # Phase 41E — Staging Deployment & Migration Report
 
-## Staging Verification (Phase 41E.2)
+## Staging Verification (Phase 41F.0)
 
 - Render Staging URL: `https://hms-1ddd.onrender.com/`
-- **Verified live commit:** `fba02387b03d01658c052c086b9b58288b473dac` (Phase 41E.1)
+- **Verified live commit:** `de9c12260d9f53a1747ec777515c12e8e7e9fbdb` (Phase 41E.2)
 - `GET /api/v1/health`: `200 ok`
 - `GET /api/v1/health/ready`: `200 ready`, `database: { connected: true, readyState: 1 }`
+
+### Safe Operator Migration Execution Order (`careflow_hms_staging`)
+
+> **Important:** Run step 2 and 3 **before** step 4 because the legacy full-unique `referenceId_1_entryType_1` index on `ledgerentries` will otherwise conflict with the new partial unique index. Do **not** pass `--sync` to `db:ensure-indexes`.
+
+```powershell
+# 1. Confirm Atlas backup snapshot exists for careflow_hms_staging before applying.
+
+# 2. LedgerEntry partial unique index DRY-RUN (read-only)
+node backend/src/scripts/migrateLedgerIndex41c.js --dry-run --allow-cloud
+
+# 3. LedgerEntry partial unique index APPLY (only if nonAdjustmentDuplicateCount === 0)
+node backend/src/scripts/migrateLedgerIndex41c.js --apply --allow-cloud
+
+# 4. Create all remaining Phase 41E compound & partial unique indexes (non-destructive createIndexes)
+npm run db:ensure-indexes
+
+# 5. Orphan BrandingAsset audit (DRY-RUN only — do NOT pass --apply until reviewed)
+node backend/src/scripts/cleanupOrphanBrandingAssets.js
+```
+
+**Rollback (LedgerEntry index only, if `multipleAdjustmentsPerPaymentCount === 0`):**
+```powershell
+node backend/src/scripts/migrateLedgerIndex41c.js --rollback --allow-cloud
+```
 
 ### Local `hmsP7` Migration Preflight Summary
 
