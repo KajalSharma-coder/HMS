@@ -149,7 +149,11 @@ test('Phase 41F.4: Blood Bank end-to-end traceability, quarantine, concurrency, 
 
   // Transfusion + duplicate block + adverse reaction on FFP unit via controlled emergency release
   const ffpId = uFfp.json.data.unit._id
-  assert.equal((await api('POST', `/api/v1/blood-bank/units/${ffpId}/issue`, { requestId: req2Id, emergencyRelease: true, emergencyReason: 'Life-threatening trauma hemorrhage per SOP' })).status, 200)
+  // Emergency release MUST be disabled by default even with a text reason
+  assert.equal((await api('POST', `/api/v1/blood-bank/units/${ffpId}/issue`, { requestId: req2Id, emergencyRelease: true, emergencyReason: 'Life-threatening trauma hemorrhage per SOP' })).status, 403)
+  // Explicitly record clinical/legal acceptance & enable emergency release for synthetic test
+  assert.equal((await api('PUT', '/api/v1/blood-bank/config', { emergencyReleaseEnabled: true, emergencyReleaseSopRef: 'SOP-EMRG-001', recordClinicalAcceptance: true })).status, 200)
+  assert.equal((await api('POST', `/api/v1/blood-bank/units/${ffpId}/issue`, { requestId: req2Id, emergencyRelease: true, emergencyReason: 'Life-threatening trauma hemorrhage per SOP', outstandingChecks: 'Pending full crossmatch', clinicianAcknowledgement: true })).status, 200)
   const tx1 = await api('POST', '/api/v1/blood-bank/transfusions', { unitId: ffpId, requestId: req2Id, preAdministrationVerified: true })
   assert.equal(tx1.status, 201)
   assert.equal((await api('POST', '/api/v1/blood-bank/transfusions', { unitId: ffpId, requestId: req2Id, preAdministrationVerified: true })).status, 409)

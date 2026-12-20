@@ -33,6 +33,12 @@ const { capture, generateInvoice } = require('../services/payments')
 const router = Router()
 const OFFLINE_PAYMENT_MODES = ['cash', 'upi', 'debit_card', 'credit_card', 'net_banking', 'bank_transfer', 'cheque', 'health_insurance', 'other']
 const isObjectId = (v) => mongoose.isValidObjectId(v)
+function hasPerm(user, perm) {
+  if (!user) return false
+  if (['super_admin', 'hospital_admin'].includes(user.role)) return true
+  const perms = user.effectivePermissions || user.permissions || []
+  return perms.includes('*') || perms.includes(perm)
+}
 
 // ── Deployment Safety: Fail-Closed Index Write-Guard ─────────────────────────
 const REQUIRED_INDEXES = [
@@ -149,6 +155,9 @@ router.put('/config', requirePermission('bloodbank:manage'), async (req, res, ne
           componentCatalog: Array.isArray(b.componentCatalog) ? b.componentCatalog : [],
           mandatoryScreeningTests: Array.isArray(b.mandatoryScreeningTests) ? b.mandatoryScreeningTests.map(String) : ['blood_grouping', 'hiv', 'hbv', 'hcv', 'syphilis', 'malaria'],
           reservationHoldHours: Math.min(Math.max(Number(b.reservationHoldHours) || 24, 1), 168),
+          ...(b.emergencyReleaseEnabled !== undefined ? { emergencyReleaseEnabled: Boolean(b.emergencyReleaseEnabled) } : {}),
+          ...(b.emergencyReleaseSopRef !== undefined ? { emergencyReleaseSopRef: String(b.emergencyReleaseSopRef).trim().slice(0, 120) } : {}),
+          ...(b.recordClinicalAcceptance === true ? { clinicalAcceptanceAt: new Date(), clinicalAcceptanceBy: req.user._id } : {}),
           updatedBy: req.user._id,
         },
       },
@@ -295,37 +304,72 @@ router.post('/donations/:id/screen', requirePermission('bloodbank:screen'), asyn
 })
 
 router.post('/donations/:id/components', requirePermission('bloodbank:inventory'), async (req, res, next) => {
+  const session = await mongoose.startSession()
   try {
     const scope = await resolveHospital(req, req.body?.hospital)
     if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
-    const donation = await BloodDonation.findOne({ _id: req.params.id, hospital: scope.hospitalId })
-    if (!donation) return res.status(404).json({ success: false, message: 'Donation not found' })
     const b = req.body || {}
     if (!COMPONENT_TYPES.includes(b.componentType) || !b.volumeMl || !b.expiresAt) {
       return res.status(400).json({ success: false, message: 'componentType, volumeMl, and expiresAt are required' })
     }
-    const unitNumber = await nextIdentifier('BU')
-    const unit = await BloodUnit.create({
-      hospital: scope.hospitalId,
-      unitNumber,
-      donation: donation._id,
-      componentType: b.componentType,
-      bloodGroup: BLOOD_GROUPS.includes(b.bloodGroup) ? b.bloodGroup : donation.bloodGroupRecorded,
-      volumeMl: Number(b.volumeMl),
-      expiresAt: new Date(b.expiresAt),
-      storageLocation: String(b.storageLocation || 'Quarantine Cold Storage').trim(),
-      screeningStatus: donation.status === 'screened_pass' ? 'passed' : donation.status === 'screened_fail' ? 'failed' : 'pending',
-      releaseStatus: 'quarantined',
-      status: 'quarantined',
-      history: [{ fromStatus: '', toStatus: 'quarantined', reason: `Prepared from donation ${donation.donationNumber}`, actor: req.user._id, at: new Date() }],
+    let unit
+    await session.withTransaction(async () => {
+      // Lock the parent donation inside the transaction to serialize component separation
+      const donation = await BloodDonation.findOneAndUpdate(
+        { _id: req.params.id, hospital: scope.hospitalId },
+        { $inc: { __v: 1 } },
+        { session, returnDocument: 'after' }
+      )
+      if (!donation) throw Object.assign(new Error('Donation not found'), { status: 404 })
+      if (donation.status === 'recalled') throw Object.assign(new Error('Cannot prepare components from a recalled donation'), { status: 409 })
+
+      // Guard parent whole_blood vs derived child component conflict
+      if (b.componentType !== 'whole_blood') {
+        const parentLocked = await BloodUnit.findOne({
+          hospital: scope.hospitalId,
+          donation: donation._id,
+          componentType: 'whole_blood',
+          status: { $in: ['reserved', 'issued', 'transfused'] },
+        }).session(session).lean()
+        if (parentLocked) {
+          throw Object.assign(new Error('Cannot separate components after parent whole_blood unit has been reserved/issued/transfused'), { status: 409 })
+        }
+      } else {
+        const childExists = await BloodUnit.findOne({
+          hospital: scope.hospitalId,
+          donation: donation._id,
+          componentType: { $ne: 'whole_blood' },
+        }).session(session).lean()
+        if (childExists) {
+          throw Object.assign(new Error('Cannot create parent whole_blood unit after derived components already exist'), { status: 409 })
+        }
+      }
+
+      const unitNumber = await nextIdentifier('BU')
+      const [created] = await BloodUnit.create([{
+        hospital: scope.hospitalId,
+        unitNumber,
+        donation: donation._id,
+        componentType: b.componentType,
+        bloodGroup: BLOOD_GROUPS.includes(b.bloodGroup) ? b.bloodGroup : donation.bloodGroupRecorded,
+        volumeMl: Number(b.volumeMl),
+        expiresAt: new Date(b.expiresAt),
+        storageLocation: String(b.storageLocation || 'Quarantine Cold Storage').trim(),
+        screeningStatus: donation.status === 'screened_pass' ? 'passed' : donation.status === 'screened_fail' ? 'failed' : 'pending',
+        releaseStatus: 'quarantined',
+        status: 'quarantined',
+        history: [{ fromStatus: '', toStatus: 'quarantined', reason: `Prepared from donation ${donation.donationNumber}`, actor: req.user._id, at: new Date() }],
+      }], { session })
+      donation.componentsSeparated = true
+      await donation.save({ session })
+      unit = created
     })
-    donation.componentsSeparated = true
-    await donation.save()
     return res.status(201).json({ success: true, data: { unit } })
   } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
     if (err.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate component unit for this donation (double-counting prevented)' })
     return next(err)
-  }
+  } finally { await session.endSession() }
 })
 
 // ── Unit-Level Inventory, Release, Excursion, Return & Disposal ──────────────
@@ -504,8 +548,15 @@ router.post('/requests/:id/compatibility', requirePermission('bloodbank:compatib
     if (!isObjectId(b.unitId) || !BLOOD_GROUPS.includes(b.patientBloodGroup) || !b.patientSampleRef || !['compatible', 'incompatible', 'pending', 'inconclusive'].includes(b.crossmatchResult)) {
       return res.status(400).json({ success: false, message: 'unitId, patientBloodGroup, patientSampleRef, and valid crossmatchResult are required' })
     }
-    const unit = await BloodUnit.findOne({ _id: b.unitId, hospital: scope.hospitalId }).select('_id').lean()
+    const unit = await BloodUnit.findOne({ _id: b.unitId, hospital: scope.hospitalId }).lean()
     if (!unit) return res.status(404).json({ success: false, message: 'Blood unit not found' })
+    // Reject recording compatibility for a unit reserved/issued to a DIFFERENT patient
+    if (unit.status === 'reserved' && String(unit.reservation?.patient) !== String(br.patient)) {
+      return res.status(409).json({ success: false, message: 'Blood unit is reserved for a different patient' })
+    }
+    if (unit.status === 'issued' && String(unit.issuedTo?.patient) !== String(br.patient)) {
+      return res.status(409).json({ success: false, message: 'Blood unit is issued to a different patient' })
+    }
     const verified = Boolean(b.verified)
     br.compatibilityRecords.push({
       unit: unit._id,
@@ -534,8 +585,24 @@ router.post('/units/:id/reserve', requirePermission('bloodbank:reserve'), async 
     if (!isObjectId(requestId)) return res.status(400).json({ success: false, message: 'Valid requestId required' })
     let updated
     await session.withTransaction(async () => {
-      const br = await BloodBankRequest.findOne({ _id: requestId, hospital: scope.hospitalId }).session(session)
+      // Lock the request to serialize concurrent reservations & enforce quantity cap
+      const br = await BloodBankRequest.findOneAndUpdate(
+        { _id: requestId, hospital: scope.hospitalId },
+        { $inc: { __v: 1 } },
+        { session, returnDocument: 'after' }
+      )
       if (!br) throw Object.assign(new Error('Blood request not found'), { status: 404 })
+      const allocatedCount = await BloodUnit.countDocuments({
+        hospital: scope.hospitalId,
+        $or: [
+          { 'reservation.request': br._id, status: 'reserved' },
+          { 'issuedTo.request': br._id, status: { $in: ['issued', 'transfused'] } },
+        ],
+      }).session(session)
+      if (allocatedCount >= br.quantity) {
+        throw Object.assign(new Error(`Request quantity limit reached (${allocatedCount}/${br.quantity})`), { status: 409 })
+      }
+
       const now = new Date()
       const holdMs = 24 * 3600_000
       const unit = await BloodUnit.findOneAndUpdate(
@@ -550,6 +617,11 @@ router.post('/units/:id/reserve', requirePermission('bloodbank:reserve'), async 
         { session, returnDocument: 'after' }
       )
       if (!unit) throw Object.assign(new Error('Unit is unavailable, expired, quarantined, recalled, or already reserved'), { status: 409 })
+      // Prevent reserving a parent whole_blood unit if child components were already separated
+      if (unit.componentType === 'whole_blood') {
+        const child = await BloodUnit.findOne({ hospital: scope.hospitalId, donation: unit.donation, componentType: { $ne: 'whole_blood' } }).session(session).lean()
+        if (child) throw Object.assign(new Error('Parent whole_blood unit cannot be reserved after component separation'), { status: 409 })
+      }
       if (br.status === 'requested') { br.status = 'reserved'; await br.save({ session }) }
       updated = unit
     })
@@ -568,13 +640,46 @@ router.post('/units/:id/issue', requirePermission('bloodbank:issue'), async (req
     const b = req.body || {}
     if (!isObjectId(b.requestId)) return res.status(400).json({ success: false, message: 'Valid requestId required' })
     const emergencyRelease = Boolean(b.emergencyRelease)
-    if (emergencyRelease && String(b.emergencyReason || '').trim().length < 10) {
-      return res.status(400).json({ success: false, message: 'Controlled emergency release requires an explicit emergencyReason (min 10 chars)' })
+    if (emergencyRelease) {
+      if (!hasPerm(req.user, 'bloodbank:release')) {
+        return res.status(403).json({ success: false, message: 'Authorized bloodbank:release permission is required for emergency release' })
+      }
+      const cfg = await BloodBankConfig.findOne({ hospital: scope.hospitalId }).lean()
+      if (!cfg?.emergencyReleaseEnabled) {
+        return res.status(403).json({
+          success: false,
+          code: 'EMERGENCY_RELEASE_DISABLED',
+          message: 'Emergency release is disabled until hospital clinical and legal acceptance is configured in Blood Bank settings.',
+        })
+      }
+      if (String(b.emergencyReason || '').trim().length < 10) {
+        return res.status(400).json({ success: false, message: 'Controlled emergency release requires an explicit emergencyReason (min 10 chars)' })
+      }
+      if (!String(b.outstandingChecks || '').trim()) {
+        return res.status(400).json({ success: false, message: 'Controlled emergency release must document outstandingChecks' })
+      }
+      if (b.clinicianAcknowledgement !== true) {
+        return res.status(400).json({ success: false, message: 'Controlled emergency release requires explicit clinicianAcknowledgement: true' })
+      }
     }
     let updated
     await session.withTransaction(async () => {
-      const br = await BloodBankRequest.findOne({ _id: b.requestId, hospital: scope.hospitalId }).session(session)
+      // Lock the request to serialize concurrent issuances & enforce quantity cap
+      const br = await BloodBankRequest.findOneAndUpdate(
+        { _id: b.requestId, hospital: scope.hospitalId },
+        { $inc: { __v: 1 } },
+        { session, returnDocument: 'after' }
+      )
       if (!br) throw Object.assign(new Error('Blood request not found'), { status: 404 })
+      const issuedCount = await BloodUnit.countDocuments({
+        hospital: scope.hospitalId,
+        'issuedTo.request': br._id,
+        status: { $in: ['issued', 'transfused'] },
+      }).session(session)
+      if (issuedCount >= br.quantity) {
+        throw Object.assign(new Error(`Request quantity limit already issued (${issuedCount}/${br.quantity})`), { status: 409 })
+      }
+
       const now = new Date()
       const existing = await BloodUnit.findOne({ _id: req.params.id, hospital: scope.hospitalId }).session(session)
       if (!existing) throw Object.assign(new Error('Blood unit not found'), { status: 404 })
@@ -592,18 +697,29 @@ router.post('/units/:id/issue', requirePermission('bloodbank:issue'), async (req
       }
 
       const issued = await BloodUnit.findOneAndUpdate(
-        { _id: existing._id, hospital: scope.hospitalId, status: existing.status, expiresAt: { $gt: now } },
+        { _id: existing._id, hospital: scope.hospitalId, status: existing.status, releaseStatus: emergencyRelease ? existing.releaseStatus : 'released', expiresAt: { $gt: now } },
         {
           $set: {
             status: 'issued',
-            issuedTo: { request: br._id, patient: br.patient, issuedBy: req.user._id, receivedBy: String(b.receivedBy || '').trim(), issuedAt: now, emergencyRelease, emergencyReason: emergencyRelease ? String(b.emergencyReason).trim() : '' },
+            issuedTo: {
+              request: br._id,
+              patient: br.patient,
+              issuedBy: req.user._id,
+              receivedBy: String(b.receivedBy || '').trim(),
+              issuedAt: now,
+              emergencyRelease,
+              emergencyReason: emergencyRelease ? String(b.emergencyReason).trim() : '',
+              outstandingChecks: emergencyRelease ? String(b.outstandingChecks).trim() : '',
+              clinicianAcknowledgement: emergencyRelease ? true : false,
+              reconciliationPending: emergencyRelease ? true : false,
+            },
           },
           $push: { history: { fromStatus: existing.status, toStatus: 'issued', reason: emergencyRelease ? `EMERGENCY RELEASE: ${b.emergencyReason}` : `Issued for ${br.requestNumber}`, actor: req.user._id, at: now } },
         },
         { session, returnDocument: 'after' }
       )
       if (!issued) throw Object.assign(new Error('Unit status changed concurrently; issue aborted'), { status: 409 })
-      br.status = 'issued'
+      br.status = issuedCount + 1 >= br.quantity ? 'issued' : 'partially_issued'
       await br.save({ session })
       updated = issued
     })
