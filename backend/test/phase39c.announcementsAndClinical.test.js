@@ -12,7 +12,7 @@ const Appointment = require('../src/models/Appointment')
 const Announcement = require('../src/models/Announcement')
 const StaffNotification = require('../src/models/StaffNotification')
 const jwt = require('jsonwebtoken')
-const signSession = (u) => jwt.sign({ sub: String(u._id), authVersion: u.authVersion || 0 }, process.env.JWT_SECRET || 'careflow-hms-phase39c-test-jwt-secret-key-2026', { expiresIn: '1h' })
+const signSession = (u) => jwt.sign({ sub: String(u._id), authVersion: u.authVersion || 0 }, process.env.JWT_SECRET || 'careflow-hms-phase39c-test-jwt-secret-key-2026', { expiresIn: '1h', issuer: 'careflow-hms', audience: 'careflow-users' })
 const { processDueAnnouncements } = require('../src/services/announcements')
 
 test('Phase 39C: announcement targeting, scheduling, duplicate prevention, retries, and clinician-only diagnosis permissions', async () => {
@@ -112,7 +112,7 @@ test('Phase 39C: announcement targeting, scheduling, duplicate prevention, retri
     const futureIso = new Date(Date.now() + 60 * 60 * 1000).toISOString()
     const schedRes = await fetch(`${baseUrl}/hr/announcements`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: hrCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: hrCookie },
       body: JSON.stringify({
         title: 'Scheduled Safety Drill',
         message: 'Fire drill at 4 PM',
@@ -131,7 +131,7 @@ test('Phase 39C: announcement targeting, scheduling, duplicate prevention, retri
     // Duplicate idempotencyKey returns existing 200 duplicate:true
     const dupRes = await fetch(`${baseUrl}/hr/announcements`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: hrCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: hrCookie },
       body: JSON.stringify({
         title: 'Scheduled Safety Drill',
         message: 'Fire drill at 4 PM',
@@ -160,21 +160,21 @@ test('Phase 39C: announcement targeting, scheduling, duplicate prevention, retri
     // 2. Retry endpoint rejects already-sent announcement with 409
     const retrySentRes = await fetch(`${baseUrl}/hr/announcements/${processedDoc._id}/retry`, {
       method: 'POST',
-      headers: { Cookie: hrCookie },
+      headers: { Origin: 'http://localhost:5173', Cookie: hrCookie },
     })
     assert.equal(retrySentRes.status, 409)
 
     // 3. Clinician-only diagnosis permission: receptionist gets 403, doctor succeeds with conditional accident fields
     const recClinicalRes = await fetch(`${baseUrl}/appointments/${appointment.appointmentId}/clinical`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: recCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: recCookie },
       body: JSON.stringify({ diagnosis: 'Unauthorized diagnosis', action: 'draft' }),
     })
     assert.equal(recClinicalRes.status, 403)
 
     const docClinicalRes = await fetch(`${baseUrl}/appointments/${appointment.appointmentId}/clinical`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: docCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: docCookie },
       body: JSON.stringify({
         visitType: 'accident',
         medicalCondition: 'Trauma',
@@ -224,7 +224,7 @@ test('Phase 39C: announcement targeting, scheduling, duplicate prevention, retri
     try {
       const emailRes = await fetch(`${baseUrl}/hr/announcements`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: hrCookie },
+        headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: hrCookie },
         body: JSON.stringify({
           title: 'Urgent Clinical Update',
           message: 'Please review updated triage protocol.',

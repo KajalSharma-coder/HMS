@@ -19,7 +19,7 @@ Emergency/Casualty, Radiology/PACS, OT, Blood Bank, Insurance/TPA, and Tenant Ba
 
 ## Remaining Non-Blocking Follow-ups
 
-1. Run `npm run db:ensure-indexes` (and `migrateLedgerIndex41c.js --apply --allow-cloud` if not yet run) on Render staging with operator credentials.
-2. Fix `phase40b.verification.test.js:47` to read `resolveTestTarget().uri` instead of an unset env var.
-3. Optional: Run Playwright 9-viewport visual smoke check and axe-core scan against the deployed staging build.
+1. Run `npm run db:ensure-indexes` (non-destructive `createIndexes()` only; does NOT drop existing indexes unless `--sync` is passed) and `node backend/src/scripts/migrateLedgerIndex41c.js --apply --allow-cloud` on staging with operator credentials.
+2. Optionally inspect orphaned branding assets on staging via `node backend/src/scripts/cleanupOrphanBrandingAssets.js` (dry-run by default).
+3. Optional: Run authenticated Playwright visual checks + `@axe-core/playwright` scan against staging before commercial GA.
 

@@ -26,7 +26,7 @@ const DischargeRequest = require('../src/models/DischargeRequest')
 
 describe('Phase 5 payment, invoice and refund flow', { concurrency: 1 }, () => {
   let server, base, hospital, user, patient, appointment, cookie, patientToken, oldFetch, oldEnv, eventPrefix, orderCount=0, requestCount=0
-  const req = (path, method = 'GET', body, headers = {}) => fetch(`${base}${path}`, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), cookie, 'x-forwarded-for':`198.51.100.${(requestCount++%240)+1}`, ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) })
+  const req = (path, method = 'GET', body, headers = {}) => fetch(`${base}${path}`, { method, headers: { Origin: 'http://localhost:5173', ...(body ? { 'content-type': 'application/json' } : {}), cookie, 'x-forwarded-for':`198.51.100.${(requestCount++%240)+1}`, ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) })
   const signature = (order, pay) => crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET).update(`${order}|${pay}`).digest('hex')
   const webhook = async (eventId, event) => { const raw = Buffer.from(JSON.stringify(event)); return fetch(`${base}/accounts/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-razorpay-event-id': eventId, 'x-razorpay-signature': crypto.createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(raw).digest('hex') }, body: raw }) }
   before(async () => {
@@ -39,7 +39,7 @@ describe('Phase 5 payment, invoice and refund flow', { concurrency: 1 }, () => {
     hospital = await Hospital.create({ name: 'Phase 5 Test Hospital', code: `P5-${stamp}`, settings: { payment: { enabled: true, mode: 'test', currency: 'INR', invoicePrefix: 'TST', admissionAdvance: { type: 'percentage', value: 20 } } } })
     eventPrefix = `p5-${hospital._id}`
     user = await User.create({ name: 'Phase 5 Admin', email: `phase5-${stamp}@example.test`, password: await User.hashPassword('Synthetic-Test-Password-123'), role: 'hospital_admin', hospital: hospital._id })
-    cookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '15m' })}`
+    cookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
     patient = await Patient.create({ patientId: `P5-${stamp}`, hospital: hospital._id, fullName: 'Synthetic Phase Five Patient', gender: 'female', mobile: '9876543210' })
     patientToken = jwt.sign({ sub: String(patient._id), hospital: String(hospital._id) }, process.env.JWT_SECRET, { expiresIn: '20m', issuer: 'careflow-hms', audience: 'hms-patient-portal' })
     const department = await Department.create({ name: 'Phase 5 Test Department', slug: `phase5-${stamp}`, hospital: hospital._id })
@@ -65,7 +65,7 @@ describe('Phase 5 payment, invoice and refund flow', { concurrency: 1 }, () => {
   })
   test('hospital branding upload, appearance, invoice and receipt preserve immutable snapshots', async () => {
     const logo = await sharp({ create: { width: 8, height: 8, channels: 4, background: '#176c75' } }).png().toBuffer()
-    const uploaded = await fetch(`${base}/hospitals/${hospital._id}/branding/logo`, { method: 'POST', headers: { cookie, 'content-type': 'image/png', 'x-forwarded-for': '198.51.100.245' }, body: logo })
+    const uploaded = await fetch(`${base}/hospitals/${hospital._id}/branding/logo`, { method: 'POST', headers: { Origin: 'http://localhost:5173', cookie, 'content-type': 'image/png', 'x-forwarded-for': '198.51.100.245' }, body: logo })
     assert.equal(uploaded.status, 201)
     const brandingResponse = await req(`/hospitals/${hospital._id}/branding`, 'PUT', { displayName: 'Phase 8A Snapshot Hospital', welcomeMessage: 'Welcome to our hospital', address: 'Synthetic Test Address', phone: '9876543210', primaryColor: '#176c75', secondaryColor: '#56b6a5' })
     assert.equal(brandingResponse.status, 200)
@@ -84,7 +84,7 @@ describe('Phase 5 payment, invoice and refund flow', { concurrency: 1 }, () => {
     finally { await Hospital.deleteOne({ _id: otherHospital._id }) }
     const restrictedUser = await User.create({ name: 'Synthetic Receptionist', email: `p8a-rbac-${Date.now()}@example.test`, password: await User.hashPassword('Synthetic-Test-Password-123'), role: 'receptionist', hospital: hospital._id })
     try {
-      const denied = await fetch(`${base}/hospitals/${hospital._id}/appearance`, { method: 'PUT', headers: { cookie: `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(restrictedUser._id) }, process.env.JWT_SECRET, { expiresIn: '15m' })}`, 'content-type': 'application/json' }, body: JSON.stringify({ theme: 'ocean-blue', layout: 'top-nav', language: 'en' }) })
+      const denied = await fetch(`${base}/hospitals/${hospital._id}/appearance`, { method: 'PUT', headers: { Origin: 'http://localhost:5173', cookie: `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(restrictedUser._id) }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms', audience: 'careflow-users' })}`, 'content-type': 'application/json' }, body: JSON.stringify({ theme: 'ocean-blue', layout: 'top-nav', language: 'en' }) })
       assert.equal(denied.status, 403)
     } finally { await User.deleteOne({ _id: restrictedUser._id }) }
   })
@@ -158,12 +158,14 @@ describe('Phase 5 payment, invoice and refund flow', { concurrency: 1 }, () => {
     const adjustment=await req('/accounts/ledger/adjustments','POST',{paymentId:payment._id,amountPaise:100,direction:'debit',reason:'Synthetic reconciliation correction'})
     assert.equal(adjustment.status,201);const entry=(await adjustment.json()).data.entry
     assert.equal(entry.entryType,'adjustment');assert.equal(entry.originalTransactionReference,payment.paymentId);assert.match(entry.adjustmentReference,/^ADJ-/);assert.equal(String(entry.createdBy),String(user._id));assert.equal(entry.debitPaise,100)
-    assert.equal((await req('/accounts/ledger/adjustments','POST',{paymentId:payment._id,amountPaise:100,direction:'debit',reason:'Duplicate correction'})).status,409)
+    const secondAdj=await req('/accounts/ledger/adjustments','POST',{paymentId:payment._id,amountPaise:100,direction:'debit',reason:'Second distinct correction (CF-AUDIT-012)'})
+    assert.equal(secondAdj.status,201)
+    assert.notEqual((await secondAdj.json()).data.entry.adjustmentReference,entry.adjustmentReference)
     assert.equal((await req('/accounts/ledger/adjustments','POST',{paymentId:payment._id,amountPaise:payment.amountPaise+1,direction:'credit',reason:'Invalid oversized correction'})).status,400)
     assert.equal((await req('/accounts/ledger/adjustments','POST',{paymentId:payment._id,amountPaise:100,direction:'credit',reason:'  '})).status,400)
     const foreign=new mongoose.Types.ObjectId().toString();assert.equal((await req('/accounts/ledger/adjustments','POST',{paymentId:foreign,amountPaise:100,direction:'credit',reason:'Cross hospital correction'})).status,404)
     const cashier=await User.create({name:'Synthetic cashier',email:`cashier-${Date.now()}@example.test`,password:await User.hashPassword('Synthetic-Test-Password-456'),role:'receptionist',hospital:hospital._id})
-    const cashierCookie=`${process.env.COOKIE_NAME||'hms_token'}=${jwt.sign({sub:String(cashier._id)},process.env.JWT_SECRET,{expiresIn:'15m'})}`
+    const cashierCookie=`${process.env.COOKIE_NAME||'hms_token'}=${jwt.sign({sub:String(cashier._id)},process.env.JWT_SECRET,{expiresIn:'15m',issuer:'careflow-hms',audience:'careflow-users'})}`
     assert.equal((await req('/accounts/ledger/adjustments','POST',{paymentId:payment._id,amountPaise:100,direction:'debit',reason:'Unauthorized correction'},{cookie:cashierCookie})).status,403)
     const audit=await AuditLog.findOne({action:'accounts.ledger.adjustment',resourceId:String(entry._id)}).lean();assert.ok(audit);assert.equal(String(audit.actor),String(user._id));assert.equal(String(audit.hospital),String(hospital._id))
     assert.equal((await LedgerEntry.findById(entry._id)).description,'Synthetic reconciliation correction')

@@ -38,7 +38,7 @@ describe('Phase 2 tenant-scoped management APIs', () => {
   let staffA
 
   async function api(path, { cookie, ...options } = {}) {
-    const headers = { ...(options.headers || {}) }
+    const headers = { Origin: 'http://localhost:5173', ...(options.headers || {}) }
     if (cookie) headers.cookie = cookie
     return fetch(`${base}${path}`, { ...options, headers })
   }
@@ -56,9 +56,9 @@ describe('Phase 2 tenant-scoped management APIs', () => {
     adminA = await User.create({ name: 'Synthetic Admin A', email: `phase2-a-${stamp}@example.test`, password: await User.hashPassword('Test-Admin-Password-123'), role: 'hospital_admin', hospital: hospitalA._id })
     adminB = await User.create({ name: 'Synthetic Admin B', email: `phase2-b-${stamp}@example.test`, password: await User.hashPassword('Test-Admin-Password-123'), role: 'hospital_admin', hospital: hospitalB._id })
     superAdmin = await User.create({ name: 'Synthetic System Admin', email: `phase2-super-${stamp}@example.test`, password: await User.hashPassword('Test-Admin-Password-123'), role: 'super_admin' })
-    cookieA = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: adminA._id.toString() }, process.env.JWT_SECRET, { expiresIn: '10m' })}`
-    cookieB = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: adminB._id.toString() }, process.env.JWT_SECRET, { expiresIn: '10m' })}`
-    cookieSuper = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: superAdmin._id.toString() }, process.env.JWT_SECRET, { expiresIn: '10m' })}`
+    cookieA = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: adminA._id.toString() }, process.env.JWT_SECRET, { expiresIn: '10m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
+    cookieB = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: adminB._id.toString() }, process.env.JWT_SECRET, { expiresIn: '10m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
+    cookieSuper = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: superAdmin._id.toString() }, process.env.JWT_SECRET, { expiresIn: '10m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
     server = app.listen(0)
     await new Promise((resolve) => server.once('listening', resolve))
     base = `http://127.0.0.1:${server.address().port}/api/v1`
@@ -240,7 +240,7 @@ describe('Phase 2 tenant-scoped management APIs', () => {
     assert.equal(foreign.todayRevenue, 0)
 
     const restricted = await User.create({ name: 'Dashboard Limited User', email: `dashboard-limited-${Date.now()}@example.test`, password: await User.hashPassword('Test-Admin-Password-123'), role: 'receptionist', hospital: hospitalA._id, customPermissions: ['dashboard:view', 'patients:view'] })
-    const restrictedCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: restricted._id.toString() }, process.env.JWT_SECRET, { expiresIn: '10m' })}`
+    const restrictedCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: restricted._id.toString() }, process.env.JWT_SECRET, { expiresIn: '10m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
     const limited = (await (await api('/dashboard/stats', { cookie: restrictedCookie })).json()).data
     assert.equal(limited.totalPatients, 5)
     assert.equal(limited.activeDoctors, null)
@@ -263,7 +263,7 @@ describe('Phase 2 tenant-scoped management APIs', () => {
     assert.deepEqual(staffA.permissions, ['patients:view', 'doctors:view'])
     assert.equal((await api(`/users/${staffA.id}`, { cookie: cookieB })).status, 404)
     assert.equal((await api(`/users/${staffA.id}`, { cookie: cookieA })).status, 200)
-    const staffCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: staffA.id }, process.env.JWT_SECRET, { expiresIn: '10m' })}`
+    const staffCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: staffA.id }, process.env.JWT_SECRET, { expiresIn: '10m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
     assert.equal((await api('/patients', { cookie: staffCookie })).status, 200)
     assert.equal((await json('POST', { fullName: 'Unauthorized Synthetic Patient', age: 27, gender: 'male', mobile: '9876543299' }, staffCookie, '/patients')).status, 403)
     assert.equal((await json('POST', { ...body, email: `duplicate-employee-${Date.now()}@example.test` }, cookieA, '/users')).status, 409)
@@ -279,7 +279,7 @@ describe('Phase 2 tenant-scoped management APIs', () => {
     const departmentMembers = await api(`/users?department=${departmentC._id}`, { cookie: cookieA })
     assert.equal((await departmentMembers.json()).data.users[0].id, staffA.id)
     const limited = await User.create({ name: 'Synthetic Limited Manager', email: `phase10-limited-${Date.now()}@example.test`, password: await User.hashPassword('Synthetic-Staff-Password-123'), role: 'receptionist', hospital: hospitalA._id, customPermissions: ['users:create'] })
-    const limitedCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: limited._id.toString() }, process.env.JWT_SECRET, { expiresIn: '10m' })}`
+    const limitedCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: limited._id.toString() }, process.env.JWT_SECRET, { expiresIn: '10m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
     assert.equal((await api('/roles', { cookie: limitedCookie })).status, 403)
     const escalated = await json('POST', { name: 'Unauthorized Escalation', email: `phase10-escalation-${Date.now()}@example.test`, password: 'Synthetic-Staff-Password-123', role: 'accountant', permissions: ['accounts:view'] }, limitedCookie, '/users')
     assert.equal(escalated.status, 403)
@@ -293,13 +293,13 @@ describe('Phase 2 tenant-scoped management APIs', () => {
     const roleB = (await roleBResponse.json()).data.role
     assert.equal((await (await api('/roles', { cookie: cookieB })).json()).data.roles.some(role => role._id === roleA._id), false)
     const beforeRoleChange = await User.findById(staffA.id)
-    const staleRoleCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: staffA.id, authVersion: beforeRoleChange.authVersion }, process.env.JWT_SECRET, { expiresIn: '10m' })}`
+    const staleRoleCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: staffA.id, authVersion: beforeRoleChange.authVersion }, process.env.JWT_SECRET, { expiresIn: '10m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
     assert.equal((await json('PUT', { customRole: roleB._id }, cookieA, `/users/${staffA.id}`)).status, 400)
     const assignedRole = await json('PUT', { customRole: roleA._id, permissionOverrides: { allow: ['doctors:view'], deny: ['appointments:view'] } }, cookieA, `/users/${staffA.id}`)
     assert.equal(assignedRole.status, 200)
     assert.equal((await api('/auth/me', { cookie: staleRoleCookie })).status, 401)
     const currentStaff = await User.findById(staffA.id)
-    const currentStaffCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: staffA.id, authVersion: currentStaff.authVersion }, process.env.JWT_SECRET, { expiresIn: '10m' })}`
+    const currentStaffCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: staffA.id, authVersion: currentStaff.authVersion }, process.env.JWT_SECRET, { expiresIn: '10m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
     assert.equal((await api('/patients', { cookie: currentStaffCookie })).status, 200)
     assert.equal((await api('/doctors', { cookie: currentStaffCookie })).status, 200)
     assert.equal((await api('/appointments', { cookie: currentStaffCookie })).status, 403)
@@ -307,7 +307,7 @@ describe('Phase 2 tenant-scoped management APIs', () => {
     assert.equal(roleUpdated.status, 200)
     assert.equal((await api('/doctors', { cookie: currentStaffCookie })).status, 401)
     const updatedStaff = await User.findById(staffA.id)
-    const updatedStaffCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: staffA.id, authVersion: updatedStaff.authVersion }, process.env.JWT_SECRET, { expiresIn: '10m' })}`
+    const updatedStaffCookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: staffA.id, authVersion: updatedStaff.authVersion }, process.env.JWT_SECRET, { expiresIn: '10m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
     assert.equal((await api('/doctors', { cookie: updatedStaffCookie })).status, 200)
     const roleOff = await api(`/roles/${roleA._id}/toggle-status`, { method: 'PATCH', cookie: cookieA })
     assert.equal((await roleOff.json()).data.role.isActive, false)

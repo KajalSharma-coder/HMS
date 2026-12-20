@@ -18,10 +18,10 @@ const Payment = require('../src/models/Payment')
 describe('Hospital Admin complete workflows', { concurrency: 1 }, () => {
   let server, base, hospital, dept, admin, adminCookie, stamp
   const cookieName = () => process.env.COOKIE_NAME || 'hms_token'
-  const tokenCookie = (user) => `${cookieName()}=${jwt.sign({ sub: String(user._id), authVersion: user.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '30m', issuer: 'careflow-hms' })}`
+  const tokenCookie = (user) => `${cookieName()}=${jwt.sign({ sub: String(user._id), authVersion: user.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '30m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
   const call = (path, { cookie = adminCookie, method = 'GET', body } = {}) => fetch(`${base}${path}`, {
     method,
-    headers: { ...(cookie ? { cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+    headers: { Origin: 'http://localhost:5173', ...(cookie ? { cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   })
 

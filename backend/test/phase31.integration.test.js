@@ -17,8 +17,7 @@ const { Medicine, Supplier, Warehouse, Prescription, PurchaseOrder } = require('
 const Payment = require('../src/models/Payment')
 const Refund = require('../src/models/Refund')
 const jwt = require('jsonwebtoken')
-
-const TEST_URI = process.env.HMS_TEST_MONGODB_URI || process.env.MONGODB_URI
+const { resolveTestTarget, verifyConnectedTestDatabase } = require('../src/config/testTarget')
 
 describe('Phase 31 dashboard, nursing, stock request & canonical pharmacy fixes', () => {
   let server, baseUrl
@@ -26,10 +25,10 @@ describe('Phase 31 dashboard, nursing, stock request & canonical pharmacy fixes'
   let unlinkedDocCookie, nurseACookie, pharmCookie, invCookie, acctCookie, otherAcctCookie
   let nurseA, nurseB, ptA, admGW, admICU, med, supplier, warehouse, realDoc
 
-  const cookieFor = (u) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(u._id), authVersion: u.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '15m' })}`
+  const cookieFor = (u) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(u._id), authVersion: u.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
 
   async function api(p, method = 'GET', body, cookie) {
-    const headers = {}
+    const headers = { Origin: 'http://localhost:5173' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (cookie) headers.Cookie = cookie
     const res = await fetch(`${baseUrl}/api/v1${p}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined })
@@ -38,7 +37,9 @@ describe('Phase 31 dashboard, nursing, stock request & canonical pharmacy fixes'
   }
 
   before(async () => {
-    await mongoose.connect(TEST_URI)
+    const target = resolveTestTarget()
+    if (mongoose.connection.readyState === 0) await mongoose.connect(target.uri)
+    await verifyConnectedTestDatabase(mongoose.connection, target)
     server = http.createServer(app)
     await new Promise((r) => server.listen(0, '127.0.0.1', r))
     baseUrl = `http://127.0.0.1:${server.address().port}`

@@ -18,6 +18,7 @@ async function api(path, { method = 'GET', body, cookie, headers = {} } = {}) {
   const res = await fetch(`${baseUrl}/api/v1${path}`, {
     method,
     headers: {
+      Origin: 'http://localhost:5173',
       'Content-Type': 'application/json',
       ...(cookie ? { Cookie: cookie } : {}),
       ...headers,

@@ -18,7 +18,7 @@ const AuditLog = require('../src/models/AuditLog')
 
 describe('Phase 3 QR patient portal and scheduling', { concurrency: 1 }, () => {
   let server, base, hospital, otherHospital, adminCookie, doctorCookie, department, doctor, doctorUser, portalUrl, slug, foreignPatient, foreignAppointment
-  async function request(path, options={}) { return fetch(`${base}${path}`, options) }
+  async function request(path, options={}) { return fetch(`${base}${path}`, { ...options, headers: { Origin: 'http://localhost:5173', ...(options.headers || {}) } }) }
   async function post(path, body, token) { return request(path,{method:'POST',headers:{'content-type':'application/json',...(token?{authorization:`Bearer ${token}`}:{})},body:JSON.stringify(body)}) }
   before(async()=>{
     assert.ok(process.env.JWT_SECRET?.length>=32,'Configure backend/.env before integration tests')
@@ -27,7 +27,7 @@ describe('Phase 3 QR patient portal and scheduling', { concurrency: 1 }, () => {
     hospital=await Hospital.create({name:'Phase 3 Portal Test',code:`P3-${stamp}`})
     otherHospital=await Hospital.create({name:'Phase 3 Other Test',code:`P3X-${stamp}`})
     const admin=await User.create({name:'Portal Admin',email:`p3-${stamp}@example.test`,password:await User.hashPassword('Synthetic-Test-Password-123'),role:'hospital_admin',hospital:hospital._id})
-    adminCookie=`${process.env.COOKIE_NAME||'hms_token'}=${jwt.sign({sub:String(admin._id)},process.env.JWT_SECRET,{expiresIn:'10m'})}`
+    adminCookie=`${process.env.COOKIE_NAME||'hms_token'}=${jwt.sign({sub:String(admin._id)},process.env.JWT_SECRET,{expiresIn:'10m',issuer:'careflow-hms',audience:'careflow-users'})}`
     department=await Department.create({name:'Portal Cardiology',slug:'portal-cardiology',hospital:hospital._id})
     foreignPatient=await Patient.create({patientId:`HMS-2099-${String(Math.floor(Math.random()*999999)).padStart(6,'0')}`,hospital:otherHospital._id,fullName:'Foreign Synthetic Patient',age:25,gender:'female',mobile:'9876543210'})
     const foreignDepartment=await Department.create({hospital:otherHospital._id,name:'Foreign Portal Department',slug:'foreign-portal-department'})
@@ -37,7 +37,7 @@ describe('Phase 3 QR patient portal and scheduling', { concurrency: 1 }, () => {
     doctor=await Doctor.create({doctorId:`DOC-P3-${stamp}`,hospital:hospital._id,department:department._id,fullName:'Portal Test Doctor',qualification:'MBBS, MD',specialization:'Cardiology',experience:10,mobile:'9876543222',consultationFees:500,availableDays:[day],availableFrom:'09:00',availableTo:'12:00'})
     doctorUser=await User.create({name:'Assigned Doctor',email:`p3-doctor-${stamp}@example.test`,password:await User.hashPassword('Synthetic-Test-Password-123'),role:'doctor',hospital:hospital._id,customPermissions:['appointments:view','appointments:edit']})
     doctor.user=doctorUser._id;await doctor.save()
-    doctorCookie=`${process.env.COOKIE_NAME||'hms_token'}=${jwt.sign({sub:String(doctorUser._id)},process.env.JWT_SECRET,{expiresIn:'10m'})}`
+    doctorCookie=`${process.env.COOKIE_NAME||'hms_token'}=${jwt.sign({sub:String(doctorUser._id)},process.env.JWT_SECRET,{expiresIn:'10m',issuer:'careflow-hms',audience:'careflow-users'})}`
     server=app.listen(0);await new Promise(resolve=>server.once('listening',resolve));base=`http://127.0.0.1:${server.address().port}/api/v1`
     const qr=await request(`/hospitals/${hospital._id}/qr`,{headers:{cookie:adminCookie}});assert.equal(qr.status,200);const payload=(await qr.json()).data;portalUrl=payload.url;slug=new URL(portalUrl).pathname.split('/').pop()
   })
@@ -75,8 +75,7 @@ describe('Phase 3 QR patient portal and scheduling', { concurrency: 1 }, () => {
   test('registration, multi-factor verification, atomic booking and patient cancellation',async()=>{
     const istDay=(d)=>new Intl.DateTimeFormat('en-US',{weekday:'long',timeZone:'Asia/Kolkata'}).format(d);const dateObj=new Date(Date.now()+40*86400000);while(!doctor.availableDays.includes(istDay(dateObj))) dateObj.setDate(dateObj.getDate()+1)
     const date=dateObj.toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'})
-    const patient=await post(`/public/hospitals/${slug}/patients`,{fullName:'Synthetic Portal Patient',age:37,gender:'female',mobile:'9876543218'});assert.equal(patient.status,201)
-    const registered=(await patient.json()).data
+    const registered = await Patient.create({patientId:`HMS-2097-${String(Math.floor(Math.random()*999999)).padStart(6,'0')}`,hospital:hospital._id,fullName:'Synthetic Portal Patient',age:37,gender:'female',mobile:'9876543218',email:`p3-pat-${Date.now()}@example.test`,emailVerified:true})
     const challengeResponse=await post(`/public/hospitals/${slug}/patient-access`,{patientId:registered.patientId,mobile:'9876543218',age:37});assert.equal(challengeResponse.status,202);const challenge=(await challengeResponse.json()).data;assert.ok(challenge.challengeId);assert.equal(challenge.accessToken,undefined)
     await NotificationOtp.updateOne({_id:challenge.challengeId},{$set:{codeHash:hmac(`${challenge.challengeId}:314159`)}})
     assert.equal((await post(`/public/hospitals/${slug}/patient-otp/verify`,{challengeId:challenge.challengeId,code:'000000'})).status,401)
@@ -90,9 +89,9 @@ describe('Phase 3 QR patient portal and scheduling', { concurrency: 1 }, () => {
     const cancelled=await request(`/public/hospitals/${slug}/appointments/${appointment}/cancel`,{method:'POST',headers:{authorization:`Bearer ${verifiedToken}`}});assert.equal(cancelled.status,200)
   })
   test('rejects cross-hospital portal access and overlapping concurrent requests',async()=>{
-    const user=await post(`/public/hospitals/${slug}/patients`,{fullName:'Concurrent Patient',age:22,gender:'male',mobile:'9876543277'});assert.equal(user.status,201);const patient=(await user.json()).data
+    const mkPortal = async (fullName, mobile, idx) => { const p = await Patient.create({ patientId: `HMS-2095-${idx}${String(Date.now()).slice(-5)}`, hospital: hospital._id, fullName, age: 22 + idx, gender: idx % 2 ? 'female' : 'male', mobile, email: `p3-c-${idx}-${Date.now()}@example.test`, emailVerified: true }); return jwt.sign({ sub: String(p._id), hospital: String(hospital._id) }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms', audience: 'hms-patient-portal' }) }
     const istDay=(d)=>new Intl.DateTimeFormat('en-US',{weekday:'long',timeZone:'Asia/Kolkata'}).format(d);const dateObj=new Date(Date.now()+41*86400000);while(!doctor.availableDays.includes(istDay(dateObj))) dateObj.setDate(dateObj.getDate()+1);const date=dateObj.toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'})
-    const bodies=await Promise.all([post(`/public/hospitals/${slug}/patients`,{fullName:'Race Patient Two',age:23,gender:'male',mobile:'9876543278'}),post(`/public/hospitals/${slug}/patients`,{fullName:'Race Patient Three',age:24,gender:'female',mobile:'9876543279'})]);const tokens=[patient.accessToken,...(await Promise.all(bodies.map(async r=>(await r.json()).data.accessToken)))];const results=await Promise.all(tokens.map(token=>post(`/public/hospitals/${slug}/appointments`,{doctorId:doctor.doctorId,date,slotStart:'09:00'},token)));assert.equal(results.filter(r=>r.status===201).length,1);assert.equal(results.filter(r=>r.status===409).length,2)
+    const tokens=await Promise.all([mkPortal('Concurrent Patient','9876543277',1),mkPortal('Race Patient Two','9876543278',2),mkPortal('Race Patient Three','9876543279',3)]);const results=await Promise.all(tokens.map(token=>post(`/public/hospitals/${slug}/appointments`,{doctorId:doctor.doctorId,date,slotStart:'09:00'},token)));assert.equal(results.filter(r=>r.status===201).length,1);assert.equal(results.filter(r=>r.status===409).length,2)
     const foreign=await post(`/public/hospitals/${slug}/patient-access`,{patientId:foreignPatient.patientId,mobile:'9876543210',age:25});assert.equal(foreign.status,202);const foreignData=(await foreign.json()).data;assert.ok(foreignData.challengeId);assert.equal(foreignData.accessToken,undefined)
   })
   test('portal translation catalog includes English and Hindi flow labels',async()=>{

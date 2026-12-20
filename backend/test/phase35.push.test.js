@@ -14,8 +14,7 @@ const PushSubscription = require('../src/models/PushSubscription')
 const { notifyEvent, processOne } = require('../src/services/notifications')
 const { notifyStaff } = require('../src/services/staffNotifications')
 const { validatePushEndpoint, setPushTransportForTest } = require('../src/services/webPush')
-
-const TEST_URI = process.env.HMS_TEST_MONGODB_URI || process.env.MONGODB_URI
+const { resolveTestTarget, verifyConnectedTestDatabase } = require('../src/config/testTarget')
 
 describe('Phase 35 Web Push, VAPID security, privacy & outbox delivery', () => {
   let server, baseUrl
@@ -23,11 +22,11 @@ describe('Phase 35 Web Push, VAPID security, privacy & outbox delivery', () => {
   let adminA, docUser, staffUser, patientA, patientB
   let adminACookie, staffCookie, ptAToken, ptBToken
 
-  const staffCookieFor = (u) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(u._id), authVersion: u.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '15m' })}`
+  const staffCookieFor = (u) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(u._id), authVersion: u.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
   const patientTokenFor = (p, h) => jwt.sign({ sub: String(p._id), hospital: String(h._id) }, process.env.JWT_SECRET, { issuer: 'careflow-hms', audience: 'hms-patient-portal', expiresIn: '15m' })
 
   async function api(p, method = 'GET', body, { cookie = '', bearer = '' } = {}) {
-    const headers = {}
+    const headers = { Origin: 'http://localhost:5173' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (cookie) headers.Cookie = cookie
     if (bearer) headers.Authorization = `Bearer ${bearer}`
@@ -37,8 +36,9 @@ describe('Phase 35 Web Push, VAPID security, privacy & outbox delivery', () => {
   }
 
   before(async () => {
-    if (!TEST_URI) throw new Error('HMS_TEST_MONGODB_URI required')
-    if (mongoose.connection.readyState === 0) await mongoose.connect(TEST_URI)
+    const target = resolveTestTarget()
+    if (mongoose.connection.readyState === 0) await mongoose.connect(target.uri)
+    await verifyConnectedTestDatabase(mongoose.connection, target)
     await new Promise((resolve) => {
       server = http.createServer(app)
       server.listen(0, '127.0.0.1', () => {

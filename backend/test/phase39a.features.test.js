@@ -114,7 +114,7 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
     // 1. Patient Clinical Classification & Longitudinal History
     const patRes = await fetch(`${base}/patients`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: recepCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: recepCookie },
       body: JSON.stringify({
         fullName: 'Rohan Test',
         age: 32,
@@ -133,7 +133,7 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
     const todayStr = new Date().toISOString().slice(0, 10)
     const aptRes = await fetch(`${base}/appointments`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: recepCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: recepCookie },
       body: JSON.stringify({
         patientId: patData.patientId,
         doctorId: doctor.doctorId,
@@ -150,7 +150,7 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
     // Non-clinician cannot record diagnosis/treatment
     const nonClinRes = await fetch(`${base}/appointments/${aptId}/clinical`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: recepCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: recepCookie },
       body: JSON.stringify({ action: 'finalize', diagnosis: 'Unauthorized', clinicalNotes: 'Test' }),
     })
     assert.equal(nonClinRes.status, 403)
@@ -158,7 +158,7 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
     // Clinician finalizes consultation with surgery classification & treatment details
     const clinRes = await fetch(`${base}/appointments/${aptId}/clinical`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: docCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: docCookie },
       body: JSON.stringify({
         action: 'finalize',
         visitType: 'surgery',
@@ -177,7 +177,7 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
     // 2. Payment Modes (9 modes + non-cash reference validation)
     const badPay = await fetch(`${base}/accounts/offline-payments`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         patientId: patData._id,
         serviceType: 'appointment',
@@ -191,7 +191,7 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
 
     const goodPay = await fetch(`${base}/accounts/offline-payments`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         patientId: patData._id,
         serviceType: 'appointment',
@@ -210,7 +210,7 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
     const pngBuf = await sharp({ create: { width: 32, height: 32, channels: 3, background: { r: 15, g: 118, b: 110 } } }).png().toBuffer()
     const logoUp = await fetch(`${base}/hospitals/${hospital._id}/branding/logo`, {
       method: 'POST',
-      headers: { 'Content-Type': 'image/png', Cookie: adminCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'image/png', Cookie: adminCookie },
       body: pngBuf,
     })
     assert.equal(logoUp.status, 201)
@@ -218,14 +218,14 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
 
     const badLogoUrl = await fetch(`${base}/hospitals/${hospital._id}/branding`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({ logoUrl: 'http://localhost:3000/logo.png' }),
     })
     assert.equal(badLogoUrl.status, 400)
 
     const docPhotoUp = await fetch(`${base}/doctors/${doctor._id}/photo`, {
       method: 'POST',
-      headers: { 'Content-Type': 'image/png', Cookie: adminCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'image/png', Cookie: adminCookie },
       body: pngBuf,
     })
     assert.equal(docPhotoUp.status, 201)
@@ -290,7 +290,7 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
     const d2 = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10)
     const rosterRes = await fetch(`${base}/hr/roster`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         employeeId: docUser._id,
         shiftId: shift._id,
@@ -305,7 +305,7 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
 
     const annRes = await fetch(`${base}/hr/announcements`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         title: 'Fire Drill Tomorrow',
         message: 'Mandatory safety drill at 10 AM.',

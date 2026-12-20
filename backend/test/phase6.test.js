@@ -165,7 +165,7 @@ describe('Phase 6 notification hardening', { concurrency: 1 }, () => {
   test('notification management endpoints enforce authentication and role permissions', async () => {
     const denied = await fetch(`${base}/notifications/dashboard`)
     assert.equal(denied.status, 401)
-    const cookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(staff._id) }, process.env.JWT_SECRET, { expiresIn: '5m' })}`
+    const cookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(staff._id) }, process.env.JWT_SECRET, { expiresIn: '5m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
     const forbidden = await fetch(`${base}/notifications/dashboard`, { headers: { cookie } })
     assert.equal(forbidden.status, 403)
   })
@@ -177,7 +177,7 @@ describe('Phase 6 notification hardening', { concurrency: 1 }, () => {
     assert.equal((await fetch(`${base}/notifications/portal/${hospitals[1].publicSlug}/preferences`,{headers})).status,401)
     const names=['MSG91_AUTH_KEY','META_WHATSAPP_TOKEN','META_APP_SECRET'];const old=Object.fromEntries(names.map(name=>[name,process.env[name]]))
     for(const name of names)process.env[name]=`synthetic-secret-${name}`
-    const cookie=`${process.env.COOKIE_NAME||'hms_token'}=${jwt.sign({sub:String(admin._id)},process.env.JWT_SECRET,{expiresIn:'5m'})}`
+    const cookie=`${process.env.COOKIE_NAME||'hms_token'}=${jwt.sign({sub:String(admin._id)},process.env.JWT_SECRET,{expiresIn:'5m',issuer:'careflow-hms',audience:'careflow-users'})}`
     try{
       const response=await fetch(`${base}/notifications/settings/current`,{headers:{cookie}});assert.equal(response.status,200)
       const payload=await response.text()

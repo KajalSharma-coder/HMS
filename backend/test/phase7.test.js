@@ -22,8 +22,8 @@ describe('Phase 7 operations integration', {concurrency:1},()=>{
   let hospital,otherHospital,user,limitedUser,doctorAccount,patient,doctor,server,base,prefix
   const secret=process.env.JWT_SECRET
   const cookie=process.env.COOKIE_NAME||'hms_token'
-  function token(sub){return jwt.sign({sub},process.env.JWT_SECRET,{expiresIn:'1h'})}
-  async function call(path,{as=user,method='GET',body,headers={}}={}){const response=await fetch(`${base}${path}`,{method,headers:{Cookie:`${cookie}=${token(as._id)}`,...(body?{'Content-Type':'application/json'}:{}),...headers},body:body?JSON.stringify(body):undefined});let data={};try{data=await response.json()}catch{}return{response,data}}
+  function token(sub){return jwt.sign({sub},process.env.JWT_SECRET,{expiresIn:'1h',issuer:'careflow-hms',audience:'careflow-users'})}
+  async function call(path,{as=user,method='GET',body,headers={}}={}){const response=await fetch(`${base}${path}`,{method,headers:{Origin:'http://localhost:5173',Cookie:`${cookie}=${token(as._id)}`,...(body?{'Content-Type':'application/json'}:{}),...headers},body:body?JSON.stringify(body):undefined});let data={};try{data=await response.json()}catch{}return{response,data}}
   before(async()=>{
     const target=resolveTestTarget(process.env)
     process.env.JWT_SECRET=process.env.JWT_SECRET||'phase7-isolated-test-secret-value-1234567890'

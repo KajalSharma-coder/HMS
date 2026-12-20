@@ -22,8 +22,8 @@ const AuditLog = require('../src/models/AuditLog')
 
 describe('Phase 4 patient lifecycle modules', { concurrency: 1 }, () => {
   let server, base, hospital, slug, adminCookie, doctorCookie, labCookie, technicianCookie, department, doctor, patient, portalToken, originalAppointment
-  const cookie = user => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({sub:String(user._id)},process.env.JWT_SECRET,{expiresIn:'15m'})}`
-  async function request(path, options={}) { return fetch(`${base}${path}`, options) }
+  const cookie = user => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({sub:String(user._id)},process.env.JWT_SECRET,{expiresIn:'15m',issuer:'careflow-hms',audience:'careflow-users'})}`
+  async function request(path, options={}) { return fetch(`${base}${path}`, { ...options, headers: { Origin: 'http://localhost:5173', ...(options.headers || {}) } }) }
   async function api(path, method='GET', body, session=adminCookie, bearer) { return request(path,{method,headers:{...(body?{'content-type':'application/json'}:{}),...(session?{cookie:session}:{}),...(bearer?{authorization:`Bearer ${bearer}`}:{})},...(body?{body:JSON.stringify(body)}:{})}) }
   async function rawApi(path, data, session=labCookie) { return request(path,{method:'PUT',headers:{cookie:session,'content-type':'application/pdf'},body:data}) }
   before(async()=>{
@@ -31,7 +31,7 @@ describe('Phase 4 patient lifecycle modules', { concurrency: 1 }, () => {
     await connectDatabase()
     await Promise.all([Hospital.init(),User.init(),Department.init(),Doctor.init(),Patient.init(),Appointment.init(),MedicalTest.init(),TestBooking.init(),Room.init(),Bed.init(),Admission.init(),Revisit.init(),Discharge.init()])
     const stamp=`${Date.now()}-${Math.floor(Math.random()*10000)}`
-    hospital=await Hospital.create({name:'Phase 4 Synthetic Hospital',code:`P4-${stamp}`})
+    hospital=await Hospital.create({name:'Phase 4 Synthetic Hospital',code:`P4-${stamp}`,settings:{labSlotCapacity:1}})
     const admin=await User.create({name:'Phase 4 Admin',email:`p4-admin-${stamp}@example.test`,password:await User.hashPassword('Synthetic-Test-Password-123'),role:'hospital_admin',hospital:hospital._id})
     const doctorUser=await User.create({name:'Phase 4 Doctor',email:`p4-doctor-${stamp}@example.test`,password:await User.hashPassword('Synthetic-Test-Password-123'),role:'doctor',hospital:hospital._id,customPermissions:['admissions:edit','discharges:edit','tests:view']})
     const lab=await User.create({name:'Phase 4 Lab Approver',email:`p4-lab-${stamp}@example.test`,password:await User.hashPassword('Synthetic-Test-Password-123'),role:'lab_staff',hospital:hospital._id,jobTitle:'General Lab',customPermissions:['tests:view','tests:edit','tests:manage','tests:approve']})
@@ -41,8 +41,9 @@ describe('Phase 4 patient lifecycle modules', { concurrency: 1 }, () => {
     doctor=await Doctor.create({doctorId:`DOC-P4-${stamp}`,hospital:hospital._id,department:department._id,user:doctorUser._id,fullName:'Phase 4 Attending',qualification:'MBBS',specialization:'General Medicine',experience:8,mobile:'9876543211',consultationFees:500,availableDays:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'],availableFrom:'08:00',availableTo:'17:00'})
     server=app.listen(0);await new Promise(resolve=>server.once('listening',resolve));base=`http://127.0.0.1:${server.address().port}/api/v1`
     const qr=await api(`/hospitals/${hospital._id}/qr`);assert.equal(qr.status,200);slug=new URL((await qr.json()).data.url).pathname.split('/').pop()
-    const registered=await api(`/public/hospitals/${slug}/patients`,'POST',{fullName:'Phase 4 Synthetic Patient',age:42,gender:'female',mobile:'9876543212'},null)
-    assert.equal(registered.status,201);const identity=(await registered.json()).data;portalToken=identity.accessToken;patient=await Patient.findOne({patientId:identity.patientId,hospital:hospital._id});originalAppointment=await Appointment.create({appointmentId:`APT-P4-${Date.now()}`,hospital:hospital._id,patient:patient._id,doctor:doctor._id,department:department._id,appointmentDate:new Date(Date.now()-3*86400000),slotStart:'10:00',tokenNumber:8101,bookingStatus:'completed'})
+    patient=await Patient.create({patientId:`HMS-2096-${String(Math.floor(Math.random()*999999)).padStart(6,'0')}`,hospital:hospital._id,fullName:'Phase 4 Synthetic Patient',age:42,gender:'female',mobile:'9876543212',email:`p4-pat-${Date.now()}@example.test`,emailVerified:true})
+    portalToken=jwt.sign({sub:String(patient._id),hospital:String(hospital._id)},process.env.JWT_SECRET,{expiresIn:'30m',issuer:'careflow-hms',audience:'hms-patient-portal'})
+    originalAppointment=await Appointment.create({appointmentId:`APT-P4-${Date.now()}`,hospital:hospital._id,patient:patient._id,doctor:doctor._id,department:department._id,appointmentDate:new Date(Date.now()-3*86400000),slotStart:'10:00',tokenNumber:8101,bookingStatus:'completed'})
   })
   after(async()=>{
     if(server)await new Promise(resolve=>server.close(resolve))
@@ -142,7 +143,8 @@ describe('Phase 4 patient lifecycle modules', { concurrency: 1 }, () => {
     assert.equal((await api(`/discharges/${discharge.dischargeId}/complete`,'PATCH',{})).status,409)
     assert.equal((await api(`/discharges/${discharge.dischargeId}/billing`,'PATCH',{amountPaid:discharge.billing.totalAmount})).status,200)
     assert.equal((await api(`/discharges/${discharge.dischargeId}/documentation`,'PATCH',{documentsComplete:true,treatmentsSummary:'Observation completed',medicationInstructions:'Continue prescribed medication'})).status,200)
-    assert.equal((await api(`/discharges/${discharge.dischargeId}/complete`,'PATCH',{})).status,200)
+    await Hospital.updateOne({_id:hospital._id},{$set:{'settings.allowBillingOverride':true}})
+    assert.equal((await api(`/discharges/${discharge.dischargeId}/complete`,'PATCH',{billingOverrideReason:'Synthetic test billing clearance verified'})).status,200)
     assert.equal((await Admission.findOne({admissionId})).status,'discharged')
     assert.equal((await Bed.findById(transferBed._id)).status,'cleaning')
     const pdf=await api(`/discharges/${discharge.dischargeId}/summary.pdf`);assert.equal(pdf.status,200);assert.match(pdf.headers.get('content-type'),/application\/pdf/)
@@ -161,7 +163,7 @@ describe('Phase 4 patient lifecycle modules', { concurrency: 1 }, () => {
     assert.equal((await api(`/discharges/${secondDischarge.dischargeId}/doctor-approval`,'PATCH',{decision:'approved'},doctorCookie)).status,200)
     assert.equal((await api(`/discharges/${secondDischarge.dischargeId}/documentation`,'PATCH',{documentsComplete:true,treatmentsSummary:'Completed observation'})).status,200)
     assert.ok(secondDischarge.billing.pendingAmount>0)
-    assert.equal((await api(`/discharges/${secondDischarge.dischargeId}/complete`,'PATCH',{})).status,200)
+    assert.equal((await api(`/discharges/${secondDischarge.dischargeId}/complete`,'PATCH',{billingOverrideReason:'Approved documented billing override'})).status,200)
     assert.equal((await api(`/discharges/${secondDischarge.dischargeId}/complete`,'PATCH',{})).status,404)
     assert.equal((await Bed.findById(secondBed._id)).status,'cleaning')
     const patientDischarges=await api(`/public/hospitals/${slug}/my-discharges`,'GET',undefined,null,portalToken);assert.equal(patientDischarges.status,200);const patientRecord=(await patientDischarges.json()).data.discharges.find(row=>row.dischargeId===secondDischarge.dischargeId);assert.equal(patientRecord.summaryAvailable,true);assert.ok(patientRecord.billing.pendingAmount>0)

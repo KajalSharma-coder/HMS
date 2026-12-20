@@ -12,8 +12,7 @@ const Payment = require('../src/models/Payment')
 const Refund = require('../src/models/Refund')
 const LedgerEntry = require('../src/models/LedgerEntry')
 const { Medicine, Supplier, Warehouse, PurchaseOrder, StockRequest } = require('../src/models/Operations')
-
-const TEST_URI = process.env.HMS_TEST_MONGODB_URI || process.env.MONGODB_URI
+const { resolveTestTarget, verifyConnectedTestDatabase } = require('../src/config/testTarget')
 
 describe('Phase 34 strict reconciliation evidence & stock request partial/full fulfilment', () => {
   let server, baseUrl
@@ -21,10 +20,10 @@ describe('Phase 34 strict reconciliation evidence & stock request partial/full f
   let acctCookie, invCookie, pharmCookie
   let medA, medB, supplier, warehouse
 
-  const cookieFor = (u) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(u._id), authVersion: u.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '15m' })}`
+  const cookieFor = (u) => `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(u._id), authVersion: u.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
 
   async function api(p, method = 'GET', body, cookie) {
-    const headers = {}
+    const headers = { Origin: 'http://localhost:5173' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (cookie) headers.Cookie = cookie
     const res = await fetch(`${baseUrl}/api/v1${p}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined })
@@ -33,8 +32,9 @@ describe('Phase 34 strict reconciliation evidence & stock request partial/full f
   }
 
   before(async () => {
-    if (!TEST_URI) throw new Error('HMS_TEST_MONGODB_URI required')
-    if (mongoose.connection.readyState === 0) await mongoose.connect(TEST_URI)
+    const target = resolveTestTarget()
+    if (mongoose.connection.readyState === 0) await mongoose.connect(target.uri)
+    await verifyConnectedTestDatabase(mongoose.connection, target)
     await new Promise((resolve) => {
       server = http.createServer(app)
       server.listen(0, '127.0.0.1', () => {

@@ -1,11 +1,19 @@
 # Phase 41E — Staging Deployment & Migration Report
 
-## Staging Verification (Phase 41E.1)
+## Staging Verification (Phase 41E.2)
 
 - Render Staging URL: `https://hms-1ddd.onrender.com/`
-- **Verified live commit:** `f6948fa4ee5950831c5ce98b0f7b388ab4e69794` (Phase 41E)
+- **Verified live commit:** `fba02387b03d01658c052c086b9b58288b473dac` (Phase 41E.1)
 - `GET /api/v1/health`: `200 ok`
 - `GET /api/v1/health/ready`: `200 ready`, `database: { connected: true, readyState: 1 }`
+
+### Local `hmsP7` Migration Preflight Summary
+
+- `npm run db:ensure-indexes` (`backend/src/scripts/syncIndexes.js`) calls `model.createIndexes()` **only** (non-destructive; never drops existing indexes unless `--sync` is explicitly passed).
+- `ledgerentries`: `referenceId_1_entryType_1` (partial unique) + `hospital_1_adjustmentReference_1` (partial unique) verified present.
+- `testbookings`: `hospital_1_assignedLab_1_preferredDate_1_slotStart_1_slotNumber_1` (partial unique on `slotReserved: true`) verified present.
+- `notifications`, `patients`, `prescriptions`: all Phase 41E compound indexes verified present.
+- Room/bed consistency: `activeBedsInInactiveRooms: 0`.
 
 ## Pending Operator Cloud Migrations
 
