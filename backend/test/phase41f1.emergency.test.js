@@ -323,4 +323,10 @@ test('Phase 41F.1: complete Emergency & Casualty workflow, RBAC, concurrency, re
   const repRes = await api('/emergency/reports', { cookie: docCookie })
   assert.equal(repRes.status, 200)
   assert.equal(repRes.data.data.totalCases, 2)
+
+  // 13. Non-blocking canonical billing summary reuses Payment/TestBooking without duplicate ledger
+  const billRes = await api(`/emergency/cases/${ec1._id}/billing-summary`, { cookie: docCookie })
+  assert.equal(billRes.status, 200)
+  assert.equal(billRes.data.data.careBlockedByPayment, false)
+  assert.equal(billRes.data.data.caseNumber, ec1.caseNumber)
 })

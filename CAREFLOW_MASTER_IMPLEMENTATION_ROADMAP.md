@@ -35,6 +35,20 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 5. [x] Wrap `POST /refunds` in transaction locking parent `Payment`; exclude `OFFLINE-*` from Razorpay gateway reconciliation.
 6. [x] Hide hospital-only Save/Publish on `CustomizationPage` for Super Admin, wire real pagination in `HospitalsPage`, and add `scripts/test-backend.mjs` runner for `hmsP7`.
 
+## Phase 41E & 41F.0 — Audit Closure, Optimization & Staging Migration — **COMPLETED**
+- [x] Resolved `CF-AUDIT-031`–`038` (`CF-AUDIT-037` dev-only `nodemon`/`minimatch` partially resolved; 0 prod vulnerabilities).
+- [x] Complete 40-file backend suite green (**173/173**, exit code `0`); frontend **13/13** pass.
+- [x] Staging `careflow_hms_staging` backup/restore verified; `migrateLabSlotIndex41d`, `migrateLedgerIndex41c`, and `db:ensure-indexes` applied.
+- [x] Upgraded `/operations/reports/financial` to unbounded MongoDB `$group` aggregations.
+
+## Phase 41F.1 — Emergency & Casualty Management — **COMPLETED**
+- [x] Implemented `EmergencyCase` model, `/api/v1/emergency` router, 9 `emergency:*` permissions, lazy-loaded `EmergencyPage` workspace, and `phase41f1.emergency.test.js`.
+- [x] Added read-only `GET /api/v1/emergency/cases/:id/billing-summary` aggregating canonical `Payment`/`TestBooking` totals without a duplicate ledger.
+- [ ] Operator: run targeted `emergencycases` index creation on `careflow_hms_staging`.
+
+## Phase 41F.2 — Radiology & Imaging (Next)
+- Connect to `EmergencyCase.radiologyIntegrationStub` (`unavailable_pending_phase_41f2`).
+
 ## Phase 42 — External Go-Live Readiness (Externally Gated)
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.
 2. Complete Razorpay live merchant onboarding & live webhook verification when ready to exit Test Mode.

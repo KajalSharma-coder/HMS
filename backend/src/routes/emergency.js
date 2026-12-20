@@ -1161,6 +1161,64 @@ router.patch('/cases/:id/mlc', requirePermission('emergency:mlc'), async (req, r
   }
 })
 
+// ── Non-Blocking Canonical Billing Summary (Reuses Payment/TestBooking) ──────
+router.get('/cases/:id/billing-summary', requirePermission('emergency:view'), async (req, res, next) => {
+  try {
+    const scope = await resolveHospital(req, req.query.hospital)
+    if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+
+    const ec = await EmergencyCase.findOne(buildCaseQuery(req.params.id, { hospital: scope.hospitalId }))
+      .select('caseNumber patient linkedAdmission linkedTestBookings status')
+      .lean()
+    if (!ec) return res.status(404).json({ success: false, message: 'Emergency case not found' })
+
+    const serviceRefs = [
+      ...(ec.linkedAdmission ? [ec.linkedAdmission] : []),
+      ...(ec.linkedTestBookings || []),
+    ]
+    const [payments, bookings] = await Promise.all([
+      serviceRefs.length
+        ? Payment.find({ hospital: scope.hospitalId, serviceReference: { $in: serviceRefs } })
+            .select('paymentId serviceType amountPaise refundPaise status paymentMode capturedAt')
+            .lean()
+        : Promise.resolve([]),
+      ec.linkedTestBookings?.length
+        ? TestBooking.find({ hospital: scope.hospitalId, _id: { $in: ec.linkedTestBookings } })
+            .select('bookingId totalAmount amountPaid paymentStatus')
+            .lean()
+        : Promise.resolve([]),
+    ])
+
+    const capturedPaise = payments
+      .filter((p) => ['captured', 'partially_refunded', 'refunded'].includes(p.status))
+      .reduce((sum, p) => sum + Number(p.amountPaise || 0), 0)
+    const refundedPaise = payments.reduce((sum, p) => sum + Number(p.refundPaise || 0), 0)
+    const pendingPaise = payments
+      .filter((p) => ['created', 'pending', 'authorized'].includes(p.status))
+      .reduce((sum, p) => sum + Number(p.amountPaise || 0), 0)
+    const testTotalRupees = bookings.reduce((sum, b) => sum + Number(b.totalAmount || 0), 0)
+
+    return res.json({
+      success: true,
+      data: {
+        caseNumber: ec.caseNumber,
+        careBlockedByPayment: false,
+        linkedAdmissionId: ec.linkedAdmission || null,
+        linkedTestBookingCount: bookings.length,
+        testTotalRupees,
+        capturedPaise,
+        refundedPaise,
+        netPaidPaise: capturedPaise - refundedPaise,
+        pendingPaise,
+        paymentCount: payments.length,
+        payments,
+      },
+    })
+  } catch (err) {
+    return next(err)
+  }
+})
+
 // ── Authoritative Emergency Reports (Unbounded MongoDB Aggregations) ─────────
 router.get('/reports', requirePermission('emergency:reports'), async (req, res, next) => {
   try {
