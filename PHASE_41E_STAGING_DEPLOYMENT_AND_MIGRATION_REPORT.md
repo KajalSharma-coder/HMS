@@ -1,11 +1,17 @@
 # Phase 41E — Staging Deployment & Migration Report
 
-## Staging Verification (Phase 41F.0)
+## Staging Migration Completed (Phase 41F.0 Closure)
 
-- Render Staging URL: `https://hms-1ddd.onrender.com/`
-- **Verified live commit:** `de9c12260d9f53a1747ec777515c12e8e7e9fbdb` (Phase 41E.2)
-- `GET /api/v1/health`: `200 ok`
-- `GET /api/v1/health/ready`: `200 ready`, `database: { connected: true, readyState: 1 }`
+- **Target database:** `careflow_hms_staging`
+- **Live Render commit:** `220e2acdd7987c252fc8d313df866496744c8730`
+- `GET /api/v1/health`: **`HTTP 200`**, `status: "ok"`
+- `GET /api/v1/health/ready`: **`HTTP 200`**, `status: "ready"`, `database: { connected: true, readyState: 1 }`
+- **Completed operator actions:**
+  - Fresh backup archive and verified local restore completed prior to migration.
+  - `migrateLabSlotIndex41d.js --apply --allow-cloud`: legacy active `slotNumber: 1` backfill applied, replacement partial unique index created & verified, obsolete `hospital_1_preferredDate_1_slotStart_1` index removed.
+  - `migrateLedgerIndex41c.js --apply --allow-cloud`: partial unique `referenceId_1_entryType_1` index applied & verified.
+  - `npm run db:ensure-indexes`: all remaining schema indexes created & verified (`createIndexes()` only, no `--sync`).
+- **Reusable scripts committed (parameterized, zero secrets):** `staging-preflight.ps1`, `staging-migrate.ps1`, `backend/src/scripts/migrateLabSlotIndex41d.js`, `backend/test/migrateLabSlotIndex41d.test.js`.
 
 ### Safe Operator Migration Execution Order (`careflow_hms_staging`)
 
