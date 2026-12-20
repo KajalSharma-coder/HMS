@@ -38,4 +38,5 @@ Careflow HMS has a strong architectural foundation (multi-tenant MongoDB isolati
    - **Razorpay:** Currently in Test Mode; live merchant onboarding & live webhook testing pending.
    - **Render Free Tier:** Sleeps after 15 min inactivity; production requires an always-on worker/instance for reliable background notifications and reminders.
    - **Dedicated Test MongoDB (`HMS_TEST_MONGODB_URI`):** Full backend regression suite (`npm test --workspace=backend`) requires isolated replica-set test credentials.
+   - **External Backup Object Storage (S3/R2) & Unattended Scheduler:** Deferred by operator; Phase 41F.6 backup/DR control plane, AES-256-GCM archive encryption (`CFBK1`), hospital CSV/JSON exports, and `staging-backup-drill.ps1` local restore drill are verified, while `BackupSchedule.enabled` remains `false` until private bucket credentials are provisioned.
 

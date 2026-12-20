@@ -75,8 +75,10 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 - [x] Verified **189/189** backend tests (47 files), **13/13** frontend tests, `0` lint errors, production build, and sequential Playwright + `@axe-core/playwright` (`0` critical/serious violations across all 7 roles).
 - [ ] Operator: run `.\staging-module-indexes.ps1 -Module insurance -Mode DryRun` then `-Mode Apply` on `careflow_hms_staging`.
 
-## Phase 41F.6 — Backup & Restore Automation (Future)
-- Not started yet (per Phase 41F.5 scope).
+## Phase 41F.6 — Backup, Restore, Disaster Recovery & Data Export — **IMPLEMENTED (EXTERNAL STORAGE DEFERRED)**
+- [x] Implemented `BackupJob`, `BackupSchedule` (`enabled: false`), `RestoreVerification`, `RestoreRequest`, `ExportJob` (`backend/src/models/Backup.js`), `backupCrypto.js` (AES-256-GCM `CFBK1`), `/api/v1/backup` router with fail-closed `requireBackupIndexes`, 14 `backup:*`/`restore:*`/`export:*` permissions, lazy-loaded `BackupExportPage` (`SUPER_ADMIN_NAV` + `HOSPITAL_NAV`), `staging-backup-drill.ps1`, and `staging-module-indexes.ps1 -Module backup`.
+- [x] Verified **200/200** backend tests across **50** files (`hmsP7`), including a real `mongodump` -> AES-256-GCM encrypt -> tamper check -> decrypt -> isolated `mongorestore` drill (`phase41f6.backup.test.js`), **13/13** frontend tests, `0` lint errors, production build, and Playwright + `@axe-core/playwright` (`0` critical/serious violations).
+- [ ] Operator: run `.\staging-module-indexes.ps1 -Module backup -Mode DryRun` then `-Mode Apply` on `careflow_hms_staging`. External S3/R2 storage & unattended cloud scheduler remain deferred until bucket provisioning.
 
 ## Phase 42 — External Go-Live Readiness (Externally Gated)
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.

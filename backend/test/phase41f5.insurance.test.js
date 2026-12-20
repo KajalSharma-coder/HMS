@@ -50,7 +50,7 @@ before(async () => {
   patientA = await Patient.create({ hospital: hospA._id, patientId: `HMS-IN-${tag}`, fullName: 'Ins Patient A', mobile: `91${Math.floor(10000000 + Math.random() * 89999999)}`, gender: 'female', age: 36, isActive: true })
   portalToken = jwt.sign({ sub: String(patientA._id), hospital: String(hospA._id), authVersion: 0 }, process.env.JWT_SECRET, { issuer: 'careflow-hms', audience: 'hms-patient-portal', algorithm: 'HS256', expiresIn: '1h' })
 
-  const pay = await Payment.create({ paymentId: `PAY-IN-${tag}`, hospital: hospA._id, patient: patientA._id, serviceType: 'admission', serviceReference: new mongoose.Types.ObjectId(), amountPaise: 1000000, description: 'IPD Bill', status: 'captured' })
+  const pay = await Payment.create({ paymentId: `PAY-IN-${tag}`, hospital: hospA._id, patient: patientA._id, serviceType: 'admission', serviceReference: new mongoose.Types.ObjectId(), amountPaise: 1000000, description: 'IPD Bill', status: 'created' })
   invA = await Invoice.create({ hospital: hospA._id, patient: patientA._id, payment: pay._id, invoiceNumber: `INV/2026-2027/IN-${tag}`, financialYear: '2026-2027', currency: 'INR', amountPaise: 1000000, serviceType: 'admission', serviceReference: String(pay.serviceReference), serviceDescription: 'IPD Bill', paidAt: new Date() })
 
   server = app.listen(0)

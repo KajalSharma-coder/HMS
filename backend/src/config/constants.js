@@ -23,6 +23,7 @@ const PERMISSIONS = Object.freeze([
   'ot:view','ot:create','ot:schedule','ot:equipment','ot:team','ot:assessment','ot:consent','ot:anaesthesia','ot:clinical','ot:inventory','ot:recovery','ot:billing','ot:reports','ot:manage',
   'bloodbank:view','bloodbank:donors','bloodbank:assess','bloodbank:collect','bloodbank:screen','bloodbank:release','bloodbank:inventory','bloodbank:request','bloodbank:compatibility','bloodbank:reserve','bloodbank:issue','bloodbank:transfusion','bloodbank:recall','bloodbank:billing','bloodbank:reports','bloodbank:manage',
   'insurance:view','insurance:providers','insurance:policies','insurance:verify','insurance:create','insurance:preauth','insurance:claims','insurance:adjudicate','insurance:settle','insurance:reconcile','insurance:documents','insurance:reports','insurance:manage',
+  'backup:view','backup:create','backup:verify','backup:download','backup:schedule','backup:retention','backup:manage','restore:request','restore:approve','restore:verify','export:create','export:view','export:download','export:manage',
 ])
 const ROLE_PERMISSIONS = Object.freeze({
   super_admin: ['*'],

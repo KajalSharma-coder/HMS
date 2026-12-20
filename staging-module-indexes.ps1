@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance')]
+  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup')]
   [string]$Module,
 
   [ValidateSet('DryRun', 'Apply')]
@@ -54,6 +54,11 @@ $ModuleRegistry = @{
     modulePath  = './backend/src/models/Insurance'
     modelNames  = @('InsuranceProvider', 'TpaProvider', 'InsuranceTariff', 'InsurancePolicy', 'InsuranceCase', 'InsuranceClaim', 'InsuranceSettlement')
     collections = @('insuranceproviders', 'tpaproviders', 'insurancetariffs', 'insurancepolicies', 'insurancecases', 'insuranceclaims', 'insurancesettlements')
+  }
+  backup = @{
+    modulePath  = './backend/src/models/Backup'
+    modelNames  = @('BackupJob', 'BackupSchedule', 'RestoreVerification', 'RestoreRequest', 'ExportJob')
+    collections = @('backupjobs', 'backupschedules', 'restoreverifications', 'restorerequests', 'exportjobs')
   }
 }
 

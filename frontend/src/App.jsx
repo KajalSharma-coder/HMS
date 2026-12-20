@@ -3,7 +3,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate, useParams } 
 import {
   Activity, Bell, Building2, CalendarDays, ChevronLeft, ChevronRight,
   Clock3, LayoutDashboard, LogOut, Menu, Settings,
-  ShieldCheck, ScrollText, Stethoscope, Users, X, QrCode, ClipboardList, HeartPulse,
+  ShieldCheck, ScrollText, Stethoscope, Users, X, QrCode, ClipboardList, HeartPulse, Database,
   BedDouble, WalletCards, Pill,
   Languages, Plus,
 } from 'lucide-react'
@@ -40,6 +40,7 @@ const RadiologyPage = lazy(() => import('./components/admin/RadiologyPage'))
 const OperationTheatrePage = lazy(() => import('./components/admin/OperationTheatrePage'))
 const BloodBankPage = lazy(() => import('./components/admin/BloodBankPage'))
 const InsurancePage = lazy(() => import('./components/admin/InsurancePage'))
+const BackupExportPage = lazy(() => import('./components/admin/BackupExportPage'))
 const InpatientCareWorkspace = lazy(() => import('./components/admin/InpatientCareWorkspace'))
 const HrOperationsPage = lazy(() => import('./components/admin/HrOperationsPage'))
 const DashboardHome = lazy(() => import('./components/admin/DashboardHome'))
@@ -59,6 +60,7 @@ const SUPER_ADMIN_NAV = [
   { id: 'Overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'Hospitals', label: 'Hospitals', icon: Building2 },
   { id: 'Administrators', label: 'Administrators', icon: Users },
+  { id: 'BackupExport', label: 'Backup & DR', icon: Database },
   { id: 'Audit & Activity', label: 'Audit & Activity', icon: ScrollText },
   { id: 'Settings', label: 'Settings', icon: Settings },
 ]
@@ -94,6 +96,7 @@ const HOSPITAL_NAV = [
   { id: 'OperationTheatre', label: 'Operation Theatre', icon: Stethoscope, permissions: ['ot:view'] },
   { id: 'BloodBank', label: 'Blood Bank', icon: HeartPulse, permissions: ['bloodbank:view'] },
   { id: 'Insurance', label: 'Insurance & TPA', icon: ShieldCheck, permissions: ['insurance:view'] },
+  { id: 'BackupExport', label: 'Data Exports', icon: Database, permissions: ['export:view'] },
   {
     id: 'Admission & Discharge',
     label: 'Admission & Discharge',
@@ -553,6 +556,7 @@ function Dashboard() {
       }
       if (currentNavItem?.id === 'Hospitals') return <HospitalsPage />
       if (currentNavItem?.id === 'Administrators') return <AdministratorsPage />
+      if (currentNavItem?.id === 'BackupExport') return <BackupExportPage />
       if (currentNavItem?.id === 'Audit & Activity') return <OperationsPage view="Audit Logs" />
       if (currentNavItem?.id === 'Settings') return <CustomizationPage user={user} />
       return null
@@ -618,6 +622,7 @@ function Dashboard() {
   if (view === 'OperationTheatre') return <OperationTheatrePage />
   if (view === 'BloodBank') return <BloodBankPage />
   if (view === 'Insurance') return <InsurancePage />
+  if (view === 'BackupExport') return <BackupExportPage />
     if (view === 'HR & Duty Roster') return <HrOperationsPage key={`hr-${navIntent?.tab || 'roster'}`} initialTab={navIntent?.tab || 'roster'} />
     if (view === 'My Workspace') return <HrOperationsPage key="hr-my" initialTab="my" />
 
@@ -769,7 +774,7 @@ function Dashboard() {
               type="button"
               className="btn-secondary lang-switch-btn"
               onClick={() => setLanguage(config.language === 'en' ? 'hi' : 'en')}
-              aria-label={t('Language')}
+              title={t('Language')}
             >
               <Languages size={15} />
               <span>{config.language === 'en' ? 'हिन्दी' : 'English'}</span>

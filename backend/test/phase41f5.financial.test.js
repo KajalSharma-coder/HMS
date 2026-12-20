@@ -33,7 +33,7 @@ async function api(method, path, body, cookie = cAdmA) {
 
 async function makeInvoice(amountPaise = 1000000) {
   const tag = crypto.randomBytes(3).toString('hex').toUpperCase()
-  const pay = await Payment.create({ paymentId: `PAY-F-${tag}`, hospital: hospA._id, patient: patientA._id, serviceType: 'admission', serviceReference: new mongoose.Types.ObjectId(), amountPaise, description: 'Fin Test Bill', status: 'captured' })
+  const pay = await Payment.create({ paymentId: `PAY-F-${tag}`, hospital: hospA._id, patient: patientA._id, serviceType: 'admission', serviceReference: new mongoose.Types.ObjectId(), amountPaise, description: 'Fin Test Bill', status: 'created' })
   return Invoice.create({ hospital: hospA._id, patient: patientA._id, payment: pay._id, invoiceNumber: `INV/FIN/${tag}`, financialYear: '2026-2027', currency: 'INR', amountPaise, serviceType: 'admission', serviceReference: String(pay.serviceReference), serviceDescription: 'Fin Test Bill', paidAt: new Date() })
 }
 
