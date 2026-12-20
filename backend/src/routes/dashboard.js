@@ -95,7 +95,7 @@ router.get('/stats', protect, requirePermission('dashboard:view'), async (req, r
       Appointment.countDocuments({ ...apptScope, appointmentDate: { $gte: todayStart, $lt: tomorrowStart }, bookingStatus: { $in: ['pending', 'confirmed'] }, checkedInAt: { $ne: null } }),
       appointmentsAllowed ? Appointment.find({ ...apptScope, appointmentDate: { $gte: todayStart, $lt: tomorrowStart }, bookingStatus: { $in: ['pending', 'confirmed'] } }).sort({ slotStart: 1, createdAt: 1 }).limit(8).select('appointmentId slotStart bookingStatus queueStatus clinicalStatus checkedInAt tokenNumber patient doctor department').populate('patient', 'patientId fullName').populate('doctor', 'fullName').populate('department', 'name').lean() : Promise.resolve([]),
       Admission.countDocuments({ ...admScope, status: 'admitted' }),
-      Bed.countDocuments({ ...tenant, status: 'available' }),
+      Bed.countDocuments({ ...tenant, status: 'available', isActive: { $ne: false } }),
       Bed.countDocuments({ ...tenant, status: 'occupied' }),
       TestBooking.countDocuments(reportPending),
       TestBooking.countDocuments(labActions),

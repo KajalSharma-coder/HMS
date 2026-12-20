@@ -22,7 +22,7 @@ const {
 } = require('../src/services/notificationProviders')
 const { enqueueNotification, processOne, updateDelivery } = require('../src/services/notifications')
 
-const TEST_URI = process.env.HMS_TEST_MONGODB_URI || process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/careflow_hms_test_resend'
+const TEST_URI = (process.env.HMS_TEST_MONGODB_URI || '').trim() || (process.env.MONGODB_URI || '').trim() || 'mongodb://127.0.0.1:27017/careflow_hms_test_resend'
 let httpServer
 let baseUrl
 

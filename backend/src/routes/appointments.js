@@ -244,6 +244,9 @@ router.patch('/:id/vitals', requirePermission('appointments:edit'), [
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the vitals values' })
     const filter = { appointmentId: String(req.params.id).toUpperCase(), ...hospitalFilter(req, req.body.hospital) }
     if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
+    const existing = await Appointment.findOne(filter).select('clinicalStatus')
+    if (!existing) return res.status(404).json({ success: false, message: 'Appointment not found' })
+    if (existing.clinicalStatus === 'finalized') return res.status(409).json({ success: false, message: 'Cannot modify vitals after consultation is finalized' })
     const v = req.body.vitals || {}
     const vitals = {
       bloodPressure: String(v.bloodPressure || '').trim().slice(0, 30),

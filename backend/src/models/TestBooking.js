@@ -28,11 +28,11 @@ const schema = new mongoose.Schema({
   totalAmount: { type: Number, required: true, min: 0 },
   paymentStatus: { type: String, enum: ['pending','partially_paid','paid'], default: 'pending' }, amountPaid: { type: Number, default: 0, min: 0 },
   bookingDate: { type: Date, default: Date.now }, preferredDate: { type: Date, required: true },
-  slotStart: { type: String, required: true, match: /^([01]\d|2[0-3]):[0-5]\d$/ }, slotReserved: { type: Boolean, default: true }, assignedLab: { type: String, trim: true, maxlength: 100, default: '' },
+  slotStart: { type: String, required: true, match: /^([01]\d|2[0-3]):[0-5]\d$/ }, slotNumber: { type: Number, default: 1, min: 1 }, slotReserved: { type: Boolean, default: true }, assignedLab: { type: String, trim: true, maxlength: 100, default: '' },
   bookingStatus: { type: String, enum: ['pending','confirmed','sample_collected','processing','completed','cancelled','rejected'], default: 'pending', index: true },
 }, { timestamps: true })
 schema.index({ hospital: 1, patient: 1, preferredDate: -1 })
 schema.index({ hospital: 1, patient: 1, requestKey: 1 }, { unique: true, partialFilterExpression: { requestKey: { $type: 'string', $gt: '' } } })
-schema.index({ hospital: 1, preferredDate: 1, slotStart: 1 }, { unique: true, partialFilterExpression: { slotReserved: true } })
+schema.index({ hospital: 1, assignedLab: 1, preferredDate: 1, slotStart: 1, slotNumber: 1 }, { unique: true, partialFilterExpression: { slotReserved: true } })
 schema.index({ hospital: 1, bookingStatus: 1, preferredDate: 1 })
 module.exports = mongoose.models.TestBooking || mongoose.model('TestBooking', schema)

@@ -5,8 +5,8 @@
 
 ---
 
-## 1. Overall Readiness Verdict: **NOT YET READY FOR COMMERCIAL PRODUCTION (P0 & P1 RESOLVED IN 41B/41C; P2/P3 & EXTERNAL GATES PENDING)**
-Careflow HMS has a strong architectural foundation (multi-tenant MongoDB isolation, integer-paise financial ledger, FEFO pharmacy allocation, Resend transactional email with quota/webhook protection, Razorpay Test Mode, and a clean public website). **All 6 P0 security/integrity issues (`CF-AUDIT-001` to `CF-AUDIT-006`) were resolved in Phase 41B, and all 11 P1 workflow/runtime issues (`CF-AUDIT-007` to `CF-AUDIT-017`) were resolved in Phase 41C**, leaving P2/P3 hardening (Phase 41D) and external Meta/Razorpay onboarding before commercial hospital go-live.
+## 1. Overall Readiness Verdict: **STAGING-READY / PRE-COMMERCIAL (P0, P1 & P2 RESOLVED IN 41B–41D; P3 POLISH & EXTERNAL GATES PENDING)**
+Careflow HMS has a strong architectural foundation (multi-tenant MongoDB isolation, integer-paise financial ledger, FEFO pharmacy allocation, Resend transactional email with quota/webhook protection, Razorpay Test Mode, and a clean public website). **All 6 P0 security issues (41B), all 11 P1 workflow issues (41C), and all 13 P2 reliability/consistency issues (41D) are now resolved**, leaving 8 P3 UX/optimization items (Phase 41E) and external Meta/Razorpay onboarding before commercial hospital go-live.
 
 ---
 

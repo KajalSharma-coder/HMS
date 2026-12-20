@@ -182,9 +182,10 @@ router.post('/prescriptions/:id/amend', requirePermission('pharmacy:manage'), as
         return error(res, 409, 'Amended quantity cannot be less than already dispensed quantity')
       }
     }
+    const previousItems = (prescription.items || []).map(it => ({ medicine: it.medicine, medicineName: it.medicineName, dosage: it.dosage, frequency: it.frequency, duration: it.duration, quantity: it.quantity }))
     prescription.items = nextItems
     prescription.revisionNumber = (prescription.revisionNumber || 1) + 1
-    prescription.amendments.push({ revisionNumber: prescription.revisionNumber, amendedBy: req.user._id, reason: reason.slice(0, 500), amendedAt: new Date() })
+    prescription.amendments.push({ revisionNumber: prescription.revisionNumber, amendedBy: req.user._id, reason: reason.slice(0, 500), previousItems, amendedAt: new Date() })
     await prescription.save()
     await recordAudit(req, { action: 'pharmacy.prescription.amended', hospital, resource: 'Prescription', resourceId: prescription._id, metadata: { revisionNumber: prescription.revisionNumber, reason } })
     if (prescription.status === 'active') {

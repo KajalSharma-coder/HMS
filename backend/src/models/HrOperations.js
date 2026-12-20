@@ -55,6 +55,7 @@ const attendanceSchema = new Schema({
   }],
 }, { timestamps: true })
 attendanceSchema.index({ hospital: 1, employee: 1, date: 1 })
+attendanceSchema.index({ hospital: 1, employee: 1 }, { unique: true, partialFilterExpression: { checkOutAt: null, checkInAt: { $type: 'date' } } })
 
 const leaveSchema = new Schema({
   hospital: tenant,

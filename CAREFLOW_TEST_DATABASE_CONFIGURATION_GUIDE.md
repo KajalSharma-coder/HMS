@@ -20,14 +20,13 @@ node -e "const m=require('mongoose');(async()=>{await m.connect('mongodb://127.0
 ```
 
 ### 3. Run Full Backend Regression Suite
-Run sequentially (`--test-concurrency=1`) so DB-backed suites do not race on shared collections:
+Use the automated `scripts/test-backend.mjs` runner (verifies port `27018`, runs `guard.js`, sets isolated `hmsP7` env vars, and runs suites sequentially):
 ```powershell
-Remove-Item Env:HMS_TEST_MONGODB_URI -ErrorAction SilentlyContinue
-$env:MONGODB_URI="mongodb://127.0.0.1:27018/careflow_hms_phase7_test?replicaSet=hmsP7"
-$env:NODE_ENV="test"
-$env:JWT_SECRET="careflow-hms-local-test-jwt-secret-min-32-chars"
-node backend/test/guard.js
-node --test --test-concurrency=1 backend/test/*.test.js
+node scripts/test-backend.mjs
+```
+Or run specific suites:
+```powershell
+node scripts/test-backend.mjs backend/test/phase41d.reliability.test.js
 ```
 
 ## Option B — Dedicated Atlas Test Cluster/Database (CI)

@@ -32,9 +32,11 @@ function expandDates(startDate, endDate) {
   return out
 }
 
-function shiftWindow(dateStr, startTime, endTime, crossesMidnight) {
-  const startAt = new Date(`${dateStr}T${startTime}:00.000Z`)
-  const endBase = new Date(`${dateStr}T${endTime}:00.000Z`)
+const { localInstant } = require('../utils/timezone')
+
+function shiftWindow(dateStr, startTime, endTime, crossesMidnight, timezone = 'Asia/Kolkata') {
+  const startAt = localInstant(dateStr, startTime, timezone)
+  const endBase = localInstant(dateStr, endTime, timezone)
   const endAt = (crossesMidnight || endTime <= startTime) ? new Date(endBase.getTime() + 86400000) : endBase
   return { startAt, endAt }
 }
@@ -84,14 +86,12 @@ router.get('/me/workspace', async (req, res, next) => {
 router.patch('/me/profile', [
   body('mobile').optional({ values: 'falsy' }).matches(/^[+\d][\d\s().-]{6,22}$/),
   body('qualifications').optional().trim().isLength({ max: 300 }),
-  body('jobTitle').optional().trim().isLength({ max: 100 }),
 ], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid profile details' })
     const user = await User.findById(req.user._id).populate('hospital', 'name code isActive settings.modules').populate('customRole')
     if (req.body.mobile !== undefined) user.mobile = req.body.mobile
     if (req.body.qualifications !== undefined) user.qualifications = req.body.qualifications
-    if (req.body.jobTitle !== undefined) user.jobTitle = req.body.jobTitle
     await user.save()
     return res.json({ success: true, data: { profile: publicUser(user) } })
   } catch (e) { return next(e) }

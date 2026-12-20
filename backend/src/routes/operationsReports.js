@@ -26,8 +26,9 @@ async function getHospital(req, res) {
   return scope.hospitalId
 }
 
+const { resolveEffectivePermissions } = require('../middleware/auth')
 function hasPermission(user, permission) {
-  const permissions = user.customPermissions?.length ? user.customPermissions : (['hospital_admin', 'super_admin'].includes(user.role) ? ['*'] : [])
+  const permissions = user.effectivePermissions || resolveEffectivePermissions(user)
   return permissions.includes('*') || permissions.includes(permission)
 }
 

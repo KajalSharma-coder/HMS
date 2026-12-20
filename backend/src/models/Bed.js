@@ -5,6 +5,7 @@ const schema = new mongoose.Schema({
   bedNumber: { type: String, required: true, trim: true, uppercase: true, maxlength: 40 },
   category: { type: String, required: true },
   status: { type: String, enum: ['available','reserved','occupied','cleaning','maintenance'], default: 'available', index: true },
+  isActive: { type: Boolean, default: true, index: true },
   currentAdmission: { type: mongoose.Schema.Types.ObjectId, ref: 'Admission', default: null },
 }, { timestamps: true })
 schema.index({ hospital: 1, bedNumber: 1 }, { unique: true })

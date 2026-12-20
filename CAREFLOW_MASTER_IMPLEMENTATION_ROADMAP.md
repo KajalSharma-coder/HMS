@@ -27,13 +27,13 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
    - [x] `dashboard.js`: Fix `StockBatch.availableQuantity` and `DispensingEvent` queries.
    - [x] `discharges.js`: Enforce `Hospital.settings.requireBillingClearance` and `allowBillingOverride` on `PATCH /:id/complete`.
 
-## Phase 41D — Reliability, Timezone, Indexes & UI Polish (P2 / P3)
-1. Sync `Bed.isActive` when deactivating a `Room` (`admissions.js:23`); scope `TestBooking` slot reservation by `laboratorySection`.
-2. Fix `+05:30` / UTC hardcoded timezones in `notifications.js`, `hr.js`, and `inpatient.js` to use `hospital.settings.timezone`.
-3. Pass `invoiceNumber` in `payments.js` WhatsApp events and log `notifyEvent` errors.
-4. Add missing MongoDB compound indexes (`AuditLog`, `Payment`, `Expense`, `Notification`, `Patient`, `Operations`, `AttendanceRecord`) and `.limit()` bounds on reports/searches.
-5. Clean up `AppointmentsPage.jsx` duplicate buttons/guards, `NotificationManagement.jsx` comma input/guards, `HospitalsPage.jsx` pagination, and `BrandingAsset` orphan cleanup.
-6. Configure `HMS_TEST_MONGODB_URI` in CI/local dev to unlock the complete `npm test --workspace=backend` regression suite.
+## Phase 41D — Reliability, Timezone, Indexes & UI Polish (P2) — **COMPLETED**
+1. [x] Sync `Bed.isActive` when deactivating a `Room` (`admissions.js`, `Bed.js`, `dashboard.js`); scope `TestBooking` slot reservation by `assignedLab` + configurable `labSlotCapacity`.
+2. [x] Fix UTC hardcoded timezone in `hr.js` `shiftWindow` via centralized `backend/src/utils/timezone.js`.
+3. [x] Pass `invoiceNumber` in `payments.js` WhatsApp events (`payment_success`, `refund_completed`).
+4. [x] Lock `jobTitle` from `/hr/me/profile`, block post-finalization vitals overwrites, snapshot `previousItems` in `Prescription.amendments`, add `AttendanceRecord` partial unique index, fix `operationsReports` `effectivePermissions`, and remove 4 shadowed `/inventory-items*` routes.
+5. [x] Wrap `POST /refunds` in transaction locking parent `Payment`; exclude `OFFLINE-*` from Razorpay gateway reconciliation.
+6. [x] Hide hospital-only Save/Publish on `CustomizationPage` for Super Admin, wire real pagination in `HospitalsPage`, and add `scripts/test-backend.mjs` runner for `hmsP7`.
 
 ## Phase 42 — External Go-Live Readiness (Externally Gated)
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.
