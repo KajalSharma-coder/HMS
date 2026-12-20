@@ -23,5 +23,8 @@
     "start": "node backend/src/server.js",
     "lint": "npm run lint --workspace=frontend",
     "test": "npm test --workspace=backend && npm test --workspace=frontend"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1"
   }
 }

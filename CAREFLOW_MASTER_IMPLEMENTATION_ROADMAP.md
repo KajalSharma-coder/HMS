@@ -46,12 +46,15 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 - [x] Added read-only `GET /api/v1/emergency/cases/:id/billing-summary` aggregating canonical `Payment`/`TestBooking` totals without a duplicate ledger.
 - [x] Operator created & verified `emergencycases` indexes on `careflow_hms_staging` (12 total including `_id_`, 0 missing/mismatched).
 
-## Phase 41F.2 — Radiology & Imaging — **IMPLEMENTED BUT NOT FULLY VERIFIED**
+## Phase 41F.2 — Radiology & Imaging — **IMPLEMENTED & CLOSED (PENDING STAGING INDEXES + S3 BUCKET)**
 - [x] Implemented `RadiologyService`, `RadiologyEquipment`, `RadiologyRequest`, `RadiologyImageAsset` (`backend/src/models/Radiology.js`), `/api/v1/radiology` router, 11 `radiology:*` permissions, lazy-loaded `RadiologyPage`, and `phase41f2.radiology.test.js`.
-- [x] Connected to & replaced `EmergencyCase.radiologyIntegrationStub` when emergency radiology requests are created.
-- [x] Verified transaction-safe concurrent scheduling (`[200, 409]`), magic-byte DICOM/PNG/JPEG/PDF upload validation, cross-hospital stream block (`404`), versioned reporting/amendments, critical finding mark/ack, and Patient Portal released-only visibility.
-- [ ] Operator: run targeted `radiology*` `createIndexes()` command on `careflow_hms_staging` (see `PHASE_41F2_DATABASE_MIGRATION_GUIDE.md`).
-- [ ] External: live PACS / DICOMweb interoperability & persistent object storage adapter for production.
+- [x] Connected to & replaced `EmergencyCase.radiologyIntegrationStub` + added Emergency-to-IPD `link-admission` continuity.
+- [x] Integrated canonical `Payment`/`Invoice`/`Refund`/`LedgerEntry` billing (all 9 offline payment modes, duplicate prevention, partial refund recalculation bug fixed) and atomic `InventoryStock`/`StockMovement` consumable deductions.
+- [x] Implemented zero-dependency private S3-compatible object storage adapter (`radiologyStorage.js`) with cloud fail-safe (`503 STORAGE_NOT_CONFIGURED`), SigV4 pre-signed URLs, quota enforcement, upload-failure cleanup, and deletion audit.
+- [x] Added deployment-safety index write-guard (`requireRadiologyIndexes`) and reusable `staging-module-indexes.ps1` utility.
+- [x] Verified **176/176** backend tests (42 files), **13/13** frontend tests, `0` lint errors, and authenticated Playwright + `@axe-core/playwright` (`0` critical/serious violations across all 5 staff roles, `0` mobile overflow).
+- [ ] Operator: run `.\staging-module-indexes.ps1 -Module radiology -Mode DryRun` then `-Mode Apply` on `careflow_hms_staging`.
+- [ ] External: configure private S3-compatible bucket for persistent cloud imaging storage & optional live PACS / DICOMweb interoperability.
 
 ## Phase 42 — External Go-Live Readiness (Externally Gated)
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.

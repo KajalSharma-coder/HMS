@@ -1,12 +1,12 @@
 # Careflow HMS — Production Readiness Report
 
 **Assessment Date:** December 20, 2026  
-**Baseline Commit:** `0d5b035` (Phase 41F.1) → Phase 41F.2 Radiology & Imaging  
+**Baseline Commit:** `cf60f50` → Phase 41F.2 Final Radiology Closure  
 
 ---
 
-## 1. Overall Readiness Verdict: **STAGING-READY / PRE-COMMERCIAL (P0–P3 RESOLVED, STAGING MIGRATED, EMERGENCY & RADIOLOGY IMPLEMENTED)**
-Careflow HMS has a strong architectural foundation (multi-tenant MongoDB isolation, integer-paise financial ledger, FEFO pharmacy allocation, Resend transactional email with quota/webhook protection, Razorpay Test Mode, Emergency & Casualty Management, Radiology & Imaging Management, and a clean public website). **All 6 P0 security issues (41B), 11 P1 workflow issues (41C), 13 P2 reliability/consistency issues (41D), 7 of 8 P3 items (41E; `CF-AUDIT-037` dev-only `nodemon`/`minimatch` partially resolved), staging DB migrations (`41F.0`), Emergency & Casualty (`41F.1`, `emergencycases` staging indexes verified: 12 total), and Radiology & Imaging (`41F.2`) are implemented**, leaving targeted `radiology*` staging index creation, live external PACS/DICOMweb interoperability (if required), clinical/MLC hospital SOP review, and external Meta/Razorpay onboarding before commercial hospital go-live.
+## 1. Overall Readiness Verdict: **STAGING-READY / PRE-COMMERCIAL (P0–P3 RESOLVED, 176/176 BACKEND TESTS, STAGING MIGRATED)**
+Careflow HMS has a strong architectural foundation (multi-tenant MongoDB isolation, integer-paise financial ledger, FEFO pharmacy allocation, Resend transactional email with quota/webhook protection, Razorpay Test Mode, Emergency & Casualty Management, Radiology & Imaging Management with canonical billing/consumables/S3 storage adapter/index write-guard, and a clean public website). **All 6 P0 security issues (41B), 11 P1 workflow issues (41C), 13 P2 reliability/consistency issues (41D), 7 of 8 P3 items (41E; `CF-AUDIT-037` dev-only `nodemon`/`minimatch` partially resolved), staging DB migrations (`41F.0`), Emergency & Casualty (`41F.1`, `emergencycases` staging indexes verified: 12 total), and Radiology & Imaging (`41F.2`, `176/176` backend tests, `0` staff axe violations)** are complete, leaving operator execution of `staging-module-indexes.ps1 -Module radiology`, private S3 bucket configuration for persistent cloud imaging storage, optional external PACS/DICOMweb interoperability, clinical/MLC hospital SOP review, and external Meta/Razorpay onboarding before commercial hospital go-live.
 
 ---
 

@@ -245,23 +245,23 @@ export default function RadiologyPage() {
         </div>
       )}
 
-      <div className="emg-tabs" role="tablist">
-        <button type="button" className={`emg-tab ${tab === 'requests' ? 'active' : ''}`} onClick={() => setTab('requests')}>Requests</button>
-        {canCreate && <button type="button" className={`emg-tab ${tab === 'new' ? 'active' : ''}`} onClick={() => setTab('new')}>New Request</button>}
-        <button type="button" className={`emg-tab ${tab === 'services' ? 'active' : ''}`} onClick={() => setTab('services')}>Service Catalog</button>
-        <button type="button" className={`emg-tab ${tab === 'equipment' ? 'active' : ''}`} onClick={() => setTab('equipment')}>Equipment</button>
-        {canReports && <button type="button" className={`emg-tab ${tab === 'reports' ? 'active' : ''}`} onClick={() => setTab('reports')}>Reports</button>}
+      <div className="emg-tabs" role="tablist" aria-label="Radiology sections">
+        <button type="button" role="tab" aria-selected={tab === 'requests'} className={`emg-tab ${tab === 'requests' ? 'active' : ''}`} onClick={() => setTab('requests')}>Requests</button>
+        {canCreate && <button type="button" role="tab" aria-selected={tab === 'new'} className={`emg-tab ${tab === 'new' ? 'active' : ''}`} onClick={() => setTab('new')}>New Request</button>}
+        <button type="button" role="tab" aria-selected={tab === 'services'} className={`emg-tab ${tab === 'services' ? 'active' : ''}`} onClick={() => setTab('services')}>Service Catalog</button>
+        <button type="button" role="tab" aria-selected={tab === 'equipment'} className={`emg-tab ${tab === 'equipment' ? 'active' : ''}`} onClick={() => setTab('equipment')}>Equipment</button>
+        {canReports && <button type="button" role="tab" aria-selected={tab === 'reports'} className={`emg-tab ${tab === 'reports' ? 'active' : ''}`} onClick={() => setTab('reports')}>Reports</button>}
       </div>
 
       {tab === 'requests' && (
         <>
           <div className="emg-filters">
-            <input placeholder="Search request #, exam, indication..." value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} />
-            <select value={filters.modality} onChange={(e) => setFilters({ ...filters, modality: e.target.value })}>
+            <input aria-label="Search radiology requests" placeholder="Search request #, exam, indication..." value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} />
+            <select aria-label="Filter by modality" value={filters.modality} onChange={(e) => setFilters({ ...filters, modality: e.target.value })}>
               <option value="">All modalities</option>
               {MODALITIES.map((m) => <option key={m} value={m}>{m.toUpperCase()}</option>)}
             </select>
-            <select value={filters.priority} onChange={(e) => setFilters({ ...filters, priority: e.target.value })}>
+            <select aria-label="Filter by priority" value={filters.priority} onChange={(e) => setFilters({ ...filters, priority: e.target.value })}>
               <option value="">All priorities</option>
               {PRIORITIES.map((p) => <option key={p} value={p}>{p.toUpperCase()}</option>)}
             </select>

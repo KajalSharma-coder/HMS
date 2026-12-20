@@ -79,6 +79,18 @@ const radiologyRequestSchema = new Schema({
   bodyRegion: { type: String, trim: true, maxlength: 100, default: '' },
   laterality: { type: String, enum: ['', 'left', 'right', 'bilateral', 'na'], default: '' },
   chargePaise: { type: Number, required: true, min: 0 },
+  paymentStatus: { type: String, enum: ['pending', 'partially_paid', 'paid', 'refunded'], default: 'pending', index: true },
+  amountPaidPaise: { type: Number, default: 0, min: 0 },
+  consumablesUsed: [{
+    item: { type: Schema.Types.ObjectId, ref: 'InventoryItem', required: true },
+    itemName: { type: String, default: '' },
+    warehouse: { type: Schema.Types.ObjectId, ref: 'Warehouse', required: true },
+    quantity: { type: Number, required: true, min: 1 },
+    idempotencyKey: { type: String, required: true },
+    stockMovement: { type: Schema.Types.ObjectId, ref: 'StockMovement', default: null },
+    deductedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    deductedAt: { type: Date, default: Date.now },
+  }],
   clinicalIndication: { type: String, required: true, trim: true, maxlength: 2000 },
   relevantHistory: { type: String, trim: true, maxlength: 2000, default: '' },
   specialInstructions: { type: String, trim: true, maxlength: 1000, default: '' },
@@ -154,6 +166,12 @@ const radiologyImageAssetSchema = new Schema({
     modality: { type: String, default: '' },
     studyInstanceUidHash: { type: String, default: '' },
   },
+  storageProvider: { type: String, enum: ['local', 's3'], default: 'local' },
+  storageBucket: { type: String, default: '' },
+  retentionUntil: { type: Date, default: null },
+  deletedAt: { type: Date, default: null },
+  deletedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  deleteReason: { type: String, trim: true, maxlength: 300, default: '' },
 }, { timestamps: true })
 
 const RadiologyService = mongoose.models.RadiologyService || mongoose.model('RadiologyService', radiologyServiceSchema)
