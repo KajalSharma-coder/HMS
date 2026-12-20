@@ -10,6 +10,7 @@ const DischargeRequest = require('../models/DischargeRequest')
 const { DispensingEvent } = require('../models/Operations')
 const { RadiologyRequest } = require('../models/Radiology')
 const { SurgeryCase } = require('../models/OperationTheatre')
+const { BloodBankRequest } = require('../models/BloodBank')
 const Invoice = require('../models/Invoice')
 const Patient = require('../models/Patient')
 const Hospital = require('../models/Hospital')
@@ -18,10 +19,10 @@ const { nextCounter } = require('./sequence')
 const { notifyEvent } = require('./notifications')
 const { notifyStaff } = require('./staffNotifications')
 
-const models = { appointment: Appointment, test_booking: TestBooking, admission: Admission, revisit: Revisit, discharge: DischargeRequest, pharmacy_sale: DispensingEvent, radiology: RadiologyRequest, surgery: SurgeryCase }
+const models = { appointment: Appointment, test_booking: TestBooking, admission: Admission, revisit: Revisit, discharge: DischargeRequest, pharmacy_sale: DispensingEvent, radiology: RadiologyRequest, surgery: SurgeryCase, blood_bank: BloodBankRequest }
 function paise(amount) { if (!Number.isFinite(amount) || amount < 0) throw new Error('Invalid service amount'); const value = Math.round(amount * 100); if (!Number.isSafeInteger(value)) throw new Error('Service amount exceeds supported range'); return value }
 async function quote(type, id, hospitalId, patientId) {
-  const Model = models[type]; const publicId = { appointment: 'appointmentId', test_booking: 'bookingId', admission: 'admissionId', revisit: 'revisitId', discharge: 'dischargeId', pharmacy_sale: 'receiptNumber', radiology: 'requestNumber', surgery: 'caseNumber' }[type]; if (!Model || (typeof id !== 'string' || id.length > 80)) throw new Error('Unsupported service or invalid reference')
+  const Model = models[type]; const publicId = { appointment: 'appointmentId', test_booking: 'bookingId', admission: 'admissionId', revisit: 'revisitId', discharge: 'dischargeId', pharmacy_sale: 'receiptNumber', radiology: 'requestNumber', surgery: 'caseNumber', blood_bank: 'requestNumber' }[type]; if (!Model || (typeof id !== 'string' || id.length > 80)) throw new Error('Unsupported service or invalid reference')
   const refQuery = mongoose.isValidObjectId(id) ? { $or: [{ _id: id }, { [publicId]: id }] } : { [publicId]: id }
   const service = await Model.findOne({ ...refQuery, hospital: hospitalId, patient: patientId })
   if (!service) throw new Error('Service was not found for this patient and hospital')
@@ -70,6 +71,13 @@ async function quote(type, id, hospitalId, patientId) {
     const remP = Math.max(0, Number(service.chargePaise || 0) - Number(service.amountPaidPaise || 0))
     amount = remP / 100
     description = `Surgery: ${service.procedureName} (${service.caseNumber})`
+  }
+  if (type === 'blood_bank') {
+    if (service.status === 'cancelled') throw new Error('Cancelled blood bank request is not payable')
+    if (service.paymentStatus === 'paid' || service.paymentStatus === 'refunded') throw new Error('Blood bank request is already paid or refunded')
+    const remP = Math.max(0, Number(service.chargePaise || 0) - Number(service.amountPaidPaise || 0))
+    amount = remP / 100
+    description = `Blood Bank Service: ${service.componentType} (${service.requestNumber})`
   }
   const amountPaise = paise(amount); if (amountPaise <= 0) throw new Error('This service has no payable balance')
   return { service, amountPaise, description }
@@ -170,6 +178,14 @@ async function capture(payment, gatewayPaymentId, method, source = 'verification
         await sc.save({ session })
       }
     }
+    if (updated.serviceType === 'blood_bank') {
+      const br = await BloodBankRequest.findOne({ _id: updated.serviceReference, hospital: updated.hospital }).session(session)
+      if (br) {
+        br.amountPaidPaise = Math.min(Number(br.chargePaise || 0), Number(br.amountPaidPaise || 0) + updated.amountPaise)
+        br.paymentStatus = br.amountPaidPaise >= Number(br.chargePaise || 0) ? 'paid' : 'partially_paid'
+        await br.save({ session })
+      }
+    }
   }) } finally { await session.endSession() }
   const captured = await Payment.findById(payment._id)
   if (captured?.status === 'captured') {
@@ -212,6 +228,14 @@ async function finalizeRefund(refund, gatewayRefundId, source = 'webhook') {
         sc.amountPaidPaise = Math.max(0, Number(sc.amountPaidPaise || 0) - updated.amountPaise)
         sc.paymentStatus = sc.amountPaidPaise >= Number(sc.chargePaise || 0) ? 'paid' : sc.amountPaidPaise > 0 ? 'partially_paid' : 'refunded'
         await sc.save({ session })
+      }
+    }
+    if (payment.serviceType === 'blood_bank') {
+      const br = await BloodBankRequest.findOne({ _id: payment.serviceReference, hospital: payment.hospital }).session(session)
+      if (br) {
+        br.amountPaidPaise = Math.max(0, Number(br.amountPaidPaise || 0) - updated.amountPaise)
+        br.paymentStatus = br.amountPaidPaise >= Number(br.chargePaise || 0) ? 'paid' : br.amountPaidPaise > 0 ? 'partially_paid' : 'refunded'
+        await br.save({ session })
       }
     }
   }) } finally { await session.endSession() }

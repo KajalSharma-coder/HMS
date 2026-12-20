@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('radiology', 'emergency', 'ot')]
+  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank')]
   [string]$Module,
 
   [ValidateSet('DryRun', 'Apply')]
@@ -44,6 +44,11 @@ $ModuleRegistry = @{
     modulePath  = './backend/src/models/OperationTheatre'
     modelNames  = @('OperationTheatre', 'SurgicalProcedure', 'SurgeryCase')
     collections = @('operationtheatres', 'surgicalprocedures', 'surgerycases')
+  }
+  bloodbank = @{
+    modulePath  = './backend/src/models/BloodBank'
+    modelNames  = @('BloodBankConfig', 'BloodDonor', 'BloodDonation', 'BloodUnit', 'BloodBankRequest', 'BloodTransfusion', 'BloodRecall')
+    collections = @('bloodbankconfigs', 'blooddonors', 'blooddonations', 'bloodunits', 'bloodbankrequests', 'bloodtransfusions', 'bloodrecalls')
   }
 }
 
