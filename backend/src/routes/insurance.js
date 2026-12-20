@@ -415,38 +415,67 @@ router.get('/claims', requirePermission('insurance:view'), async (req, res, next
 })
 
 router.post('/claims', requirePermission('insurance:claims'), async (req, res, next) => {
+  const session = await mongoose.startSession()
   try {
     const scope = await resolveHospital(req, req.body?.hospital)
     if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
     const b = req.body || {}
-    const ic = await InsuranceCase.findOne({ _id: b.insuranceCaseId, hospital: scope.hospitalId }).lean()
-    if (!ic) return res.status(404).json({ success: false, message: 'Insurance case not found' })
     const payerRole = b.payerRole === 'secondary' ? 'secondary' : 'primary'
-    const policyId = payerRole === 'secondary' ? ic.secondaryPolicy : ic.primaryPolicy
-    if (!policyId) return res.status(400).json({ success: false, message: `No ${payerRole} policy configured on this case` })
-    const policy = await InsurancePolicy.findOne({ _id: policyId, hospital: scope.hospitalId }).lean()
     const claimedPaise = Math.floor(Number(b.claimedPaise) || 0)
     if (claimedPaise <= 0) return res.status(400).json({ success: false, message: 'Positive claimedPaise required' })
-    if (b.invoiceId && isObjectId(b.invoiceId)) {
-      const inv = await Invoice.findOne({ _id: b.invoiceId, hospital: scope.hospitalId }).select('_id').lean()
-      if (!inv) return res.status(404).json({ success: false, message: 'Invoice not found in this hospital' })
-    }
-    const calc = calculatePatientResponsibilityPaise(claimedPaise, policy, b.nonCoveredPaise)
-    const claimNumber = await nextIdentifier('CLM')
-    const claim = await InsuranceClaim.create({
-      hospital: scope.hospitalId, claimNumber, requestKey: String(req.headers['idempotency-key'] || b.requestKey || '').trim().slice(0, 64),
-      insuranceCase: ic._id, patient: ic.patient, policy: policy._id, insurer: policy.insurer, tpa: policy.tpa || null,
-      invoice: isObjectId(b.invoiceId) ? b.invoiceId : null, payerRole,
-      claimedPaise, nonCoveredPaise: calc.nonCoveredPaise, deductibleAppliedPaise: calc.deductibleAppliedPaise, copayAppliedPaise: calc.copayAppliedPaise,
-      patientResponsibilityPaise: calc.estimatedPatientPaise, status: 'draft',
-      statusHistory: [{ fromStatus: '', toStatus: 'draft', reason: 'Claim drafted', actor: req.user._id, at: new Date() }],
-      createdBy: req.user._id,
+
+    let created, calc
+    await session.withTransaction(async () => {
+      const ic = await InsuranceCase.findOne({ _id: b.insuranceCaseId, hospital: scope.hospitalId }).session(session).lean()
+      if (!ic) throw Object.assign(new Error('Insurance case not found'), { status: 404 })
+      const policyId = payerRole === 'secondary' ? ic.secondaryPolicy : ic.primaryPolicy
+      if (!policyId) throw Object.assign(new Error(`No ${payerRole} policy configured on this case`), { status: 400 })
+      const policy = await InsurancePolicy.findOne({ _id: policyId, hospital: scope.hospitalId }).session(session).lean()
+      if (!policy) throw Object.assign(new Error('Policy not found in this hospital'), { status: 404 })
+
+      // Invoice-level serialization lock prevents concurrent primary + secondary claims
+      // from collectively exceeding the canonical Invoice billable amount.
+      if (b.invoiceId && isObjectId(b.invoiceId)) {
+        const inv = await Invoice.findOneAndUpdate(
+          { _id: b.invoiceId, hospital: scope.hospitalId },
+          { $inc: { __v: 1 } },
+          { session, returnDocument: 'after' }
+        )
+        if (!inv) throw Object.assign(new Error('Invoice not found in this hospital'), { status: 404 })
+        const existingClaims = await InsuranceClaim.find({
+          hospital: scope.hospitalId,
+          invoice: inv._id,
+          status: { $nin: ['cancelled', 'rejected'] },
+        }).select('claimedPaise').session(session).lean()
+        const alreadyClaimed = existingClaims.reduce((s, c) => s + Number(c.claimedPaise || 0), 0)
+        if (alreadyClaimed + claimedPaise > Number(inv.amountPaise || 0)) {
+          throw Object.assign(
+            new Error(`Combined claims (${alreadyClaimed + claimedPaise} paise) exceed invoice billable amount (${inv.amountPaise} paise)`),
+            { status: 409 }
+          )
+        }
+      }
+
+      calc = calculatePatientResponsibilityPaise(claimedPaise, policy, b.nonCoveredPaise)
+      const claimNumber = await nextIdentifier('CLM')
+      const [claim] = await InsuranceClaim.create([{
+        hospital: scope.hospitalId, claimNumber, requestKey: String(req.headers['idempotency-key'] || b.requestKey || '').trim().slice(0, 64),
+        insuranceCase: ic._id, patient: ic.patient, policy: policy._id, insurer: policy.insurer, tpa: policy.tpa || null,
+        invoice: isObjectId(b.invoiceId) ? b.invoiceId : null, payerRole,
+        claimedPaise, nonCoveredPaise: calc.nonCoveredPaise, deductibleAppliedPaise: calc.deductibleAppliedPaise, copayAppliedPaise: calc.copayAppliedPaise,
+        patientResponsibilityPaise: calc.estimatedPatientPaise, status: 'draft',
+        statusHistory: [{ fromStatus: '', toStatus: 'draft', reason: 'Claim drafted', actor: req.user._id, at: new Date() }],
+        createdBy: req.user._id,
+      }], { session })
+      created = claim
     })
-    return res.status(201).json({ success: true, data: { claim, calculation: calc } })
+
+    return res.status(201).json({ success: true, data: { claim: created, calculation: calc } })
   } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
     if (err.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate claim for this invoice/payer prevented' })
     return next(err)
-  }
+  } finally { await session.endSession() }
 })
 
 router.patch('/claims/:id/status', requirePermission('insurance:claims'), async (req, res, next) => {
@@ -520,11 +549,18 @@ router.post('/settlements', requirePermission('insurance:settle'), async (req, r
     if (!b.settlementReference || !isObjectId(b.insurerId) || received <= 0) {
       return res.status(400).json({ success: false, message: 'settlementReference, insurerId, and positive receivedPaise required' })
     }
+    const insurer = await InsuranceProvider.findOne({ _id: b.insurerId, hospital: scope.hospitalId }).select('_id').lean()
+    if (!insurer) return res.status(404).json({ success: false, message: 'Insurer not found in this hospital' })
+    const bankRef = String(b.bankReference || '').trim()
+    if (bankRef) {
+      const dupBank = await InsuranceSettlement.findOne({ hospital: scope.hospitalId, bankReference: bankRef }).select('_id').lean()
+      if (dupBank) return res.status(409).json({ success: false, message: 'Duplicate bank reference prevented' })
+    }
     const settlement = await InsuranceSettlement.create({
       hospital: scope.hospitalId, settlementReference: String(b.settlementReference).trim().toUpperCase(),
       insurer: b.insurerId, tpa: isObjectId(b.tpaId) ? b.tpaId : null,
       paymentDate: b.paymentDate ? new Date(b.paymentDate) : new Date(),
-      paymentMode: b.paymentMode || 'bank_transfer', bankReference: String(b.bankReference || ''),
+      paymentMode: b.paymentMode || 'bank_transfer', bankReference: bankRef,
       receivedPaise: received, recordedBy: req.user._id,
     })
     return res.status(201).json({ success: true, data: { settlement } })
@@ -555,6 +591,26 @@ router.post('/settlements/:id/allocate', requirePermission('insurance:reconcile'
       if (!claim) throw Object.assign(new Error('Claim not found'), { status: 404 })
       const maxForClaim = Math.max(0, claim.approvedPaise - claim.settledPaise)
       if (amt > maxForClaim) throw Object.assign(new Error(`Allocation exceeds approved unpaid balance (${amt} > ${maxForClaim})`), { status: 409 })
+
+      // Invoice-level serialization lock prevents concurrent settlements against DIFFERENT
+      // claims (primary + secondary) linked to the same Invoice from exceeding amountPaise.
+      if (claim.invoice) {
+        const inv = await Invoice.findOneAndUpdate(
+          { _id: claim.invoice, hospital: scope.hospitalId },
+          { $inc: { __v: 1 } },
+          { session, returnDocument: 'after' }
+        )
+        if (inv) {
+          const allInvClaims = await InsuranceClaim.find({ hospital: scope.hospitalId, invoice: inv._id }).select('settledPaise').session(session).lean()
+          const totalSettledInv = allInvClaims.reduce((s, c) => s + Number(c.settledPaise || 0), 0)
+          if (totalSettledInv + amt > Number(inv.amountPaise || 0)) {
+            throw Object.assign(
+              new Error(`Combined settlements across claims (${totalSettledInv + amt} paise) exceed invoice payable amount (${inv.amountPaise} paise)`),
+              { status: 409 }
+            )
+          }
+        }
+      }
 
       settlement.allocatedPaise += amt
       settlement.allocations.push({ claim: claim._id, amountPaise: amt, allocatedBy: req.user._id, at: new Date() })
