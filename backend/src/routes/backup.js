@@ -3,7 +3,6 @@ const mongoose = require('mongoose')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
-const { execFileSync } = require('node:child_process')
 const {
   BackupJob,
   BackupSchedule,
@@ -27,34 +26,132 @@ const Payment = require('../models/Payment')
 const Invoice = require('../models/Invoice')
 const LedgerEntry = require('../models/LedgerEntry')
 const Hospital = require('../models/Hospital')
-const { protect, requireRoles, requirePermission } = require('../middleware/auth')
+const { protect, requireRoles, requirePermission, resolveEffectivePermissions } = require('../middleware/auth')
 const { resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
-const { toSafeCsv, sha256Hex, getEncryptionStatus } = require('../services/backupCrypto')
+const { toSafeCsv, toSafeXlsx, toSafePdf, sha256Hex, getEncryptionStatus } = require('../services/backupCrypto')
+const { executeBackupJob, verifyBackupRestore, detectMongoTool } = require('../services/backupExecutor')
 const { getStorageStatus } = require('../services/radiologyStorage')
 
 const router = Router()
-const EXPORT_DIR = process.env.EXPORT_STORAGE_DIR
-  ? path.resolve(process.env.EXPORT_STORAGE_DIR)
-  : path.resolve(__dirname, '../../../.private_exports')
+function resolveExportDir() {
+  return process.env.EXPORT_STORAGE_DIR
+    ? path.resolve(process.env.EXPORT_STORAGE_DIR)
+    : path.resolve(__dirname, '../../../.private_exports')
+}
 const EXPORT_MAX_RECORDS = 5000
 
 const DATASET_SPECS = Object.freeze({
-  patients: { model: Patient, select: 'patientId fullName age gender mobile bloodGroup visitType allergyStatus createdAt', columns: ['patientId', 'fullName', 'age', 'gender', 'mobile', 'bloodGroup', 'visitType', 'allergyStatus', 'createdAt'] },
-  appointments: { model: Appointment, select: 'appointmentId appointmentDate slotStart bookingStatus paymentStatus consultationFee createdAt', columns: ['appointmentId', 'appointmentDate', 'slotStart', 'bookingStatus', 'paymentStatus', 'consultationFee', 'createdAt'] },
-  admissions: { model: Admission, select: 'admissionId status preferredCategory admissionDate estimatedChargesPaise advancePaidPaise createdAt', columns: ['admissionId', 'status', 'preferredCategory', 'admissionDate', 'estimatedChargesPaise', 'advancePaidPaise', 'createdAt'] },
-  emergency_cases: { model: EmergencyCase, select: 'caseNumber triagePriority arrivalMode status presentingComplaint createdAt', columns: ['caseNumber', 'triagePriority', 'arrivalMode', 'status', 'presentingComplaint', 'createdAt'] },
-  lab_bookings: { model: TestBooking, select: 'bookingId preferredDate bookingStatus paymentStatus amountPaid createdAt', columns: ['bookingId', 'preferredDate', 'bookingStatus', 'paymentStatus', 'amountPaid', 'createdAt'] },
-  radiology_requests: { model: RadiologyRequest, select: 'requestNumber modality examinationName priority status chargePaise paymentStatus createdAt', columns: ['requestNumber', 'modality', 'examinationName', 'priority', 'status', 'chargePaise', 'paymentStatus', 'createdAt'] },
-  surgery_cases: { model: SurgeryCase, select: 'caseNumber procedureName category urgency status chargePaise paymentStatus createdAt', columns: ['caseNumber', 'procedureName', 'category', 'urgency', 'status', 'chargePaise', 'paymentStatus', 'createdAt'] },
-  blood_bank_requests: { model: BloodBankRequest, select: 'requestNumber componentType quantity urgency status chargePaise paymentStatus createdAt', columns: ['requestNumber', 'componentType', 'quantity', 'urgency', 'status', 'chargePaise', 'paymentStatus', 'createdAt'] },
-  insurance_claims: { model: InsuranceClaim, select: 'claimNumber payerRole claimedPaise approvedPaise settledPaise patientResponsibilityPaise status createdAt', columns: ['claimNumber', 'payerRole', 'claimedPaise', 'approvedPaise', 'settledPaise', 'patientResponsibilityPaise', 'status', 'createdAt'] },
-  payments: { model: Payment, select: 'paymentId serviceType amountPaise refundPaise currency status paymentMode paymentReference capturedAt createdAt', columns: ['paymentId', 'serviceType', 'amountPaise', 'refundPaise', 'currency', 'status', 'paymentMode', 'paymentReference', 'capturedAt', 'createdAt'] },
-  invoices: { model: Invoice, select: 'invoiceNumber financialYear currency amountPaise taxPaise serviceType serviceDescription paidAt status', columns: ['invoiceNumber', 'financialYear', 'currency', 'amountPaise', 'taxPaise', 'serviceType', 'serviceDescription', 'paidAt', 'status'] },
-  ledger_entries: { model: LedgerEntry, select: 'entryId entryType serviceType serviceReference debitPaise creditPaise amountPaise currency description createdAt', columns: ['entryId', 'entryType', 'serviceType', 'serviceReference', 'debitPaise', 'creditPaise', 'amountPaise', 'currency', 'description', 'createdAt'] },
-  hospital_config: { model: Hospital, select: 'name code email phone address publicSlug isActive createdAt', columns: ['name', 'code', 'email', 'phone', 'address', 'publicSlug', 'isActive', 'createdAt'], selfQuery: true },
+  patients: {
+    model: Patient,
+    select: 'patientId fullName age gender mobile bloodGroup visitType allergyStatus createdAt',
+    columns: ['patientId', 'fullName', 'age', 'gender', 'mobile', 'bloodGroup', 'visitType', 'allergyStatus', 'createdAt'],
+    requiredPermissions: ['patients:view', 'patients:export'],
+    patientField: '_id',
+  },
+  appointments: {
+    model: Appointment,
+    select: 'appointmentId appointmentDate slotStart bookingStatus paymentStatus consultationFee createdAt',
+    columns: ['appointmentId', 'appointmentDate', 'slotStart', 'bookingStatus', 'paymentStatus', 'consultationFee', 'createdAt'],
+    requiredPermissions: ['appointments:view', 'appointments:export'],
+    patientField: 'patient',
+    financialFields: ['consultationFee'],
+  },
+  admissions: {
+    model: Admission,
+    select: 'admissionId status preferredCategory admissionDate estimatedChargesPaise advancePaidPaise createdAt',
+    columns: ['admissionId', 'status', 'preferredCategory', 'admissionDate', 'estimatedChargesPaise', 'advancePaidPaise', 'createdAt'],
+    requiredPermissions: ['admissions:view', 'admissions:export'],
+    patientField: 'patient',
+    financialFields: ['estimatedChargesPaise', 'advancePaidPaise'],
+  },
+  emergency_cases: {
+    model: EmergencyCase,
+    select: 'caseNumber triagePriority arrivalMode status presentingComplaint createdAt',
+    columns: ['caseNumber', 'triagePriority', 'arrivalMode', 'status', 'presentingComplaint', 'createdAt'],
+    requiredPermissions: ['emergency:view', 'emergency:reports'],
+    patientField: 'patient',
+  },
+  lab_bookings: {
+    model: TestBooking,
+    select: 'bookingId preferredDate bookingStatus paymentStatus amountPaid createdAt',
+    columns: ['bookingId', 'preferredDate', 'bookingStatus', 'paymentStatus', 'amountPaid', 'createdAt'],
+    requiredPermissions: ['tests:view', 'tests:export'],
+    patientField: 'patient',
+    financialFields: ['amountPaid'],
+  },
+  radiology_requests: {
+    model: RadiologyRequest,
+    select: 'requestNumber modality examinationName priority status chargePaise paymentStatus createdAt',
+    columns: ['requestNumber', 'modality', 'examinationName', 'priority', 'status', 'chargePaise', 'paymentStatus', 'createdAt'],
+    requiredPermissions: ['radiology:view', 'radiology:reports'],
+    patientField: 'patient',
+    financialFields: ['chargePaise'],
+  },
+  surgery_cases: {
+    model: SurgeryCase,
+    select: 'caseNumber procedureName category urgency status chargePaise paymentStatus createdAt',
+    columns: ['caseNumber', 'procedureName', 'category', 'urgency', 'status', 'chargePaise', 'paymentStatus', 'createdAt'],
+    requiredPermissions: ['ot:view', 'ot:reports'],
+    patientField: 'patient',
+    financialFields: ['chargePaise'],
+  },
+  blood_bank_requests: {
+    model: BloodBankRequest,
+    select: 'requestNumber componentType quantity urgency status chargePaise paymentStatus createdAt',
+    columns: ['requestNumber', 'componentType', 'quantity', 'urgency', 'status', 'chargePaise', 'paymentStatus', 'createdAt'],
+    requiredPermissions: ['bloodbank:view', 'bloodbank:reports'],
+    patientField: 'patient',
+    financialFields: ['chargePaise'],
+  },
+  insurance_claims: {
+    model: InsuranceClaim,
+    select: 'claimNumber payerRole claimedPaise approvedPaise settledPaise patientResponsibilityPaise status createdAt',
+    columns: ['claimNumber', 'payerRole', 'claimedPaise', 'approvedPaise', 'settledPaise', 'patientResponsibilityPaise', 'status', 'createdAt'],
+    requiredPermissions: ['insurance:view', 'insurance:reports'],
+    patientField: 'patient',
+    financialFields: ['claimedPaise', 'approvedPaise', 'settledPaise', 'patientResponsibilityPaise'],
+  },
+  payments: {
+    model: Payment,
+    select: 'paymentId serviceType amountPaise refundPaise currency status paymentMode paymentReference capturedAt createdAt',
+    columns: ['paymentId', 'serviceType', 'amountPaise', 'refundPaise', 'currency', 'status', 'paymentMode', 'paymentReference', 'capturedAt', 'createdAt'],
+    requiredPermissions: ['accounts:view', 'accounts:export'],
+    patientField: 'patient',
+    financialFields: ['amountPaise', 'refundPaise'],
+  },
+  invoices: {
+    model: Invoice,
+    select: 'invoiceNumber financialYear currency amountPaise taxPaise serviceType serviceDescription paidAt status',
+    columns: ['invoiceNumber', 'financialYear', 'currency', 'amountPaise', 'taxPaise', 'serviceType', 'serviceDescription', 'paidAt', 'status'],
+    requiredPermissions: ['accounts:view', 'accounts:export'],
+    patientField: 'patient',
+    financialFields: ['amountPaise', 'taxPaise'],
+  },
+  ledger_entries: {
+    model: LedgerEntry,
+    select: 'entryId entryType serviceType serviceReference debitPaise creditPaise amountPaise currency description createdAt',
+    columns: ['entryId', 'entryType', 'serviceType', 'serviceReference', 'debitPaise', 'creditPaise', 'amountPaise', 'currency', 'description', 'createdAt'],
+    requiredPermissions: ['accounts:view', 'accounts:export'],
+    patientField: 'patient',
+    financialFields: ['debitPaise', 'creditPaise', 'amountPaise'],
+  },
+  hospital_config: {
+    model: Hospital,
+    select: 'name code email phone address publicSlug isActive createdAt',
+    columns: ['name', 'code', 'email', 'phone', 'address', 'publicSlug', 'isActive', 'createdAt'],
+    requiredPermissions: ['settings:view'],
+    selfQuery: true,
+  },
 })
+
+function hasDatasetPermission(user, requiredPermissions = []) {
+  if (!requiredPermissions.length) return true
+  const perms = user?.effectivePermissions || resolveEffectivePermissions(user || {})
+  if (perms.includes('*')) return true
+  return requiredPermissions.some((p) => perms.includes(p))
+}
 
 const REQUIRED_INDEXES = [
   { model: BackupJob, name: 'backupId_1', unique: true },
@@ -97,20 +194,6 @@ async function requireBackupIndexes(req, res, next) {
     }
     return next()
   } catch (err) { return next(err) }
-}
-
-function detectMongoTool(toolName) {
-  const candidates = [
-    toolName,
-    `C:\\Program Files\\MongoDB\\Tools\\100\\bin\\${toolName}.exe`,
-  ]
-  for (const bin of candidates) {
-    try {
-      execFileSync(bin, ['--version'], { timeout: 3000, stdio: 'ignore' })
-      return bin
-    } catch { /* try next */ }
-  }
-  return null
 }
 
 router.use(protect)
@@ -178,9 +261,8 @@ router.post('/jobs', requireRoles('super_admin'), async (req, res, next) => {
       const dup = await BackupJob.findOne({ idempotencyKey }).lean()
       if (dup) return res.status(200).json({ success: true, duplicate: true, data: { job: dup } })
     }
-    // Never accept arbitrary MongoDB URIs, shell commands, or paths from API
     const envDbMap = {
-      synthetic_test: 'careflow_hms_backup_drill_src',
+      synthetic_test: 'careflow_hms_phase7_test',
       local_dev: 'careflow_hms_dev',
       staging: 'careflow_hms_staging',
       production: 'careflow_hms_prod',
@@ -198,7 +280,7 @@ router.post('/jobs', requireRoles('super_admin'), async (req, res, next) => {
     const job = await BackupJob.create({
       backupId,
       idempotencyKey,
-      backupType: 'manual',
+      backupType: b.backupType === 'synthetic_drill' ? 'synthetic_drill' : 'manual',
       environment,
       databaseName: envDbMap[environment],
       status: 'requested',
@@ -217,26 +299,79 @@ router.post('/jobs', requireRoles('super_admin'), async (req, res, next) => {
   }
 })
 
-// Protected Retention Delete Guard (blocks deleting protected, legalHold, or last recoverable backup)
-router.delete('/jobs/:id', requireRoles('super_admin'), async (req, res, next) => {
+// Execute local/synthetic backup job -> mongodump + AES-256-GCM + SHA-256 manifest
+router.post('/jobs/:id/execute', requireRoles('super_admin'), async (req, res, next) => {
   try {
-    const job = await BackupJob.findById(req.params.id)
-    if (!job) return res.status(404).json({ success: false, message: 'Backup job not found' })
-    if (job.protected || job.legalHold) {
-      return res.status(409).json({ success: false, message: 'Protected or legal-hold backup cannot be deleted' })
-    }
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid backup job ID' })
+    const job = await executeBackupJob(req.params.id, { workerId: `api-${req.user._id}` })
+    await recordAudit(req, { action: 'backup.job.execute', resource: 'BackupJob', resourceId: String(job._id), details: { backupId: job.backupId, sizeBytes: job.sizeBytes } })
+    return res.json({ success: true, data: { job } })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, code: err.code, message: err.message })
+    return next(err)
+  }
+})
+
+// Isolated restore verification drill for an encrypted backup job
+router.post('/jobs/:id/verify-restore', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid backup job ID' })
+    const result = await verifyBackupRestore(req.params.id, { actorId: req.user._id })
+    await recordAudit(req, { action: 'backup.job.verify_restore', resource: 'BackupJob', resourceId: String(req.params.id), details: { verificationId: result.verification.verificationId, restoredDocCount: result.verification.restoredDocCount } })
+    return res.json({ success: true, data: result })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, code: err.code, message: err.message })
+    return next(err)
+  }
+})
+
+// Protected Retention Delete Guard (transaction-locked against concurrent last-backup deletion)
+router.delete('/jobs/:id', requireRoles('super_admin'), async (req, res, next) => {
+  const session = await mongoose.startSession()
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid backup job ID' })
+    let deletedBackupId = ''
     const recoverableStatuses = ['integrity_verified', 'restore_verified']
-    if (recoverableStatuses.includes(job.status)) {
-      const otherRecoverable = await BackupJob.countDocuments({ _id: { $ne: job._id }, environment: job.environment, status: { $in: recoverableStatuses } })
-      if (otherRecoverable === 0) {
-        return res.status(409).json({ success: false, message: 'Cannot delete the last known recoverable backup for this environment' })
+
+    await session.withTransaction(async () => {
+      const job = await BackupJob.findOneAndUpdate(
+        { _id: req.params.id, status: { $ne: 'deleted' } },
+        { $inc: { __v: 1 } },
+        { session, returnDocument: 'after' }
+      )
+      if (!job) throw Object.assign(new Error('Backup job not found'), { status: 404 })
+      if (job.protected || job.legalHold) {
+        throw Object.assign(new Error('Protected or legal-hold backup cannot be deleted'), { status: 409 })
       }
-    }
-    job.status = 'deleted'
-    await job.save()
-    await recordAudit(req, { action: 'backup.job.delete', resource: 'BackupJob', resourceId: String(job._id), details: { backupId: job.backupId } })
-    return res.json({ success: true, data: { deleted: true, backupId: job.backupId } })
-  } catch (err) { return next(err) }
+      if (recoverableStatuses.includes(job.status)) {
+        // Lock all recoverable jobs in the same environment so concurrent DELETE calls serialize cleanly
+        await BackupJob.updateMany(
+          { environment: job.environment, status: { $in: recoverableStatuses } },
+          { $inc: { __v: 1 } },
+          { session }
+        )
+        const otherRecoverable = await BackupJob.countDocuments({
+          _id: { $ne: job._id },
+          environment: job.environment,
+          status: { $in: recoverableStatuses },
+        }).session(session)
+        if (otherRecoverable === 0) {
+          throw Object.assign(new Error('Cannot delete the last known recoverable backup for this environment'), { status: 409 })
+        }
+      }
+      job.status = 'deleted'
+      await job.save({ session })
+      deletedBackupId = job.backupId
+    })
+
+    await recordAudit(req, { action: 'backup.job.delete', resource: 'BackupJob', resourceId: String(req.params.id), details: { backupId: deletedBackupId } })
+    return res.json({ success: true, data: { deleted: true, backupId: deletedBackupId } })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  } finally {
+    await session.endSession()
+  }
 })
 
 // ── Restore Request Workflow (NO one-click production restore!) ──────────────
@@ -271,7 +406,8 @@ router.get('/exports', requirePermission('export:view'), async (req, res, next) 
     const scope = await resolveHospital(req, req.query.hospital)
     if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
     const exportsList = await ExportJob.find({ hospital: scope.hospitalId }).sort({ createdAt: -1 }).limit(100).lean()
-    return res.json({ success: true, data: { exports: exportsList, datasets: EXPORT_DATASETS, formats: EXPORT_FORMATS } })
+    const allowedDatasets = EXPORT_DATASETS.filter((ds) => hasDatasetPermission(req.user, DATASET_SPECS[ds].requiredPermissions))
+    return res.json({ success: true, data: { exports: exportsList, datasets: allowedDatasets, formats: EXPORT_FORMATS } })
   } catch (err) { return next(err) }
 })
 
@@ -284,9 +420,26 @@ router.post('/exports', requirePermission('export:create'), async (req, res, nex
     if (!EXPORT_DATASETS.includes(dataset)) {
       return res.status(400).json({ success: false, message: `Invalid dataset. Allowed allowlist: ${EXPORT_DATASETS.join(', ')}` })
     }
-    const format = EXPORT_FORMATS.includes(b.format) ? b.format : 'json'
     const spec = DATASET_SPECS[dataset]
+    if (!hasDatasetPermission(req.user, spec.requiredPermissions)) {
+      return res.status(403).json({ success: false, message: `Missing dataset-specific permission for ${dataset}` })
+    }
+
+    const format = EXPORT_FORMATS.includes(b.format) ? b.format : 'json'
     const filter = spec.selfQuery ? { _id: scope.hospitalId } : { hospital: scope.hospitalId }
+    let patientDoc = null
+    if (b.patientId) {
+      if (!spec.patientField) {
+        return res.status(400).json({ success: false, message: `Dataset ${dataset} does not support patient-specific export` })
+      }
+      const patientQuery = mongoose.isValidObjectId(b.patientId)
+        ? { hospital: scope.hospitalId, _id: b.patientId }
+        : { hospital: scope.hospitalId, patientId: String(b.patientId).trim() }
+      patientDoc = await Patient.findOne(patientQuery).select('_id patientId').lean()
+      if (!patientDoc) return res.status(404).json({ success: false, message: 'Patient not found in this hospital' })
+      filter[spec.patientField] = patientDoc._id
+    }
+
     if (b.from || b.to) {
       filter.createdAt = {}
       if (b.from) filter.createdAt.$gte = new Date(b.from)
@@ -297,33 +450,70 @@ router.post('/exports', requirePermission('export:create'), async (req, res, nex
     const rows = await spec.model.find(filter).select(spec.select).limit(EXPORT_MAX_RECORDS).lean()
     const truncated = totalEligible > EXPORT_MAX_RECORDS
 
+    // Compute financial totals for datasets with monetary/numeric summary fields
+    let totals = null
+    let summaryRow = null
+    if (spec.financialFields?.length) {
+      totals = {}
+      summaryRow = { [spec.columns[0]]: 'TOTAL' }
+      for (const f of spec.financialFields) {
+        const sum = rows.reduce((acc, r) => acc + Number(r[f] || 0), 0)
+        totals[f] = sum
+        summaryRow[f] = sum
+      }
+    }
+
     let payloadBuf
     if (format === 'csv') {
-      payloadBuf = Buffer.from(toSafeCsv(rows, spec.columns), 'utf8')
+      payloadBuf = Buffer.from(toSafeCsv(rows, spec.columns, summaryRow), 'utf8')
+    } else if (format === 'xlsx') {
+      payloadBuf = toSafeXlsx(rows, spec.columns, dataset, summaryRow)
+    } else if (format === 'pdf') {
+      const summaryLines = totals
+        ? [`Totals: ${Object.entries(totals).map(([k, v]) => `${k}=${v}`).join(', ')}`]
+        : []
+      payloadBuf = toSafePdf(`Careflow HMS Export - ${dataset}`, rows, spec.columns, summaryLines)
     } else {
       payloadBuf = Buffer.from(JSON.stringify({
-        metadata: { dataset, hospitalId: String(scope.hospitalId), exportedAt: new Date().toISOString(), totalEligible, recordCount: rows.length, truncated },
+        metadata: {
+          dataset,
+          hospitalId: String(scope.hospitalId),
+          patientId: patientDoc ? patientDoc.patientId : null,
+          exportedAt: new Date().toISOString(),
+          totalEligible,
+          recordCount: rows.length,
+          truncated,
+          ...(totals ? { totals } : {}),
+        },
         records: rows,
       }, null, 2), 'utf8')
     }
 
-    fs.mkdirSync(path.join(EXPORT_DIR, String(scope.hospitalId)), { recursive: true })
+    const exportBase = path.join(resolveExportDir(), String(scope.hospitalId))
+    fs.mkdirSync(exportBase, { recursive: true })
     const exportId = await nextIdentifier('EXP')
-    const ext = format === 'csv' ? 'csv' : 'json'
-    const fileName = `${exportId}.${ext}`
-    const fullPath = path.join(EXPORT_DIR, String(scope.hospitalId), fileName)
+    const fileName = `${exportId}.${format}`
+    const fullPath = path.join(exportBase, fileName)
     fs.writeFileSync(fullPath, payloadBuf)
     const sha256 = sha256Hex(payloadBuf)
 
     const job = await ExportJob.create({
-      exportId, hospital: scope.hospitalId, dataset, format,
-      status: 'completed', recordCount: rows.length, sizeBytes: payloadBuf.length, sha256,
+      exportId,
+      hospital: scope.hospitalId,
+      patient: patientDoc ? patientDoc._id : null,
+      dataset,
+      format,
+      status: 'completed',
+      recordCount: rows.length,
+      sizeBytes: payloadBuf.length,
+      sha256,
       downloadToken: crypto.randomBytes(24).toString('hex'),
-      storageRef: fileName, truncated,
+      storageRef: fileName,
+      truncated,
       expiresAt: new Date(Date.now() + 24 * 3600_000),
       requestedBy: req.user._id,
     })
-    await recordAudit(req, { action: 'export.create', hospital: scope.hospitalId, resource: 'ExportJob', resourceId: String(job._id), details: { exportId, dataset, format, recordCount: rows.length } })
+    await recordAudit(req, { action: 'export.create', hospital: scope.hospitalId, resource: 'ExportJob', resourceId: String(job._id), details: { exportId, dataset, format, recordCount: rows.length, patientScoped: Boolean(patientDoc) } })
     return res.status(201).json({ success: true, data: { exportJob: job } })
   } catch (err) { return next(err) }
 })
@@ -335,15 +525,32 @@ router.get('/exports/:id/download', requirePermission('export:download'), async 
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid export ID' })
     const job = await ExportJob.findOne({ _id: req.params.id, hospital: scope.hospitalId }).lean()
     if (!job) return res.status(404).json({ success: false, message: 'Export not found' })
+
+    const spec = DATASET_SPECS[job.dataset]
+    if (spec && !hasDatasetPermission(req.user, spec.requiredPermissions)) {
+      return res.status(403).json({ success: false, message: `Missing dataset-specific permission for ${job.dataset}` })
+    }
     if (job.status !== 'completed') return res.status(409).json({ success: false, message: `Export not downloadable (status: ${job.status})` })
     if (new Date(job.expiresAt) <= new Date()) return res.status(410).json({ success: false, message: 'Export download has expired' })
-    const fullPath = path.join(EXPORT_DIR, String(scope.hospitalId), path.basename(job.storageRef))
+
+    const baseDir = path.resolve(resolveExportDir(), String(scope.hospitalId))
+    const safeName = path.basename(String(job.storageRef || ''))
+    const fullPath = path.resolve(baseDir, safeName)
+    if (!safeName || safeName !== job.storageRef || !fullPath.startsWith(baseDir + path.sep)) {
+      return res.status(400).json({ success: false, message: 'Invalid export storage path' })
+    }
     if (!fs.existsSync(fullPath)) return res.status(404).json({ success: false, message: 'Export file missing' })
     const buf = fs.readFileSync(fullPath)
     if (sha256Hex(buf) !== job.sha256) return res.status(500).json({ success: false, message: 'Export integrity verification failed' })
-    const mime = job.format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8'
-    res.setHeader('Content-Type', mime)
-    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(job.storageRef)}"`)
+
+    const mimeMap = {
+      csv: 'text/csv; charset=utf-8',
+      json: 'application/json; charset=utf-8',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      pdf: 'application/pdf',
+    }
+    res.setHeader('Content-Type', mimeMap[job.format] || 'application/octet-stream')
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`)
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cache-Control', 'private, no-store')
     return res.send(buf)
@@ -351,4 +558,3 @@ router.get('/exports/:id/download', requirePermission('export:download'), async 
 })
 
 module.exports = router
-

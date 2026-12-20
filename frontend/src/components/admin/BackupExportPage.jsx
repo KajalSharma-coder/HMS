@@ -128,6 +128,8 @@ export default function BackupExportPage() {
             <label>Format
               <select aria-label="Export format" value={exportForm.format} onChange={(e) => setExportForm({ ...exportForm, format: e.target.value })}>
                 <option value="csv">CSV</option>
+                <option value="xlsx">XLSX (Excel)</option>
+                <option value="pdf">PDF</option>
                 <option value="json">JSON</option>
               </select>
             </label>
