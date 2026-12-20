@@ -53,8 +53,18 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 - [x] Implemented zero-dependency private S3-compatible object storage adapter (`radiologyStorage.js`) with cloud fail-safe (`503 STORAGE_NOT_CONFIGURED`), SigV4 pre-signed URLs, quota enforcement, upload-failure cleanup, and deletion audit.
 - [x] Added deployment-safety index write-guard (`requireRadiologyIndexes`) and reusable `staging-module-indexes.ps1` utility.
 - [x] Verified **176/176** backend tests (42 files), **13/13** frontend tests, `0` lint errors, and authenticated Playwright + `@axe-core/playwright` (`0` critical/serious violations across all 5 staff roles, `0` mobile overflow).
-- [ ] Operator: run `.\staging-module-indexes.ps1 -Module radiology -Mode DryRun` then `-Mode Apply` on `careflow_hms_staging`.
-- [ ] External: configure private S3-compatible bucket for persistent cloud imaging storage & optional live PACS / DICOMweb interoperability.
+- [x] Operator: all 20 `radiology*` indexes created and verified on `careflow_hms_staging`.
+- [ ] External (deferred by operator): configure private S3/R2 bucket for persistent cloud imaging storage & optional live PACS / DICOMweb interoperability.
+
+## Phase 41F.3 — Operation Theatre & Surgical Management — **IMPLEMENTED (PENDING STAGING INDEXES)**
+- [x] Implemented `OperationTheatre`, `SurgicalProcedure`, `SurgeryCase` (`backend/src/models/OperationTheatre.js`), `/api/v1/ot` router, 14 `ot:*` permissions, lazy-loaded `OperationTheatrePage`, and `phase41f3.ot.test.js`.
+- [x] Transaction-safe concurrent scheduling (theatre + staff overlap checks with prep/clean buffers), pre-op assessment, versioned consent, 3-stage safety checklist, anaesthesia workspace, append-only operative records & amendments, atomic consumables/instrument counts, atomic recovery bed allocation, canonical 9-mode billing & partial refunds, and Patient Portal released-only summaries.
+- [x] Fixed `.pub-kicker` contrast on public website; Playwright + `@axe-core/playwright` passed **0 critical/serious violations across all 7 roles + public homepage**.
+- [x] Verified **177/177** backend tests (43 files), **13/13** frontend tests, `0` lint errors, and production build.
+- [ ] Operator: run `.\staging-module-indexes.ps1 -Module ot -Mode DryRun` then `-Mode Apply` on `careflow_hms_staging`.
+
+## Phase 41F.4 — Blood Bank / Insurance (Future)
+- Not started yet (per Phase 41F.3 scope).
 
 ## Phase 42 — External Go-Live Readiness (Externally Gated)
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.

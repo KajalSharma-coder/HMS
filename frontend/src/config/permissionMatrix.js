@@ -4,6 +4,7 @@ export const permissionKeys = [
   'hr:view','hr:manage','shifts:view','shifts:manage','attendance:view','attendance:manage','leaves:view','leaves:approve','tasks:view','tasks:manage','announcements:manage',
   'emergency:view','emergency:create','emergency:triage','emergency:clinical','emergency:beds','emergency:dispose','emergency:mlc','emergency:reports','emergency:manage',
   'radiology:view','radiology:create','radiology:schedule','radiology:equipment','radiology:acquire','radiology:report','radiology:verify','radiology:amend','radiology:billing','radiology:reports','radiology:manage',
+  'ot:view','ot:create','ot:schedule','ot:equipment','ot:team','ot:assessment','ot:consent','ot:anaesthesia','ot:clinical','ot:inventory','ot:recovery','ot:billing','ot:reports','ot:manage',
 ]
 
 export const permissionModuleLabels = {
@@ -11,6 +12,7 @@ export const permissionModuleLabels = {
   hr: 'HR Management', shifts: 'Duty Rosters & Shifts', attendance: 'Attendance', leaves: 'Leave Management', tasks: 'Internal Tasks', announcements: 'Announcements',
   emergency: 'Emergency & Casualty',
   radiology: 'Radiology & Imaging',
+  ot: 'Operation Theatre',
 }
 
-export const permissionActionLabels = { view: 'View', create: 'Create', edit: 'Edit', approve: 'Approve', manage: 'Manage', export: 'Export', dispense: 'Dispense', adjust: 'Adjust', transfer: 'Transfer', vitals: 'Vitals', observations: 'Observations', mar: 'MAR', tasks: 'Care Tasks', handover: 'Handover', triage: 'Triage', clinical: 'Clinical', beds: 'Beds', dispose: 'Disposition', mlc: 'MLC', reports: 'Reports', schedule: 'Schedule', equipment: 'Equipment', acquire: 'Acquire', report: 'Report', verify: 'Verify', amend: 'Amend', billing: 'Billing' }
+export const permissionActionLabels = { view: 'View', create: 'Create', edit: 'Edit', approve: 'Approve', manage: 'Manage', export: 'Export', dispense: 'Dispense', adjust: 'Adjust', transfer: 'Transfer', vitals: 'Vitals', observations: 'Observations', mar: 'MAR', tasks: 'Care Tasks', handover: 'Handover', triage: 'Triage', clinical: 'Clinical', beds: 'Beds', dispose: 'Disposition', mlc: 'MLC', reports: 'Reports', schedule: 'Schedule', equipment: 'Equipment', acquire: 'Acquire', report: 'Report', verify: 'Verify', amend: 'Amend', billing: 'Billing', team: 'Team', assessment: 'Assessment', consent: 'Consent', anaesthesia: 'Anaesthesia', recovery: 'Recovery', inventory: 'Inventory' }

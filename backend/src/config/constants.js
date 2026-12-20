@@ -20,6 +20,7 @@ const PERMISSIONS = Object.freeze([
   'patients:export','doctors:export','appointments:export','tests:export','admissions:export','discharges:export','accounts:export','notifications:export',
   'emergency:view','emergency:create','emergency:triage','emergency:clinical','emergency:beds','emergency:dispose','emergency:mlc','emergency:reports','emergency:manage',
   'radiology:view','radiology:create','radiology:schedule','radiology:equipment','radiology:acquire','radiology:report','radiology:verify','radiology:amend','radiology:billing','radiology:reports','radiology:manage',
+  'ot:view','ot:create','ot:schedule','ot:equipment','ot:team','ot:assessment','ot:consent','ot:anaesthesia','ot:clinical','ot:inventory','ot:recovery','ot:billing','ot:reports','ot:manage',
 ])
 const ROLE_PERMISSIONS = Object.freeze({
   super_admin: ['*'],
@@ -32,12 +33,14 @@ const ROLE_PERMISSIONS = Object.freeze({
     'nursing:view', 'nursing:vitals', 'nursing:observations', 'nursing:mar', 'nursing:tasks',
     'emergency:view', 'emergency:create', 'emergency:triage', 'emergency:clinical', 'emergency:beds', 'emergency:dispose', 'emergency:mlc', 'emergency:reports',
     'radiology:view', 'radiology:create', 'radiology:report', 'radiology:verify', 'radiology:amend', 'radiology:reports',
+    'ot:view', 'ot:create', 'ot:assessment', 'ot:consent', 'ot:clinical', 'ot:recovery', 'ot:reports',
   ],
   nursing_staff: [
     'dashboard:view', 'patients:view', 'admissions:view', 'tests:view', 'pharmacy:view',
     'nursing:view', 'nursing:vitals', 'nursing:observations', 'nursing:mar', 'nursing:tasks', 'nursing:handover',
     'emergency:view', 'emergency:create', 'emergency:triage', 'emergency:clinical', 'emergency:beds',
     'radiology:view', 'radiology:create',
+    'ot:view', 'ot:consent', 'ot:inventory', 'ot:recovery',
   ],
   receptionist: [
     'dashboard:view', 'patients:view', 'patients:create', 'patients:edit',
@@ -45,6 +48,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'revisits:view', 'tests:view', 'tests:create', 'admissions:view', 'admissions:create',
     'emergency:view', 'emergency:create',
     'radiology:view', 'radiology:create', 'radiology:schedule',
+    'ot:view', 'ot:create', 'ot:schedule',
   ],
   lab_staff: [
     'dashboard:view', 'patients:view', 'tests:view', 'tests:create', 'tests:edit', 'tests:approve', 'tests:manage',
@@ -55,6 +59,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'dashboard:view', 'patients:view', 'doctors:view', 'admissions:view', 'admissions:create', 'admissions:edit', 'admissions:manage',
     'discharges:view', 'discharges:create', 'discharges:edit', 'nursing:view', 'nursing:manage',
     'emergency:view', 'emergency:beds', 'emergency:reports',
+    'ot:view', 'ot:recovery',
   ],
   pharmacist: [
     'dashboard:view', 'patients:view', 'pharmacy:view', 'pharmacy:create', 'pharmacy:edit', 'pharmacy:manage', 'pharmacy:dispense', 'pharmacy:approve',
@@ -69,6 +74,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'dashboard:view', 'patients:view', 'accounts:view', 'accounts:create', 'accounts:edit', 'accounts:manage', 'accounts:approve',
     'analytics:view', 'reports:view', 'reports:export', 'discharges:view',
     'emergency:view', 'emergency:reports',
+    'ot:view', 'ot:billing', 'ot:reports',
   ],
   hr_manager: [
     'dashboard:view', 'users:view', 'users:create', 'users:edit', 'users:manage', 'departments:view', 'doctors:view', 'roles:view',

@@ -9,6 +9,7 @@ const Revisit = require('../models/Revisit')
 const DischargeRequest = require('../models/DischargeRequest')
 const { DispensingEvent } = require('../models/Operations')
 const { RadiologyRequest } = require('../models/Radiology')
+const { SurgeryCase } = require('../models/OperationTheatre')
 const Invoice = require('../models/Invoice')
 const Patient = require('../models/Patient')
 const Hospital = require('../models/Hospital')
@@ -17,10 +18,10 @@ const { nextCounter } = require('./sequence')
 const { notifyEvent } = require('./notifications')
 const { notifyStaff } = require('./staffNotifications')
 
-const models = { appointment: Appointment, test_booking: TestBooking, admission: Admission, revisit: Revisit, discharge: DischargeRequest, pharmacy_sale: DispensingEvent, radiology: RadiologyRequest }
+const models = { appointment: Appointment, test_booking: TestBooking, admission: Admission, revisit: Revisit, discharge: DischargeRequest, pharmacy_sale: DispensingEvent, radiology: RadiologyRequest, surgery: SurgeryCase }
 function paise(amount) { if (!Number.isFinite(amount) || amount < 0) throw new Error('Invalid service amount'); const value = Math.round(amount * 100); if (!Number.isSafeInteger(value)) throw new Error('Service amount exceeds supported range'); return value }
 async function quote(type, id, hospitalId, patientId) {
-  const Model = models[type]; const publicId = { appointment: 'appointmentId', test_booking: 'bookingId', admission: 'admissionId', revisit: 'revisitId', discharge: 'dischargeId', pharmacy_sale: 'receiptNumber', radiology: 'requestNumber' }[type]; if (!Model || (typeof id !== 'string' || id.length > 80)) throw new Error('Unsupported service or invalid reference')
+  const Model = models[type]; const publicId = { appointment: 'appointmentId', test_booking: 'bookingId', admission: 'admissionId', revisit: 'revisitId', discharge: 'dischargeId', pharmacy_sale: 'receiptNumber', radiology: 'requestNumber', surgery: 'caseNumber' }[type]; if (!Model || (typeof id !== 'string' || id.length > 80)) throw new Error('Unsupported service or invalid reference')
   const refQuery = mongoose.isValidObjectId(id) ? { $or: [{ _id: id }, { [publicId]: id }] } : { [publicId]: id }
   const service = await Model.findOne({ ...refQuery, hospital: hospitalId, patient: patientId })
   if (!service) throw new Error('Service was not found for this patient and hospital')
@@ -62,6 +63,13 @@ async function quote(type, id, hospitalId, patientId) {
     const remP = Math.max(0, Number(service.chargePaise || 0) - Number(service.amountPaidPaise || 0))
     amount = remP / 100
     description = `Radiology: ${service.examinationName} (${service.requestNumber})`
+  }
+  if (type === 'surgery') {
+    if (service.status === 'cancelled') throw new Error('Cancelled surgery case is not payable')
+    if (service.paymentStatus === 'paid' || service.paymentStatus === 'refunded') throw new Error('Surgery case is already paid or refunded')
+    const remP = Math.max(0, Number(service.chargePaise || 0) - Number(service.amountPaidPaise || 0))
+    amount = remP / 100
+    description = `Surgery: ${service.procedureName} (${service.caseNumber})`
   }
   const amountPaise = paise(amount); if (amountPaise <= 0) throw new Error('This service has no payable balance')
   return { service, amountPaise, description }
@@ -154,6 +162,14 @@ async function capture(payment, gatewayPaymentId, method, source = 'verification
         await rr.save({ session })
       }
     }
+    if (updated.serviceType === 'surgery') {
+      const sc = await SurgeryCase.findOne({ _id: updated.serviceReference, hospital: updated.hospital }).session(session)
+      if (sc) {
+        sc.amountPaidPaise = Math.min(Number(sc.chargePaise || 0), Number(sc.amountPaidPaise || 0) + updated.amountPaise)
+        sc.paymentStatus = sc.amountPaidPaise >= Number(sc.chargePaise || 0) ? 'paid' : 'partially_paid'
+        await sc.save({ session })
+      }
+    }
   }) } finally { await session.endSession() }
   const captured = await Payment.findById(payment._id)
   if (captured?.status === 'captured') {
@@ -188,6 +204,14 @@ async function finalizeRefund(refund, gatewayRefundId, source = 'webhook') {
         rr.amountPaidPaise = Math.max(0, Number(rr.amountPaidPaise || 0) - updated.amountPaise)
         rr.paymentStatus = rr.amountPaidPaise >= Number(rr.chargePaise || 0) ? 'paid' : rr.amountPaidPaise > 0 ? 'partially_paid' : 'refunded'
         await rr.save({ session })
+      }
+    }
+    if (payment.serviceType === 'surgery') {
+      const sc = await SurgeryCase.findOne({ _id: payment.serviceReference, hospital: payment.hospital }).session(session)
+      if (sc) {
+        sc.amountPaidPaise = Math.max(0, Number(sc.amountPaidPaise || 0) - updated.amountPaise)
+        sc.paymentStatus = sc.amountPaidPaise >= Number(sc.chargePaise || 0) ? 'paid' : sc.amountPaidPaise > 0 ? 'partially_paid' : 'refunded'
+        await sc.save({ session })
       }
     }
   }) } finally { await session.endSession() }

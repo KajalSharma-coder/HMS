@@ -37,6 +37,7 @@ const AdministratorsPage = lazy(() => import('./components/admin/AdministratorsP
 const AdmissionDischargePage = lazy(() => import('./components/admin/AdmissionDischargePage'))
 const EmergencyPage = lazy(() => import('./components/admin/EmergencyPage'))
 const RadiologyPage = lazy(() => import('./components/admin/RadiologyPage'))
+const OperationTheatrePage = lazy(() => import('./components/admin/OperationTheatrePage'))
 const InpatientCareWorkspace = lazy(() => import('./components/admin/InpatientCareWorkspace'))
 const HrOperationsPage = lazy(() => import('./components/admin/HrOperationsPage'))
 const DashboardHome = lazy(() => import('./components/admin/DashboardHome'))
@@ -88,6 +89,7 @@ const HOSPITAL_NAV = [
   { id: 'Laboratory', label: 'Laboratory', icon: ClipboardList, permissions: ['tests:view'], moduleKey: 'tests' },
   { id: 'Emergency', label: 'Emergency & Casualty', icon: Activity, permissions: ['emergency:view'] },
   { id: 'Radiology', label: 'Radiology & Imaging', icon: ClipboardList, permissions: ['radiology:view'] },
+  { id: 'OperationTheatre', label: 'Operation Theatre', icon: Stethoscope, permissions: ['ot:view'] },
   {
     id: 'Admission & Discharge',
     label: 'Admission & Discharge',
@@ -609,6 +611,7 @@ function Dashboard() {
     if (view === 'Nursing') return <InpatientCareWorkspace key={`nurse-${navIntent?.admissionId || 'all'}-${navIntent?.tab || 'vitals'}-${navIntent?.marId || navIntent?.handoverId || ''}`} initialAdmissionId={navIntent?.admissionId || ''} initialTab={navIntent?.tab || 'vitals'} initialMarId={navIntent?.marId || ''} initialHandoverId={navIntent?.handoverId || ''} onNavigate={navigateTo} />
   if (view === 'Emergency') return <EmergencyPage />
   if (view === 'Radiology') return <RadiologyPage />
+  if (view === 'OperationTheatre') return <OperationTheatrePage />
     if (view === 'HR & Duty Roster') return <HrOperationsPage key={`hr-${navIntent?.tab || 'roster'}`} initialTab={navIntent?.tab || 'roster'} />
     if (view === 'My Workspace') return <HrOperationsPage key="hr-my" initialTab="my" />
 
