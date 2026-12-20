@@ -44,10 +44,14 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 ## Phase 41F.1 — Emergency & Casualty Management — **COMPLETED**
 - [x] Implemented `EmergencyCase` model, `/api/v1/emergency` router, 9 `emergency:*` permissions, lazy-loaded `EmergencyPage` workspace, and `phase41f1.emergency.test.js`.
 - [x] Added read-only `GET /api/v1/emergency/cases/:id/billing-summary` aggregating canonical `Payment`/`TestBooking` totals without a duplicate ledger.
-- [ ] Operator: run targeted `emergencycases` index creation on `careflow_hms_staging`.
+- [x] Operator created & verified `emergencycases` indexes on `careflow_hms_staging` (12 total including `_id_`, 0 missing/mismatched).
 
-## Phase 41F.2 — Radiology & Imaging (Next)
-- Connect to `EmergencyCase.radiologyIntegrationStub` (`unavailable_pending_phase_41f2`).
+## Phase 41F.2 — Radiology & Imaging — **IMPLEMENTED BUT NOT FULLY VERIFIED**
+- [x] Implemented `RadiologyService`, `RadiologyEquipment`, `RadiologyRequest`, `RadiologyImageAsset` (`backend/src/models/Radiology.js`), `/api/v1/radiology` router, 11 `radiology:*` permissions, lazy-loaded `RadiologyPage`, and `phase41f2.radiology.test.js`.
+- [x] Connected to & replaced `EmergencyCase.radiologyIntegrationStub` when emergency radiology requests are created.
+- [x] Verified transaction-safe concurrent scheduling (`[200, 409]`), magic-byte DICOM/PNG/JPEG/PDF upload validation, cross-hospital stream block (`404`), versioned reporting/amendments, critical finding mark/ack, and Patient Portal released-only visibility.
+- [ ] Operator: run targeted `radiology*` `createIndexes()` command on `careflow_hms_staging` (see `PHASE_41F2_DATABASE_MIGRATION_GUIDE.md`).
+- [ ] External: live PACS / DICOMweb interoperability & persistent object storage adapter for production.
 
 ## Phase 42 — External Go-Live Readiness (Externally Gated)
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.

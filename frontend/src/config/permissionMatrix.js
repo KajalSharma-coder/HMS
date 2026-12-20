@@ -3,12 +3,14 @@ export const permissionKeys = [
   'nursing:view', 'nursing:vitals', 'nursing:observations', 'nursing:mar', 'nursing:tasks', 'nursing:handover', 'nursing:manage',
   'hr:view','hr:manage','shifts:view','shifts:manage','attendance:view','attendance:manage','leaves:view','leaves:approve','tasks:view','tasks:manage','announcements:manage',
   'emergency:view','emergency:create','emergency:triage','emergency:clinical','emergency:beds','emergency:dispose','emergency:mlc','emergency:reports','emergency:manage',
+  'radiology:view','radiology:create','radiology:schedule','radiology:equipment','radiology:acquire','radiology:report','radiology:verify','radiology:amend','radiology:billing','radiology:reports','radiology:manage',
 ]
 
 export const permissionModuleLabels = {
   dashboard: 'Dashboard', hospitals: 'Hospitals', patients: 'Patients', doctors: 'Doctors', departments: 'Departments', users: 'Staff', roles: 'Roles & Permissions', settings: 'Settings', appointments: 'Appointments', tests: 'Medical Tests', admissions: 'Admissions', discharges: 'Discharges', revisits: 'Revisits', pharmacy: 'Pharmacy', accounts: 'Accounts', inventory: 'Inventory', purchase: 'Purchase Orders', reports: 'Financial Reports', analytics: 'Hospital Analytics', audit: 'Audit Logs', notifications: 'Notifications', themes: 'Themes', nursing: 'Nursing & Inpatient Care',
   hr: 'HR Management', shifts: 'Duty Rosters & Shifts', attendance: 'Attendance', leaves: 'Leave Management', tasks: 'Internal Tasks', announcements: 'Announcements',
   emergency: 'Emergency & Casualty',
+  radiology: 'Radiology & Imaging',
 }
 
-export const permissionActionLabels = { view: 'View', create: 'Create', edit: 'Edit', approve: 'Approve', manage: 'Manage', export: 'Export', dispense: 'Dispense', adjust: 'Adjust', transfer: 'Transfer', vitals: 'Vitals', observations: 'Observations', mar: 'MAR', tasks: 'Care Tasks', handover: 'Handover', triage: 'Triage', clinical: 'Clinical', beds: 'Beds', dispose: 'Disposition', mlc: 'MLC', reports: 'Reports' }
+export const permissionActionLabels = { view: 'View', create: 'Create', edit: 'Edit', approve: 'Approve', manage: 'Manage', export: 'Export', dispense: 'Dispense', adjust: 'Adjust', transfer: 'Transfer', vitals: 'Vitals', observations: 'Observations', mar: 'MAR', tasks: 'Care Tasks', handover: 'Handover', triage: 'Triage', clinical: 'Clinical', beds: 'Beds', dispose: 'Disposition', mlc: 'MLC', reports: 'Reports', schedule: 'Schedule', equipment: 'Equipment', acquire: 'Acquire', report: 'Report', verify: 'Verify', amend: 'Amend', billing: 'Billing' }

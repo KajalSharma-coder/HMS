@@ -19,6 +19,7 @@ const PERMISSIONS = Object.freeze([
   'hr:view','hr:manage','shifts:view','shifts:manage','attendance:view','attendance:manage','leaves:view','leaves:approve','tasks:view','tasks:manage','announcements:manage',
   'patients:export','doctors:export','appointments:export','tests:export','admissions:export','discharges:export','accounts:export','notifications:export',
   'emergency:view','emergency:create','emergency:triage','emergency:clinical','emergency:beds','emergency:dispose','emergency:mlc','emergency:reports','emergency:manage',
+  'radiology:view','radiology:create','radiology:schedule','radiology:equipment','radiology:acquire','radiology:report','radiology:verify','radiology:amend','radiology:billing','radiology:reports','radiology:manage',
 ])
 const ROLE_PERMISSIONS = Object.freeze({
   super_admin: ['*'],
@@ -30,21 +31,25 @@ const ROLE_PERMISSIONS = Object.freeze({
     'pharmacy:view', 'pharmacy:create', 'pharmacy:manage',
     'nursing:view', 'nursing:vitals', 'nursing:observations', 'nursing:mar', 'nursing:tasks',
     'emergency:view', 'emergency:create', 'emergency:triage', 'emergency:clinical', 'emergency:beds', 'emergency:dispose', 'emergency:mlc', 'emergency:reports',
+    'radiology:view', 'radiology:create', 'radiology:report', 'radiology:verify', 'radiology:amend', 'radiology:reports',
   ],
   nursing_staff: [
     'dashboard:view', 'patients:view', 'admissions:view', 'tests:view', 'pharmacy:view',
     'nursing:view', 'nursing:vitals', 'nursing:observations', 'nursing:mar', 'nursing:tasks', 'nursing:handover',
     'emergency:view', 'emergency:create', 'emergency:triage', 'emergency:clinical', 'emergency:beds',
+    'radiology:view', 'radiology:create',
   ],
   receptionist: [
     'dashboard:view', 'patients:view', 'patients:create', 'patients:edit',
     'doctors:view', 'departments:view', 'appointments:view', 'appointments:create', 'appointments:edit',
     'revisits:view', 'tests:view', 'tests:create', 'admissions:view', 'admissions:create',
     'emergency:view', 'emergency:create',
+    'radiology:view', 'radiology:create', 'radiology:schedule',
   ],
   lab_staff: [
     'dashboard:view', 'patients:view', 'tests:view', 'tests:create', 'tests:edit', 'tests:approve', 'tests:manage',
     'emergency:view',
+    'radiology:view', 'radiology:acquire', 'radiology:schedule',
   ],
   ward_manager: [
     'dashboard:view', 'patients:view', 'doctors:view', 'admissions:view', 'admissions:create', 'admissions:edit', 'admissions:manage',
