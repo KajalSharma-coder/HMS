@@ -35,6 +35,7 @@ const OperationsPage = lazy(() => import('./components/admin/OperationsPage'))
 const HospitalsPage = lazy(() => import('./components/admin/HospitalsPage'))
 const AdministratorsPage = lazy(() => import('./components/admin/AdministratorsPage'))
 const AdmissionDischargePage = lazy(() => import('./components/admin/AdmissionDischargePage'))
+const EmergencyPage = lazy(() => import('./components/admin/EmergencyPage'))
 const InpatientCareWorkspace = lazy(() => import('./components/admin/InpatientCareWorkspace'))
 const HrOperationsPage = lazy(() => import('./components/admin/HrOperationsPage'))
 const DashboardHome = lazy(() => import('./components/admin/DashboardHome'))
@@ -84,6 +85,7 @@ const HOSPITAL_NAV = [
     ],
   },
   { id: 'Laboratory', label: 'Laboratory', icon: ClipboardList, permissions: ['tests:view'], moduleKey: 'tests' },
+  { id: 'Emergency', label: 'Emergency & Casualty', icon: Activity, permissions: ['emergency:view'] },
   {
     id: 'Admission & Discharge',
     label: 'Admission & Discharge',
@@ -603,6 +605,7 @@ function Dashboard() {
     if (view === 'Admissions') return <AdmissionDischargePage key={`adm-${navIntent?.openCreate ? 'new' : navIntent?.admissionId || navIntent?.tab || navIntent?.status || 'ov'}`} initialTab={navIntent?.tab || (navIntent?.openCreate || navIntent?.status || navIntent?.admissionId ? 'admissions' : 'overview')} initialOpenWizard={Boolean(navIntent?.openCreate)} initialStatus={navIntent?.status || ''} initialAdmissionId={navIntent?.admissionId || ''} />
     if (view === 'Discharges') return <AdmissionDischargePage key={`dis-${navIntent?.dischargeId || 'all'}`} initialTab="discharges" initialDischargeId={navIntent?.dischargeId || ''} />
     if (view === 'Nursing') return <InpatientCareWorkspace key={`nurse-${navIntent?.admissionId || 'all'}-${navIntent?.tab || 'vitals'}-${navIntent?.marId || navIntent?.handoverId || ''}`} initialAdmissionId={navIntent?.admissionId || ''} initialTab={navIntent?.tab || 'vitals'} initialMarId={navIntent?.marId || ''} initialHandoverId={navIntent?.handoverId || ''} onNavigate={navigateTo} />
+  if (view === 'Emergency') return <EmergencyPage />
     if (view === 'HR & Duty Roster') return <HrOperationsPage key={`hr-${navIntent?.tab || 'roster'}`} initialTab={navIntent?.tab || 'roster'} />
     if (view === 'My Workspace') return <HrOperationsPage key="hr-my" initialTab="my" />
 
