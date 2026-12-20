@@ -8,6 +8,7 @@ const AuditLog = require('../models/AuditLog')
 const PlatformSettings = require('../models/PlatformSettings')
 const Patient = require('../models/Patient')
 const Appointment = require('../models/Appointment')
+const BrandingAsset = require('../models/BrandingAsset')
 const { protect, requireRoles } = require('../middleware/auth')
 const { presets, safeTheme, safeLayout, validPaletteColor, resolveAppearance, canManageHospital } = require('../config/appearance')
 const { storeHospitalImage, storeDurableImage, validateExternalHttpsImageUrl } = require('../utils/hospitalBrandingFiles')
@@ -132,10 +133,14 @@ router.post('/:id/branding/:asset', requireRoles('super_admin', 'hospital_admin'
     if (!Buffer.isBuffer(req.body)) return badFields(res, 'Upload a PNG, JPEG, or WebP image')
     const hospital = await Hospital.findById(req.params.id).select('publicSlug logoUrl settings.branding')
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
+    const oldFilename = hospital.get(`settings.branding.${req.params.asset}File`) || ''
     const stored = await storeDurableImage({ buffer: req.body, claimedMime: req.headers['content-type']?.split(';')[0]?.trim().toLowerCase(), hospitalId: hospital._id, kind: req.params.asset === 'logo' ? 'hospital_logo' : 'hospital_banner' })
     hospital.set(`settings.branding.${req.params.asset}File`, stored.filename)
     if (req.params.asset === 'logo') hospital.logoUrl = ''
     await hospital.save()
+    if (oldFilename && oldFilename !== stored.filename) {
+      await BrandingAsset.deleteOne({ filename: oldFilename, hospital: hospital._id })
+    }
     await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: `hospital.branding.${req.params.asset}.upload`, resource: 'Hospital', resourceId: String(hospital._id), ip: req.ip, metadata: { mime: stored.mime, width: stored.width, height: stored.height, size: stored.size } })
     return res.status(201).json({ success: true, data: { url: `/api/v1/public/hospitals/${hospital.publicSlug}/branding/${req.params.asset}` } })
   } catch (error) { return next(error) }
@@ -147,9 +152,13 @@ router.delete('/:id/branding/:asset', requireRoles('super_admin', 'hospital_admi
     if (!adminCanAccess(req, req.params.id)) return res.status(404).json({ success: false, message: 'Hospital not found' })
     const updates = { [`settings.branding.${req.params.asset}File`]: '' }
     if (req.params.asset === 'logo') updates.logoUrl = ''
-    const hospital = await Hospital.findByIdAndUpdate(req.params.id, { $set: updates }, { returnDocument: 'after' })
-    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
-    await AuditLog.create({ actor: req.user._id, hospital: hospital._id, action: `hospital.branding.${req.params.asset}.remove`, resource: 'Hospital', resourceId: String(hospital._id), ip: req.ip })
+    const previous = await Hospital.findByIdAndUpdate(req.params.id, { $set: updates }, { returnDocument: 'before' })
+    if (!previous) return res.status(404).json({ success: false, message: 'Hospital not found' })
+    const oldFilename = previous.get(`settings.branding.${req.params.asset}File`) || ''
+    if (oldFilename) {
+      await BrandingAsset.deleteOne({ filename: oldFilename, hospital: previous._id })
+    }
+    await AuditLog.create({ actor: req.user._id, hospital: previous._id, action: `hospital.branding.${req.params.asset}.remove`, resource: 'Hospital', resourceId: String(previous._id), ip: req.ip })
     return res.json({ success: true, data: { removed: true } })
   } catch (error) { return next(error) }
 })

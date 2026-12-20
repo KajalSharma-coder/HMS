@@ -74,6 +74,12 @@ export default function AppointmentsPage({
   const [selectedTestCodes, setSelectedTestCodes] = useState([])
   const [orderingTests, setOrderingTests] = useState(false)
   const [admissionCategory, setAdmissionCategory] = useState('general_ward')
+  const [admissionCategories, setAdmissionCategories] = useState([
+    { key: 'general_ward', label: 'General Ward' },
+    { key: 'semi_private', label: 'Semi-Private' },
+    { key: 'private_room', label: 'Private Room' },
+    { key: 'icu', label: 'ICU' },
+  ])
   const [submittingAdmission, setSubmittingAdmission] = useState(false)
   const [rxItems, setRxItems] = useState([{ medicine: '', strength: '', dosage: '', frequency: '', route: 'Oral', duration: '', quantity: 1, instructions: '' }])
   const [savingRx, setSavingRx] = useState(false)
@@ -101,6 +107,19 @@ export default function AppointmentsPage({
 
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => { load() }, [load])
+
+  useEffect(() => {
+    let active = true
+    api.get('/admissions/categories')
+      .then((res) => {
+        const list = res.data?.data?.categories
+        if (active && Array.isArray(list) && list.length > 0) {
+          setAdmissionCategories(list.filter((c) => c.active !== false).map((c) => ({ key: c.key, label: c.label || c.key })))
+        }
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     if (!selected) return undefined
@@ -753,10 +772,9 @@ export default function AppointmentsPage({
                             <label className="apt-field">
                               {t('Preferred ward')}
                               <select value={admissionCategory} onChange={(e) => setAdmissionCategory(e.target.value)}>
-                                <option value="general_ward">{t('General Ward')}</option>
-                                <option value="semi_private">{t('Semi-Private')}</option>
-                                <option value="private_room">{t('Private Room')}</option>
-                                <option value="icu">{t('ICU')}</option>
+                                {admissionCategories.map((c) => (
+                                  <option key={c.key} value={c.key}>{t(c.label)}</option>
+                                ))}
                               </select>
                             </label>
                             <label className="apt-field">
@@ -800,6 +818,13 @@ export default function AppointmentsPage({
                             <label className="apt-field">{t('Duration')}<input placeholder={t('Duration (e.g. 5 days)')} value={item.duration} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, duration: e.target.value }; setRxItems(next) }} /></label>
                             <label className="apt-field">{t('Qty')}<input type="number" min="1" placeholder={t('Qty')} value={item.quantity} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, quantity: e.target.value }; setRxItems(next) }} /></label>
                             <label className="apt-field">{t('Instructions')}<input placeholder={t('Instructions')} value={item.instructions} onChange={(e) => { const next = [...rxItems]; next[idx] = { ...item, instructions: e.target.value }; setRxItems(next) }} /></label>
+                            {rxItems.length > 1 && (
+                              <div className="apt-field full">
+                                <button type="button" className="apt-btn-danger" onClick={() => setRxItems(rxItems.filter((_, i) => i !== idx))}>
+                                  {t('Remove')}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         ))}
                         <div className="apt-quick-actions">
@@ -813,7 +838,7 @@ export default function AppointmentsPage({
                 </>
               )}
 
-              {['pending', 'confirmed'].includes(selected.bookingStatus) && (
+              {['pending', 'confirmed'].includes(selected.bookingStatus) && canEditAppointments && (
                 <section className="apt-section">
                   <h3 className="apt-section-title">{t('Appointment Management Actions')}</h3>
                   <div className="apt-quick-actions">
@@ -824,9 +849,6 @@ export default function AppointmentsPage({
                     >
                       {t('Reschedule')}
                     </button>
-                    <button type="button" className="apt-btn-danger" onClick={() => changeStatus(selected, 'cancelled')}>{t('Cancel')}</button>
-                    <button type="button" className="btn-secondary" onClick={() => changeStatus(selected, 'no_show')}>{t('No show')}</button>
-                    <button type="button" className="primary-btn" onClick={() => changeStatus(selected, 'completed')}>{t('Complete')}</button>
                   </div>
                   {rescheduleOpen && (
                     <form className="apt-grid-2 apt-reschedule-panel" onSubmit={saveReschedule}>
@@ -867,7 +889,7 @@ export default function AppointmentsPage({
                 )}
               </div>
               <div className="apt-footer-group">
-                {['pending', 'confirmed'].includes(selected.bookingStatus) ? (
+                {['pending', 'confirmed'].includes(selected.bookingStatus) && canEditAppointments ? (
                   <>
                     <button type="button" className="apt-btn-danger" onClick={() => changeStatus(selected, 'cancelled')}>{t('Cancel')}</button>
                     <button type="button" className="btn-secondary" onClick={() => changeStatus(selected, 'no_show')}>{t('No show')}</button>

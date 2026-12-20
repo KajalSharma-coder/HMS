@@ -12,4 +12,5 @@ const schema = new mongoose.Schema({
   approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true })
 schema.index({ hospital: 1, referenceNumber: 1 }, { unique: true })
+schema.index({ hospital: 1, status: 1, createdAt: -1 })
 module.exports = mongoose.models.Expense || mongoose.model('Expense', schema)

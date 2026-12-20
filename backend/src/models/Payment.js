@@ -25,4 +25,6 @@ schema.index({ hospital: 1, gatewayPaymentId: 1 }, { unique: true, partialFilter
 schema.index({ hospital: 1, patient: 1, createdAt: -1 })
 schema.index({ activeServiceKey: 1 }, { unique: true, sparse: true })
 schema.index({ serviceType: 1, serviceReference: 1, status: 1 })
+schema.index({ hospital: 1, status: 1, capturedAt: -1 })
+schema.index({ hospital: 1, serviceType: 1, status: 1 })
 module.exports = mongoose.models.Payment || mongoose.model('Payment', schema)

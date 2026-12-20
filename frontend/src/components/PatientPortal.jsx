@@ -443,7 +443,7 @@ export default function PatientPortal() {
   }, [step, slug, token])
 
   useEffect(() => {
-    if (!['communications', 'profile'].includes(step) || !token) return
+    if (!['home', 'communications', 'profile'].includes(step) || !token) return
     let live = true
     const headers = { Authorization: `Bearer ${token}` }
     Promise.all([
@@ -1115,7 +1115,7 @@ export default function PatientPortal() {
             aria-label={t.communicationPreferences}
           >
             <Bell size={16} />
-            {notificationHistory.length > 0 && <span style={{ fontWeight: 700, fontSize: 12 }}>{notificationHistory.length}</span>}
+            {notificationHistory.filter((n) => !n.read).length > 0 && <span style={{ fontWeight: 700, fontSize: 12 }}>{notificationHistory.filter((n) => !n.read).length}</span>}
           </button>
         )}
         {token && (
@@ -1280,7 +1280,7 @@ export default function PatientPortal() {
                   {recoveredIds.map((id) => (
                     <div key={id}>
                       <span>{t.patientId}: <b>{id}</b></span>
-                      <button type="button" onClick={() => { setForm({ ...form, patientId: id, mobile: recoveryForm.mobile }); setExisting(true); setStep('auth'); setMessage('') }}>
+                      <button type="button" onClick={() => { setForm({ ...form, identifier: id, patientId: id, mobile: recoveryForm.mobile }); setExisting(true); setStep('auth'); setMessage('') }}>
                         {lang === 'hi' ? 'इस ID से साइन इन करें' : 'Use to sign in'}
                       </button>
                     </div>
@@ -2309,7 +2309,7 @@ export default function PatientPortal() {
         <div className="portal-sim-scrim" role="dialog" aria-modal="true" aria-labelledby="portal-logout-title">
           <div className="portal-sim-modal">
             <h3 id="portal-logout-title">{lang === 'hi' ? 'पेशेंट पोर्टल से लॉग आउट करें?' : 'Log out of patient portal?'}</h3>
-            <p>{lang === 'hi' ? 'अपनी देखभाल और रिकॉर्ड देखने के लिए आपको दोबारा OTP से सत्यापन करना होगा।' : 'You will need to verify with an OTP again to access your care records.'}</p>
+            <p>{lang === 'hi' ? 'अपनी देखभाल और रिकॉर्ड देखने के लिए आपको दोबारा अपने पेशेंट ID या ईमेल और पासवर्ड से साइन इन करना होगा।' : 'You will need to sign in again with your Patient ID or email and password to access your care records.'}</p>
             <div className="portal-logout-actions">
               <button type="button" className="portal-btn-cancel" onClick={() => setLogoutConfirmOpen(false)}>
                 {lang === 'hi' ? 'रद्द करें' : 'Cancel'}

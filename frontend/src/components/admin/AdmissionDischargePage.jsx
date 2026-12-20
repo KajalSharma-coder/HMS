@@ -48,6 +48,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const { config, t } = useCustomization()
   const superAdmin = user?.role === 'super_admin'
   const lang = config.language || 'en'
+  const currency = user?.hospital?.settings?.currency || 'INR'
 
   const hasPerm = useCallback(
     (perm) => superAdmin || user?.permissions?.includes('*') || user?.permissions?.includes(perm),
@@ -798,7 +799,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                               {w.description && <small>{w.description}</small>}
                             </div>
                           </td>
-                          <td>{formatCurrency(w.dailyCharge, lang, 'INR')}</td>
+                          <td>{formatCurrency(w.dailyCharge, lang, currency)}</td>
                           <td>{formatNumber(w.roomCount, lang)}</td>
                           <td>{formatNumber(w.available, lang)} / {formatNumber(w.total, lang)}</td>
                           <td style={{ minWidth: 150 }}>
@@ -949,7 +950,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                                 <span className="ad-badge info">{t('Emergency waived')}</span>
                               ) : (
                                 <span className={`ad-badge ${(a.advancePaidPaise || 0) > 0 ? 'success' : 'neutral'}`}>
-                                  {(a.advancePaidPaise || 0) > 0 ? formatCurrency((a.advancePaidPaise || 0) / 100, lang, 'INR') : t('Pending')}
+                                  {(a.advancePaidPaise || 0) > 0 ? formatCurrency((a.advancePaidPaise || 0) / 100, lang, currency) : t('Pending')}
                                 </span>
                               )}
                             </td>
@@ -1034,7 +1035,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                     <thead>
                       <tr>
                         <th>{t('Category name')}</th>
-                        <th>{t('Daily charge (INR)')}</th>
+                        <th>{`${t('Daily charge')} (${currency})`}</th>
                         <th>{t('Clinical approval')}</th>
                         <th>{t('Status')}</th>
                         {canManageAdmission && <th>{t('Actions')}</th>}
@@ -1049,7 +1050,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                               {c.description && <small>{c.description}</small>}
                             </div>
                           </td>
-                          <td>{formatCurrency(c.dailyCharge, lang, 'INR')}</td>
+                          <td>{formatCurrency(c.dailyCharge, lang, currency)}</td>
                           <td>
                             <span className={`ad-badge ${c.requiresClinicalApproval ? 'warning' : 'neutral'}`}>
                               {c.requiresClinicalApproval ? t('Required') : t('Optional')}
@@ -1133,7 +1134,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                               </td>
                               <td>{categoryLabel(r.category)}</td>
                               <td>{r.floor || '—'}</td>
-                              <td>{formatCurrency(r.perDayCharge, lang, 'INR')}</td>
+                              <td>{formatCurrency(r.perDayCharge, lang, currency)}</td>
                               <td>{formatNumber(occ, lang)} / {formatNumber(beds.length, lang)}</td>
                               <td><span className={`ad-badge ${r.isActive ? 'success' : 'neutral'}`}>{r.isActive ? t('Active') : t('Inactive')}</span></td>
                               <td>
@@ -1167,7 +1168,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                   <div className="ad-panel-head">
                     <div>
                       <h3>{t('Bed grid')} — {selectedRoom.name ? `${selectedRoom.name} (${selectedRoom.roomNumber})` : selectedRoom.roomNumber}</h3>
-                      <p>{categoryLabel(selectedRoom.category)} · {formatCurrency(selectedRoom.perDayCharge, lang, 'INR')} / {t('day')}. {t('Click any bed to view details or update status.')}</p>
+                      <p>{categoryLabel(selectedRoom.category)} · {formatCurrency(selectedRoom.perDayCharge, lang, currency)} / {t('day')}. {t('Click any bed to view details or update status.')}</p>
                     </div>
                   </div>
                   <div className="ad-bed-grid">
@@ -1271,8 +1272,8 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                           <td><span className={`ad-badge ${d.documentsComplete ? 'success' : 'warning'}`}>{d.documentsComplete ? t('Complete') : t('Pending')}</span></td>
                           <td>
                             <div className="ad-cell-main">
-                              <b>{formatCurrency(d.billing?.totalAmount || 0, lang, 'INR')}</b>
-                              <small>{t('Pending')}: {formatCurrency(d.billing?.pendingAmount || 0, lang, 'INR')}</small>
+                              <b>{formatCurrency(d.billing?.totalAmount || 0, lang, currency)}</b>
+                              <small>{t('Pending')}: {formatCurrency(d.billing?.pendingAmount || 0, lang, currency)}</small>
                             </div>
                           </td>
                           <td><span className={`ad-badge ${statusTone[d.status] || 'neutral'}`}>{titleFromKey(d.status)}</span></td>
@@ -1319,7 +1320,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
               <textarea className="ad-textarea" maxLength={300} value={catModal.data.description || ''} onChange={(e) => setCatModal({ ...catModal, data: { ...catModal.data, description: e.target.value } })} />
             </div>
             <div className="ad-field">
-              <label>{t('Daily charges (INR)')}</label>
+              <label>{`${t('Daily charges')} (${currency})`}</label>
               <input className="ad-input" type="number" min={0} step="1" required value={catModal.data.dailyCharge} onChange={(e) => setCatModal({ ...catModal, data: { ...catModal.data, dailyCharge: e.target.value } })} />
             </div>
             <div className="ad-field">
@@ -1404,7 +1405,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
               <input className="ad-input" type="number" min={1} max={100} required value={roomModal.data.capacity} onChange={(e) => setRoomModal({ ...roomModal, data: { ...roomModal.data, capacity: e.target.value } })} />
             </div>
             <div className="ad-field">
-              <label>{t('Daily charges (INR)')}</label>
+              <label>{`${t('Daily charges')} (${currency})`}</label>
               <input className="ad-input" type="number" min={0} step="1" required value={roomModal.data.perDayCharge} onChange={(e) => setRoomModal({ ...roomModal, data: { ...roomModal.data, perDayCharge: e.target.value } })} />
             </div>
             <div className="ad-modal-foot full">
@@ -1427,7 +1428,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
             <div className="ad-summary-box">
               <div className="ad-summary-row"><span>{t('Room / ward')}</span><strong>{bedModal.room.name || bedModal.room.roomNumber}</strong></div>
               <div className="ad-summary-row"><span>{t('Category')}</span><strong>{categoryLabel(bedModal.bed.category)}</strong></div>
-              <div className="ad-summary-row"><span>{t('Daily charge')}</span><strong>{formatCurrency(bedModal.room.perDayCharge, lang, 'INR')}</strong></div>
+              <div className="ad-summary-row"><span>{t('Daily charge')}</span><strong>{formatCurrency(bedModal.room.perDayCharge, lang, currency)}</strong></div>
               <div className="ad-summary-row"><span>{t('Status')}</span><strong>{titleFromKey(bedModal.bed.status)}</strong></div>
               {bedModal.bed.currentAdmission?.patient && (
                 <>
@@ -1572,7 +1573,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                   const avail = availableBedsList.filter((b) => b.category === c.key).length
                   return (
                     <option key={c.key} value={c.key}>
-                      {lang === 'hi' && c.labelHi ? c.labelHi : c.label} · {formatCurrency(c.dailyCharge, lang, 'INR')}/{t('day')} · {avail} {t('available')}
+                      {lang === 'hi' && c.labelHi ? c.labelHi : c.label} · {formatCurrency(c.dailyCharge, lang, currency)}/{t('day')} · {avail} {t('available')}
                     </option>
                   )
                 })}
@@ -1583,7 +1584,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
               <select className="ad-select" disabled={!wizardForm.assignedDoctor} value={wizardForm.bed} onChange={(e) => setWizardForm((f) => ({ ...f, bed: e.target.value }))}>
                 <option value="">{t('Allocate bed during approval')}</option>
                 {activeRoomsForSelectedCategory.map((b) => (
-                  <option key={b._id} value={b._id}>{b.roomObj?.roomNumber} · {b.bedNumber} ({formatCurrency(b.roomObj?.perDayCharge || 0, lang, 'INR')}/{t('day')})</option>
+                  <option key={b._id} value={b._id}>{b.roomObj?.roomNumber} · {b.bedNumber} ({formatCurrency(b.roomObj?.perDayCharge || 0, lang, currency)}/{t('day')})</option>
                 ))}
               </select>
             </div>
@@ -1602,7 +1603,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
             </div>
             <div className="ad-summary-row">
               <span>{t('Estimated daily charge')}</span>
-              <strong>{formatCurrency(categoryByKey.get(wizardForm.preferredCategory)?.dailyCharge || 0, lang, 'INR')}</strong>
+              <strong>{formatCurrency(categoryByKey.get(wizardForm.preferredCategory)?.dailyCharge || 0, lang, currency)}</strong>
             </div>
             <div className="ad-summary-row">
               <span>{t('Advance deposit policy')}</span>
@@ -1796,9 +1797,9 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
             <div className="ad-summary-box">
               <div className="ad-summary-row"><span>{t('Patient')}</span><strong>{dischargeModal.patient?.fullName} ({dischargeModal.patient?.patientId})</strong></div>
               <div className="ad-summary-row"><span>{t('Admission ID')}</span><strong>{dischargeModal.admission?.admissionId}</strong></div>
-              <div className="ad-summary-row"><span>{t('Room charges')}</span><strong>{formatCurrency(dischargeModal.billing?.roomCharges || 0, lang, 'INR')}</strong></div>
-              <div className="ad-summary-row"><span>{t('Tests & consultations')}</span><strong>{formatCurrency((dischargeModal.billing?.testCharges || 0) + (dischargeModal.billing?.consultationCharges || 0), lang, 'INR')}</strong></div>
-              <div className="ad-summary-row"><span>{t('Total / Verified paid / Pending')}</span><strong>{formatCurrency(dischargeModal.billing?.totalAmount || 0, lang, 'INR')} / {formatCurrency(dischargeModal.billing?.amountPaid || 0, lang, 'INR')} / {formatCurrency(dischargeModal.billing?.pendingAmount || 0, lang, 'INR')}</strong></div>
+              <div className="ad-summary-row"><span>{t('Room charges')}</span><strong>{formatCurrency(dischargeModal.billing?.roomCharges || 0, lang, currency)}</strong></div>
+              <div className="ad-summary-row"><span>{t('Tests & consultations')}</span><strong>{formatCurrency((dischargeModal.billing?.testCharges || 0) + (dischargeModal.billing?.consultationCharges || 0), lang, currency)}</strong></div>
+              <div className="ad-summary-row"><span>{t('Total / Verified paid / Pending')}</span><strong>{formatCurrency(dischargeModal.billing?.totalAmount || 0, lang, currency)} / {formatCurrency(dischargeModal.billing?.amountPaid || 0, lang, currency)} / {formatCurrency(dischargeModal.billing?.pendingAmount || 0, lang, currency)}</strong></div>
             </div>
 
             {user?.role === 'doctor' && canApproveDischarge && dischargeModal.status === 'requested' && (
@@ -1818,8 +1819,8 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
               <div className="ad-panel" style={{ padding: 14 }}>
                 <h3>{t('Billing & deposit adjustments')}</h3>
                 <div className="ad-form-grid">
-                  <div className="ad-field"><label>{t('Other charges (INR)')}</label><input className="ad-input" type="number" min={0} value={billForm.otherCharges} onChange={(e) => setBillForm({ ...billForm, otherCharges: e.target.value })} /></div>
-                  <div className="ad-field"><label>{t('Discounts (INR)')}</label><input className="ad-input" type="number" min={0} value={billForm.discounts} onChange={(e) => setBillForm({ ...billForm, discounts: e.target.value })} /></div>
+                  <div className="ad-field"><label>{`${t('Other charges')} (${currency})`}</label><input className="ad-input" type="number" min={0} value={billForm.otherCharges} onChange={(e) => setBillForm({ ...billForm, otherCharges: e.target.value })} /></div>
+                  <div className="ad-field"><label>{`${t('Discounts')} (${currency})`}</label><input className="ad-input" type="number" min={0} value={billForm.discounts} onChange={(e) => setBillForm({ ...billForm, discounts: e.target.value })} /></div>
                 </div>
                 <div><button type="button" className="btn-secondary" disabled={busy} onClick={saveDischargeBilling}>{t('Update billing')}</button></div>
               </div>

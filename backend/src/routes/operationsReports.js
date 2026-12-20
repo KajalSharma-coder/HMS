@@ -85,18 +85,18 @@ router.get('/analytics', requirePermission('analytics:view'), async (req, res, n
       Admission.countDocuments({ ...tenant, ...rangeFilter('createdAt', range) }),
       DischargeRequest.countDocuments({ ...tenant, ...rangeFilter('dischargedAt', range), status: 'completed' }),
       TestBooking.countDocuments({ ...tenant, ...rangeFilter('createdAt', range) }),
-      Department.find(tenant).select('_id name').lean(),
+      Department.find(tenant).select('_id name').limit(500).lean(),
       Bed.countDocuments({ ...tenant, status: 'occupied' }),
       Bed.countDocuments(tenant),
-      Payment.find({ ...tenant, ...rangeFilter('capturedAt', range), status: { $in: ['captured', 'partially_refunded', 'refunded'] } }).select('amountPaise serviceType capturedAt').lean(),
-      Refund.find({ ...tenant, ...rangeFilter('processedAt', range), status: 'processed' }).select('amountPaise processedAt').lean(),
-      Medicine.find(tenant).select('_id name isActive reorderLevel minimumStock').lean(),
-      StockBatch.find({ ...tenant, availableQuantity: { $gt: 0 }, recalled: false }).select('medicine availableQuantity expiryDate').lean(),
-      Dispensing.find({ ...tenant, ...rangeFilter('createdAt', range) }).select('totalAmount').lean(),
-      DispensingEvent.find({ ...tenant, ...rangeFilter('occurredAt', range) }).select('totalAmount').lean(),
-      InventoryItem.find({ ...tenant, isActive: true }).select('_id name type reorderLevel minimumStock').lean(),
-      InventoryStock.find(tenant).select('item quantity').lean(),
-      Payment.find({ ...tenant, status: { $in: ['created', 'pending', 'authorized'] } }).select('amountPaise').lean(),
+      Payment.find({ ...tenant, ...rangeFilter('capturedAt', range), status: { $in: ['captured', 'partially_refunded', 'refunded'] } }).select('amountPaise serviceType capturedAt').limit(10000).lean(),
+      Refund.find({ ...tenant, ...rangeFilter('processedAt', range), status: 'processed' }).select('amountPaise processedAt').limit(5000).lean(),
+      Medicine.find(tenant).select('_id name isActive reorderLevel minimumStock').limit(5000).lean(),
+      StockBatch.find({ ...tenant, availableQuantity: { $gt: 0 }, recalled: false }).select('medicine availableQuantity expiryDate').limit(10000).lean(),
+      Dispensing.find({ ...tenant, ...rangeFilter('createdAt', range) }).select('totalAmount').limit(10000).lean(),
+      DispensingEvent.find({ ...tenant, ...rangeFilter('occurredAt', range) }).select('totalAmount').limit(10000).lean(),
+      InventoryItem.find({ ...tenant, isActive: true }).select('_id name type reorderLevel minimumStock').limit(5000).lean(),
+      InventoryStock.find(tenant).select('item quantity').limit(10000).lean(),
+      Payment.find({ ...tenant, status: { $in: ['created', 'pending', 'authorized'] } }).select('amountPaise').limit(5000).lean(),
     ])
 
     const appointmentMatch = { ...tenant, ...rangeFilter('appointmentDate', range), ...departmentFilter }
@@ -156,15 +156,15 @@ router.get('/reports/financial', requirePermission('reports:view'), async (req, 
     const period = ['daily', 'weekly', 'monthly', 'yearly'].includes(req.query.period) ? req.query.period : 'daily'
     const tenant = hospitalFilter(req, hospital)
     const [payments, refunds, legacyDispensings, dispensingEvents, returns, purchases, ledger, outstanding, expenses] = await Promise.all([
-      Payment.find({ ...tenant, ...rangeFilter('capturedAt', range), status: { $in: ['captured', 'partially_refunded', 'refunded'] } }).select('serviceType amountPaise paymentMethod capturedAt').lean(),
-      Refund.find({ ...tenant, ...rangeFilter('processedAt', range), status: 'processed' }).select('amountPaise').lean(),
-      Dispensing.find({ ...tenant, ...rangeFilter('createdAt', range) }).select('totalAmount').lean(),
-      DispensingEvent.find({ ...tenant, ...rangeFilter('occurredAt', range) }).select('totalAmount').lean(),
-      StockMovement.find({ ...tenant, ...rangeFilter('createdAt', range), kind: 'return' }).select('quantityDelta unitPrice').lean(),
-      StockMovement.find({ ...tenant, ...rangeFilter('createdAt', range), kind: 'purchase_receipt' }).select('quantityDelta unitPrice').lean(),
-      LedgerEntry.find({ ...tenant, ...rangeFilter('createdAt', range) }).select('entryType amountPaise referenceId').lean(),
-      Payment.find({ ...tenant, status: { $in: ['created', 'pending', 'authorized'] } }).select('amountPaise').lean(),
-      Expense.find({ ...tenant, status: 'approved', ...rangeFilter('createdAt', range) }).select('amountPaise category').lean(),
+      Payment.find({ ...tenant, ...rangeFilter('capturedAt', range), status: { $in: ['captured', 'partially_refunded', 'refunded'] } }).select('serviceType amountPaise paymentMethod capturedAt').limit(10000).lean(),
+      Refund.find({ ...tenant, ...rangeFilter('processedAt', range), status: 'processed' }).select('amountPaise').limit(5000).lean(),
+      Dispensing.find({ ...tenant, ...rangeFilter('createdAt', range) }).select('totalAmount').limit(10000).lean(),
+      DispensingEvent.find({ ...tenant, ...rangeFilter('occurredAt', range) }).select('totalAmount').limit(10000).lean(),
+      StockMovement.find({ ...tenant, ...rangeFilter('createdAt', range), kind: 'return' }).select('quantityDelta unitPrice').limit(10000).lean(),
+      StockMovement.find({ ...tenant, ...rangeFilter('createdAt', range), kind: 'purchase_receipt' }).select('quantityDelta unitPrice').limit(10000).lean(),
+      LedgerEntry.find({ ...tenant, ...rangeFilter('createdAt', range) }).select('entryType amountPaise referenceId').limit(10000).lean(),
+      Payment.find({ ...tenant, status: { $in: ['created', 'pending', 'authorized'] } }).select('amountPaise').limit(5000).lean(),
+      Expense.find({ ...tenant, status: 'approved', ...rangeFilter('createdAt', range) }).select('amountPaise category').limit(5000).lean(),
     ])
     const capturedPaise = payments.reduce((sum, item) => sum + item.amountPaise, 0)
     const refundPaise = refunds.reduce((sum, item) => sum + item.amountPaise, 0)

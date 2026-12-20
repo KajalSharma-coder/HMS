@@ -56,5 +56,6 @@ const patientSchema = new mongoose.Schema({
 patientSchema.index({ hospital: 1, fullName: 1 })
 patientSchema.index({ hospital: 1, mobile: 1 })
 patientSchema.index({ hospital: 1, registrationDate: -1 })
+patientSchema.index({ hospital: 1, email: 1 })
 
 module.exports = mongoose.models.Patient || mongoose.model('Patient', patientSchema)

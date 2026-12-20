@@ -16,7 +16,9 @@ export default defineConfig(({ mode }) => {
     rolldownOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules/recharts') || id.includes('node_modules/d3-')) return 'vendor-charts'
+          if (id.includes('/src/i18n/')) return 'i18n'
+          if (id.includes('node_modules/recharts')) return 'vendor-charts'
+          if (id.includes('node_modules/d3-')) return 'vendor-d3'
           if (id.includes('node_modules/lucide-react')) return 'vendor-icons'
           if (id.includes('node_modules/react-router')) return 'vendor-router'
           if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/')) return 'vendor-react'

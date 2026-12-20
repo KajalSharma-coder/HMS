@@ -191,7 +191,7 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
     }
   }
   return <div className="accounts-page">
-    <div className="accounts-heading"><div><div className="date-line"><span className="status-dot"/> {tr("FINANCIAL OPERATIONS")}</div><h1>{tr(headings[view] || headings.dashboard)}</h1><p>{tr("Verified financial records for your hospital workspace. Collections are not profit.")}</p></div><span className="live-label"><i/> {tr("INR")}</span></div>
+    <div className="accounts-heading"><div><div className="date-line"><span className="status-dot"/> {tr("FINANCIAL OPERATIONS")}</div><h1>{tr(headings[view] || headings.dashboard)}</h1><p>{tr("Verified financial records for your hospital workspace. Collections are not profit.")}</p></div><span className="live-label"><i/> {currency}</span></div>
     <div className="accounts-filters">{user?.role==='super_admin'&&<select aria-label={tr("Hospital filter")} value={hospitalId} onChange={e=>setHospitalId(e.target.value)}><option value="">{tr("All hospitals")}</option>{hospitals.map(h=><option key={h._id||h.id} value={h._id||h.id}>{h.name}</option>)}</select>}<select aria-label={tr("Service filter")} value={serviceType} onChange={e=>setServiceType(e.target.value)}><option value="">{tr("All services")}</option>{Object.entries(serviceLabels).map(([value,label])=><option key={value} value={value}>{tr(label)}</option>)}</select>{['transactions','refunds'].includes(view)&&<select aria-label={tr("Status filter")} value={status} onChange={e=>setStatus(e.target.value)}><option value="">{tr("All statuses")}</option>{Object.entries(statusLabels).map(([value,label])=><option key={value} value={value}>{tr(label)}</option>)}</select>}<label>{tr("From")}<input className="date-filter-focus" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>{tr("To")}<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label>{(hospitalId || serviceType || status || from || to) && <button type="button" className="secondary-btn" onClick={() => { setHospitalId(''); setServiceType(''); setStatus(''); setFrom(''); setTo('') }}>{tr("Reset filters")}</button>}</div>
     {error && <div className="accounts-error" role="alert">{error}</div>}
     {(view === 'dashboard' || view === 'reports') && <section className="accounts-stats">{cards.map(([label, value, Icon, note]) => <article className="stat-card" key={label}><div className="stat-top"><span>{tr(label)}</span><span className="stat-icon teal"><Icon size={18}/></span></div><div className="stat-number">{loading ? '…' : label === 'Failed payments' ? formatNumber(Number(value || 0), language) : money(value, language, currency)}</div><div className="stat-foot"><span className="stat-dot"/>{tr(note)}</div></article>)}</section>}
@@ -282,7 +282,7 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
         </div>
         <form onSubmit={submitExpense} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <input required minLength={2} placeholder={tr('Category (e.g. Utilities)')} value={expenseForm.category} onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value })} />
-          <input type="number" min="0.01" step="0.01" required placeholder={tr('Amount (INR)')} value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })} style={{ width: 130 }} />
+          <input type="number" min="0.01" step="0.01" required placeholder={`${tr('Amount')} (${currency})`} value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })} style={{ width: 130 }} />
           <select value={expenseForm.paymentMethod} onChange={(e) => setExpenseForm({ ...expenseForm, paymentMethod: e.target.value })}>
             <option value="cash">{tr('Cash')}</option>
             <option value="bank_transfer">{tr('Bank transfer')}</option>
@@ -306,7 +306,7 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
             {collectTarget.patient?.fullName || '—'} ({collectTarget.patient?.patientId || ''}) · {tr('Amount due')}: {money((collectTarget.amountPaise || 0) / 100, language, currency)}
           </p>
           <label>
-            {tr('Amount (INR)')}
+            {`${tr('Amount')} (${currency})`}
             <input type="number" min="0.01" max={((collectTarget.amountPaise || 0) / 100).toFixed(2)} step="0.01" required value={collectForm.amount} onChange={(e) => setCollectForm({ ...collectForm, amount: e.target.value })} />
           </label>
           <label>

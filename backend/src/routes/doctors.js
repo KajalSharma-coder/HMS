@@ -7,6 +7,7 @@ const Department = require('../models/Department')
 const Hospital = require('../models/Hospital')
 const User = require('../models/User')
 const AuditLog = require('../models/AuditLog')
+const BrandingAsset = require('../models/BrandingAsset')
 const { protect, requirePermission } = require('../middleware/auth')
 const { ROLE_PERMISSIONS } = require('../config/constants')
 const { hospitalFilter, resolveHospital } = require('../services/tenant')
@@ -269,9 +270,13 @@ router.post('/:id/photo', requirePermission('doctors:edit'), express.raw({ type:
       hospitalId: scope.hospitalId,
       kind: 'doctor_photo',
     })
+    const oldFilename = String(doctor.profilePhoto || '').split('/photo/')[1]?.split('?')[0] || ''
     const photoUrl = `/api/v1/public/hospitals/${hospital.publicSlug}/doctors/${doctor.doctorId}/photo/${stored.filename}`
     doctor.profilePhoto = photoUrl
     await doctor.save()
+    if (oldFilename && oldFilename !== stored.filename) {
+      await BrandingAsset.deleteOne({ filename: oldFilename, hospital: scope.hospitalId })
+    }
     await recordAudit(req, { action: 'doctor.photo.upload', hospital: scope.hospitalId, resource: 'Doctor', resourceId: doctor._id })
     return res.status(201).json({ success: true, data: { profilePhoto: photoUrl, doctor } })
   } catch (error) { return next(error) }
@@ -282,8 +287,13 @@ router.delete('/:id/photo', requirePermission('doctors:edit'), async (req, res, 
     const scope = await resolveHospital(req, req.query.hospital)
     if (scope.error) return sendScopeError(res, scope)
     const query = mongoose.isValidObjectId(req.params.id) ? { _id: req.params.id } : { doctorId: req.params.id.toUpperCase() }
+    const existing = await Doctor.findOne({ ...query, hospital: scope.hospitalId }).select('profilePhoto').lean()
     const doctor = await Doctor.findOneAndUpdate({ ...query, hospital: scope.hospitalId }, { $set: { profilePhoto: '' } }, { returnDocument: 'after' })
     if (!doctor) return res.status(404).json({ success: false, message: 'Doctor not found' })
+    const oldFilename = String(existing?.profilePhoto || '').split('/photo/')[1]?.split('?')[0] || ''
+    if (oldFilename) {
+      await BrandingAsset.deleteOne({ filename: oldFilename, hospital: scope.hospitalId })
+    }
     await recordAudit(req, { action: 'doctor.photo.remove', hospital: scope.hospitalId, resource: 'Doctor', resourceId: doctor._id })
     return res.json({ success: true, data: { profilePhoto: '', doctor } })
   } catch (error) { return next(error) }
