@@ -14,6 +14,7 @@ const User = require('../src/models/User')
 const CustomRole = require('../src/models/CustomRole')
 const Patient = require('../src/models/Patient')
 const { BloodBankConfig, BloodDonor, BloodDonation, BloodUnit, BloodBankRequest, BloodTransfusion, BloodRecall } = require('../src/models/BloodBank')
+const AuditLog = require('../src/models/AuditLog')
 const { resolveTestTarget, verifyConnectedTestDatabase } = require('../src/config/testTarget')
 
 const ORIGIN = 'http://localhost:5173'
@@ -181,6 +182,56 @@ test('5, 6, 7, 8 & 10. Expiry, duplicate transfusion, wrong-patient compatibilit
   // Enable config -> issue-only technician STILL denied (403)
   await api('PUT', '/api/v1/blood-bank/config', { emergencyReleaseEnabled: true, recordClinicalAcceptance: true })
   assert.equal((await api('POST', `/api/v1/blood-bank/units/${emgUnit._id}/issue`, { requestId: reqP2._id, emergencyRelease: true, emergencyReason: 'Long enough text reason alone', outstandingChecks: 'Pending', clinicianAcknowledgement: true }, cTech)).status, 403)
-  // Missing clinicianAcknowledgement or outstandingChecks -> 400
-  assert.equal((await api('POST', `/api/v1/blood-bank/units/${emgUnit._id}/issue`, { requestId: reqP2._id, emergencyRelease: true, emergencyReason: 'Life threatening bleed SOP' })).status, 400)
+  // Missing clinicianAcknowledgement or outstandingChecks -> 400 (even as authorized clinical doctor)
+  const docRole = await CustomRole.create({ hospital: hospA._id, name: `BBMO-S-${Date.now()}`, key: `bbmos_${Date.now()}`, permissions: ['bloodbank:view', 'bloodbank:issue', 'bloodbank:release', 'bloodbank:assess'], createdBy: adminA._id, updatedBy: adminA._id })
+  const clinicianDoc = await User.create({ name: 'Dr Clinician', email: `doc-s-${Date.now()}@test.local`, password: 'StrongPassword123!', role: 'doctor', customRole: docRole._id, hospital: hospA._id, isActive: true })
+  const cDoc = cookieFor(clinicianDoc)
+
+  // Admin (non-doctor) is rejected from clinical emergency release even when config enabled & checked
+  assert.equal((await api('POST', `/api/v1/blood-bank/units/${emgUnit._id}/issue`, { requestId: reqP2._id, emergencyRelease: true, emergencyReason: 'Life threatening bleed SOP', outstandingChecks: 'Pending', clinicianAcknowledgement: true }, cAdmA)).status, 403)
+  assert.equal((await api('POST', `/api/v1/blood-bank/units/${emgUnit._id}/issue`, { requestId: reqP2._id, emergencyRelease: true, emergencyReason: 'Life threatening bleed SOP' }, cDoc)).status, 400)
+
+  // Authorized clinical doctor succeeds -> reconciliationPending=true -> audited reconciliation clears it
+  const emgOk = await api('POST', `/api/v1/blood-bank/units/${emgUnit._id}/issue`, { requestId: reqP2._id, emergencyRelease: true, emergencyReason: 'Life threatening bleed SOP', outstandingChecks: 'Crossmatch pending', clinicianAcknowledgement: true }, cDoc)
+  assert.equal(emgOk.status, 200)
+  assert.equal((await BloodUnit.findById(emgUnit._id).lean()).issuedTo.reconciliationPending, true)
+  const recOk = await api('POST', `/api/v1/blood-bank/units/${emgUnit._id}/reconcile-emergency`, { reconciliationNotes: 'Post-event crossmatch completed and verified' }, cDoc)
+  assert.equal(recOk.status, 200)
+  assert.equal((await BloodUnit.findById(emgUnit._id).lean()).issuedTo.reconciliationPending, false)
+  assert.ok(await AuditLog.findOne({ hospital: hospA._id, action: 'bloodbank.emergency_release.reconcile', resourceId: String(emgUnit._id) }).lean())
 })
+
+test('Concurrent Promise.all parent whole_blood reserve/issue vs child component separation & clinical activation gate', async () => {
+  // Concurrent reserve vs child separation sharing BloodDonation lock
+  const { don: d1, unit: wb1 } = await makeDonationAndUnit('whole_blood')
+  const rq1 = (await api('POST', '/api/v1/blood-bank/requests', { patient: String(p1._id), componentType: 'whole_blood', quantity: 1, clinicalIndication: 'Race test 1' })).json.data.request
+  const [rv, sp1] = await Promise.all([
+    api('POST', `/api/v1/blood-bank/units/${wb1._id}/reserve`, { requestId: rq1._id }),
+    api('POST', `/api/v1/blood-bank/donations/${d1._id}/components`, { componentType: 'packed_rbc', volumeMl: 250, expiresAt: new Date(Date.now() + 20 * 86400_000).toISOString() }),
+  ])
+  const pair1 = [rv.status === 200, sp1.status === 201].filter(Boolean).length
+  assert.equal(pair1, 1, `Expected strictly one winner between reserve (${rv.status}) and separate (${sp1.status})`)
+
+  // Concurrent issue vs child separation sharing BloodDonation lock
+  const { don: d2, unit: wb2 } = await makeDonationAndUnit('whole_blood')
+  const rq2 = (await api('POST', '/api/v1/blood-bank/requests', { patient: String(p1._id), componentType: 'whole_blood', quantity: 1, clinicalIndication: 'Race test 2' })).json.data.request
+  await api('POST', `/api/v1/blood-bank/requests/${rq2._id}/compatibility`, { unitId: wb2._id, patientBloodGroup: 'O+', patientSampleRef: 'S-WB2', crossmatchResult: 'compatible', verified: true })
+  const [is, sp2] = await Promise.all([
+    api('POST', `/api/v1/blood-bank/units/${wb2._id}/issue`, { requestId: rq2._id }),
+    api('POST', `/api/v1/blood-bank/donations/${d2._id}/components`, { componentType: 'plasma_ffp', volumeMl: 200, expiresAt: new Date(Date.now() + 20 * 86400_000).toISOString() }),
+  ])
+  const pair2 = [is.status === 200, sp2.status === 201].filter(Boolean).length
+  assert.equal(pair2, 1, `Expected strictly one winner between issue (${is.status}) and separate (${sp2.status})`)
+
+  // Fail-closed clinical activation gate (independent of DB index readiness)
+  process.env.BLOODBANK_ENFORCE_CLINICAL_GATE = 'true'
+  try {
+    await api('PUT', '/api/v1/blood-bank/config', { clinicalActivationEnabled: false })
+    const blocked = await api('POST', '/api/v1/blood-bank/donations', { donorId: String(donor._id), containerId: `BAG-GATE-${Date.now()}`, volumeMl: 450 })
+    assert.equal(blocked.status, 403)
+    assert.equal(blocked.json.code, 'BLOODBANK_CLINICAL_ACTIVATION_REQUIRED')
+  } finally {
+    delete process.env.BLOODBANK_ENFORCE_CLINICAL_GATE
+  }
+})
+

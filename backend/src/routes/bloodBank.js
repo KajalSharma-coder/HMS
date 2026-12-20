@@ -89,6 +89,32 @@ async function requireBloodBankIndexes(req, res, next) {
   }
 }
 
+// Fail-closed clinical activation gate (independent of DB index readiness)
+function isCloudRuntime() {
+  const deployEnv = String(process.env.HMS_DEPLOY_ENV || '').toLowerCase()
+  return process.env.NODE_ENV === 'production' || deployEnv === 'staging' || deployEnv === 'production'
+}
+async function requireClinicalActivation(req, res, next) {
+  try {
+    if (!isCloudRuntime() && String(process.env.BLOODBANK_ENFORCE_CLINICAL_GATE || '').toLowerCase() !== 'true') {
+      return next()
+    }
+    const scope = await resolveHospital(req, req.body?.hospital || req.query?.hospital)
+    if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const cfg = await BloodBankConfig.findOne({ hospital: scope.hospitalId }).select('clinicalActivationEnabled').lean()
+    if (!cfg?.clinicalActivationEnabled) {
+      return res.status(403).json({
+        success: false,
+        code: 'BLOODBANK_CLINICAL_ACTIVATION_REQUIRED',
+        message: 'Real clinical Blood Bank operations remain disabled until formal hospital clinical acceptance is recorded.',
+      })
+    }
+    return next()
+  } catch (err) {
+    return next(err)
+  }
+}
+
 router.use(protect)
 router.use(requireBloodBankIndexes)
 
@@ -155,6 +181,7 @@ router.put('/config', requirePermission('bloodbank:manage'), async (req, res, ne
           componentCatalog: Array.isArray(b.componentCatalog) ? b.componentCatalog : [],
           mandatoryScreeningTests: Array.isArray(b.mandatoryScreeningTests) ? b.mandatoryScreeningTests.map(String) : ['blood_grouping', 'hiv', 'hbv', 'hcv', 'syphilis', 'malaria'],
           reservationHoldHours: Math.min(Math.max(Number(b.reservationHoldHours) || 24, 1), 168),
+          ...(b.clinicalActivationEnabled !== undefined ? { clinicalActivationEnabled: Boolean(b.clinicalActivationEnabled) } : {}),
           ...(b.emergencyReleaseEnabled !== undefined ? { emergencyReleaseEnabled: Boolean(b.emergencyReleaseEnabled) } : {}),
           ...(b.emergencyReleaseSopRef !== undefined ? { emergencyReleaseSopRef: String(b.emergencyReleaseSopRef).trim().slice(0, 120) } : {}),
           ...(b.recordClinicalAcceptance === true ? { clinicalAcceptanceAt: new Date(), clinicalAcceptanceBy: req.user._id } : {}),
@@ -230,7 +257,7 @@ router.post('/donors/:id/assess', requirePermission('bloodbank:assess'), async (
 })
 
 // ── Blood Collection, Screening & Component Separation ───────────────────────
-router.post('/donations', requirePermission('bloodbank:collect'), async (req, res, next) => {
+router.post('/donations', requirePermission('bloodbank:collect'), requireClinicalActivation, async (req, res, next) => {
   try {
     const scope = await resolveHospital(req, req.body?.hospital)
     if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
@@ -386,7 +413,7 @@ router.get('/units', requirePermission('bloodbank:view'), async (req, res, next)
   } catch (err) { return next(err) }
 })
 
-router.post('/units/:id/release', requirePermission('bloodbank:release'), async (req, res, next) => {
+router.post('/units/:id/release', requirePermission('bloodbank:release'), requireClinicalActivation, async (req, res, next) => {
   try {
     const scope = await resolveHospital(req, req.body?.hospital)
     if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
@@ -576,7 +603,7 @@ router.post('/requests/:id/compatibility', requirePermission('bloodbank:compatib
 })
 
 // ── Atomic Reservation, Issue & Controlled Emergency Release ─────────────────
-router.post('/units/:id/reserve', requirePermission('bloodbank:reserve'), async (req, res, next) => {
+router.post('/units/:id/reserve', requirePermission('bloodbank:reserve'), requireClinicalActivation, async (req, res, next) => {
   const session = await mongoose.startSession()
   try {
     const scope = await resolveHospital(req, req.body?.hospital)
@@ -585,6 +612,11 @@ router.post('/units/:id/reserve', requirePermission('bloodbank:reserve'), async 
     if (!isObjectId(requestId)) return res.status(400).json({ success: false, message: 'Valid requestId required' })
     let updated
     await session.withTransaction(async () => {
+      // Lock the unit's parent BloodDonation FIRST (shared lock with /donations/:id/components)
+      const preUnit = await BloodUnit.findOne({ _id: req.params.id, hospital: scope.hospitalId }).select('donation').session(session).lean()
+      if (!preUnit) throw Object.assign(new Error('Blood unit not found'), { status: 404 })
+      await BloodDonation.findOneAndUpdate({ _id: preUnit.donation, hospital: scope.hospitalId }, { $inc: { __v: 1 } }, { session })
+
       // Lock the request to serialize concurrent reservations & enforce quantity cap
       const br = await BloodBankRequest.findOneAndUpdate(
         { _id: requestId, hospital: scope.hospitalId },
@@ -632,7 +664,7 @@ router.post('/units/:id/reserve', requirePermission('bloodbank:reserve'), async 
   } finally { await session.endSession() }
 })
 
-router.post('/units/:id/issue', requirePermission('bloodbank:issue'), async (req, res, next) => {
+router.post('/units/:id/issue', requirePermission('bloodbank:issue'), requireClinicalActivation, async (req, res, next) => {
   const session = await mongoose.startSession()
   try {
     const scope = await resolveHospital(req, req.body?.hospital)
@@ -641,8 +673,14 @@ router.post('/units/:id/issue', requirePermission('bloodbank:issue'), async (req
     if (!isObjectId(b.requestId)) return res.status(400).json({ success: false, message: 'Valid requestId required' })
     const emergencyRelease = Boolean(b.emergencyRelease)
     if (emergencyRelease) {
-      if (!hasPerm(req.user, 'bloodbank:release')) {
-        return res.status(403).json({ success: false, message: 'Authorized bloodbank:release permission is required for emergency release' })
+      // Must be an authorized clinical actor (doctor with both release & assess capabilities),
+      // never a checkbox or operational/admin-only role alone.
+      if (req.user.role !== 'doctor' || !hasPerm(req.user, 'bloodbank:release') || !hasPerm(req.user, 'bloodbank:assess')) {
+        return res.status(403).json({
+          success: false,
+          code: 'EMERGENCY_RELEASE_CLINICIAN_REQUIRED',
+          message: 'Emergency release requires an authorized clinical doctor with bloodbank:release and bloodbank:assess permissions.',
+        })
       }
       const cfg = await BloodBankConfig.findOne({ hospital: scope.hospitalId }).lean()
       if (!cfg?.emergencyReleaseEnabled) {
@@ -664,6 +702,11 @@ router.post('/units/:id/issue', requirePermission('bloodbank:issue'), async (req
     }
     let updated
     await session.withTransaction(async () => {
+      // Shared BloodDonation lock prevents concurrent parent-unit issue vs child-component separation
+      const preUnit = await BloodUnit.findOne({ _id: req.params.id, hospital: scope.hospitalId }).select('donation').session(session).lean()
+      if (!preUnit) throw Object.assign(new Error('Blood unit not found'), { status: 404 })
+      await BloodDonation.findOneAndUpdate({ _id: preUnit.donation, hospital: scope.hospitalId }, { $inc: { __v: 1 } }, { session })
+
       // Lock the request to serialize concurrent issuances & enforce quantity cap
       const br = await BloodBankRequest.findOneAndUpdate(
         { _id: b.requestId, hospital: scope.hospitalId },
@@ -683,6 +726,10 @@ router.post('/units/:id/issue', requirePermission('bloodbank:issue'), async (req
       const now = new Date()
       const existing = await BloodUnit.findOne({ _id: req.params.id, hospital: scope.hospitalId }).session(session)
       if (!existing) throw Object.assign(new Error('Blood unit not found'), { status: 404 })
+      if (existing.componentType === 'whole_blood') {
+        const child = await BloodUnit.findOne({ hospital: scope.hospitalId, donation: existing.donation, componentType: { $ne: 'whole_blood' } }).session(session).lean()
+        if (child) throw Object.assign(new Error('Parent whole_blood unit cannot be issued after component separation'), { status: 409 })
+      }
       if (['recalled', 'rejected', 'discarded', 'issued', 'transfused', 'returned', 'expired'].includes(existing.status)) {
         throw Object.assign(new Error(`Unit cannot be issued in status: ${existing.status}`), { status: 409 })
       }
@@ -730,8 +777,42 @@ router.post('/units/:id/issue', requirePermission('bloodbank:issue'), async (req
   } finally { await session.endSession() }
 })
 
+// ── Post-Emergency-Release Reconciliation (Authorized & Audited) ────────────
+router.post('/units/:id/reconcile-emergency', requirePermission('bloodbank:release'), async (req, res, next) => {
+  try {
+    const scope = await resolveHospital(req, req.body?.hospital)
+    if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const notes = String(req.body?.reconciliationNotes || '').trim()
+    if (notes.length < 5) {
+      return res.status(400).json({ success: false, message: 'reconciliationNotes (min 5 chars) required' })
+    }
+    const unit = await BloodUnit.findOneAndUpdate(
+      { _id: req.params.id, hospital: scope.hospitalId, 'issuedTo.emergencyRelease': true, 'issuedTo.reconciliationPending': true },
+      {
+        $set: {
+          'issuedTo.reconciliationPending': false,
+          'issuedTo.reconciledBy': req.user._id,
+          'issuedTo.reconciledAt': new Date(),
+          'issuedTo.reconciliationNotes': notes.slice(0, 1000),
+        },
+        $push: { history: { fromStatus: 'issued', toStatus: 'issued', reason: `Emergency release reconciled: ${notes.slice(0, 200)}`, actor: req.user._id, at: new Date() } },
+      },
+      { returnDocument: 'after' }
+    )
+    if (!unit) return res.status(404).json({ success: false, message: 'Pending emergency-released blood unit not found' })
+    await recordAudit(req, {
+      action: 'bloodbank.emergency_release.reconcile',
+      hospital: scope.hospitalId,
+      resource: 'BloodUnit',
+      resourceId: String(unit._id),
+      details: { unitNumber: unit.unitNumber, reconciliationNotes: notes.slice(0, 300) },
+    })
+    return res.json({ success: true, data: { unit } })
+  } catch (err) { return next(err) }
+})
+
 // ── Transfusion Documentation & Adverse Reactions ────────────────────────────
-router.post('/transfusions', requirePermission('bloodbank:transfusion'), async (req, res, next) => {
+router.post('/transfusions', requirePermission('bloodbank:transfusion'), requireClinicalActivation, async (req, res, next) => {
   try {
     const scope = await resolveHospital(req, req.body?.hospital)
     if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })

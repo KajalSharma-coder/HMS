@@ -31,6 +31,7 @@ const bloodBankConfigSchema = new Schema({
   mandatoryScreeningTests: { type: [String], default: ['blood_grouping', 'hiv', 'hbv', 'hcv', 'syphilis', 'malaria'] },
   reservationHoldHours: { type: Number, default: 24, min: 1, max: 168 },
   // Disabled by default until hospital clinical & legal acceptance is explicitly recorded
+  clinicalActivationEnabled: { type: Boolean, default: false },
   emergencyReleaseEnabled: { type: Boolean, default: false },
   emergencyReleaseSopRef: { type: String, trim: true, maxlength: 120, default: '' },
   clinicalAcceptanceAt: { type: Date, default: null },
@@ -125,6 +126,9 @@ const bloodUnitSchema = new Schema({
     outstandingChecks: { type: String, trim: true, maxlength: 500, default: '' },
     clinicianAcknowledgement: { type: Boolean, default: false },
     reconciliationPending: { type: Boolean, default: false },
+    reconciledBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    reconciledAt: { type: Date, default: null },
+    reconciliationNotes: { type: String, trim: true, maxlength: 1000, default: '' },
   },
   temperatureExcursions: [{
     recordedCondition: { type: String, required: true, maxlength: 200 },
