@@ -400,7 +400,7 @@ router.post('/cases/:id/schedule', requirePermission('ot:schedule'), async (req,
   try {
     const scope = await resolveHospital(req, req.body?.hospital)
     if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
-    const { theatreId, scheduledStart, durationMinutes, prepBufferMinutes, cleanBufferMinutes, reason } = req.body || {}
+    const { theatreId, scheduledStart, durationMinutes, prepBufferMinutes, cleanBufferMinutes, reason, exclusiveEquipment } = req.body || {}
     if (!isObjectId(theatreId) || !scheduledStart) {
       return res.status(400).json({ success: false, message: 'theatreId and scheduledStart are required' })
     }
@@ -410,20 +410,26 @@ router.post('/cases/:id/schedule', requirePermission('ot:schedule'), async (req,
     const dur = Math.min(Math.max(Number(durationMinutes) || 60, 15), 1440)
     const blockStart = new Date(start.getTime() - prep * 60000)
     const blockEnd = new Date(start.getTime() + (dur + clean) * 60000)
+    const eqList = Array.isArray(exclusiveEquipment)
+      ? exclusiveEquipment.map((e) => String(e).trim().toUpperCase()).filter(Boolean)
+      : []
 
     let updated
     await session.withTransaction(async () => {
+      // Hospital-scoped serialization lock prevents cross-theatre MVCC write skew
+      // for shared clinicians (surgeon/anaesthetist/nurse) and exclusive equipment.
+      await Hospital.findOneAndUpdate(
+        { _id: scope.hospitalId },
+        { $inc: { __v: 1 } },
+        { session }
+      )
+
       const sc = await SurgeryCase.findOne(caseQuery(req.params.id, scope.hospitalId)).session(session)
       if (!sc) throw Object.assign(new Error('Surgery case not found'), { status: 404 })
       if (['cancelled', 'discharged_closed'].includes(sc.status)) {
         throw Object.assign(new Error('Cannot schedule a cancelled or closed surgery case'), { status: 409 })
       }
-      // Atomic touch serializes concurrent OT bookings (prevents snapshot-isolation write skew)
-      const theatre = await OperationTheatre.findOneAndUpdate(
-        { _id: theatreId, hospital: scope.hospitalId, isActive: true },
-        { $inc: { __v: 1 }, $set: { lastScheduledAt: new Date() } },
-        { session, returnDocument: 'after' }
-      )
+      const theatre = await OperationTheatre.findOne({ _id: theatreId, hospital: scope.hospitalId, isActive: true }).session(session)
       if (!theatre) throw Object.assign(new Error('Operation theatre not found'), { status: 404 })
       if (['maintenance', 'out_of_service'].includes(theatre.status)) {
         throw Object.assign(new Error(`Theatre is unavailable (${theatre.status})`), { status: 409 })
@@ -441,7 +447,7 @@ router.post('/cases/:id/schedule', requirePermission('ot:schedule'), async (req,
         throw Object.assign(new Error(`Theatre already reserved by ${overlap.caseNumber} during that time window`), { status: 409 })
       }
 
-      // Check overlapping clinical staff (operatingSurgeon + assigned team members)
+      // Check overlapping clinical staff across ALL theatres in this hospital
       const staffIds = new Set()
       if (sc.operatingSurgeon) staffIds.add(String(sc.operatingSurgeon))
       for (const m of sc.team || []) if (m.user) staffIds.add(String(m.user))
@@ -460,12 +466,29 @@ router.post('/cases/:id/schedule', requirePermission('ot:schedule'), async (req,
         }
       }
 
+      // Check overlapping exclusive equipment across ALL theatres in this hospital
+      const requestedEq = eqList.length > 0 ? eqList : (sc.exclusiveEquipment || [])
+      if (requestedEq.length > 0) {
+        const eqConflict = await SurgeryCase.findOne({
+          hospital: scope.hospitalId,
+          _id: { $ne: sc._id },
+          status: { $nin: ['cancelled', 'postponed', 'discharged_closed'] },
+          scheduledStart: { $lt: blockEnd },
+          scheduledEnd: { $gt: blockStart },
+          exclusiveEquipment: { $in: requestedEq },
+        }).session(session)
+        if (eqConflict) {
+          throw Object.assign(new Error(`Exclusive equipment conflict with ${eqConflict.caseNumber}`), { status: 409 })
+        }
+      }
+
       const prev = sc.status
       sc.theatre = theatre._id
       sc.scheduledStart = start
       sc.scheduledEnd = blockEnd
       sc.prepBufferMinutes = prep
       sc.cleanBufferMinutes = clean
+      if (eqList.length > 0) sc.exclusiveEquipment = eqList
       if (['requested', 'postponed'].includes(prev)) {
         sc.status = 'scheduled'
         sc.statusHistory.push({ fromStatus: prev, toStatus: 'scheduled', reason: String(reason || 'OT slot reserved').trim(), actor: req.user._id, at: new Date() })
@@ -492,25 +515,63 @@ router.post('/cases/:id/schedule', requirePermission('ot:schedule'), async (req,
   }
 })
 
-// ── Surgical Team Assignment ─────────────────────────────────────────────────
+// ── Surgical Team Assignment (Transaction-Safe Cross-Theatre Conflict Check) ──
 router.post('/cases/:id/team', requirePermission('ot:team'), async (req, res, next) => {
+  const session = await mongoose.startSession()
   try {
     const scope = await resolveHospital(req, req.body?.hospital)
     if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
-    const sc = await SurgeryCase.findOne(caseQuery(req.params.id, scope.hospitalId))
-    if (!sc) return res.status(404).json({ success: false, message: 'Surgery case not found' })
     const { userId, role, handoverNote } = req.body || {}
     if (!isObjectId(userId) || !TEAM_ROLES.includes(role)) {
       return res.status(400).json({ success: false, message: `Valid userId and role (${TEAM_ROLES.join(', ')}) required` })
     }
-    const staff = await User.findOne({ _id: userId, hospital: scope.hospitalId, isActive: true }).select('_id name role').lean()
-    if (!staff) return res.status(404).json({ success: false, message: 'Active staff member not found in this hospital' })
-    sc.team.push({ user: staff._id, role, nameSnapshot: staff.name, assignedBy: req.user._id, assignedAt: new Date() })
-    if (role === 'primary_surgeon') sc.operatingSurgeon = staff._id
-    if (handoverNote) sc.teamHandoverHistory.push({ note: String(handoverNote).trim().slice(0, 1000), toUser: staff._id, recordedBy: req.user._id, at: new Date() })
-    await sc.save()
-    return res.status(201).json({ success: true, data: { surgeryCase: sc } })
-  } catch (err) { return next(err) }
+
+    let updated
+    await session.withTransaction(async () => {
+      // Acquire the same hospital-scoped serialization lock used by /schedule
+      await Hospital.findOneAndUpdate(
+        { _id: scope.hospitalId },
+        { $inc: { __v: 1 } },
+        { session }
+      )
+
+      const sc = await SurgeryCase.findOne(caseQuery(req.params.id, scope.hospitalId)).session(session)
+      if (!sc) throw Object.assign(new Error('Surgery case not found'), { status: 404 })
+      const staff = await User.findOne({ _id: userId, hospital: scope.hospitalId, isActive: true }).select('_id name role').session(session).lean()
+      if (!staff) throw Object.assign(new Error('Active staff member not found in this hospital'), { status: 404 })
+
+      // If this case already has a scheduled window, prevent assigning staff already
+      // booked on an overlapping case in ANY theatre in this hospital.
+      if (sc.scheduledStart && sc.scheduledEnd) {
+        const blockStart = new Date(sc.scheduledStart.getTime() - (sc.prepBufferMinutes || 0) * 60000)
+        const blockEnd = sc.scheduledEnd
+        const staffConflict = await SurgeryCase.findOne({
+          hospital: scope.hospitalId,
+          _id: { $ne: sc._id },
+          status: { $nin: ['cancelled', 'postponed', 'discharged_closed'] },
+          scheduledStart: { $lt: blockEnd },
+          scheduledEnd: { $gt: blockStart },
+          $or: [{ operatingSurgeon: staff._id }, { 'team.user': staff._id }],
+        }).session(session)
+        if (staffConflict) {
+          throw Object.assign(new Error(`Staff member ${staff.name} is already assigned to overlapping surgery ${staffConflict.caseNumber}`), { status: 409 })
+        }
+      }
+
+      sc.team.push({ user: staff._id, role, nameSnapshot: staff.name, assignedBy: req.user._id, assignedAt: new Date() })
+      if (role === 'primary_surgeon') sc.operatingSurgeon = staff._id
+      if (handoverNote) sc.teamHandoverHistory.push({ note: String(handoverNote).trim().slice(0, 1000), toUser: staff._id, recordedBy: req.user._id, at: new Date() })
+      await sc.save({ session })
+      updated = sc
+    })
+
+    return res.status(201).json({ success: true, data: { surgeryCase: updated } })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  } finally {
+    await session.endSession()
+  }
 })
 
 // ── Pre-Operative Assessment (Append-Only History) ───────────────────────────

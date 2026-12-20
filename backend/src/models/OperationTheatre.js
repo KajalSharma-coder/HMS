@@ -162,6 +162,7 @@ const surgeryCaseSchema = new Schema({
   scheduledEnd: { type: Date, default: null },
   prepBufferMinutes: { type: Number, default: 15, min: 0, max: 120 },
   cleanBufferMinutes: { type: Number, default: 15, min: 0, max: 120 },
+  exclusiveEquipment: { type: [String], default: [] },
   // Team
   team: { type: [teamMemberSchema], default: [] },
   teamHandoverHistory: [{
