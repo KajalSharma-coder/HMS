@@ -80,6 +80,7 @@ const REQUIRED_INDEXES = [
   { model: InsuranceClaim, name: 'hospital_1_claimNumber_1', unique: true },
   { model: InsuranceClaim, name: 'hospital_1_invoice_1_payerRole_1', unique: true },
   { model: InsuranceSettlement, name: 'hospital_1_settlementReference_1', unique: true },
+  { model: InsuranceSettlement, name: 'hospital_1_bankReference_1', unique: true },
 ]
 
 let cachedIndexOkUntil = 0
@@ -512,31 +513,50 @@ router.post('/claims/:id/queries', requirePermission('insurance:claims'), async 
 })
 
 router.post('/claims/:id/adjudicate', requirePermission('insurance:adjudicate'), async (req, res, next) => {
+  const session = await mongoose.startSession()
   try {
     const scope = await resolveHospital(req, req.body?.hospital)
     if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
-    const claim = await InsuranceClaim.findOne({ _id: req.params.id, hospital: scope.hospitalId })
-    if (!claim) return res.status(404).json({ success: false, message: 'Claim not found' })
     const b = req.body || {}
     const approved = Math.max(0, Math.floor(Number(b.approvedPaise) || 0))
     const rejected = Math.max(0, Math.floor(Number(b.rejectedPaise) || 0))
     const deduction = Math.max(0, Math.floor(Number(b.deductionPaise) || 0))
-    if (approved + rejected + deduction > claim.claimedPaise) {
-      return res.status(400).json({ success: false, message: 'approved + rejected + deduction cannot exceed claimedPaise' })
-    }
-    const prev = claim.status
-    claim.approvedPaise = approved
-    claim.rejectedPaise = rejected
-    claim.deductionPaise = deduction
-    if (b.patientResponsibilityPaise !== undefined) claim.patientResponsibilityPaise = Math.max(0, Math.floor(Number(b.patientResponsibilityPaise)))
-    claim.adjudicationReference = String(b.adjudicationReference || '')
-    claim.adjudicationNotes = String(b.adjudicationNotes || '')
-    // Approval NEVER marks a claim settled — settlement requires actual fund receipt
-    claim.status = approved === 0 ? 'rejected' : approved < claim.claimedPaise ? 'partially_approved' : 'approved'
-    claim.statusHistory.push({ fromStatus: prev, toStatus: claim.status, reason: `Adjudicated: ${claim.adjudicationReference}`, actor: req.user._id, at: new Date() })
-    await claim.save()
-    return res.json({ success: true, data: { claim } })
-  } catch (err) { return next(err) }
+
+    let updated
+    await session.withTransaction(async () => {
+      const claim = await InsuranceClaim.findOneAndUpdate({ _id: req.params.id, hospital: scope.hospitalId }, { $inc: { __v: 1 } }, { session, returnDocument: 'after' })
+      if (!claim) throw Object.assign(new Error('Claim not found'), { status: 404 })
+      if (approved + rejected + deduction > claim.claimedPaise) {
+        throw Object.assign(new Error('approved + rejected + deduction cannot exceed claimedPaise'), { status: 400 })
+      }
+      // Invoice-level lock prevents concurrent adjudications from approving more than inv.amountPaise
+      if (claim.invoice && approved > 0) {
+        const inv = await Invoice.findOneAndUpdate({ _id: claim.invoice, hospital: scope.hospitalId }, { $inc: { __v: 1 } }, { session, returnDocument: 'after' })
+        if (inv) {
+          const others = await InsuranceClaim.find({ hospital: scope.hospitalId, invoice: inv._id, _id: { $ne: claim._id }, status: { $nin: ['cancelled', 'rejected'] } }).select('approvedPaise').session(session).lean()
+          const otherApproved = others.reduce((s, c) => s + Number(c.approvedPaise || 0), 0)
+          if (otherApproved + approved > Number(inv.amountPaise || 0)) {
+            throw Object.assign(new Error(`Combined approved amounts (${otherApproved + approved} paise) exceed invoice amount (${inv.amountPaise} paise)`), { status: 409 })
+          }
+        }
+      }
+      const prev = claim.status
+      claim.approvedPaise = approved
+      claim.rejectedPaise = rejected
+      claim.deductionPaise = deduction
+      if (b.patientResponsibilityPaise !== undefined) claim.patientResponsibilityPaise = Math.max(0, Math.floor(Number(b.patientResponsibilityPaise)))
+      claim.adjudicationReference = String(b.adjudicationReference || '')
+      claim.adjudicationNotes = String(b.adjudicationNotes || '')
+      claim.status = approved === 0 ? 'rejected' : approved < claim.claimedPaise ? 'partially_approved' : 'approved'
+      claim.statusHistory.push({ fromStatus: prev, toStatus: claim.status, reason: `Adjudicated: ${claim.adjudicationReference}`, actor: req.user._id, at: new Date() })
+      await claim.save({ session })
+      updated = claim
+    })
+    return res.json({ success: true, data: { claim: updated } })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  } finally { await session.endSession() }
 })
 
 // ── Settlements & Transaction-Safe Bulk Allocation ───────────────────────────
@@ -638,6 +658,54 @@ router.post('/settlements/:id/allocate', requirePermission('insurance:reconcile'
 
     await recordAudit(req, { action: 'insurance.settlement.allocate', hospital: scope.hospitalId, resource: 'InsuranceSettlement', resourceId: String(result.settlement._id), details: { claimNumber: result.claim.claimNumber, amountPaise: amt } })
     return res.json({ success: true, data: result })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  } finally { await session.endSession() }
+})
+
+// ── Settlement Reversal (Atomic Offsetting Ledger Entry & Balance Restore) ───
+router.post('/settlements/:id/reverse', requirePermission('insurance:reconcile'), async (req, res, next) => {
+  const session = await mongoose.startSession()
+  try {
+    const scope = await resolveHospital(req, req.body?.hospital)
+    if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const reason = String(req.body?.reason || '').trim()
+    if (reason.length < 5) return res.status(400).json({ success: false, message: 'Reversal reason (min 5 chars) required' })
+
+    let reversed
+    await session.withTransaction(async () => {
+      const settlement = await InsuranceSettlement.findOneAndUpdate(
+        { _id: req.params.id, hospital: scope.hospitalId, status: { $ne: 'reversed' } },
+        { $set: { status: 'reversed' }, $inc: { __v: 1 } },
+        { session, returnDocument: 'after' }
+      )
+      if (!settlement) throw Object.assign(new Error('Active settlement not found or already reversed'), { status: 409 })
+
+      for (const alloc of settlement.allocations || []) {
+        const claim = await InsuranceClaim.findOneAndUpdate({ _id: alloc.claim, hospital: scope.hospitalId }, { $inc: { __v: 1 } }, { session, returnDocument: 'after' })
+        if (claim) {
+          claim.settledPaise = Math.max(0, Number(claim.settledPaise || 0) - Number(alloc.amountPaise || 0))
+          const prev = claim.status
+          claim.status = claim.settledPaise === 0 ? (claim.approvedPaise > 0 ? 'approved' : 'submitted') : 'partially_settled'
+          claim.statusHistory.push({ fromStatus: prev, toStatus: claim.status, reason: `Settlement ${settlement.settlementReference} reversed: ${reason}`, actor: req.user._id, at: new Date() })
+          await claim.save({ session })
+        }
+        await LedgerEntry.create([{
+          hospital: scope.hospitalId, entryId: `LED-${crypto.randomUUID()}`, entryType: 'adjustment',
+          referenceId: settlement._id, patient: claim?.patient || null, serviceType: 'insurance_settlement_reversal',
+          serviceReference: claim?.claimNumber || String(alloc.claim), transactionReference: settlement.settlementReference,
+          adjustmentReference: `INS-REV-${settlement._id}-${alloc._id || crypto.randomUUID().slice(0, 8)}`,
+          debitPaise: alloc.amountPaise, amountPaise: alloc.amountPaise, currency: 'INR',
+          description: `Reversal of settlement ${settlement.settlementReference}: ${reason}`,
+          createdBy: req.user._id,
+        }], { session })
+      }
+      settlement.allocatedPaise = 0
+      await settlement.save({ session })
+      reversed = settlement
+    })
+    return res.json({ success: true, data: { settlement: reversed } })
   } catch (err) {
     if (err.status) return res.status(err.status).json({ success: false, message: err.message })
     return next(err)

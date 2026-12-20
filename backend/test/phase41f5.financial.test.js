@@ -134,3 +134,35 @@ test('7 & 9. Concurrent duplicate authorization enhancements counted once & cros
   assert.equal((await api('POST', `/api/v1/insurance/cases/${ic._id}/enhancements`, { enhancementKey: 'X', requestedAdditionalPaise: 10000 }, cAdmB)).status, 404)
   assert.equal((await api('POST', '/api/v1/insurance/settlements', { settlementReference: 'DOC-TRY', insurerId: insA._id, receivedPaise: 1000 }, cDocA)).status, 403)
 })
+
+test('4, 5 & 6. Concurrent duplicate bankReference, concurrent adjudication over-approval cap & settlement reversal ledger consistency', async () => {
+  // Concurrent settlement creation with identical bankReference -> strictly [201, 409] via partial unique index
+  const sharedBank = `UTR-RACE-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
+  const [sr1, sr2] = await Promise.all([
+    api('POST', '/api/v1/insurance/settlements', { settlementReference: `SR1-${Date.now()}`, insurerId: insA._id, bankReference: sharedBank, receivedPaise: 300000 }),
+    api('POST', '/api/v1/insurance/settlements', { settlementReference: `SR2-${Date.now()}`, insurerId: insA._id, bankReference: sharedBank, receivedPaise: 300000 }),
+  ])
+  assert.deepEqual([sr1.status, sr2.status].sort((a, b) => a - b), [201, 409])
+  const winningSt = sr1.status === 201 ? sr1.json.data.settlement : sr2.json.data.settlement
+
+  // Concurrent adjudication across primary + secondary claims on same 500000 invoice -> combined approved cannot exceed 500000
+  const inv = await makeInvoice(500000)
+  const ic = (await api('POST', '/api/v1/insurance/cases', { primaryPolicyId: pol1._id, secondaryPolicyId: pol2._id, estimatedChargesPaise: 500000, requestedCoveragePaise: 500000 })).json.data.insuranceCase
+  const cl1 = (await api('POST', '/api/v1/insurance/claims', { insuranceCaseId: ic._id, invoiceId: String(inv._id), payerRole: 'primary', claimedPaise: 300000 })).json.data.claim
+  const cl2 = (await api('POST', '/api/v1/insurance/claims', { insuranceCaseId: ic._id, invoiceId: String(inv._id), payerRole: 'secondary', claimedPaise: 200000 })).json.data.claim
+  await InsuranceClaim.updateOne({ _id: cl2._id }, { $set: { claimedPaise: 300000 } })
+  const [ad1, ad2] = await Promise.all([
+    api('POST', `/api/v1/insurance/claims/${cl1._id}/adjudicate`, { approvedPaise: 300000, adjudicationReference: 'AD-1' }),
+    api('POST', `/api/v1/insurance/claims/${cl2._id}/adjudicate`, { approvedPaise: 300000, adjudicationReference: 'AD-2' }),
+  ])
+  assert.deepEqual([ad1.status, ad2.status].sort((a, b) => a - b), [200, 409])
+  const winClaim = ad1.status === 200 ? cl1 : cl2
+
+  // Allocate 300000 -> reverse settlement -> verify claim settledPaise=0 & debit ledger entry posted
+  assert.equal((await api('POST', `/api/v1/insurance/settlements/${winningSt._id}/allocate`, { claimId: winClaim._id, amountPaise: 300000 })).status, 200)
+  assert.equal((await api('POST', `/api/v1/insurance/settlements/${winningSt._id}/reverse`, { reason: 'Bank return / NSF' })).status, 200)
+  assert.equal((await api('POST', `/api/v1/insurance/settlements/${winningSt._id}/reverse`, { reason: 'Double reverse' })).status, 409)
+  assert.equal((await InsuranceClaim.findById(winClaim._id).lean()).settledPaise, 0)
+  assert.equal((await InsuranceSettlement.findById(winningSt._id).lean()).allocatedPaise, 0)
+  assert.equal(await LedgerEntry.countDocuments({ hospital: hospA._id, serviceType: 'insurance_settlement_reversal', referenceId: winningSt._id }), 1)
+})

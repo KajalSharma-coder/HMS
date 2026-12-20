@@ -222,6 +222,7 @@ const insuranceSettlementSchema = new Schema({
   recordedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
 }, { timestamps: true })
 insuranceSettlementSchema.index({ hospital: 1, settlementReference: 1 }, { unique: true })
+insuranceSettlementSchema.index({ hospital: 1, bankReference: 1 }, { unique: true, partialFilterExpression: { bankReference: { $type: 'string', $gt: '' } } })
 
 const InsuranceProvider = mongoose.models.InsuranceProvider || mongoose.model('InsuranceProvider', insuranceProviderSchema)
 const TpaProvider = mongoose.models.TpaProvider || mongoose.model('TpaProvider', tpaProviderSchema)
