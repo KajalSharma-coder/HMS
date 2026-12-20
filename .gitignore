@@ -16,3 +16,6 @@ tmp/
 DEMO_ACCOUNTS.md
 .hms-runtime.json
 
+
+.private_exports/
+.private_backups/

@@ -332,9 +332,10 @@ describe('Phase 41F.6 — Backup, Restore Drill, DR Security & Data Export', () 
     const dlPdf = await api('GET', `/api/v1/backup/exports/${pdfExp.json.data.exportJob._id}/download`, adminACookie)
     assert.equal(dlPdf.status, 200)
     assert.match(dlPdf.headers.get('content-type'), /application\/pdf/)
-    assert.equal(dlPdf.buf.subarray(0, 8).toString('ascii'), '%PDF-1.4')
-    assert.match(dlPdf.text, /Totals: amountPaise=80000, taxPaise=8000/)
-    assert.match(dlPdf.text, /%%EOF$/)
+    assert.match(dlPdf.buf.subarray(0, 8).toString('ascii'), /^%PDF-1\./)
+    const { PDFParse } = require('pdf-parse')
+    const parsedPdf = await new PDFParse({ data: dlPdf.buf }).getText()
+    assert.match(parsedPdf.text, /Totals: amountPaise=80000 \(₹800\.00\), taxPaise=8000 \(₹80\.00\)/)
 
     // 4. JSON with patient-specific filtering (only patientA1's invoice -> 50000)
     const jsonPatExp = await api('POST', '/api/v1/backup/exports', adminACookie, {
@@ -440,7 +441,7 @@ describe('Phase 41F.6 — Backup, Restore Drill, DR Security & Data Export', () 
     }
   })
 
-  it('rejects wrong key, modified auth tag, ciphertext tampering, unsafe restore DBs, and cleans temp files on failure', () => {
+  it('rejects wrong key, modified auth tag, ciphertext tampering, unsafe restore DBs, and cleans temp files on failure', async () => {
     const sample = Buffer.from(JSON.stringify({ ok: true, count: 42 }), 'utf8')
     const enc = encryptBuffer(sample)
     assert.equal(enc.version, 'v1-aes-256-gcm')
@@ -468,7 +469,7 @@ describe('Phase 41F.6 — Backup, Restore Drill, DR Security & Data Export', () 
     // Formula neutralization & key fail-closed
     assert.equal(sanitizeSpreadsheetCell('=CMD()'), "'=CMD()")
     assert.match(toSafeCsv([{ a: '=1+1' }], ['a']), /"'=1\+1"/)
-    assert.equal(toSafePdf('T', [{ a: '1' }], ['a']).subarray(0, 8).toString('ascii'), '%PDF-1.4')
+    assert.equal((await toSafePdf('T', [{ a: '1' }], ['a'])).subarray(0, 5).toString('ascii'), '%PDF-')
     assert.equal(toSafeXlsx([{ a: '1' }], ['a']).subarray(0, 4).toString('binary'), 'PK\x03\x04')
 
     const orig = process.env.BACKUP_ENCRYPTION_KEY

@@ -1,3 +1,4 @@
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -66,6 +67,7 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
 
   // Atomic claim supporting both 'requested' and stale-worker recovery ('running' with expired lockUntil)
   const lockUntil = new Date(now.getTime() + lockTtlMs)
+  const fencedOwner = `${workerId}:${crypto.randomUUID()}`
   const job = await BackupJob.findOneAndUpdate(
     {
       _id: existing._id,
@@ -77,7 +79,7 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
     {
       $set: {
         status: 'running',
-        lockOwner: workerId,
+        lockOwner: fencedOwner,
         lockUntil,
         startedAt: existing.startedAt || now,
         failureReason: '',
@@ -127,27 +129,39 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
       manifest.push({ name: col.name, documentCount: docCount, indexCount: idxs.length })
     }
 
-    job.encrypted = true
-    job.encryptionVersion = enc.version
-    job.encryptionKeyId = enc.keyId
-    job.sizeBytes = enc.sizeBytes
-    job.sha256 = enc.sha256
-    job.storageProvider = 'local_operator'
-    job.storageRef = encFileName
-    job.collectionManifest = manifest
-    job.verificationStatus = 'verified'
-    job.verifiedAt = new Date()
-    job.status = 'integrity_verified'
-    job.completedAt = new Date()
-    job.lockOwner = ''
-    job.lockUntil = null
-    await job.save()
-    return job.toObject()
+    const finalized = await BackupJob.findOneAndUpdate(
+      { _id: job._id, status: 'running', lockOwner: fencedOwner },
+      {
+        $set: {
+          encrypted: true,
+          encryptionVersion: enc.version,
+          encryptionKeyId: enc.keyId,
+          sizeBytes: enc.sizeBytes,
+          sha256: enc.sha256,
+          storageProvider: 'local_operator',
+          storageRef: encFileName,
+          collectionManifest: manifest,
+          verificationStatus: 'verified',
+          verifiedAt: new Date(),
+          status: 'integrity_verified',
+          completedAt: new Date(),
+          lockOwner: '',
+          lockUntil: null,
+        },
+      },
+      { returnDocument: 'after' }
+    ).lean()
+    if (!finalized) {
+      throw Object.assign(new Error('Backup worker lease was superseded by a newer worker (fenced out)'), { status: 409, code: 'STALE_WORKER_FENCED' })
+    }
+    return finalized
   } catch (err) {
-    await BackupJob.updateOne(
-      { _id: job._id },
-      { $set: { status: 'failed', failureReason: String(err.message || 'Backup execution failed').slice(0, 1000), lockOwner: '', lockUntil: null } }
-    )
+    if (err.code !== 'STALE_WORKER_FENCED') {
+      await BackupJob.updateOne(
+        { _id: job._id, status: 'running', lockOwner: fencedOwner },
+        { $set: { status: 'failed', failureReason: String(err.message || 'Backup execution failed').slice(0, 1000), lockOwner: '', lockUntil: null } }
+      )
+    }
     throw err
   } finally {
     if (fs.existsSync(tempPlain)) fs.rmSync(tempPlain, { force: true })

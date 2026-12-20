@@ -111,7 +111,7 @@ app.use(cors({
     if (isOriginAllowed(origin)) {
       callback(null, true)
     } else {
-      callback(new Error('Blocked by CORS policy'))
+      callback(Object.assign(new Error('Blocked by CORS policy'), { status: 403 }))
     }
   },
   credentials: true,
@@ -155,8 +155,11 @@ function hasProhibitedKeys(value) {
   return false
 }
 app.use((req, res, next) => {
+  const incomingId = String(req.headers['x-request-id'] || '').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64)
+  req.requestId = incomingId || require('node:crypto').randomUUID()
+  res.setHeader('X-Request-Id', req.requestId)
   if (hasProhibitedKeys(req.query) || hasProhibitedKeys(req.params) || (!Buffer.isBuffer(req.body) && hasProhibitedKeys(req.body))) {
-    return res.status(400).json({ success: false, message: 'Invalid request parameters' })
+    return res.status(400).json({ success: false, requestId: req.requestId, message: 'Invalid request parameters' })
   }
   next()
 })

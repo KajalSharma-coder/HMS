@@ -469,10 +469,14 @@ router.post('/exports', requirePermission('export:create'), async (req, res, nex
     } else if (format === 'xlsx') {
       payloadBuf = toSafeXlsx(rows, spec.columns, dataset, summaryRow)
     } else if (format === 'pdf') {
+      const hospDoc = await Hospital.findById(scope.hospitalId).select('name address').lean()
       const summaryLines = totals
-        ? [`Totals: ${Object.entries(totals).map(([k, v]) => `${k}=${v}`).join(', ')}`]
+        ? [`Totals: ${Object.entries(totals).map(([k, v]) => `${k}=${v} (₹${(v / 100).toFixed(2)})`).join(', ')}`]
         : []
-      payloadBuf = toSafePdf(`Careflow HMS Export - ${dataset}`, rows, spec.columns, summaryLines)
+      payloadBuf = await toSafePdf(`Careflow HMS Export - ${dataset}`, rows, spec.columns, summaryLines, {
+        hospitalName: hospDoc?.name || '',
+        hospitalAddress: hospDoc?.address || '',
+      })
     } else {
       payloadBuf = Buffer.from(JSON.stringify({
         metadata: {

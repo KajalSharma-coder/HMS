@@ -328,10 +328,10 @@ export default function EmergencyPage() {
         </div>
       )}
 
-      <div className="emg-tabs" role="tablist">
-        <button type="button" className={`emg-tab ${tab === 'queue' ? 'active' : ''}`} onClick={() => setTab('queue')}>Queue &amp; Cases</button>
-        {canCreate && <button type="button" className={`emg-tab ${tab === 'register' ? 'active' : ''}`} onClick={() => setTab('register')}>Quick Registration</button>}
-        {canReports && <button type="button" className={`emg-tab ${tab === 'reports' ? 'active' : ''}`} onClick={() => setTab('reports')}>Reports</button>}
+      <div className="emg-tabs" role="tablist" aria-label="Emergency sections">
+        <button type="button" role="tab" aria-selected={tab === 'queue'} className={`emg-tab ${tab === 'queue' ? 'active' : ''}`} onClick={() => setTab('queue')}>Queue &amp; Cases</button>
+        {canCreate && <button type="button" role="tab" aria-selected={tab === 'register'} className={`emg-tab ${tab === 'register' ? 'active' : ''}`} onClick={() => setTab('register')}>Quick Registration</button>}
+        {canReports && <button type="button" role="tab" aria-selected={tab === 'reports'} className={`emg-tab ${tab === 'reports' ? 'active' : ''}`} onClick={() => setTab('reports')}>Reports</button>}
       </div>
 
       {tab === 'queue' && (
@@ -342,16 +342,16 @@ export default function EmergencyPage() {
               value={filters.search}
               onChange={(e) => setFilters({ ...filters, search: e.target.value })}
             />
-            <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+            <select aria-label="Filter by status" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
               <option value="active">Active cases</option>
               <option value="">All statuses</option>
               {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
-            <select value={filters.priority} onChange={(e) => setFilters({ ...filters, priority: e.target.value })}>
+            <select aria-label="Filter by triage priority" value={filters.priority} onChange={(e) => setFilters({ ...filters, priority: e.target.value })}>
               <option value="">All priorities</option>
               {Object.entries(PRIORITY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
-            <select value={filters.category} onChange={(e) => setFilters({ ...filters, category: e.target.value })}>
+            <select aria-label="Filter by category" value={filters.category} onChange={(e) => setFilters({ ...filters, category: e.target.value })}>
               <option value="">All categories</option>
               {CATEGORIES.map((c) => <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>)}
             </select>

@@ -80,6 +80,11 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 - [x] Verified **200/200** backend tests across **50** files (`hmsP7`), including a real `mongodump` -> AES-256-GCM encrypt -> tamper check -> decrypt -> isolated `mongorestore` drill (`phase41f6.backup.test.js`), **13/13** frontend tests, `0` lint errors, production build, and Playwright + `@axe-core/playwright` (`0` critical/serious violations).
 - [ ] Operator: run `.\staging-module-indexes.ps1 -Module backup -Mode DryRun` then `-Mode Apply` on `careflow_hms_staging`. External S3/R2 storage & unattended cloud scheduler remain deferred until bucket provisioning.
 
+## Phase 44A — System Integration, Security Hardening & Pre-Commercial Acceptance — **COMPLETE**
+- [x] Verified **206/206** backend tests across **51** files (`hmsP7`), **13/13** frontend tests, `0` lint errors, production build, `0` prod `npm audit` vulnerabilities, and **10/10** Playwright + `@axe-core/playwright` scenarios (`0` critical/serious violations across desktop, tablet, and mobile).
+- [x] Fixed untrusted CORS `403` status, added `X-Request-Id` correlation, implemented backup stale-worker lease fencing, bundled SIL OFL-1.1 Noto Sans + Noto Sans Devanagari Unicode PDF export (`pdfkit` + `pdf-parse` verified), and fixed Emergency/Public accessibility violations.
+- [x] Published pre-commercial readiness matrix, launch blockers, security report, and acceptance checklist (`PHASE_44A_*.md`, `CAREFLOW_FINAL_PRECOMMERCIAL_ACCEPTANCE_CHECKLIST.md`).
+
 ## Phase 42 — External Go-Live Readiness (Externally Gated)
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.
 2. Complete Razorpay live merchant onboarding & live webhook verification when ready to exit Test Mode.

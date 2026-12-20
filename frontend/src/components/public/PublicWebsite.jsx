@@ -83,7 +83,7 @@ export default function PublicWebsite({ page = 'home' }) {
           </nav>
 
           <div className="pub-header-actions">
-            <button type="button" className="pub-lang-btn" onClick={toggleLanguage} aria-label="Switch language">
+            <button type="button" className="pub-lang-btn" onClick={toggleLanguage} title="Switch language">
               <Languages size={14} />
               <span>{lang === 'hi' ? 'EN' : 'हिन्दी'}</span>
             </button>

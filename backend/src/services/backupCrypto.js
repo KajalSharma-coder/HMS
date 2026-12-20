@@ -1,6 +1,13 @@
 const crypto = require('node:crypto')
+const fs = require('node:fs')
+const path = require('node:path')
 const zlib = require('node:zlib')
+const PDFDocument = require('pdfkit')
 const { createTextPdf } = require('../utils/pdf')
+
+const FONT_DIR = path.resolve(__dirname, '../../assets/fonts')
+const LATIN_FONT_PATH = path.join(FONT_DIR, 'NotoSans-Regular.ttf')
+const DEVA_FONT_PATH = path.join(FONT_DIR, 'NotoSansDevanagari-Regular.ttf')
 
 const ENC_MAGIC = Buffer.from('CFBK1') // Careflow Backup Format v1 (AES-256-GCM)
 const IV_BYTES = 12
@@ -237,20 +244,84 @@ function toSafeXlsx(rows, columns, sheetName = 'Export', summaryRow = null) {
   return buildZipArchive(entries)
 }
 
-function toSafePdf(title, rows, columns, summaryLines = []) {
-  const lines = [
-    `Generated: ${new Date().toISOString()} | Records: ${rows.length}`,
-    `Columns: ${columns.join(', ')}`,
-    '------------------------------------------------------------------------',
-    ...rows.slice(0, 250).map((row, idx) => `${idx + 1}. ${columns.map((c) => `${c}=${sanitizeSpreadsheetCell(row[c] ?? '')}`).join(' | ')}`),
-  ]
-  if (rows.length > 250) {
-    lines.push(`... (${rows.length - 250} additional records omitted in PDF summary; use CSV/XLSX/JSON for full rows)`)
+function splitScriptRuns(text) {
+  const str = String(text ?? '')
+  if (!str) return [{ text: '', deva: false }]
+  const runs = []
+  const re = /([\u0900-\u097F\u200C\u200D]+)|([^\u0900-\u097F\u200C\u200D]+)/g
+  let m
+  while ((m = re.exec(str)) !== null) {
+    runs.push({ text: m[0], deva: Boolean(m[1]) })
   }
-  if (summaryLines.length > 0) {
-    lines.push('------------------------------------------------------------------------', ...summaryLines)
+  return runs.length ? runs : [{ text: '', deva: false }]
+}
+
+function writeMixedLine(doc, text, opts = {}) {
+  const runs = splitScriptRuns(text)
+  runs.forEach((run, idx) => {
+    doc.font(run.deva ? 'NotoDeva' : 'NotoLatin')
+    const isLast = idx === runs.length - 1
+    const segOpts = idx === 0 ? { ...opts, continued: !isLast } : { continued: !isLast }
+    doc.text(run.text, segOpts)
+  })
+}
+
+async function toSafePdf(title, rows, columns, summaryLines = [], meta = {}) {
+  const hasFonts = fs.existsSync(LATIN_FONT_PATH) && fs.existsSync(DEVA_FONT_PATH)
+  if (!hasFonts) {
+    const fallbackLines = [
+      `Generated: ${new Date().toISOString()} | Records: ${rows.length}`,
+      `Columns: ${columns.join(', ')}`,
+      ...rows.slice(0, 250).map((row, idx) => `${idx + 1}. ${columns.map((c) => `${c}=${sanitizeSpreadsheetCell(row[c] ?? '')}`).join(' | ')}`),
+      ...summaryLines,
+    ]
+    return createTextPdf(title, fallbackLines)
   }
-  return createTextPdf(title, lines)
+
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true })
+    const chunks = []
+    doc.on('data', (c) => chunks.push(c))
+    doc.on('end', () => resolve(Buffer.concat(chunks)))
+    doc.on('error', reject)
+
+    doc.registerFont('NotoLatin', LATIN_FONT_PATH)
+    doc.registerFont('NotoDeva', DEVA_FONT_PATH)
+
+    doc.fontSize(15)
+    writeMixedLine(doc, title)
+    if (meta.hospitalName) {
+      doc.fontSize(10).fillColor('#0f5c64')
+      writeMixedLine(doc, meta.hospitalName)
+    }
+    if (meta.hospitalAddress) {
+      doc.fontSize(9).fillColor('#475569')
+      writeMixedLine(doc, meta.hospitalAddress)
+    }
+    doc.fontSize(9).fillColor('#334155')
+    writeMixedLine(doc, `Generated: ${new Date().toISOString()} | Records: ${rows.length}`)
+    writeMixedLine(doc, `Columns: ${columns.join(', ')}`)
+    doc.moveDown(0.5)
+
+    doc.fontSize(9).fillColor('#0f172a')
+    for (let idx = 0; idx < rows.length; idx += 1) {
+      const row = rows[idx]
+      const line = `${idx + 1}. ${columns.map((c) => `${c}: ${sanitizeSpreadsheetCell(row[c] ?? '')}`).join(' | ')}`
+      if (doc.y > doc.page.height - 70) doc.addPage()
+      writeMixedLine(doc, line, { width: doc.page.width - 80 })
+    }
+
+    if (summaryLines.length > 0) {
+      doc.moveDown(0.5)
+      if (doc.y > doc.page.height - 70) doc.addPage()
+      doc.fontSize(10).fillColor('#0f5c64')
+      for (const sLine of summaryLines) {
+        writeMixedLine(doc, sLine, { width: doc.page.width - 80 })
+      }
+    }
+
+    doc.end()
+  })
 }
 
 function getEncryptionStatus() {
