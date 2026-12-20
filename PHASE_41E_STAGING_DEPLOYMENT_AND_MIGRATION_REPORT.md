@@ -1,11 +1,11 @@
 # Phase 41E — Staging Deployment & Migration Report
 
-## Staging Baseline Before Phase 41E Push
+## Staging Verification (Phase 41E.1)
 
 - Render Staging URL: `https://hms-1ddd.onrender.com/`
-- Previous verified live commit: `994cbe06347268df5391646c6c17b76b527d7e32` (Phase 41D)
-- Health check: `GET /api/v1/health` -> `200 ok`
-- Readiness check: `GET /api/v1/health/ready` -> `200 ready` (`database: { connected: true, readyState: 1 }`)
+- **Verified live commit:** `f6948fa4ee5950831c5ce98b0f7b388ab4e69794` (Phase 41E)
+- `GET /api/v1/health`: `200 ok`
+- `GET /api/v1/health/ready`: `200 ready`, `database: { connected: true, readyState: 1 }`
 
 ## Pending Operator Cloud Migrations
 
@@ -39,3 +39,4 @@ Because cloud `autoIndex` is disabled in staging/production, the operator should
 - Razorpay Test Mode — preserved.
 - Meta WhatsApp / Gmail OAuth — kept inactive as configured.
 - Password-only routine patient login — preserved.
+

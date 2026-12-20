@@ -13,9 +13,9 @@ const NotificationPreference = require('../src/models/NotificationPreference')
 const PasswordResetToken = require('../src/models/PasswordResetToken')
 const { EmailQuotaUsage, reserveEmailQuota, getEmailQuotaSnapshot } = require('../src/models/EmailQuotaUsage')
 const { enqueueNotification, processOne } = require('../src/services/notifications')
+const { resolveTestTarget, verifyConnectedTestDatabase } = require('../src/config/testTarget')
 const { renderPublicHtmlDocument } = require('../src/services/publicHtml')
 
-const TEST_URI = process.env.HMS_TEST_MONGODB_URI || process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/careflow_hms_test_40b'
 let httpServer
 let baseUrl
 
@@ -41,11 +41,32 @@ async function apiReq(path, { method = 'GET', body = null, headers = {} } = {}) 
   return { status: res.status, text, json, headers: res.headers }
 }
 
+async function cleanup40bFixtures() {
+  const existing = await Hospital.find({ code: { $in: ['VERIF-40B', 'ISOL-40B'] } }).select('_id').lean()
+  const ids = existing.map((h) => h._id)
+  if (ids.length) {
+    await Promise.all([
+      Notification.deleteMany({ hospital: { $in: ids } }),
+      NotificationTemplate.deleteMany({ hospital: { $in: ids } }),
+      NotificationPreference.deleteMany({ hospital: { $in: ids } }),
+      PasswordResetToken.deleteMany({ hospital: { $in: ids } }),
+      Patient.deleteMany({ hospital: { $in: ids } }),
+      User.deleteMany({ hospital: { $in: ids } }),
+      Hospital.deleteMany({ _id: { $in: ids } }),
+    ])
+  }
+  await EmailQuotaUsage.deleteMany({})
+}
+
 test.before(async () => {
   process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-careflow-40b-2026-123456'
   process.env.RESEND_WEBHOOK_SECRET = 'whsec_' + Buffer.from('careflow-40b-webhook-secret-2026').toString('base64')
-  await mongoose.connect(TEST_URI)
-  await mongoose.connection.dropDatabase()
+  const target = resolveTestTarget()
+  if (mongoose.connection.readyState === 0) {
+    await mongoose.connect(target.uri)
+  }
+  await verifyConnectedTestDatabase(mongoose.connection, target)
+  await cleanup40bFixtures()
   await Promise.all([
     Hospital.init(),
     User.init(),
@@ -64,7 +85,9 @@ test.before(async () => {
 test.after(async () => {
   if (httpServer) await new Promise((resolve) => httpServer.close(resolve))
   if (mongoose.connection.readyState === 1) {
-    await mongoose.connection.dropDatabase()
+    await cleanup40bFixtures()
+  }
+  if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect()
   }
 })

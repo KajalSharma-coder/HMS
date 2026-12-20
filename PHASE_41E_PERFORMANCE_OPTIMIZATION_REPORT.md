@@ -17,6 +17,16 @@
 | `index-*.css` | `100.52 kB` | `20.22 kB` | `101.43 kB` | `20.55 kB` | +0.91 kB (design tokens, print, reduced-motion) |
 | `index.html` | `1.63 kB` | `0.68 kB` | `1.71 kB` | `0.69 kB` | Unchanged |
 
+### Accurate Initial Route vs. Total Application JS Size (`dist/index.html`)
+
+Entry-chunk splitting improves caching of `index-*.js`, **not** total initial bytes downloaded because `dist/index.html` still preloads both `i18n` and `vendor-charts`:
+
+- **Initial route JS (8 preloaded scripts in `dist/index.html`):** **`1,227.07 KiB`** raw / **`334.74 KiB`** gzip (`index`: `96.28 KiB`, `i18n`: `336.39 KiB`, `vendor-charts`: `438.58 KiB`, `vendor-react`: `198.36 KiB`, `vendor-misc`: `93.85 KiB`, `vendor-router`: `37.64 KiB`, `vendor-icons`: `25.20 KiB`, `rolldown-runtime`: `0.76 KiB`).
+- **Total JS across all 32 chunks:** **`1,865.67 KiB`** raw / **`484.28 KiB`** gzip.
+- **Initial CSS:** `99.05 KiB` raw / `19.88 KiB` gzip (Total CSS across 11 files: `170.15 KiB` raw / `36.78 KiB` gzip).
+
+> **Note on Bounded Report Queries (`operationsReports.js`):** Queries in `/analytics` and `/reports/financial` are bounded to `5,000`–`10,000` documents per collection for memory safety. For hospitals exceeding 10,000 records in a single selected date range, JavaScript `.reduce()` totals would reflect only the returned cap. Moving those totals to MongoDB `$group` aggregation pipelines is recommended for exact unbounded financial totals at high scale.
+
 ## 2. Backend Database Indexes & Query Bounds (`CF-AUDIT-034`)
 
 Added missing compound indexes to prevent full collection scans on tenant-scoped list, dashboard, and report queries:
@@ -42,3 +52,4 @@ Added explicit query bounds to prevent unbounded in-memory scans:
 - `backend/test/phase41e.optimization.test.js`: **2/2 passed** (`CF-AUDIT-034` and `CF-AUDIT-035`).
 - `npm.cmd run build`: **0 errors** (4.78s).
 - `npm.cmd run lint`: **0 errors, 52 warnings**.
+

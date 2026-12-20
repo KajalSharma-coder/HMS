@@ -7,7 +7,7 @@
 const path = require('node:path')
 require('dotenv').config({ path: path.resolve(__dirname, '../../../.env'), quiet: true })
 const mongoose = require('mongoose')
-const { connectDb } = require('../config/db')
+const { connectDatabase } = require('../config/db')
 const BrandingAsset = require('../models/BrandingAsset')
 const Hospital = require('../models/Hospital')
 const Doctor = require('../models/Doctor')
@@ -43,7 +43,7 @@ async function findOrphanBrandingAssets() {
 
 async function main() {
   const apply = process.argv.includes('--apply')
-  await connectDb()
+  await connectDatabase(undefined, { allowOffline: false, recordDiagnostics: false })
   const report = await findOrphanBrandingAssets()
   console.log(JSON.stringify({
     mode: apply ? 'apply' : 'dry_run',

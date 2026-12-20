@@ -17,9 +17,9 @@ const {
   getDocumentDeliveryStatus,
   resendDocumentNotification,
 } = require('../src/services/whatsappDocumentService')
+const { resolveTestTarget, verifyConnectedTestDatabase } = require('../src/config/testTarget')
 const { deliverAnnouncement } = require('../src/services/announcements')
 
-const TEST_URI = process.env.HMS_TEST_MONGODB_URI || process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/careflow_hms_test_whatsapp'
 let httpServer
 let baseUrl
 
@@ -27,6 +27,7 @@ async function apiReq(path, { method = 'GET', body = null, headers = {} } = {}) 
   const res = await fetch(`${baseUrl}${path}`, {
     method,
     headers: {
+      Origin: 'http://localhost:5173',
       ...(body && typeof body === 'object' ? { 'Content-Type': 'application/json' } : {}),
       ...headers,
     },
@@ -45,12 +46,31 @@ async function authHeaders(email, password) {
   return { Cookie: cookie.split(';')[0] }
 }
 
+async function cleanupWhatsappFixtures() {
+  const existing = await Hospital.find({ code: { $in: ['WA-HOSP-A', 'WA-HOSP-B', 'WA-TEST-A', 'WA-TEST-B'] } }).select('_id').lean()
+  const ids = existing.map((h) => h._id)
+  if (ids.length) {
+    await Promise.all([
+      Notification.deleteMany({ hospital: { $in: ids } }),
+      NotificationPreference.deleteMany({ hospital: { $in: ids } }),
+      Announcement.deleteMany({ hospital: { $in: ids } }),
+      Patient.deleteMany({ hospital: { $in: ids } }),
+      User.deleteMany({ hospital: { $in: ids } }),
+      Hospital.deleteMany({ _id: { $in: ids } }),
+    ])
+  }
+}
+
 test.before(async () => {
   process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-careflow-whatsapp-2026-123456'
   process.env.META_APP_SECRET = 'test-meta-app-secret-2026'
   process.env.META_WEBHOOK_VERIFY_TOKEN = 'test-verify-token-2026'
-  await mongoose.connect(TEST_URI)
-  await mongoose.connection.dropDatabase()
+  const target = resolveTestTarget()
+  if (mongoose.connection.readyState === 0) {
+    await mongoose.connect(target.uri)
+  }
+  await verifyConnectedTestDatabase(mongoose.connection, target)
+  await cleanupWhatsappFixtures()
   await Promise.all([
     Hospital.init(),
     User.init(),
@@ -68,7 +88,9 @@ test.before(async () => {
 test.after(async () => {
   if (httpServer) await new Promise((resolve) => httpServer.close(resolve))
   if (mongoose.connection.readyState === 1) {
-    await mongoose.connection.dropDatabase()
+    await cleanupWhatsappFixtures()
+  }
+  if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect()
   }
 })
