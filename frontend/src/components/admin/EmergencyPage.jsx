@@ -302,7 +302,7 @@ export default function EmergencyPage() {
     <div className="emg-page">
       <div className="emg-header">
         <div>
-          <h2>Emergency &amp; Casualty</h2>
+          <h1>Emergency &amp; Casualty</h1>
           <p>Rapid registration, clinician-led triage, observation beds, IPD conversion, and restricted MLC documentation.</p>
         </div>
         <div className="emg-actions">
@@ -368,7 +368,7 @@ export default function EmergencyPage() {
                   <th>Status</th>
                   <th>Bed / Doctor</th>
                   <th>Wait (min)</th>
-                  <th />
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>

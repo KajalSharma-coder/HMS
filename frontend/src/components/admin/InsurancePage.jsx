@@ -74,7 +74,7 @@ export default function InsurancePage() {
     <div className="emg-page">
       <div className="emg-header">
         <div>
-          <h2><ShieldCheck size={18} style={{ verticalAlign: 'text-bottom' }} /> Insurance &amp; TPA</h2>
+          <h1><ShieldCheck size={18} style={{ verticalAlign: 'text-bottom' }} /> Insurance &amp; TPA</h1>
           <p>Payer masters, policy verification, cashless pre-authorization, claims lifecycle, settlements, and receivables.</p>
         </div>
         <div className="emg-actions">

@@ -85,6 +85,11 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 - [x] Fixed untrusted CORS `403` status, added `X-Request-Id` correlation, implemented backup stale-worker lease fencing, bundled SIL OFL-1.1 Noto Sans + Noto Sans Devanagari Unicode PDF export (`pdfkit` + `pdf-parse` verified), and fixed Emergency/Public accessibility violations.
 - [x] Published pre-commercial readiness matrix, launch blockers, security report, and acceptance checklist (`PHASE_44A_*.md`, `CAREFLOW_FINAL_PRECOMMERCIAL_ACCEPTANCE_CHECKLIST.md`).
 
+## Phase 44B.0 — Final Zero-Cost Acceptance & Launch Preparation — **COMPLETE**
+- [x] Verified **209/209** backend tests across **52** files (`hmsP7`), **13/13** frontend tests, `0` lint errors, production build (`5.26s`), `0` prod `npm audit` vulnerabilities, and **10/10** Playwright + `@axe-core/playwright` scenarios (**0** critical/serious violations, **9/10** zero total violations, **0** tablet/mobile overflow) + visual Devanagari PDF rendering.
+- [x] Hardened `.cfbk` backup archive filenames with per-lease fence IDs (`${backupId}.${fenceId}.archive.gz.cfbk`), fixed heading-order/h1/table-header accessibility across public & admin modules, created `scripts/check-prod-config.mjs` (`npm run config:check`), and closed OPD+Emergency+Pharmacy+Portal E2E & CSRF-vs-CORS separation tests (`phase44b0.integration.test.js`).
+- [x] Published `PHASE_44B0_ZERO_COST_ACCEPTANCE_REPORT.md`, `CAREFLOW_PRODUCTION_DEPLOYMENT_RUNBOOK.md`, `CAREFLOW_ENVIRONMENT_CONFIGURATION_CHECKLIST.md`, `CAREFLOW_INFRASTRUCTURE_REQUIREMENTS.md`, `CAREFLOW_COMMERCIAL_LAUNCH_GO_NO_GO_MATRIX.md`, `CAREFLOW_SYNTHETIC_DEMONSTRATION_GUIDE.md`, and `CAREFLOW_OPERATOR_FINAL_ACTION_CHECKLIST.md`.
+
 ## Phase 42 — External Go-Live Readiness (Externally Gated)
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.
 2. Complete Razorpay live merchant onboarding & live webhook verification when ready to exit Test Mode.

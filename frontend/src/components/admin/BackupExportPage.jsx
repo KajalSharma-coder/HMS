@@ -54,7 +54,7 @@ export default function BackupExportPage() {
     <div className="emg-page">
       <div className="emg-header">
         <div>
-          <h2><Database size={18} style={{ verticalAlign: 'text-bottom' }} /> {isSuper ? 'Backup & Disaster Recovery' : 'Data Exports'}</h2>
+          <h1><Database size={18} style={{ verticalAlign: 'text-bottom' }} /> {isSuper ? 'Backup & Disaster Recovery' : 'Data Exports'}</h1>
           <p>{isSuper ? 'Platform-level backup tracking, encryption/storage readiness, and controlled restore requests.' : 'Tenant-scoped logical exports in CSV and JSON (secrets & credentials excluded).'}</p>
         </div>
         <div className="emg-actions">
@@ -103,7 +103,7 @@ export default function BackupExportPage() {
         <div className="emg-grid-2">
           <div className="emg-table-wrap">
             <table className="emg-table">
-              <thead><tr><th>Export ID</th><th>Dataset</th><th>Format</th><th>Records</th><th>Status</th><th /></tr></thead>
+              <thead><tr><th>Export ID</th><th>Dataset</th><th>Format</th><th>Records</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody>
                 {exportsList.length === 0 ? <tr><td colSpan={6}>No exports generated yet.</td></tr> : exportsList.map((ex) => (
                   <tr key={ex._id}>

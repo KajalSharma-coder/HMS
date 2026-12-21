@@ -94,7 +94,7 @@ export default function BloodBankPage() {
     <div className="emg-page">
       <div className="emg-header">
         <div>
-          <h2><Droplets size={18} style={{ verticalAlign: 'text-bottom' }} /> Blood Bank &amp; Transfusion</h2>
+          <h1><Droplets size={18} style={{ verticalAlign: 'text-bottom' }} /> Blood Bank &amp; Transfusion</h1>
           <p>Unit-level inventory, donor eligibility, screening quarantine, crossmatch documentation, recalls, and transfusion records.</p>
         </div>
         <div className="emg-actions">

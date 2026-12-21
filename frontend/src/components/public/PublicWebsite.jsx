@@ -127,7 +127,7 @@ export default function PublicWebsite({ page = 'home' }) {
             </p>
           </div>
           <div>
-            <h4>{lang === 'hi' ? 'प्लेटफॉर्म' : 'Platform'}</h4>
+            <h3>{lang === 'hi' ? 'प्लेटफॉर्म' : 'Platform'}</h3>
             <ul className="pub-footer-links">
               <li><Link to="/">{nav.home}</Link></li>
               <li><Link to="/services">{nav.services}</Link></li>
@@ -136,7 +136,7 @@ export default function PublicWebsite({ page = 'home' }) {
             </ul>
           </div>
           <div>
-            <h4>{lang === 'hi' ? 'पहुंच और सहायता' : 'Access & Support'}</h4>
+            <h3>{lang === 'hi' ? 'पहुंच और सहायता' : 'Access & Support'}</h3>
             <ul className="pub-footer-links">
               <li><Link to="/login">{nav.login}</Link></li>
               <li><Link to="/#portal-access">{lang === 'hi' ? 'QR पेशेंट पोर्टल' : 'QR Patient Portal'}</Link></li>
@@ -145,7 +145,7 @@ export default function PublicWebsite({ page = 'home' }) {
             </ul>
           </div>
           <div>
-            <h4>{lang === 'hi' ? 'कानूनी और नीतियां' : 'Legal & Identity'}</h4>
+            <h3>{lang === 'hi' ? 'कानूनी और नीतियां' : 'Legal & Identity'}</h3>
             <ul className="pub-footer-links">
               <li><Link to="/privacy-policy">{nav.privacy}</Link></li>
               <li><Link to="/terms-of-service">{nav.terms}</Link></li>

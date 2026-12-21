@@ -225,7 +225,7 @@ export default function RadiologyPage() {
     <div className="emg-page">
       <div className="emg-header">
         <div>
-          <h2>Radiology &amp; Imaging</h2>
+          <h1>Radiology &amp; Imaging</h1>
           <p>Imaging service catalog, equipment scheduling, technician worklist, radiologist reporting, and secure private storage.</p>
         </div>
         <div className="emg-actions">
@@ -268,7 +268,7 @@ export default function RadiologyPage() {
           </div>
           <div className="emg-table-wrap">
             <table className="emg-table">
-              <thead><tr><th>Request #</th><th>Patient</th><th>Examination</th><th>Source</th><th>Priority</th><th>Status</th><th /></tr></thead>
+              <thead><tr><th>Request #</th><th>Patient</th><th>Examination</th><th>Source</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody>
                 {loading ? <tr><td colSpan={7}>Loading radiology requests...</td></tr> : requests.length === 0 ? <tr><td colSpan={7}>No radiology requests found.</td></tr> : requests.map((r) => (
                   <tr key={r._id}>

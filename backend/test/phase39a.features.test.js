@@ -130,7 +130,7 @@ test('Phase 39A: clinical classification, payment modes, password reset, portal 
     assert.equal(patData.allergyStatus, 'none_known')
     assert.equal(patData.clinicalHistory.length, 1)
 
-    const todayStr = new Date().toISOString().slice(0, 10)
+    const todayStr = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10)
     const aptRes = await fetch(`${base}/appointments`, {
       method: 'POST',
       headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: recepCookie },

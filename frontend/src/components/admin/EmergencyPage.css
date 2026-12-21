@@ -12,6 +12,7 @@
   gap: 12px;
 }
 
+.emg-header h1,
 .emg-header h2 {
   margin: 0;
   font-size: 20px;

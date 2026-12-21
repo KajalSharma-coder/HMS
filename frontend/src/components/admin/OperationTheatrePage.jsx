@@ -158,7 +158,7 @@ export default function OperationTheatrePage() {
     <div className="emg-page">
       <div className="emg-header">
         <div>
-          <h2>Operation Theatre</h2>
+          <h1>Operation Theatre</h1>
           <p>Surgical scheduling, team assignment, pre-op assessment, safety checklists, anaesthesia, recovery, and billing.</p>
         </div>
         <div className="emg-actions">
@@ -206,7 +206,7 @@ export default function OperationTheatrePage() {
           </div>
           <div className="emg-table-wrap">
             <table className="emg-table">
-              <thead><tr><th>Case #</th><th>Patient</th><th>Procedure</th><th>Theatre</th><th>Urgency</th><th>Status</th><th /></tr></thead>
+              <thead><tr><th>Case #</th><th>Patient</th><th>Procedure</th><th>Theatre</th><th>Urgency</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody>
                 {loading ? <tr><td colSpan={7}>Loading surgery cases...</td></tr> : cases.length === 0 ? <tr><td colSpan={7}>No surgery cases found.</td></tr> : cases.map((sc) => (
                   <tr key={sc._id}>

@@ -67,7 +67,8 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
 
   // Atomic claim supporting both 'requested' and stale-worker recovery ('running' with expired lockUntil)
   const lockUntil = new Date(now.getTime() + lockTtlMs)
-  const fencedOwner = `${workerId}:${crypto.randomUUID()}`
+  const fenceId = crypto.randomUUID().slice(0, 8)
+  const fencedOwner = `${workerId}:${fenceId}`
   const job = await BackupJob.findOneAndUpdate(
     {
       _id: existing._id,
@@ -96,8 +97,8 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
   const safeDir = path.resolve(backupDir)
   fs.mkdirSync(safeDir, { recursive: true })
 
-  const tempPlain = path.join(os.tmpdir(), `cf_bkp_${job.backupId}_${Date.now()}.archive.gz`)
-  const encFileName = `${job.backupId}.archive.gz.cfbk`
+  const tempPlain = path.join(os.tmpdir(), `cf_bkp_${job.backupId}_${fenceId}_${Date.now()}.archive.gz`)
+  const encFileName = `${job.backupId}.${fenceId}.archive.gz.cfbk`
   const encPath = path.resolve(safeDir, encFileName)
 
   let conn = null
