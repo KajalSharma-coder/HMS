@@ -118,7 +118,10 @@ describe('Phase 44B.0 — End-to-End Integration, Archive Fencing & CSRF Separat
 
     superUser = await User.create({ name: 'SA 44B0', email: `sa-44b0-${suffix}@example.test`, password: 'Password@12345', role: 'super_admin', isActive: true })
     adminUser = await User.create({ name: 'HA 44B0', email: `ha-44b0-${suffix}@example.test`, password: 'Password@12345', role: 'hospital_admin', hospital: hospital._id, isActive: true })
-    docUser = await User.create({ name: 'Dr 44B0', email: `doc-44b0-${suffix}@example.test`, password: 'Password@12345', role: 'doctor', hospital: hospital._id, department: dept._id, isActive: true })
+    docUser = await User.create({
+      name: 'Dr 44B0', email: `doc-44b0-${suffix}@example.test`, password: 'Password@12345', role: 'doctor', hospital: hospital._id, department: dept._id, isActive: true,
+      permissionOverrides: { allow: ['emergency:view', 'emergency:clinical'] },
+    })
     receptUser = await User.create({ name: 'Rec 44B0', email: `rec-44b0-${suffix}@example.test`, password: 'Password@12345', role: 'receptionist', hospital: hospital._id, isActive: true })
 
     doctor = await Doctor.create({

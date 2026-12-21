@@ -64,7 +64,10 @@ before(async () => {
   deptA = await Department.create({ hospital: hospA._id, name: 'Emergency', slug: `emg-${suffix.toLowerCase()}`, isActive: true })
 
   const pwd = '$2a$12$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234'
-  docUser = await User.create({ hospital: hospA._id, name: 'Dr. Emergency', email: `doc-emg-${suffix}@test.local`, password: pwd, role: 'doctor', employeeId: `ED-${suffix}`, isActive: true })
+  docUser = await User.create({
+    hospital: hospA._id, name: 'Dr. Emergency', email: `doc-emg-${suffix}@test.local`, password: pwd, role: 'doctor', employeeId: `ED-${suffix}`, isActive: true,
+    permissionOverrides: { allow: ['emergency:view', 'emergency:create', 'emergency:triage', 'emergency:clinical', 'emergency:beds', 'emergency:dispose', 'emergency:mlc', 'emergency:reports'] },
+  })
   recepUser = await User.create({ hospital: hospA._id, name: 'Reception EMG', email: `rec-emg-${suffix}@test.local`, password: pwd, role: 'receptionist', employeeId: `ER-${suffix}`, isActive: true })
   otherAdminUser = await User.create({ hospital: hospB._id, name: 'Other Admin', email: `oadm-emg-${suffix}@test.local`, password: pwd, role: 'hospital_admin', employeeId: `EO-${suffix}`, isActive: true })
 

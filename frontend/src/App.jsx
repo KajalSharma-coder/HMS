@@ -431,11 +431,26 @@ function Dashboard() {
 
   const navItems = useMemo(() => {
     if (isSuperAdmin) return SUPER_ADMIN_NAV
+    const isDoctor = user?.role === 'doctor'
+    const DOCTOR_EXCLUDED_IDS = new Set(['Nursing', 'Insurance', 'Inventory', 'Accounts', 'Doctors & Staff', 'HR & Duty Roster', 'BackupExport'])
+    const DOCTOR_LABELS = {
+      Patients: 'My Patients',
+      Laboratory: 'Laboratory Reports',
+      Radiology: 'Radiology Reports',
+      BloodBank: 'Blood Bank Requests',
+      Pharmacy: 'Prescriptions',
+    }
     return HOSPITAL_NAV.map((item) => {
-      if (user?.role === 'doctor' && item.id === 'Nursing') return null
+      if (isDoctor && DOCTOR_EXCLUDED_IDS.has(item.id)) return null
+      if (isDoctor && item.id === 'Pharmacy') {
+        const rxTab = item.tabs?.find((tab) => tab.id === 'Prescriptions')
+        if (!rxTab || !hasPerm(user, rxTab.permission) || !isModuleEnabled(user, rxTab.moduleKey)) return null
+        return { ...item, label: DOCTOR_LABELS.Pharmacy, tabs: [rxTab] }
+      }
       if (!item.tabs) {
         const visible = item.permissions.some((p) => hasPerm(user, p)) && isModuleEnabled(user, item.moduleKey)
-        return visible ? item : null
+        if (!visible) return null
+        return isDoctor && DOCTOR_LABELS[item.id] ? { ...item, label: DOCTOR_LABELS[item.id] } : item
       }
       const allowedTabs = item.tabs.filter((tab) => {
         if (tab.adminOnly && !['super_admin', 'hospital_admin'].includes(user?.role)) return false
@@ -443,7 +458,7 @@ function Dashboard() {
         return hasPerm(user, tab.permission) && isModuleEnabled(user, tab.moduleKey)
       })
       if (!allowedTabs.length) return null
-      return { ...item, tabs: allowedTabs }
+      return { ...item, ...(isDoctor && DOCTOR_LABELS[item.id] ? { label: DOCTOR_LABELS[item.id] } : {}), tabs: allowedTabs }
     }).filter(Boolean)
   }, [isSuperAdmin, user])
 

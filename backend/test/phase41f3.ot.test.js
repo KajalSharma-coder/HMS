@@ -59,7 +59,10 @@ before(async () => {
   adminB = await User.create({ name: 'OT Admin B', email: `otb-adm-${tag}@test.local`, password: 'StrongPassword123!', role: 'hospital_admin', hospital: hospB._id, isActive: true })
 
   const anaesRole = await CustomRole.create({ hospital: hospA._id, name: `Anaes ${tag}`, key: `anaes_${tag.toLowerCase()}`, permissions: ['dashboard:view', 'ot:view', 'ot:assessment', 'ot:anaesthesia'], createdBy: adminA._id, updatedBy: adminA._id })
-  surgeonA = await User.create({ name: 'Dr Surgeon', email: `ota-surg-${tag}@test.local`, password: 'StrongPassword123!', role: 'doctor', hospital: hospA._id, isActive: true })
+  surgeonA = await User.create({
+    name: 'Dr Surgeon', email: `ota-surg-${tag}@test.local`, password: 'StrongPassword123!', role: 'doctor', hospital: hospA._id, isActive: true,
+    permissionOverrides: { allow: ['ot:view', 'ot:create', 'ot:assessment', 'ot:consent', 'ot:clinical', 'ot:recovery', 'ot:reports'] },
+  })
   anaesA = await User.create({ name: 'Dr Anaes', email: `ota-anaes-${tag}@test.local`, password: 'StrongPassword123!', role: 'doctor', customRole: anaesRole._id, hospital: hospA._id, isActive: true })
   nurseA = await User.create({ name: 'OT Nurse', email: `ota-nrs-${tag}@test.local`, password: 'StrongPassword123!', role: 'nursing_staff', hospital: hospA._id, isActive: true })
   recepA = await User.create({ name: 'OT Recep', email: `ota-rcp-${tag}@test.local`, password: 'StrongPassword123!', role: 'receptionist', hospital: hospA._id, isActive: true })

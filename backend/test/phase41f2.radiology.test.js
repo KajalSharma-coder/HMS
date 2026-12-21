@@ -61,7 +61,10 @@ before(async () => {
 
   const pwd = '$2a$12$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234'
   const adminA = await User.create({ hospital: hospA._id, name: 'Rad Admin', email: `rad-adm-${s}@test.local`, password: pwd, role: 'hospital_admin', employeeId: `RA-${s}`, isActive: true })
-  const docA = await User.create({ hospital: hospA._id, name: 'Dr. Radiologist', email: `rad-doc-${s}@test.local`, password: pwd, role: 'doctor', employeeId: `RD-${s}`, isActive: true })
+  const docA = await User.create({
+    hospital: hospA._id, name: 'Dr. Radiologist', email: `rad-doc-${s}@test.local`, password: pwd, role: 'doctor', employeeId: `RD-${s}`, isActive: true,
+    permissionOverrides: { allow: ['radiology:report', 'radiology:verify', 'radiology:amend'] },
+  })
   const techA = await User.create({ hospital: hospA._id, name: 'Rad Tech', email: `rad-tech-${s}@test.local`, password: pwd, role: 'lab_staff', employeeId: `RT-${s}`, isActive: true })
   const otherAdmin = await User.create({ hospital: hospB._id, name: 'Other Admin', email: `rad-oadm-${s}@test.local`, password: pwd, role: 'hospital_admin', employeeId: `RO-${s}`, isActive: true })
 
