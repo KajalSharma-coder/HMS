@@ -37,6 +37,7 @@ function parseArgs(argv) {
     revoke: args.has('--revoke'),
     dryRun: !args.has('--apply') && !args.has('--revoke'),
     allowCloud: args.has('--allow-cloud'),
+    enableDemoPayment: args.has('--enable-demo-payment'),
     slug: getVal('--slug') || DEFAULT_STAGING_SLUG,
   }
 }
@@ -112,6 +113,20 @@ async function run() {
     }
 
     // --apply: Idempotently create or refresh the isolated synthetic review patient & ₹100 unpaid booking
+    if (opts.enableDemoPayment) {
+      if (hospital.code !== 'CAREFLOW-DEMO' && hospital.publicSlug !== opts.slug) {
+        throw new Error('SAFETY ABORT: --enable-demo-payment may only target CAREFLOW-DEMO.')
+      }
+      hospital.settings = hospital.settings || {}
+      hospital.settings.payment = {
+        ...(hospital.settings.payment?.toObject?.() || hospital.settings.payment || {}),
+        enabled: true,
+        mode: 'test',
+        currency: 'INR',
+      }
+      await hospital.save()
+    }
+
     const generatedPassword = `RzpRev!${crypto.randomBytes(9).toString('base64url')}9`
     const passwordHash = await bcrypt.hash(generatedPassword, 12)
 
