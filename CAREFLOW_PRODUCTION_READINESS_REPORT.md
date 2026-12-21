@@ -35,7 +35,7 @@ Careflow HMS has a strong architectural foundation (multi-tenant MongoDB isolati
    - Discharge `requireBillingClearance` ignored.
 3. **External & Infrastructure Blockers:**
    - **Meta WhatsApp:** Externally blocked awaiting Meta Business verification & template approval.
-   - **Razorpay:** Currently in Test Mode; live merchant onboarding & live webhook testing pending.
+   - **Razorpay (Phase 43 Implemented):** Dual Test/Live gateway architecture, `rzp_test_`/`rzp_live_` key-prefix validation, environment isolation (Live Mode blocked on staging/dev/test), multi-tenant merchant routing (`linked_account_route` / `direct_merchant`), fee/settlement tracking, and 7-event HMAC webhook verification are implemented and verified (**28/28** targeted/affected backend tests, **216/216** total across 53 files). Staging remains strictly in Test Mode; production Live Mode activation is operator-gated (`RAZORPAY_LIVE_ENABLED=true`, live keys, live webhook secret, and per-hospital `liveApproved` + `merchantAccountId`).
    - **Render Free Tier:** Sleeps after 15 min inactivity; production requires an always-on worker/instance for reliable background notifications and reminders.
    - **Dedicated Test MongoDB (`HMS_TEST_MONGODB_URI`):** Full backend regression suite (`npm test --workspace=backend`) requires isolated replica-set test credentials.
    - **External Backup Object Storage (S3/R2) & Unattended Scheduler:** Deferred by operator; Phase 41F.6/44A backup/DR control plane, lease-fenced worker recovery, AES-256-GCM archive encryption (`CFBK1`), Unicode Devanagari/INR PDF & XLSX/CSV/JSON exports, and `staging-backup-drill.ps1` local restore drill are verified, while `BackupSchedule.enabled` remains `false` until private bucket credentials are provisioned.

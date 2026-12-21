@@ -90,6 +90,13 @@ This roadmap sequences the verified fixes from **Phase 41A** into concrete, test
 - [x] Hardened `.cfbk` backup archive filenames with per-lease fence IDs (`${backupId}.${fenceId}.archive.gz.cfbk`), fixed heading-order/h1/table-header accessibility across public & admin modules, created `scripts/check-prod-config.mjs` (`npm run config:check`), and closed OPD+Emergency+Pharmacy+Portal E2E & CSRF-vs-CORS separation tests (`phase44b0.integration.test.js`).
 - [x] Published `PHASE_44B0_ZERO_COST_ACCEPTANCE_REPORT.md`, `CAREFLOW_PRODUCTION_DEPLOYMENT_RUNBOOK.md`, `CAREFLOW_ENVIRONMENT_CONFIGURATION_CHECKLIST.md`, `CAREFLOW_INFRASTRUCTURE_REQUIREMENTS.md`, `CAREFLOW_COMMERCIAL_LAUNCH_GO_NO_GO_MATRIX.md`, `CAREFLOW_SYNTHETIC_DEMONSTRATION_GUIDE.md`, and `CAREFLOW_OPERATOR_FINAL_ACTION_CHECKLIST.md`.
 
+## Phase 43 — Razorpay Live Payment Integration & Production Readiness — **READY FOR PRODUCTION ACTIVATION (STAGING IN TEST MODE)**
+- [x] Implemented environment-isolated `resolveGatewayConfig` / `isLiveEnvironmentAllowed` (`backend/src/services/payments.js`), separate test/live credentials & webhook secrets, `rzp_test_`/`rzp_live_` prefix validation, and `RAZORPAY_LIVE_ENABLED=true` gate.
+- [x] Added multi-tenant merchant & settlement tracking (`Hospital.settings.payment`: `liveApproved`, `merchantAccountId`, `merchantName`, `settlementMode`, `platformFeePercent`; `Payment`: `gatewayMode`, `gatewayFeePaise`, `gatewayTaxPaise`, `netSettlementPaise`, `settlementStatus`, `settlementId`, `settledAt`; `PaymentWebhookEvent`: `gatewayMode`, `hospital`, `merchantAccountId`, `paymentId`).
+- [x] Updated `accounts.js` (`GET/PUT /settings`, `/orders`, `/verify`, `submitRefundToGateway`, `POST /webhook` handling all 7 Razorpay events), `PaymentSettingsPage.jsx`, `PatientPortal.jsx` (Test Mode indicator), and `scripts/check-prod-config.mjs`.
+- [x] Verified **28/28** targeted & affected backend tests (`payments.unit.test.js`, `phase43.razorpayLive.test.js`, `phase5.test.js`, `clinicalWorkflow.test.js`, `phase21.pharmacy.test.js`, `phase41d.reliability.test.js`), **13/13** frontend tests, `0` lint errors, production build (`4.61s`), and **0** `npm audit --omit=dev` vulnerabilities.
+- [ ] External (operator-gated for `careflow_hms_prod`): set `RAZORPAY_LIVE_ENABLED=true`, `RAZORPAY_LIVE_KEY_ID`, `RAZORPAY_LIVE_KEY_SECRET`, `RAZORPAY_LIVE_WEBHOOK_SECRET`, and configure per-hospital `liveApproved` + `merchantAccountId` via Super Admin.
+
 ## Phase 42 — External Go-Live Readiness (Externally Gated)
 1. Complete Meta Business verification & Utility template approval, then test live WhatsApp delivery.
 2. Complete Razorpay live merchant onboarding & live webhook verification when ready to exit Test Mode.

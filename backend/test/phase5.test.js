@@ -150,7 +150,8 @@ describe('Phase 5 payment, invoice and refund flow', { concurrency: 1 }, () => {
     const reconciliation = await req('/accounts/reconciliation'); assert.equal((await reconciliation.json()).data.status, 'reconciled')
     const payment = await Payment.findOne({ hospital: hospital._id }); assert.equal((await req(`/accounts/transactions/${payment.paymentId}`)).status, 200)
     assert.equal((await req('/accounts/settings')).status, 200)
-    const saved = await req('/accounts/settings', 'PUT', { enabled: true, hospitalId: hospital._id, invoicePrefix: 'TST', refundApprovalRequired: true, admissionAdvance: { type: 'percentage', value: 20 }, mode: 'live' }); assert.equal(saved.status, 200); assert.equal((await saved.json()).data.payment.mode, 'test')
+    const blockedLive = await req('/accounts/settings', 'PUT', { enabled: true, hospitalId: hospital._id, invoicePrefix: 'TST', refundApprovalRequired: true, admissionAdvance: { type: 'percentage', value: 20 }, mode: 'live' }); assert.equal(blockedLive.status, 403)
+    const saved = await req('/accounts/settings', 'PUT', { enabled: true, hospitalId: hospital._id, invoicePrefix: 'TST', refundApprovalRequired: true, admissionAdvance: { type: 'percentage', value: 20 }, mode: 'test' }); assert.equal(saved.status, 200); assert.equal((await saved.json()).data.payment.mode, 'test')
     const otherHospital = new mongoose.Types.ObjectId().toString(); const scoped = await req(`/accounts/transactions?hospitalId=${otherHospital}`); assert.equal((await scoped.json()).data.transactions.length, 2)
   })
   test('ledger corrections are permissioned, tenant scoped, reasoned, immutable, and audited', async () => {

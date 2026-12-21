@@ -32,7 +32,12 @@ const publicUrl = String(process.env.PUBLIC_PORTAL_BASE_URL || process.env.APP_B
 const s3Bucket = String(process.env.RADIOLOGY_S3_BUCKET || process.env.BACKUP_S3_BUCKET || '').trim()
 const backupKeyCheck = checkKey32(process.env.BACKUP_ENCRYPTION_KEY)
 const waTokenPresent = Boolean(String(process.env.META_WHATSAPP_ACCESS_TOKEN || '').trim())
-const razorpayKeyId = String(process.env.RAZORPAY_KEY_ID || '').trim()
+const razorpayMode = String(process.env.RAZORPAY_MODE || 'test').trim().toLowerCase()
+const razorpayLiveEnabled = String(process.env.RAZORPAY_LIVE_ENABLED || 'false').trim().toLowerCase() === 'true'
+const razorpayTestKeyId = String(process.env.RAZORPAY_TEST_KEY_ID || (razorpayMode === 'test' ? process.env.RAZORPAY_KEY_ID : '') || '').trim()
+const razorpayLiveKeyId = String(process.env.RAZORPAY_LIVE_KEY_ID || (razorpayMode === 'live' ? process.env.RAZORPAY_KEY_ID : '') || '').trim()
+const razorpayLiveSecretPresent = Boolean(String(process.env.RAZORPAY_LIVE_KEY_SECRET || (razorpayMode === 'live' ? process.env.RAZORPAY_KEY_SECRET : '') || '').trim())
+const razorpayLiveWebhookPresent = Boolean(String(process.env.RAZORPAY_LIVE_WEBHOOK_SECRET || (razorpayMode === 'live' ? process.env.RAZORPAY_WEBHOOK_SECRET : '') || '').trim())
 
 const checks = [
   {
@@ -98,16 +103,18 @@ const checks = [
   },
   {
     area: 'Payment Gateway Mode (Razorpay)',
-    status: !razorpayKeyId
-      ? 'MISSING'
-      : razorpayKeyId.startsWith('rzp_live_')
-        ? 'CONFIGURED_UNVERIFIED'
-        : 'INTENTIONALLY_DISABLED',
-    detail: !razorpayKeyId
-      ? 'RAZORPAY_KEY_ID not set'
-      : razorpayKeyId.startsWith('rzp_live_')
-        ? 'Live mode prefix detected (verify live webhook & settlement)'
-        : 'Razorpay Test Mode active (rzp_test_*)',
+    status: razorpayLiveEnabled
+      ? (deployEnv === 'production' && razorpayLiveKeyId.startsWith('rzp_live_') && razorpayLiveSecretPresent && razorpayLiveWebhookPresent
+          ? 'CONFIGURED_VERIFIED'
+          : 'REQUIRES_OPERATOR_ACTION')
+      : razorpayTestKeyId.startsWith('rzp_test_')
+        ? 'INTENTIONALLY_DISABLED'
+        : 'MISSING',
+    detail: razorpayLiveEnabled
+      ? `RAZORPAY_LIVE_ENABLED=true, liveKeyPrefixValid=${razorpayLiveKeyId.startsWith('rzp_live_')}, liveSecretPresent=${razorpayLiveSecretPresent}, liveWebhookPresent=${razorpayLiveWebhookPresent}, deployEnv=${deployEnv}`
+      : razorpayTestKeyId.startsWith('rzp_test_')
+        ? 'Razorpay Test Mode active (rzp_test_*); Live Mode disabled'
+        : 'RAZORPAY_TEST_KEY_ID / RAZORPAY_KEY_ID not set',
   },
 ]
 

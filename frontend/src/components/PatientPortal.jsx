@@ -1894,6 +1894,11 @@ export default function PatientPortal() {
         <section className="portal-flow">
           <button className="portal-back" onClick={() => setStep('home')}><ArrowLeft size={16} />{t.services}</button>
           <h2>{t.paymentHistory}</h2>
+          {hospital?.paymentMode !== 'live' && (
+            <p className="portal-message">
+              {lang === 'hi' ? 'टेस्ट मोड: कोई वास्तविक धनराशि नहीं काटी जाएगी।' : 'Test Mode: Razorpay sandbox checkout is active. No real money will be charged.'}
+            </p>
+          )}
           {message && <p className="portal-message">{message}</p>}
           {myPayments.length ? myPayments.map((p) => (
             <article className="portal-ticket" key={p.paymentId}>

@@ -82,20 +82,158 @@ async function quote(type, id, hospitalId, patientId) {
   const amountPaise = paise(amount); if (amountPaise <= 0) throw new Error('This service has no payable balance')
   return { service, amountPaise, description }
 }
-function gatewayConfigured() { return Boolean(process.env.RAZORPAY_KEY_ID?.startsWith('rzp_test_') && process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_MODE === 'test') }
-async function createGatewayOrder(payment) {
-  if (!gatewayConfigured()) throw new Error('Razorpay test credentials are not configured')
-  const response = await fetch('https://api.razorpay.com/v1/orders', { method: 'POST', headers: { Authorization: `Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: payment.amountPaise, currency: payment.currency, receipt: payment.paymentId, notes: { hospitalId: String(payment.hospital), paymentId: payment.paymentId } }) })
-  const data = await response.json(); if (!response.ok) throw new Error('Payment gateway could not create an order'); return data
+function currentDbLabel() {
+  return String(mongoose.connection?.name || process.env.MONGODB_URI || process.env.HMS_ATLAS_URI || '').toLowerCase()
 }
-function validCheckoutSignature(orderId, paymentId, signature) { const expected = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '').update(`${orderId}|${paymentId}`).digest(); let supplied; try { supplied = Buffer.from(signature || '', 'hex') } catch { return false }; return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied) }
-async function capture(payment, gatewayPaymentId, method, source = 'verification') {
+
+function isLiveEnvironmentAllowed() {
+  if (process.env.NODE_ENV !== 'production') return false
+  if (String(process.env.HMS_DEPLOY_ENV || '').toLowerCase() === 'staging') return false
+  if (String(process.env.RAZORPAY_LIVE_ENABLED || '').toLowerCase() !== 'true') return false
+  const dbLabel = currentDbLabel()
+  if (/(staging|_dev\b|careflow_hms_dev|test|restorecheck)/i.test(dbLabel)) return false
+  return true
+}
+
+function resolveModeCredentials(mode) {
+  if (mode === 'live') {
+    const envMode = String(process.env.RAZORPAY_MODE || 'test').toLowerCase()
+    const keyId = String(process.env.RAZORPAY_LIVE_KEY_ID || (envMode === 'live' ? process.env.RAZORPAY_KEY_ID : '') || '').trim()
+    const keySecret = String(process.env.RAZORPAY_LIVE_KEY_SECRET || (envMode === 'live' ? process.env.RAZORPAY_KEY_SECRET : '') || '').trim()
+    const webhookSecret = String(process.env.RAZORPAY_LIVE_WEBHOOK_SECRET || (envMode === 'live' ? process.env.RAZORPAY_WEBHOOK_SECRET : '') || '').trim()
+    return { keyId, keySecret, webhookSecret }
+  }
+  const envMode = String(process.env.RAZORPAY_MODE || 'test').toLowerCase()
+  const keyId = String(process.env.RAZORPAY_TEST_KEY_ID || (envMode === 'test' ? process.env.RAZORPAY_KEY_ID : '') || '').trim()
+  const keySecret = String(process.env.RAZORPAY_TEST_KEY_SECRET || (envMode === 'test' ? process.env.RAZORPAY_KEY_SECRET : '') || '').trim()
+  const webhookSecret = String(process.env.RAZORPAY_TEST_WEBHOOK_SECRET || (envMode === 'test' ? process.env.RAZORPAY_WEBHOOK_SECRET : '') || '').trim()
+  return { keyId, keySecret, webhookSecret }
+}
+
+function resolveGatewayConfig(hospital = null) {
+  const paymentCfg = hospital?.settings?.payment || {}
+  const envMode = String(process.env.RAZORPAY_MODE || 'test').toLowerCase()
+  const requestedMode = hospital ? (paymentCfg.mode === 'live' ? 'live' : 'test') : (envMode === 'live' ? 'live' : 'test')
+
+  if (requestedMode === 'live') {
+    if (!isLiveEnvironmentAllowed()) {
+      return { configured: false, mode: 'live', reason: 'Razorpay Live Mode is disabled in this environment' }
+    }
+    if (hospital) {
+      if (!paymentCfg.liveApproved) {
+        return { configured: false, mode: 'live', reason: 'Hospital is not approved for Razorpay Live Mode' }
+      }
+      if (!['linked_account_route', 'direct_merchant'].includes(paymentCfg.settlementMode) || !String(paymentCfg.merchantAccountId || '').trim()) {
+        return { configured: false, mode: 'live', reason: 'Hospital merchant account and settlement routing are not configured' }
+      }
+    }
+    const { keyId, keySecret, webhookSecret } = resolveModeCredentials('live')
+    if (!keyId.startsWith('rzp_live_') || !keySecret) {
+      return { configured: false, mode: 'live', reason: 'Razorpay live credentials are not configured or have an invalid key prefix' }
+    }
+    return {
+      configured: true,
+      mode: 'live',
+      keyId,
+      keySecret,
+      webhookSecret,
+      settlementMode: paymentCfg.settlementMode || 'unconfigured',
+      merchantAccountId: String(paymentCfg.merchantAccountId || '').trim(),
+      platformFeePercent: Number(paymentCfg.platformFeePercent || 0),
+    }
+  }
+
+  if (envMode !== 'test' && !hospital) {
+    return { configured: false, mode: 'test', reason: 'Razorpay test mode is not active' }
+  }
+  const { keyId, keySecret, webhookSecret } = resolveModeCredentials('test')
+  if (!keyId.startsWith('rzp_test_') || !keySecret) {
+    return { configured: false, mode: 'test', reason: 'Razorpay test credentials are not configured or have an invalid key prefix' }
+  }
+  return {
+    configured: true,
+    mode: 'test',
+    keyId,
+    keySecret,
+    webhookSecret,
+    settlementMode: paymentCfg.settlementMode || 'unconfigured',
+    merchantAccountId: String(paymentCfg.merchantAccountId || '').trim(),
+    platformFeePercent: Number(paymentCfg.platformFeePercent || 0),
+  }
+}
+
+function gatewayConfigured(hospital = null) {
+  return resolveGatewayConfig(hospital).configured
+}
+
+async function createGatewayOrder(payment, hospital = null) {
+  const cfg = resolveGatewayConfig(hospital)
+  if (!cfg.configured) throw new Error(cfg.reason || 'Razorpay credentials are not configured')
+  const orderPayload = {
+    amount: payment.amountPaise,
+    currency: payment.currency,
+    receipt: payment.paymentId,
+    notes: {
+      hospitalId: String(payment.hospital),
+      paymentId: payment.paymentId,
+      gatewayMode: cfg.mode,
+      ...(cfg.merchantAccountId ? { merchantAccountId: cfg.merchantAccountId } : {}),
+    },
+  }
+  if (cfg.mode === 'live' && cfg.settlementMode === 'linked_account_route' && cfg.merchantAccountId) {
+    const feePaise = Math.round(payment.amountPaise * (cfg.platformFeePercent || 0) / 100)
+    const transferAmount = Math.max(0, payment.amountPaise - feePaise)
+    if (transferAmount > 0) {
+      orderPayload.transfers = [{
+        account: cfg.merchantAccountId,
+        amount: transferAmount,
+        currency: payment.currency,
+        notes: { hospitalId: String(payment.hospital), paymentId: payment.paymentId },
+      }]
+    }
+  }
+  const response = await fetch('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: { Authorization: `Basic ${Buffer.from(`${cfg.keyId}:${cfg.keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(orderPayload),
+  })
+  const data = await response.json(); if (!response.ok) throw new Error('Payment gateway could not create an order'); return { ...data, _gatewayMode: cfg.mode, _merchantAccountId: cfg.merchantAccountId }
+}
+
+function validCheckoutSignature(orderId, paymentId, signature, modeOrHospital = 'test') {
+  const mode = typeof modeOrHospital === 'string' ? modeOrHospital : (modeOrHospital?.settings?.payment?.mode === 'live' ? 'live' : 'test')
+  const { keySecret } = resolveModeCredentials(mode)
+  if (!keySecret) return false
+  const expected = crypto.createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest()
+  let supplied; try { supplied = Buffer.from(signature || '', 'hex') } catch { return false }
+  return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied)
+}
+async function capture(payment, gatewayPaymentId, method, source = 'verification', meta = {}) {
   if (payment.status === 'refunded' || payment.status === 'partially_refunded') return payment
   if (payment.status === 'captured') { await generateInvoice(payment); return payment }
   const session = await mongoose.startSession()
   try { await session.withTransaction(async () => {
     const capturedAt = new Date()
-    const updated = await Payment.findOneAndUpdate({ _id: payment._id, status: { $nin: ['captured','refunded','partially_refunded'] } }, { $set: { status: 'captured', gatewayPaymentId, paymentMethod: method || '', capturedAt, gatewayStatusAt: capturedAt }, $unset: { activeServiceKey: 1 }, $push: { timeline: { status: 'captured', source } } }, { returnDocument: 'after', session })
+    const isOffline = payment.gatewayMode === 'offline' || source === 'offline' || /^OFFLINE-/i.test(String(gatewayPaymentId || ''))
+    const feePaise = Math.max(0, Number(meta.gatewayFeePaise || 0))
+    const taxPaise = Math.max(0, Number(meta.gatewayTaxPaise || 0))
+    const netSettlementPaise = meta.netSettlementPaise != null ? Math.max(0, Number(meta.netSettlementPaise)) : Math.max(0, payment.amountPaise - feePaise - taxPaise)
+    const updated = await Payment.findOneAndUpdate(
+      { _id: payment._id, status: { $nin: ['captured','refunded','partially_refunded'] } },
+      {
+        $set: {
+          status: 'captured',
+          gatewayPaymentId,
+          paymentMethod: method || '',
+          capturedAt,
+          gatewayStatusAt: capturedAt,
+          ...(isOffline ? { gatewayMode: 'offline', settlementStatus: 'not_applicable' } : { gatewayFeePaise: feePaise, gatewayTaxPaise: taxPaise, netSettlementPaise, settlementStatus: meta.settlementStatus || 'pending' }),
+        },
+        $unset: { activeServiceKey: 1 },
+        $push: { timeline: { status: 'captured', source } },
+      },
+      { returnDocument: 'after', session }
+    )
     if (!updated) return
     // Shared Invoice-level concurrency guard against concurrent insurer settlement allocations
     const linkedInvoice = await Invoice.findOneAndUpdate(
@@ -268,4 +406,4 @@ async function finalizeRefund(refund, gatewayRefundId, source = 'webhook') {
   }) } finally { await session.endSession() }
   const completed=await Refund.findById(refund._id);if(completed?.status==='processed'){const payment=await Payment.findById(completed.payment).select('hospital patient');if(payment){const invoice=await Invoice.findOne({payment:payment._id}).select('invoiceNumber').lean();void notifyEvent({hospitalId:payment.hospital,patientId:payment.patient,eventType:'refund_completed',idempotencyKey:`refund:${completed._id}:completed`,variables:{amount:`INR ${(completed.amountPaise/100).toFixed(2)}`,invoiceNumber:invoice?.invoiceNumber||completed.refundId||'N/A'}})}}return completed
 }
-module.exports = { quote, paise, gatewayConfigured, createGatewayOrder, validCheckoutSignature, capture, generateInvoice, finalizeRefund }
+module.exports = { quote, paise, isLiveEnvironmentAllowed, resolveModeCredentials, resolveGatewayConfig, gatewayConfigured, createGatewayOrder, validCheckoutSignature, capture, generateInvoice, finalizeRefund }

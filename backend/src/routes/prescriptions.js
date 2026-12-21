@@ -165,7 +165,7 @@ router.post('/prescriptions/:id/finalize', requireAnyPermission('pharmacy:create
   } catch (cause) { return next(cause) }
 })
 
-router.post('/prescriptions/:id/amend', requirePermission('pharmacy:manage'), async (req, res, next) => {
+router.post('/prescriptions/:id/amend', requireAnyPermission('pharmacy:create', 'pharmacy:manage'), async (req, res, next) => {
   try {
     const hospital = await hospitalFor(req, res)
     if (!hospital) return
