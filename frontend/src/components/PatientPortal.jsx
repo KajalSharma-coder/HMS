@@ -134,6 +134,7 @@ export default function PatientPortal() {
   const [cancelId, setCancelId] = useState('')
   const [message, setMessage] = useState('')
   const [messageTone, setMessageTone] = useState('error')
+  const [logoBroken, setLogoBroken] = useState(false)
   const [rateLimitCooldown, setRateLimitCooldown] = useState(0)
   const [busy, setBusy] = useState(false)
   const [doctorsLoading, setDoctorsLoading] = useState(false)
@@ -239,6 +240,7 @@ export default function PatientPortal() {
       setPatientId('')
       sessionStorage.removeItem(`hms_portal_token_${slug}`)
       sessionStorage.removeItem(`hms_portal_patient_${slug}`)
+      setMessageTone('error')
       setMessage(lang === 'hi' ? 'आपका सत्र समाप्त हो गया। कृपया फिर सत्यापित करें।' : 'Your session expired. Please verify again.')
       setStep('auth')
     }
@@ -254,6 +256,7 @@ export default function PatientPortal() {
   }, [lang])
 
   useEffect(() => {
+    setLogoBroken(false)
     if (!hospital) return
     const selected = themes.find((item) => item.id === hospital.theme) || themes[0]
     const root = document.documentElement
@@ -277,6 +280,7 @@ export default function PatientPortal() {
   }, [slug, languageScope])
 
   useEffect(() => {
+    setLogoBroken(false)
     if (!hospital) return
     const selected = themes.find((item) => item.id === hospital.theme) || themes[0]
     const root = document.documentElement
@@ -330,6 +334,7 @@ export default function PatientPortal() {
   }, [step, token, slug, t.retry])
 
   useEffect(() => {
+    setLogoBroken(false)
     if (!hospital) return
     let live = true
     setDoctorsLoading(true)
@@ -1102,7 +1107,7 @@ export default function PatientPortal() {
   return (
     <main className={`patient-portal ${token ? 'has-bottom-nav' : ''}`} dir="ltr">
       <header className="portal-header">
-        {hospital.logoUrl ? <img src={hospital.logoUrl} alt="" /> : <span className="portal-logo"><Activity /></span>}
+        {hospital.logoUrl && !logoBroken ? <img src={hospital.logoUrl} alt="" onError={() => setLogoBroken(true)} /> : <span className="portal-logo"><Activity /></span>}
         <strong>{hospital.name}</strong>
         <button className="portal-language" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}>
           <Languages size={17} />{lang === 'en' ? 'हिन्दी' : 'English'}

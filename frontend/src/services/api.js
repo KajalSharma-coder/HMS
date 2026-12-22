@@ -45,7 +45,7 @@ api.interceptors.response.use(
       const url = String(error.config?.url || '');
       if (window.location.pathname.startsWith('/portal/')) {
         const hasBearer = Boolean(error.config?.headers?.Authorization || error.config?.headers?.authorization);
-        const isPortalAuth = url.includes('/patient/login') || url.includes('/otp/verify') || url.includes('/password-');
+        const isPortalAuth = url.includes('/patient/login') || url.includes('/patients/login') || url.includes('/otp/verify') || url.includes('/patients/verify-otp') || url.includes('/password-') || url.includes('/patients/forgot-password') || url.includes('/patients/reset-password');
         if (hasBearer && !isPortalAuth && !url.includes('/auth/me') && !url.includes('/auth/login')) {
           window.dispatchEvent(new Event('patient-portal-session-expired'));
         }

@@ -242,7 +242,7 @@ router.post('/hospitals/:slug/patients/login', verifyLimiter, [
       hospital: hospital._id,
       isActive: true,
       $or: [{ patientId: rawId.toUpperCase() }, { email: rawId.toLowerCase() }],
-    }).select('+passwordHash +failedPortalLoginAttempts +portalLockUntil patientId email fullName')
+    }).select('+passwordHash +failedPortalLoginAttempts +portalLockUntil patientId email fullName authVersion')
     if (!patient) return res.status(401).json({ success: false, message: 'Invalid Patient ID/email or password' })
     if (patient.portalLockUntil && patient.portalLockUntil > new Date()) {
       return res.status(423).json({ success: false, message: 'Too many sign-in attempts. Try again later or reset your password.' })
@@ -473,7 +473,7 @@ router.post('/hospitals/:slug/patient-otp/verify', otpLimiter, [body('challengeI
     const hospital = await activeHospital(req.params.slug)
     const verified = hospital && await verifyOtp({ challengeId: req.body.challengeId, code: req.body.code, hospitalId: hospital._id, purpose: 'login' })
     if (!verified) return res.status(401).json({ success: false, message: 'Verification could not be completed' })
-    const patient = await Patient.findOne({ _id: verified.patient, hospital: hospital._id, isActive: true }).select('_id patientId email')
+    const patient = await Patient.findOne({ _id: verified.patient, hospital: hospital._id, isActive: true }).select('_id patientId email authVersion')
     if (!patient) return res.status(401).json({ success: false, message: 'Verification could not be completed' })
     const loginWindow = Math.floor(Date.now() / (15 * 60_000))
     const tz = hospital.settings?.timezone || 'Asia/Kolkata'
