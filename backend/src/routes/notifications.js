@@ -4,8 +4,8 @@ const {body,validationResult}=require('express-validator')
 const {protect,requirePermission}=require('../middleware/auth')
 const {resolveHospital,hospitalFilter}=require('../services/tenant')
 const {eventCategory,renderTemplate,enqueueTestNotification,updateDelivery}=require('../services/notifications')
-const {getProviderCapabilities,getWhatsAppConfig,resolveHospitalWhatsAppConfig,getResendConfig,getEmailQuotaSnapshot,maskPhone,isValidE164Phone}=require('../services/notificationProviders')
-const {encryptSecret}=require('../utils/secretCrypto')
+const {getProviderCapabilities,getWhatsAppConfig,resolveHospitalWhatsAppConfig,verifyHospitalWhatsAppWithMeta,getResendConfig,getEmailQuotaSnapshot,maskPhone,isValidE164Phone}=require('../services/notificationProviders')
+const {encryptSecret,decryptSecret}=require('../utils/secretCrypto')
 const {listWhatsAppTemplateCatalog}=require('../services/defaultWhatsAppTemplates')
 const {releaseDocumentForWhatsApp,getDocumentDeliveryStatus,resendDocumentNotification,verifySignedDocumentAccessToken}=require('../services/whatsappDocumentService')
 const {isPushEnabled,getPublicVapidKey,registerPushSubscription,revokePushSubscription,sendWebPushNotification}=require('../services/webPush')
@@ -136,9 +136,7 @@ router.put('/whatsapp/account',requirePermission('notifications:manage'),[
     const prev=hospital.settings?.notifications?.whatsappBusiness?.toObject?.()||{}
     const nextEncrypted=req.body.accessToken?encryptSecret(req.body.accessToken):prev.encryptedAccessToken||''
     const tokenConfigured=Boolean(nextEncrypted)
-    const connectionStatus=tokenConfigured?'connected':'pending_verification'
-    const isSuperAdmin=req.user.role==='super_admin'
-    const liveApproved=isSuperAdmin&&req.body.liveApproved!==undefined?Boolean(req.body.liveApproved):Boolean(prev.liveApproved)
+    const connectionStatus='pending_verification'
     hospital.settings.notifications=hospital.settings.notifications||{}
     hospital.settings.notifications.whatsappBusiness={
       ...prev,
@@ -150,10 +148,11 @@ router.put('/whatsapp/account',requirePermission('notifications:manage'),[
       encryptedAccessToken:nextEncrypted,
       tokenConfigured,
       templateApprovalStatus:req.body.templateApprovalStatus||prev.templateApprovalStatus||'not_submitted',
-      liveApproved,
+      metaVerified:false,
+      verificationError:'',
+      liveApproved:false,
       embeddedSignupStatus:prev.embeddedSignupStatus||'not_started',
-      connectedAt:connectionStatus==='connected'?(prev.connectedAt||new Date()):prev.connectedAt||null,
-      lastVerifiedAt:new Date(),
+      lastVerifiedAt:null,
     }
     await hospital.save()
     await audit(req,'notifications.whatsapp.connect',hospital._id,hospital._id)
@@ -162,8 +161,66 @@ router.put('/whatsapp/account',requirePermission('notifications:manage'),[
     return res.json({success:true,data:{whatsappBusiness:safeWb}})
   }catch(e){
     if(e.code===11000)return res.status(409).json({success:false,message:'This WhatsApp Phone Number ID is already connected to another hospital'})
+    if(/WHATSAPP_CREDENTIAL_KEY/.test(e.message))return res.status(503).json({success:false,message:'WhatsApp credential encryption key is not configured on the server'})
     next(e)
   }
+})
+
+router.post('/whatsapp/verify',requirePermission('notifications:manage'),async(req,res,next)=>{
+  try{
+    const scope=await resolveHospital(req,req.body.hospitalId);if(scope.error)return res.status(scope.status).json({success:false,message:scope.error})
+    const hospital=await Hospital.findById(scope.hospitalId).select('+settings.notifications.whatsappBusiness.encryptedAccessToken')
+    const wb=hospital?.settings?.notifications?.whatsappBusiness
+    if(!wb||!wb.wabaId||!wb.phoneNumberId||!wb.encryptedAccessToken){
+      return res.status(400).json({success:false,message:'Save hospital WABA ID, Phone Number ID, and access token before verifying'})
+    }
+    const accessToken=decryptSecret(wb.encryptedAccessToken)
+    try{
+      const verified=await verifyHospitalWhatsAppWithMeta({
+        wabaId:wb.wabaId,
+        phoneNumberId:wb.phoneNumberId,
+        businessPhoneNumber:wb.businessPhoneNumber,
+        accessToken,
+      })
+      wb.connectionStatus='connected'
+      wb.metaVerified=true
+      wb.verificationError=''
+      wb.connectedAt=wb.connectedAt||new Date()
+      wb.lastVerifiedAt=new Date()
+      if(verified.verifiedName&&!wb.displayName)wb.displayName=verified.verifiedName
+      await hospital.save()
+      await audit(req,'notifications.whatsapp.verify',hospital._id,hospital._id)
+      const safeWb={...wb.toObject?.()||wb};delete safeWb.encryptedAccessToken
+      return res.json({success:true,data:{whatsappBusiness:safeWb}})
+    }catch(metaErr){
+      wb.connectionStatus='pending_verification'
+      wb.metaVerified=false
+      wb.liveApproved=false
+      wb.verificationError=String(metaErr.message||'Meta verification failed').slice(0,240)
+      await hospital.save()
+      return res.status(400).json({success:false,message:wb.verificationError})
+    }
+  }catch(e){
+    if(/WHATSAPP_CREDENTIAL_KEY/.test(e.message))return res.status(503).json({success:false,message:'WhatsApp credential encryption key is not configured on the server'})
+    next(e)
+  }
+})
+
+router.post('/whatsapp/live-approval',requirePermission('notifications:manage'),[body('liveApproved').isBoolean()],async(req,res,next)=>{
+  try{
+    if(req.user.role!=='super_admin')return res.status(403).json({success:false,message:'Only Super Admin can approve Live WhatsApp delivery'})
+    if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Invalid approval payload'})
+    const scope=await resolveHospital(req,req.body.hospitalId);if(scope.error)return res.status(scope.status).json({success:false,message:scope.error})
+    const hospital=await Hospital.findById(scope.hospitalId)
+    const wb=hospital?.settings?.notifications?.whatsappBusiness
+    if(req.body.liveApproved&&(!wb?.metaVerified||wb?.connectionStatus!=='connected')){
+      return res.status(400).json({success:false,message:'Hospital WhatsApp account must be verified with Meta before approving live delivery'})
+    }
+    wb.liveApproved=Boolean(req.body.liveApproved)
+    await hospital.save()
+    await audit(req,'notifications.whatsapp.live_approval',hospital._id,hospital._id)
+    return res.json({success:true,data:{liveApproved:wb.liveApproved}})
+  }catch(e){next(e)}
 })
 
 router.post('/whatsapp/disconnect',requirePermission('notifications:manage'),async(req,res,next)=>{
@@ -198,8 +255,8 @@ router.post('/whatsapp/test-message',requirePermission('notifications:manage'),[
     const scope=await resolveHospital(req,req.body.hospitalId);if(scope.error)return res.status(scope.status).json({success:false,message:scope.error})
     const hospital=await Hospital.findById(scope.hospitalId).select('+settings.notifications.whatsappBusiness.encryptedAccessToken')
     const wb=hospital?.settings?.notifications?.whatsappBusiness
-    if(!wb||wb.connectionStatus!=='connected'||!wb.tokenConfigured){
-      return res.status(400).json({success:false,message:'Connect this hospital WhatsApp Business Account before sending a test message'})
+    if(!wb||!wb.tokenConfigured||!['connected','pending_verification'].includes(wb.connectionStatus)){
+      return res.status(400).json({success:false,message:'Save this hospital WhatsApp Business Account before sending a test message'})
     }
     const targetPhone=req.body.recipientPhone||hospital.settings?.notifications?.testRecipient
     if(!targetPhone||!isValidE164Phone(targetPhone))return res.status(400).json({success:false,message:'Configure a valid E.164 test WhatsApp recipient number first'})

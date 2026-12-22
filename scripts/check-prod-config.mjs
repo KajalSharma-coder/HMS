@@ -32,6 +32,8 @@ const publicUrl = String(process.env.PUBLIC_PORTAL_BASE_URL || process.env.APP_B
 const s3Bucket = String(process.env.RADIOLOGY_S3_BUCKET || process.env.BACKUP_S3_BUCKET || '').trim()
 const backupKeyCheck = checkKey32(process.env.BACKUP_ENCRYPTION_KEY)
 const waTokenPresent = Boolean(String(process.env.META_WHATSAPP_ACCESS_TOKEN || '').trim())
+const waCredKeyCheck = checkKey32(process.env.WHATSAPP_CREDENTIAL_KEY)
+const waLiveEnabled = String(process.env.WHATSAPP_LIVE_ENABLED || 'false').trim().toLowerCase() === 'true'
 const razorpayMode = String(process.env.RAZORPAY_MODE || 'test').trim().toLowerCase()
 const razorpayLiveEnabled = String(process.env.RAZORPAY_LIVE_ENABLED || 'false').trim().toLowerCase() === 'true'
 const razorpayTestKeyId = String(process.env.RAZORPAY_TEST_KEY_ID || (razorpayMode === 'test' ? process.env.RAZORPAY_KEY_ID : '') || '').trim()
@@ -98,8 +100,12 @@ const checks = [
   },
   {
     area: 'External Notifications (Meta WhatsApp)',
-    status: waTokenPresent ? 'CONFIGURED_UNVERIFIED' : 'INTENTIONALLY_DISABLED',
-    detail: waTokenPresent ? 'Token present; Meta Business verification required' : 'Disabled pending Meta Business verification',
+    status: !waCredKeyCheck.valid
+      ? (waCredKeyCheck.present ? 'REQUIRES_OPERATOR_ACTION' : 'MISSING')
+      : waLiveEnabled
+        ? 'CONFIGURED_UNVERIFIED'
+        : 'INTENTIONALLY_DISABLED',
+    detail: `WHATSAPP_CREDENTIAL_KEY=${waCredKeyCheck.valid ? 'valid_32_byte' : (waCredKeyCheck.present ? 'invalid_length' : 'missing')}, WHATSAPP_LIVE_ENABLED=${waLiveEnabled}, platformMetaToken=${waTokenPresent}`,
   },
   {
     area: 'Payment Gateway Mode (Razorpay)',

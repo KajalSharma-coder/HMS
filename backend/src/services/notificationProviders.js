@@ -771,6 +771,9 @@ function isLiveWhatsAppEnabled(env = process.env) {
   if (env.NODE_ENV === 'test' || Boolean(env.NODE_TEST_CONTEXT) || env.HMS_DEMO_MODE === 'true') {
     return false
   }
+  if (String(env.WHATSAPP_LIVE_ENABLED || '').trim().toLowerCase() !== 'true') {
+    return false
+  }
   const cfg = getWhatsAppConfig(env)
   const liveFlag = env.WHATSAPP_DELIVERY_MODE === 'live' || env.NOTIFICATION_DELIVERY_MODE === 'live'
   return Boolean(liveFlag && cfg.configured)
@@ -779,6 +782,7 @@ function isLiveWhatsAppEnabled(env = process.env) {
 function resolveHospitalWhatsAppConfig(hospital, env = process.env) {
   const wb = hospital?.settings?.notifications?.whatsappBusiness || {}
   const connectionStatus = String(wb.connectionStatus || 'disconnected')
+  const metaVerified = Boolean(wb.metaVerified)
   const phoneNumberId = String(wb.phoneNumberId || '').trim()
   const wabaId = String(wb.wabaId || '').trim()
   const businessPhoneNumber = String(wb.businessPhoneNumber || '').trim()
@@ -793,6 +797,7 @@ function resolveHospitalWhatsAppConfig(hospital, env = process.env) {
   }
   const configured = Boolean(
     connectionStatus === 'connected' &&
+    metaVerified &&
     phoneNumberId &&
     wabaId &&
     accessToken
@@ -800,6 +805,7 @@ function resolveHospitalWhatsAppConfig(hospital, env = process.env) {
   return {
     configured,
     connectionStatus,
+    metaVerified,
     phoneNumberId,
     businessAccountId: wabaId,
     businessPhoneNumber,
@@ -815,10 +821,45 @@ function isHospitalLiveWhatsAppEnabled(hospital, env = process.env) {
   if (env.NODE_ENV === 'test' || Boolean(env.NODE_TEST_CONTEXT) || env.HMS_DEMO_MODE === 'true') {
     return false
   }
+  if (String(env.WHATSAPP_LIVE_ENABLED || '').trim().toLowerCase() !== 'true') {
+    return false
+  }
   const liveFlag = env.WHATSAPP_DELIVERY_MODE === 'live' || env.NOTIFICATION_DELIVERY_MODE === 'live'
   if (!liveFlag) return false
   const cfg = resolveHospitalWhatsAppConfig(hospital, env)
-  return Boolean(cfg.configured && cfg.liveApproved)
+  return Boolean(cfg.configured && cfg.metaVerified && cfg.liveApproved)
+}
+
+async function verifyHospitalWhatsAppWithMeta({ wabaId, phoneNumberId, businessPhoneNumber, accessToken }) {
+  const graphVersion = resolveGraphVersion()
+  const headers = { Authorization: `Bearer ${accessToken}` }
+  const phoneRes = await fetch(
+    `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(phoneNumberId)}?fields=id,display_phone_number,verified_name`,
+    { headers, signal: AbortSignal.timeout(8000) }
+  )
+  const phonePayload = await phoneRes.json().catch(() => ({}))
+  if (!phoneRes.ok || String(phonePayload.id || '') !== String(phoneNumberId)) {
+    throw new Error(safeFailure(phonePayload.error?.message || 'Meta could not verify Phone Number ID ownership or token'))
+  }
+  const expectedDigits = String(businessPhoneNumber || '').replace(/\D/g, '')
+  const metaDigits = String(phonePayload.display_phone_number || '').replace(/\D/g, '')
+  if (expectedDigits && metaDigits && expectedDigits !== metaDigits) {
+    throw new Error('Meta phone number does not match the configured hospital WhatsApp number')
+  }
+  const wabaRes = await fetch(
+    `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(wabaId)}/phone_numbers?fields=id,display_phone_number`,
+    { headers, signal: AbortSignal.timeout(8000) }
+  )
+  const wabaPayload = await wabaRes.json().catch(() => ({}))
+  const owned = Array.isArray(wabaPayload.data) && wabaPayload.data.some((p) => String(p.id || '') === String(phoneNumberId))
+  if (!wabaRes.ok || !owned) {
+    throw new Error(safeFailure(wabaPayload.error?.message || 'Phone Number ID does not belong to the specified WhatsApp Business Account ID'))
+  }
+  return {
+    verified: true,
+    verifiedName: String(phonePayload.verified_name || ''),
+    displayPhoneNumber: String(phonePayload.display_phone_number || ''),
+  }
 }
 
 async function uploadMetaWhatsAppMedia({ buffer, mimeType, filename, whatsappConfig = null }) {
@@ -1066,6 +1107,7 @@ module.exports = {
   resolveHospitalWhatsAppConfig,
   isLiveWhatsAppEnabled,
   isHospitalLiveWhatsAppEnabled,
+  verifyHospitalWhatsAppWithMeta,
   uploadMetaWhatsAppMedia,
   resolveEmailProvider,
   hasResendCreds,

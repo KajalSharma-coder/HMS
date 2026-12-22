@@ -513,8 +513,14 @@ async function providerSend(notification) {
       .select('+settings.notifications.whatsappBusiness.encryptedAccessToken')
       .lean()
     const hospitalWaCfg = resolveHospitalWhatsAppConfig(hospitalWithToken)
-    if (!hospitalWaCfg.configured) {
-      throw Object.assign(new Error('Hospital WhatsApp Business Account is not connected'), { permanent: true })
+    if (!hospitalWaCfg.configured || !isHospitalLiveWhatsAppEnabled(hospitalWithToken)) {
+      throw Object.assign(new Error('Hospital WhatsApp live delivery is not verified and approved'), { permanent: true })
+    }
+    if (notification.patient) {
+      const pref = await NotificationPreference.findOne({ hospital: notification.hospital, patient: notification.patient }).select('whatsapp').lean()
+      if (!pref?.whatsapp) {
+        throw Object.assign(new Error('Patient has opted out of WhatsApp notifications'), { permanent: true })
+      }
     }
     const effectiveTemplate = template || getDefaultWhatsAppTemplate(notification.eventType, notification.language)
     return sendMetaWhatsAppTemplate({

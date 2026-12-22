@@ -47,7 +47,9 @@ async function authHeaders(email, password) {
 }
 
 async function cleanupWhatsappFixtures() {
-  const existing = await Hospital.find({ code: { $in: ['WA-HOSP-A', 'WA-HOSP-B', 'WA-TEST-A', 'WA-TEST-B'] } }).select('_id').lean()
+  const NotificationWebhookEvent = require('../src/models/NotificationWebhookEvent')
+  await NotificationWebhookEvent.deleteMany({ eventId: 'meta:evt-wa-1' })
+  const existing = await Hospital.find({ code: { $in: ['ALPHA-WA', 'BETA-WA', 'WA-HOSP-A', 'WA-HOSP-B', 'WA-TEST-A', 'WA-TEST-B'] } }).select('_id').lean()
   const ids = existing.map((h) => h._id)
   if (ids.length) {
     await Promise.all([
@@ -79,6 +81,7 @@ test.before(async () => {
     NotificationPreference.init(),
     Announcement.init(),
   ])
+  await cleanupWhatsappFixtures()
   httpServer = app.listen(0, '127.0.0.1')
   await new Promise((resolve) => httpServer.once('listening', resolve))
   const { port } = httpServer.address()

@@ -7,6 +7,7 @@ const jwt = require('jsonwebtoken')
 process.env.NODE_ENV = 'test'
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'phase42a-whatsapp-secret-min-32-chars'
 process.env.COOKIE_NAME = process.env.COOKIE_NAME || 'hms_token'
+process.env.WHATSAPP_CREDENTIAL_KEY = crypto.randomBytes(32).toString('hex')
 
 const app = require('../src/app')
 const Hospital = require('../src/models/Hospital')
@@ -36,6 +37,7 @@ async function api(method, path, body, cookie = cookieA) {
 }
 
 const savedEnv = { ...process.env }
+const origFetch = global.fetch
 
 before(async () => {
   process.env.ALLOWED_ORIGINS = ORIGIN
@@ -58,6 +60,7 @@ before(async () => {
 })
 
 after(async () => {
+  global.fetch = origFetch
   Object.keys(process.env).forEach((k) => {
     if (!(k in savedEnv)) delete process.env[k]
     else process.env[k] = savedEnv[k]
@@ -75,32 +78,53 @@ after(async () => {
   await mongoose.disconnect()
 })
 
-test('1. Access tokens are encrypted at rest with AES-256-GCM and never stored in plaintext', () => {
+test('1. Access tokens require dedicated 32-byte WHATSAPP_CREDENTIAL_KEY (no JWT/backup fallback) and encrypt at rest', () => {
   const plain = 'EAAG_super_secret_meta_token_12345'
   const enc = encryptSecret(plain)
   assert.notEqual(enc, plain)
   assert.ok(enc.startsWith('v1:'))
   assert.equal(decryptSecret(enc), plain)
   assert.throws(() => decryptSecret(`${enc.slice(0, -4)}0000`))
+  // Missing or invalid dedicated key fails closed even when JWT_SECRET/BACKUP_ENCRYPTION_KEY exist
+  assert.throws(() => encryptSecret(plain, { JWT_SECRET: 'fallback-should-not-work-1234567890', BACKUP_ENCRYPTION_KEY: crypto.randomBytes(32).toString('hex') }), /WHATSAPP_CREDENTIAL_KEY/)
+  assert.throws(() => encryptSecret(plain, { WHATSAPP_CREDENTIAL_KEY: 'short-invalid-key' }), /32 bytes/)
 })
 
-test('2. Hospital WhatsApp connection encrypts token, redacts from API, enforces phoneNumberId uniqueness, and keeps live disabled', async () => {
+test('2. Hospital WhatsApp save sets pending_verification & resets liveApproved; Meta verify marks connected', async () => {
   const secretToken = 'EAAG_hospA_secret_token_999'
   const uniquePhoneId = `pn_${Date.now()}`
+  const uniqueWabaId = `waba_${Date.now()}`
   const res = await api('PUT', '/api/v1/notifications/whatsapp/account', {
     businessPhoneNumber: '+919876543210',
-    wabaId: `waba_${Date.now()}`,
+    wabaId: uniqueWabaId,
     phoneNumberId: uniquePhoneId,
     displayName: 'Hospital A Care',
     accessToken: secretToken,
     templateApprovalStatus: 'approved',
-    liveApproved: true, // hospital_admin must NOT be able to self-approve liveApproved
+    liveApproved: true,
   }, cookieA)
   assert.equal(res.status, 200)
-  assert.equal(res.json.data.whatsappBusiness.connectionStatus, 'connected')
+  assert.equal(res.json.data.whatsappBusiness.connectionStatus, 'pending_verification')
+  assert.equal(res.json.data.whatsappBusiness.metaVerified, false)
   assert.equal(res.json.data.whatsappBusiness.tokenConfigured, true)
   assert.equal(res.json.data.whatsappBusiness.liveApproved, false)
   assert.equal(JSON.stringify(res.json).includes(secretToken), false)
+
+  // Verify with Meta Graph API (mocked fetch)
+  global.fetch = async (url, opts) => {
+    const u = String(url)
+    if (u.includes(`/${uniquePhoneId}?`)) {
+      return { ok: true, status: 200, json: async () => ({ id: uniquePhoneId, display_phone_number: '+91 98765 43210', verified_name: 'Hospital A Care' }) }
+    }
+    if (u.includes(`/${uniqueWabaId}/phone_numbers`)) {
+      return { ok: true, status: 200, json: async () => ({ data: [{ id: uniquePhoneId, display_phone_number: '+91 98765 43210' }] }) }
+    }
+    return origFetch(url, opts)
+  }
+  const verifyRes = await api('POST', '/api/v1/notifications/whatsapp/verify', {}, cookieA)
+  assert.equal(verifyRes.status, 200)
+  assert.equal(verifyRes.json.data.whatsappBusiness.connectionStatus, 'connected')
+  assert.equal(verifyRes.json.data.whatsappBusiness.metaVerified, true)
 
   // GET settings never exposes token
   const getRes = await api('GET', '/api/v1/notifications/settings/current', null, cookieA)

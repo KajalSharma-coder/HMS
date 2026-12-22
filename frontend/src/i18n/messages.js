@@ -81,6 +81,13 @@ Object.assign(supplementalHi, {
   'Rejected': 'अस्वीकृत',
   'Super Admin approval for Live WhatsApp delivery': 'लाइव WhatsApp डिलीवरी के लिए सुपर एडमिन स्वीकृति',
   'Save WhatsApp Account': 'WhatsApp खाता सहेजें',
+  'Verify with Meta': 'Meta से सत्यापित करें',
+  'WhatsApp Business Account verified with Meta': 'WhatsApp Business खाता Meta से सत्यापित हो गया',
+  'Could not verify WhatsApp account with Meta': 'Meta से WhatsApp खाता सत्यापित नहीं हो सका',
+  'WhatsApp live approval updated': 'WhatsApp लाइव अनुमोदन अपडेट किया गया',
+  'Could not update live approval': 'लाइव अनुमोदन अपडेट नहीं हो सका',
+  'Disable live approval': 'लाइव अनुमोदन बंद करें',
+  'Approve live delivery': 'लाइव डिलीवरी स्वीकृत करें',
   'Send test message': 'परीक्षण संदेश भेजें',
   'Disconnect account': 'खाता डिस्कनेक्ट करें',
 })

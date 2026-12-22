@@ -1,13 +1,15 @@
 const crypto = require('node:crypto')
 
 function deriveKey(env = process.env) {
-  const raw = String(
-    env.WHATSAPP_CREDENTIAL_KEY || env.BACKUP_ENCRYPTION_KEY || env.JWT_SECRET || ''
-  ).trim()
-  if (!raw || raw.length < 16) {
-    throw new Error('Server encryption key is not configured for sensitive credentials')
+  const raw = String(env.WHATSAPP_CREDENTIAL_KEY || '').trim()
+  if (!raw) {
+    throw new Error('WHATSAPP_CREDENTIAL_KEY is required to encrypt or decrypt WhatsApp credentials')
   }
-  return crypto.createHash('sha256').update(raw).digest()
+  const key = /^[0-9a-fA-F]{64}$/.test(raw) ? Buffer.from(raw, 'hex') : Buffer.from(raw, 'base64')
+  if (key.length !== 32) {
+    throw new Error('WHATSAPP_CREDENTIAL_KEY must decode to exactly 32 bytes (64 hex chars or 32-byte base64)')
+  }
+  return key
 }
 
 function encryptSecret(plaintext, env = process.env) {
@@ -38,3 +40,4 @@ function decryptSecret(payload, env = process.env) {
 }
 
 module.exports = { encryptSecret, decryptSecret }
+

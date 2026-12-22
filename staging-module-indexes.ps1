@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments')]
+  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'whatsapp')]
   [string]$Module,
 
   [ValidateSet('DryRun', 'Apply')]
@@ -64,6 +64,13 @@ $ModuleRegistry = @{
     modulePath  = './backend/src/models/Payment'
     modelNames  = @('Payment')
     collections = @('payments')
+  }
+  whatsapp = @{
+    models = @(
+      @{ modulePath = './backend/src/models/Hospital'; modelName = 'Hospital'; collection = 'hospitals'; onlyIndexKeys = @(@{ 'settings.notifications.whatsappBusiness.phoneNumberId' = 1 }) },
+      @{ modulePath = './backend/src/models/NotificationWebhookEvent'; modelName = 'NotificationWebhookEvent'; collection = 'notificationwebhookevents'; onlyIndexKeys = @(@{ hospital = 1 }) }
+    )
+    collections = @('hospitals', 'notificationwebhookevents')
   }
 }
 
@@ -138,14 +145,18 @@ async function main() {
     }
     console.log(`CONNECTED_DB=${mongoose.connection.name}`);
 
-    const loaded = require(spec.modulePath);
+    const modelTargets = Array.isArray(spec.models)
+      ? spec.models
+      : spec.modelNames.map((modelName) => ({ modulePath: spec.modulePath, modelName, onlyIndexKeys: null }));
     let anyConflict = false;
     let totalMissing = 0;
 
-    for (const modelName of spec.modelNames) {
+    for (const target of modelTargets) {
+      const loaded = require(target.modulePath);
+      const modelName = target.modelName;
       const Model = loaded && loaded[modelName] ? loaded[modelName] : loaded;
       if (!Model || !Model.schema || !Model.collection) {
-        throw new Error(`Model export "${modelName}" not found in ${spec.modulePath}`);
+        throw new Error(`Model export "${modelName}" not found in ${target.modulePath}`);
       }
       const colName = Model.collection.collectionName;
       if (!spec.collections.includes(colName)) {
@@ -168,7 +179,10 @@ async function main() {
         }
       }
 
-      const expectedIndexes = Model.schema.indexes();
+      const allSchemaIndexes = Model.schema.indexes();
+      const expectedIndexes = Array.isArray(target.onlyIndexKeys) && target.onlyIndexKeys.length
+        ? allSchemaIndexes.filter(([k]) => target.onlyIndexKeys.some((ok) => JSON.stringify(k) === JSON.stringify(ok)))
+        : allSchemaIndexes;
       console.log(`\n[COLLECTION] ${colName} (model=${modelName}, docsBefore=${beforeCount}, existingIndexes=${existingIndexes.length}, schemaIndexes=${expectedIndexes.length})`);
 
       const missing = [];
@@ -215,7 +229,13 @@ async function main() {
       }
 
       if (mode === 'Apply' && missing.length > 0 && !anyConflict) {
-        await Model.createIndexes();
+        if (Array.isArray(target.onlyIndexKeys) && target.onlyIndexKeys.length) {
+          for (const m of missing) {
+            await Model.collection.createIndex(m.key, m.opts);
+          }
+        } else {
+          await Model.createIndexes();
+        }
         const afterIndexes = await Model.collection.indexes();
         const afterCount = await Model.collection.countDocuments({}, { maxTimeMS: 15000 });
         for (const m of missing) {
