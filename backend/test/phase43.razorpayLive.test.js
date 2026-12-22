@@ -354,3 +354,32 @@ test('5. Offline payment modes remain unaffected with gatewayMode=offline and se
   assert.equal(offRes.json.data.payment.settlementStatus, 'not_applicable')
   assert.equal(offRes.json.data.payment.status, 'captured')
 })
+
+test('6. Direct merchant settlement requires hospital-specific credentials and explicit approved prod DB', () => {
+  const { resolveModeCredentials } = require('../src/services/payments')
+  process.env.RAZORPAY_LIVE_KEY_ID = 'rzp_live_digisky_platform'
+  process.env.RAZORPAY_LIVE_KEY_SECRET = 'digisky_platform_secret'
+  process.env.RAZORPAY_LIVE_WEBHOOK_SECRET = 'digisky_platform_wh'
+
+  const directHosp = { settings: { payment: { enabled: true, mode: 'live', liveApproved: true, settlementMode: 'direct_merchant', merchantAccountId: 'hosp_direct_01' } } }
+  const missingCreds = resolveModeCredentials('live', directHosp)
+  assert.equal(missingCreds.directMerchant, true)
+  assert.equal(missingCreds.keyId, '')
+  assert.equal(missingCreds.keySecret, '')
+
+  process.env.RAZORPAY_DIRECT_hosp_direct_01_KEY_ID = 'rzp_live_hosp_direct_01'
+  process.env.RAZORPAY_DIRECT_hosp_direct_01_KEY_SECRET = 'hosp_direct_secret_01'
+  process.env.RAZORPAY_DIRECT_hosp_direct_01_WEBHOOK_SECRET = 'hosp_direct_wh_01'
+  const directCreds = resolveModeCredentials('live', directHosp)
+  assert.equal(directCreds.keyId, 'rzp_live_hosp_direct_01')
+  assert.equal(directCreds.keySecret, 'hosp_direct_secret_01')
+  assert.equal(directCreds.webhookSecret, 'hosp_direct_wh_01')
+
+  // Explicit HMS_DEPLOY_ENV=production & approved DB check: hmsP7 is still blocked even if HMS_DEPLOY_ENV=production
+  process.env.NODE_ENV = 'production'
+  process.env.HMS_DEPLOY_ENV = 'production'
+  process.env.RAZORPAY_LIVE_ENABLED = 'true'
+  assert.equal(isLiveEnvironmentAllowed(), false)
+  process.env.NODE_ENV = 'test'
+  delete process.env.HMS_DEPLOY_ENV
+})

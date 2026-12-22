@@ -82,32 +82,46 @@ async function quote(type, id, hospitalId, patientId) {
   const amountPaise = paise(amount); if (amountPaise <= 0) throw new Error('This service has no payable balance')
   return { service, amountPaise, description }
 }
-function currentDbLabel() {
-  return String(mongoose.connection?.name || process.env.MONGODB_URI || process.env.HMS_ATLAS_URI || '').toLowerCase()
+function currentDbName() {
+  if (mongoose.connection?.name) return String(mongoose.connection.name).trim().toLowerCase()
+  const rawUri = String(process.env.HMS_ATLAS_URI || process.env.MONGODB_URI || '').trim()
+  const match = rawUri.match(/\/([a-zA-Z0-9_-]+)(?:\?|$)/)
+  return match ? match[1].toLowerCase() : ''
 }
 
 function isLiveEnvironmentAllowed() {
   if (process.env.NODE_ENV !== 'production') return false
-  if (String(process.env.HMS_DEPLOY_ENV || '').toLowerCase() === 'staging') return false
-  if (String(process.env.RAZORPAY_LIVE_ENABLED || '').toLowerCase() !== 'true') return false
-  const dbLabel = currentDbLabel()
-  if (/(staging|_dev\b|careflow_hms_dev|test|restorecheck)/i.test(dbLabel)) return false
+  if (String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase() !== 'production') return false
+  if (String(process.env.RAZORPAY_LIVE_ENABLED || '').trim().toLowerCase() !== 'true') return false
+  const approvedProdDb = String(process.env.HMS_PROD_DB_NAME || 'careflow_hms_prod').trim().toLowerCase()
+  const dbName = currentDbName()
+  if (!dbName || dbName !== approvedProdDb) return false
   return true
 }
 
-function resolveModeCredentials(mode) {
+function resolveModeCredentials(mode, hospital = null) {
   if (mode === 'live') {
+    const paymentCfg = hospital?.settings?.payment || {}
+    if (paymentCfg.settlementMode === 'direct_merchant') {
+      const merchantId = String(paymentCfg.merchantAccountId || '').trim()
+      const envKey = merchantId.replace(/[^A-Za-z0-9_]/g, '_')
+      if (!envKey) return { keyId: '', keySecret: '', webhookSecret: '', directMerchant: true, merchantAccountId: '' }
+      const keyId = String(process.env[`RAZORPAY_DIRECT_${envKey}_KEY_ID`] || '').trim()
+      const keySecret = String(process.env[`RAZORPAY_DIRECT_${envKey}_KEY_SECRET`] || '').trim()
+      const webhookSecret = String(process.env[`RAZORPAY_DIRECT_${envKey}_WEBHOOK_SECRET`] || '').trim()
+      return { keyId, keySecret, webhookSecret, directMerchant: true, merchantAccountId: merchantId }
+    }
     const envMode = String(process.env.RAZORPAY_MODE || 'test').toLowerCase()
     const keyId = String(process.env.RAZORPAY_LIVE_KEY_ID || (envMode === 'live' ? process.env.RAZORPAY_KEY_ID : '') || '').trim()
     const keySecret = String(process.env.RAZORPAY_LIVE_KEY_SECRET || (envMode === 'live' ? process.env.RAZORPAY_KEY_SECRET : '') || '').trim()
     const webhookSecret = String(process.env.RAZORPAY_LIVE_WEBHOOK_SECRET || (envMode === 'live' ? process.env.RAZORPAY_WEBHOOK_SECRET : '') || '').trim()
-    return { keyId, keySecret, webhookSecret }
+    return { keyId, keySecret, webhookSecret, directMerchant: false, merchantAccountId: String(paymentCfg.merchantAccountId || '').trim() }
   }
   const envMode = String(process.env.RAZORPAY_MODE || 'test').toLowerCase()
   const keyId = String(process.env.RAZORPAY_TEST_KEY_ID || (envMode === 'test' ? process.env.RAZORPAY_KEY_ID : '') || '').trim()
   const keySecret = String(process.env.RAZORPAY_TEST_KEY_SECRET || (envMode === 'test' ? process.env.RAZORPAY_KEY_SECRET : '') || '').trim()
   const webhookSecret = String(process.env.RAZORPAY_TEST_WEBHOOK_SECRET || (envMode === 'test' ? process.env.RAZORPAY_WEBHOOK_SECRET : '') || '').trim()
-  return { keyId, keySecret, webhookSecret }
+  return { keyId, keySecret, webhookSecret, directMerchant: false, merchantAccountId: '' }
 }
 
 function resolveGatewayConfig(hospital = null) {
@@ -127,9 +141,15 @@ function resolveGatewayConfig(hospital = null) {
         return { configured: false, mode: 'live', reason: 'Hospital merchant account and settlement routing are not configured' }
       }
     }
-    const { keyId, keySecret, webhookSecret } = resolveModeCredentials('live')
-    if (!keyId.startsWith('rzp_live_') || !keySecret) {
-      return { configured: false, mode: 'live', reason: 'Razorpay live credentials are not configured or have an invalid key prefix' }
+    const { keyId, keySecret, webhookSecret, directMerchant } = resolveModeCredentials('live', hospital)
+    if (!keyId.startsWith('rzp_live_') || !keySecret || (directMerchant && !webhookSecret)) {
+      return {
+        configured: false,
+        mode: 'live',
+        reason: directMerchant
+          ? 'Direct merchant Razorpay live credentials for this hospital are not configured on the server'
+          : 'Razorpay live credentials are not configured or have an invalid key prefix',
+      }
     }
     return {
       configured: true,
@@ -201,8 +221,9 @@ async function createGatewayOrder(payment, hospital = null) {
 }
 
 function validCheckoutSignature(orderId, paymentId, signature, modeOrHospital = 'test') {
-  const mode = typeof modeOrHospital === 'string' ? modeOrHospital : (modeOrHospital?.settings?.payment?.mode === 'live' ? 'live' : 'test')
-  const { keySecret } = resolveModeCredentials(mode)
+  const isHospitalObj = modeOrHospital && typeof modeOrHospital === 'object'
+  const mode = isHospitalObj ? (modeOrHospital?.settings?.payment?.mode === 'live' ? 'live' : 'test') : modeOrHospital
+  const { keySecret } = resolveModeCredentials(mode, isHospitalObj ? modeOrHospital : null)
   if (!keySecret) return false
   const expected = crypto.createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest()
   let supplied; try { supplied = Buffer.from(signature || '', 'hex') } catch { return false }
