@@ -7,6 +7,7 @@ const { requirePatientPortal } = require('../middleware/patientPortal')
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const StoredFile = require('../models/StoredFile')
+const Hospital = require('../models/Hospital')
 const Patient = require('../models/Patient')
 const AuditLog = require('../models/AuditLog')
 const { RadiologyImageAsset } = require('../models/Radiology')
@@ -54,18 +55,19 @@ function hasAnyPerm(user, perms = []) {
   return perms.some((p) => eff.includes(p))
 }
 
-async function computeHospitalUsage(hospitalId) {
+async function computeHospitalUsage(hospitalId, session = null) {
   const hid = new mongoose.Types.ObjectId(String(hospitalId))
-  const [storedAgg, radAgg] = await Promise.all([
-    StoredFile.aggregate([
-      { $match: { hospital: hid, status: 'active' } },
-      { $group: { _id: '$module', bytes: { $sum: '$sizeBytes' }, count: { $sum: 1 } } },
-    ]),
-    RadiologyImageAsset.aggregate([
-      { $match: { hospital: hid, status: 'active' } },
-      { $group: { _id: null, bytes: { $sum: '$sizeBytes' }, count: { $sum: 1 } } },
-    ]).catch(() => []),
+  const storedAggQ = StoredFile.aggregate([
+    { $match: { hospital: hid, status: 'active' } },
+    { $group: { _id: '$module', bytes: { $sum: '$sizeBytes' }, count: { $sum: 1 } } },
   ])
+  if (session) storedAggQ.session(session)
+  const radAggQ = RadiologyImageAsset.aggregate([
+    { $match: { hospital: hid, status: 'active' } },
+    { $group: { _id: null, bytes: { $sum: '$sizeBytes' }, count: { $sum: 1 } } },
+  ])
+  if (session) radAggQ.session(session)
+  const [storedAgg, radAgg] = await Promise.all([storedAggQ, radAggQ.catch(() => [])])
   const storedBytes = storedAgg.reduce((s, r) => s + Number(r.bytes || 0), 0)
   const radBytes = Number(radAgg[0]?.bytes || 0)
   const usedBytes = storedBytes + radBytes
@@ -133,12 +135,7 @@ router.post('/upload', protect, [
 
     const buffer = Buffer.from(String(req.body.contentBase64), 'base64')
     const validated = storage.validateUploadBuffer(buffer, req.body.mimeType, req.body.filename)
-    const { usedBytes } = await computeHospitalUsage(scope.hospitalId)
     const quotaBytes = storage.getHospitalQuotaBytes()
-    if (usedBytes + buffer.length > quotaBytes) {
-      return res.status(413).json({ success: false, message: 'Hospital storage quota exceeded' })
-    }
-
     const visibility = mod === 'branding' ? (req.body.visibility || 'public_branding') : 'private_clinical'
     const sha256 = storage.sha256Hex(buffer)
     const storageKey = storage.buildModuleObjectKey(scope.hospitalId, mod, req.body.entityId || req.body.patientId || 'general', validated.ext)
@@ -152,28 +149,42 @@ router.post('/upload', protect, [
     })
 
     let fileDoc
+    const session = await mongoose.startSession()
     try {
-      fileDoc = await StoredFile.create({
-        fileId: `FILE-${crypto.randomUUID()}`,
-        hospital: scope.hospitalId,
-        module: mod,
-        visibility,
-        entityType: req.body.entityType || '',
-        entityId: req.body.entityId || '',
-        patient: req.body.patientId || null,
-        uploadedBy: req.user._id,
-        originalFilename: validated.safeFilename,
-        contentType: validated.contentType,
-        sizeBytes: buffer.length,
-        sha256,
-        storageProvider: stored.provider,
-        storageBucket: stored.bucket || '',
-        storageKey,
-        status: 'active',
+      await session.withTransaction(async () => {
+        await Hospital.findOneAndUpdate(
+          { _id: scope.hospitalId },
+          { $inc: { __v: 1 } },
+          { session, returnDocument: 'after' }
+        )
+        const { usedBytes } = await computeHospitalUsage(scope.hospitalId, session)
+        if (usedBytes + buffer.length > quotaBytes) {
+          throw Object.assign(new Error('Hospital storage quota exceeded'), { status: 413 })
+        }
+        ;[fileDoc] = await StoredFile.create([{
+          fileId: `FILE-${crypto.randomUUID()}`,
+          hospital: scope.hospitalId,
+          module: mod,
+          visibility,
+          entityType: req.body.entityType || '',
+          entityId: req.body.entityId || '',
+          patient: req.body.patientId || null,
+          uploadedBy: req.user._id,
+          originalFilename: validated.safeFilename,
+          contentType: validated.contentType,
+          sizeBytes: buffer.length,
+          sha256,
+          storageProvider: stored.provider,
+          storageBucket: stored.bucket || '',
+          storageKey,
+          status: 'active',
+        }], { session })
       })
     } catch (dbErr) {
       await storage.deleteObject({ hospitalId: scope.hospitalId, storageKey, storageProvider: stored.provider }).catch(() => {})
       throw dbErr
+    } finally {
+      await session.endSession()
     }
 
     await recordAudit(req, {
@@ -286,6 +297,10 @@ router.delete('/files/:fileId', protect, async (req, res, next) => {
     if (!hasAnyPerm(req.user, MODULE_WRITE_PERMS[fileDoc.module] || [])) {
       return res.status(403).json({ success: false, message: 'Insufficient permission to delete this file' })
     }
+    const reason = String(req.body?.reason || req.query?.reason || '').trim()
+    if (fileDoc.visibility === 'private_clinical' && reason.length < 5) {
+      return res.status(400).json({ success: false, message: 'A deletion reason (min 5 characters) is required for clinical/financial records' })
+    }
     await storage.deleteObject({
       hospitalId: fileDoc.hospital,
       storageKey: fileDoc.storageKey,
@@ -294,7 +309,7 @@ router.delete('/files/:fileId', protect, async (req, res, next) => {
     fileDoc.status = 'deleted'
     fileDoc.deletedAt = new Date()
     await fileDoc.save()
-    await recordAudit(req, { action: 'storage.file.delete', hospital: fileDoc.hospital, resource: 'StoredFile', resourceId: fileDoc._id })
+    await recordAudit(req, { action: 'storage.file.delete', hospital: fileDoc.hospital, resource: 'StoredFile', resourceId: fileDoc._id, details: { reason: reason || 'branding_cleanup' } })
     return res.json({ success: true, data: { fileId: fileDoc.fileId, status: 'deleted' } })
   } catch (err) {
     return next(err)

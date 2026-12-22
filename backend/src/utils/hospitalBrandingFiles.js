@@ -4,6 +4,8 @@ const crypto = require('node:crypto')
 const mongoose = require('mongoose')
 const sharp = require('sharp')
 const BrandingAsset = require('../models/BrandingAsset')
+const StoredFile = require('../models/StoredFile')
+const persistentStorage = require('../services/persistentStorage')
 
 const MAX_BYTES = 2 * 1024 * 1024
 const MAX_PIXELS = 4_000_000
@@ -129,6 +131,7 @@ async function storeDurableImage({ buffer, claimedMime, hospitalId, kind = 'hosp
   const id = crypto.randomUUID()
   const filename = `${id}${safeImage.extension}`
   if (mongoose.connection.readyState === 1 && hospitalId) {
+    const sha256 = persistentStorage.sha256Hex(safeImage.data)
     await BrandingAsset.create({
       filename,
       hospital: hospitalId,
@@ -137,16 +140,46 @@ async function storeDurableImage({ buffer, claimedMime, hospitalId, kind = 'hosp
       data: safeImage.data,
       sizeBytes: safeImage.data.length,
     })
-  }
-  try {
-    const directory = uploadDirectory()
-    await fs.mkdir(directory, { recursive: true, mode: 0o750 })
-    const target = path.resolve(directory, filename)
-    if (path.dirname(target) === directory) {
-      await fs.writeFile(target, safeImage.data, { flag: 'wx', mode: 0o600 })
+    if (persistentStorage.getS3Config().configured) {
+      const mod = kind === 'doctor_photo' ? 'staff_photo' : 'branding'
+      const ext = safeImage.extension.replace('.', '')
+      const storageKey = persistentStorage.buildModuleObjectKey(hospitalId, mod, kind, ext)
+      const putRes = await persistentStorage.putObject({
+        hospitalId,
+        storageKey,
+        buffer: safeImage.data,
+        contentType: safeImage.mime,
+        sha256,
+      })
+      await StoredFile.create({
+        fileId: `FILE-${crypto.randomUUID()}`,
+        hospital: hospitalId,
+        module: mod,
+        visibility: 'public_branding',
+        entityType: 'BrandingAsset',
+        entityId: filename,
+        originalFilename: filename,
+        contentType: safeImage.mime,
+        sizeBytes: safeImage.data.length,
+        sha256,
+        storageProvider: putRes.provider,
+        storageBucket: putRes.bucket || '',
+        storageKey,
+        status: 'active',
+      })
     }
-  } catch {
-    // Disk cache is optional when durable MongoDB storage succeeded
+  }
+  if (!persistentStorage.isCloudRuntime()) {
+    try {
+      const directory = uploadDirectory()
+      await fs.mkdir(directory, { recursive: true, mode: 0o750 })
+      const target = path.resolve(directory, filename)
+      if (path.dirname(target) === directory) {
+        await fs.writeFile(target, safeImage.data, { flag: 'wx', mode: 0o600 })
+      }
+    } catch {
+      // Disk cache is optional when durable MongoDB/object storage succeeded
+    }
   }
   return { filename, mime: safeImage.mime, width: safeImage.width, height: safeImage.height, size: safeImage.data.length }
 }

@@ -208,4 +208,48 @@ test('5. Legacy migration utility dry-run, apply, idempotency, and rollback', as
   const migratedDoc = await StoredFile.findOne({ hospital: hospA._id, entityType: 'BrandingAsset', entityId: String(asset._id), status: 'active' }).lean()
   assert.ok(migratedDoc)
   assert.equal(migratedDoc.sha256, storage.sha256Hex(VALID_PNG))
+
+  // Rollback removes migrated StoredFile records & objects while preserving legacy BrandingAsset
+  const rolled = await runMigration({ mode: 'rollback', uri: target.uri })
+  assert.ok(rolled.rolledBack >= 1)
+  await mongoose.connect(target.uri)
+  const legacyStillExists = await BrandingAsset.findById(asset._id).lean()
+  assert.ok(legacyStillExists)
+})
+
+test('6. Concurrent uploads enforce atomic quota and clinical deletion requires a documented reason', async () => {
+  const statusBefore = await api('GET', '/api/v1/storage/status', null, cookieA)
+  const currentUsed = Number(statusBefore.json.data.usedBytes || 0)
+  process.env.FILE_STORAGE_HOSPITAL_QUOTA_BYTES = String(currentUsed + VALID_PDF.length + 5)
+
+  const [r1, r2] = await Promise.all([
+    api('POST', '/api/v1/storage/upload', {
+      module: 'billing',
+      filename: 'bill_1.pdf',
+      mimeType: 'application/pdf',
+      contentBase64: VALID_PDF.toString('base64'),
+    }, cookieA),
+    api('POST', '/api/v1/storage/upload', {
+      module: 'billing',
+      filename: 'bill_2.pdf',
+      mimeType: 'application/pdf',
+      contentBase64: VALID_PDF.toString('base64'),
+    }, cookieA),
+  ])
+  delete process.env.FILE_STORAGE_HOSPITAL_QUOTA_BYTES
+  const statuses = [r1.status, r2.status].sort((a, b) => a - b)
+  assert.deepEqual(statuses, [201, 413])
+
+  const created = r1.status === 201 ? r1.json.data.file : r2.json.data.file
+  const noReasonDel = await fetch(`${baseUrl}/api/v1/storage/files/${created.fileId}`, {
+    method: 'DELETE',
+    headers: { Origin: ORIGIN, Cookie: cookieA },
+  })
+  assert.equal(noReasonDel.status, 400)
+
+  const withReasonDel = await fetch(`${baseUrl}/api/v1/storage/files/${created.fileId}?reason=${encodeURIComponent('Duplicate billing upload')}`, {
+    method: 'DELETE',
+    headers: { Origin: ORIGIN, Cookie: cookieA },
+  })
+  assert.equal(withReasonDel.status, 200)
 })
