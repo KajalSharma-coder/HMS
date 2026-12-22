@@ -356,6 +356,8 @@ module.exports = {
   validateUploadBuffer,
   buildModuleObjectKey,
   buildTenantObjectKey,
+  buildS3Url,
+  signRequestHeaders,
   createPresignedGetUrl,
   putObject,
   getObjectStream,
@@ -364,3 +366,4 @@ module.exports = {
   sha256Hex,
   LOCAL_DIR,
 }
+

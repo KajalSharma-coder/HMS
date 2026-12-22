@@ -31,7 +31,16 @@ const { resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
 const { toSafeCsv, toSafeXlsx, toSafePdf, sha256Hex, getEncryptionStatus } = require('../services/backupCrypto')
-const { executeBackupJob, verifyBackupRestore, detectMongoTool } = require('../services/backupExecutor')
+const { executeBackupJob, verifyBackupRestore, detectMongoTool, getBackupS3Config, resolveBackupStorageMode } = require('../services/backupExecutor')
+const {
+  resolveActiveBackupEnvironment,
+  isValidTimeZone,
+  computeNextRunAt,
+  detectMissedBackup,
+  enforceBackupRetention,
+  ensureBackupSchedule,
+  runScheduledBackupTick,
+} = require('../services/backupScheduler')
 const { getStorageStatus } = require('../services/radiologyStorage')
 
 const router = Router()
@@ -196,46 +205,235 @@ async function requireBackupIndexes(req, res, next) {
   } catch (err) { return next(err) }
 }
 
+// External Scheduler / Cron Trigger (accepts super_admin JWT OR timing-safe X-Backup-Scheduler-Token)
+router.post('/schedule/run', requireBackupIndexes, async (req, res, next) => {
+  const tokenHeader = String(req.headers['x-backup-scheduler-token'] || '').trim()
+  if (tokenHeader) {
+    const expected = String(process.env.BACKUP_SCHEDULER_TOKEN || '').trim()
+    if (!expected || expected.length < 24) {
+      return res.status(503).json({ success: false, code: 'SCHEDULER_TOKEN_NOT_CONFIGURED', message: 'External backup scheduler token is not configured.' })
+    }
+    const a = crypto.createHash('sha256').update(tokenHeader).digest()
+    const b = crypto.createHash('sha256').update(expected).digest()
+    if (!crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ success: false, message: 'Invalid backup scheduler token' })
+    }
+    try {
+      const environment = BACKUP_ENVIRONMENTS.includes(req.body?.environment) ? req.body.environment : resolveActiveBackupEnvironment()
+      const force = Boolean(req.body?.force)
+      const result = await runScheduledBackupTick({ environment, force, triggerSource: 'external_webhook' })
+      return res.status(result.skipped ? 200 : 201).json({ success: true, data: result })
+    } catch (err) {
+      if (err.status) return res.status(err.status).json({ success: false, code: err.code, message: err.message })
+      return next(err)
+    }
+  }
+
+  return protect(req, res, (authErr) => {
+    if (authErr) return next(authErr)
+    return requireRoles('super_admin')(req, res, async (roleErr) => {
+      if (roleErr) return next(roleErr)
+      try {
+        const environment = BACKUP_ENVIRONMENTS.includes(req.body?.environment) ? req.body.environment : resolveActiveBackupEnvironment()
+        const force = req.body?.force !== undefined ? Boolean(req.body.force) : true
+        const result = await runScheduledBackupTick({
+          environment,
+          force,
+          triggerSource: 'manual_admin',
+          actorId: req.user._id,
+        })
+        await recordAudit(req, {
+          action: 'backup.schedule.run',
+          resource: 'BackupSchedule',
+          resourceId: String(result.schedule?._id || result.job?._id || environment),
+          details: { environment, skipped: result.skipped, backupId: result.job?.backupId || null },
+        })
+        return res.status(result.skipped ? 200 : 201).json({ success: true, data: result })
+      } catch (err) {
+        if (err.status) return res.status(err.status).json({ success: false, code: err.code, message: err.message })
+        return next(err)
+      }
+    })
+  })
+})
+
 router.use(protect)
 router.use(requireBackupIndexes)
 
 // ── Platform-Only Disaster Recovery Status & Capabilities (Super Admin ONLY) ─
-router.get('/dr-status', requireRoles('super_admin'), async (_req, res, next) => {
+router.get('/dr-status', requireRoles('super_admin'), async (req, res, next) => {
   try {
-    const [latestVerified, latestRestore, totalBackups, schedules, idx] = await Promise.all([
+    const activeEnvironment = BACKUP_ENVIRONMENTS.includes(req.query.environment)
+      ? req.query.environment
+      : resolveActiveBackupEnvironment()
+    const activeSchedule = await ensureBackupSchedule(activeEnvironment)
+
+    const [latestVerified, latestRestore, restoreHistory, totalBackups, failedBackupsCount, schedules, idx] = await Promise.all([
       BackupJob.findOne({ status: { $in: ['integrity_verified', 'restore_verified'] } }).sort({ completedAt: -1 }).lean(),
       RestoreVerification.findOne({ status: 'verified' }).sort({ createdAt: -1 }).lean(),
+      RestoreVerification.find({}).sort({ createdAt: -1 }).limit(10).lean(),
       BackupJob.countDocuments({ status: { $ne: 'deleted' } }),
-      BackupSchedule.find({}).lean(),
+      BackupJob.countDocuments({ status: 'failed' }),
+      BackupSchedule.find({}).sort({ environment: 1 }).lean(),
       verifyBackupIndexes(),
     ])
     const mongodumpPath = detectMongoTool('mongodump')
     const mongorestorePath = detectMongoTool('mongorestore')
     const storageStatus = getStorageStatus()
+    const backupS3 = getBackupS3Config()
     const encryptionStatus = getEncryptionStatus()
+    let backupStorageMode = null
+    let backupStorageError = ''
+    try {
+      backupStorageMode = resolveBackupStorageMode()
+    } catch (err) {
+      backupStorageError = err.message
+    }
+    const missedBackupAlert = detectMissedBackup(activeSchedule)
 
     return res.json({
       success: true,
       data: {
+        activeEnvironment,
+        activeSchedule: activeSchedule.toObject(),
         latestVerifiedBackup: latestVerified || null,
         latestRestoreDrill: latestRestore || null,
+        restoreHistory,
         totalBackups,
+        failedBackupsCount,
         schedules,
+        missedBackupAlert,
         backupAgeHours: latestVerified?.completedAt ? Math.round((Date.now() - new Date(latestVerified.completedAt).getTime()) / 3600_000) : null,
+        rpoMinutes: latestVerified?.completedAt ? Math.round((Date.now() - new Date(latestVerified.completedAt).getTime()) / 60_000) : null,
+        lastRtoMs: latestRestore?.durationMs || null,
         runtimeCapabilities: {
           mongodumpAvailable: Boolean(mongodumpPath),
           mongorestoreAvailable: Boolean(mongorestorePath),
-          persistentStorageConfigured: storageStatus.s3Configured,
+          persistentStorageConfigured: Boolean(backupS3.configured || storageStatus.s3Configured),
+          dedicatedBackupBucketConfigured: Boolean(backupS3.dedicated && backupS3.configured),
+          backupStorageProvider: backupStorageMode?.provider || 'unavailable',
+          backupStorageError,
           encryptionConfigured: encryptionStatus.configured,
           encryptionVersion: encryptionStatus.version,
-          unattendedSchedulingReady: Boolean(storageStatus.s3Configured && encryptionStatus.configured && mongodumpPath),
+          schedulerTokenConfigured: Boolean(String(process.env.BACKUP_SCHEDULER_TOKEN || '').trim().length >= 24),
+          unattendedSchedulingReady: Boolean((backupS3.configured || storageStatus.s3Configured) && encryptionStatus.configured && mongodumpPath),
         },
-        rpoTargetHours: Number(process.env.DR_RPO_TARGET_HOURS || 24),
-        rtoTargetHours: Number(process.env.DR_RTO_TARGET_HOURS || 4),
+        rpoTargetHours: Math.round(Number(activeSchedule.rpoTargetMinutes || 1440) / 60),
+        rtoTargetHours: Math.round((Number(activeSchedule.rtoTargetMinutes || 60) / 60) * 10) / 10,
         indexesReady: idx.ok,
-        externalStorageStatus: storageStatus.s3Configured ? 'configured' : 'deferred_not_configured',
+        externalStorageStatus: (backupS3.configured || storageStatus.s3Configured) ? 'configured' : 'deferred_not_configured',
       },
     })
+  } catch (err) { return next(err) }
+})
+
+// ── Automated Backup Schedule Management (Super Admin ONLY) ──────────────────
+router.get('/schedule', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const environment = BACKUP_ENVIRONMENTS.includes(req.query.environment)
+      ? req.query.environment
+      : resolveActiveBackupEnvironment()
+    const schedule = await ensureBackupSchedule(environment)
+    const missed = detectMissedBackup(schedule)
+    return res.json({ success: true, data: { schedule: schedule.toObject(), missed } })
+  } catch (err) { return next(err) }
+})
+
+router.put('/schedule', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const b = req.body || {}
+    const environment = BACKUP_ENVIRONMENTS.includes(b.environment)
+      ? b.environment
+      : resolveActiveBackupEnvironment()
+    const schedule = await ensureBackupSchedule(environment)
+
+    if (b.frequency !== undefined) {
+      if (!['daily', 'weekly', 'monthly', 'custom'].includes(b.frequency)) {
+        return res.status(400).json({ success: false, message: 'Invalid frequency. Allowed: daily, weekly, monthly, custom' })
+      }
+      schedule.frequency = b.frequency
+    }
+    if (b.timezone !== undefined) {
+      if (!isValidTimeZone(b.timezone)) {
+        return res.status(400).json({ success: false, message: `Invalid IANA timezone: ${b.timezone}` })
+      }
+      schedule.timezone = String(b.timezone).trim()
+    }
+    if (b.cronExpression !== undefined) schedule.cronExpression = String(b.cronExpression).trim().slice(0, 60) || '0 2 * * *'
+    if (b.retentionDays !== undefined) {
+      const days = Number(b.retentionDays)
+      if (!Number.isFinite(days) || days < 1 || days > 3650) {
+        return res.status(400).json({ success: false, message: 'retentionDays must be between 1 and 3650' })
+      }
+      schedule.retentionDays = Math.floor(days)
+    }
+    if (b.maxRetries !== undefined) {
+      const retries = Number(b.maxRetries)
+      if (!Number.isFinite(retries) || retries < 0 || retries > 5) {
+        return res.status(400).json({ success: false, message: 'maxRetries must be between 0 and 5' })
+      }
+      schedule.maxRetries = Math.floor(retries)
+    }
+    if (b.rpoTargetMinutes !== undefined) {
+      const rpo = Number(b.rpoTargetMinutes)
+      if (Number.isFinite(rpo) && rpo >= 15 && rpo <= 43200) schedule.rpoTargetMinutes = Math.floor(rpo)
+    }
+    if (b.rtoTargetMinutes !== undefined) {
+      const rto = Number(b.rtoTargetMinutes)
+      if (Number.isFinite(rto) && rto >= 5 && rto <= 1440) schedule.rtoTargetMinutes = Math.floor(rto)
+    }
+    if (b.enabled !== undefined) schedule.enabled = Boolean(b.enabled)
+    schedule.nextRunAt = computeNextRunAt(schedule, new Date())
+    schedule.updatedBy = req.user._id
+    await schedule.save()
+
+    await recordAudit(req, {
+      action: 'backup.schedule.update',
+      resource: 'BackupSchedule',
+      resourceId: String(schedule._id),
+      details: { environment, frequency: schedule.frequency, timezone: schedule.timezone, enabled: schedule.enabled, retentionDays: schedule.retentionDays },
+    })
+    return res.json({ success: true, data: { schedule: schedule.toObject() } })
+  } catch (err) { return next(err) }
+})
+
+// ── Retention & Legal Hold Controls (Super Admin ONLY) ───────────────────────
+router.patch('/jobs/:id/retention', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid backup job ID' })
+    const job = await BackupJob.findById(req.params.id)
+    if (!job) return res.status(404).json({ success: false, message: 'Backup job not found' })
+    if (req.body?.protected !== undefined) job.protected = Boolean(req.body.protected)
+    if (req.body?.legalHold !== undefined) job.legalHold = Boolean(req.body.legalHold)
+    if (req.body?.expiresAt !== undefined) {
+      job.expiresAt = req.body.expiresAt ? new Date(req.body.expiresAt) : null
+    }
+    await job.save()
+    await recordAudit(req, {
+      action: 'backup.job.retention_update',
+      resource: 'BackupJob',
+      resourceId: String(job._id),
+      details: { backupId: job.backupId, protected: job.protected, legalHold: job.legalHold, expiresAt: job.expiresAt },
+    })
+    return res.json({ success: true, data: { job: job.toObject() } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/retention/enforce', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const environment = BACKUP_ENVIRONMENTS.includes(req.body?.environment)
+      ? req.body.environment
+      : resolveActiveBackupEnvironment()
+    const schedule = await ensureBackupSchedule(environment)
+    const dryRun = Boolean(req.body?.dryRun)
+    const result = await enforceBackupRetention({ environment, retentionDays: schedule.retentionDays, dryRun })
+    await recordAudit(req, {
+      action: 'backup.retention.enforce',
+      resource: 'BackupSchedule',
+      resourceId: String(schedule._id),
+      details: { environment, dryRun, eligibleCount: result.eligibleCount, expiredCount: result.expiredIds.length },
+    })
+    return res.json({ success: true, data: result })
   } catch (err) { return next(err) }
 })
 

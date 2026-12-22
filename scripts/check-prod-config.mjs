@@ -30,6 +30,8 @@ const resendKeyPresent = Boolean(String(process.env.RESEND_API_KEY || '').trim()
 const gmailEnabled = Boolean(String(process.env.GMAIL_OAUTH_REFRESH_TOKEN || '').trim())
 const publicUrl = String(process.env.PUBLIC_PORTAL_BASE_URL || process.env.APP_BASE_URL || '').trim()
 const s3Bucket = String(process.env.FILE_STORAGE_BUCKET || process.env.RADIOLOGY_S3_BUCKET || process.env.BACKUP_S3_BUCKET || '').trim()
+const backupBucket = String(process.env.BACKUP_S3_BUCKET || process.env.FILE_STORAGE_BUCKET || '').trim()
+const backupSchedulerTokenPresent = String(process.env.BACKUP_SCHEDULER_TOKEN || '').trim().length >= 24
 const storageProvider = String(process.env.FILE_STORAGE_PROVIDER || process.env.RADIOLOGY_STORAGE_PROVIDER || '').trim().toLowerCase()
 const backupKeyCheck = checkKey32(process.env.BACKUP_ENCRYPTION_KEY)
 const waTokenPresent = Boolean(String(process.env.META_WHATSAPP_ACCESS_TOKEN || '').trim())
@@ -96,8 +98,10 @@ const checks = [
   },
   {
     area: 'Off-Site Backup Storage & Unattended Scheduler',
-    status: 'INTENTIONALLY_DISABLED',
-    detail: 'BackupSchedule.enabled defaults to false until off-host bucket & worker are provisioned',
+    status: backupBucket && backupKeyCheck.valid && backupSchedulerTokenPresent
+      ? 'CONFIGURED_UNVERIFIED'
+      : 'INTENTIONALLY_DISABLED',
+    detail: `backupBucketConfigured=${Boolean(backupBucket)}, schedulerTokenConfigured=${backupSchedulerTokenPresent} (BackupSchedule.enabled defaults to false until off-host bucket & cron are verified)`,
   },
   {
     area: 'External Notifications (Meta WhatsApp)',
