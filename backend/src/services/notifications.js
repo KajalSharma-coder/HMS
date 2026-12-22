@@ -12,6 +12,8 @@ const {
   safeFailure,
   sendMsg91Flow,
   sendMetaWhatsAppTemplate,
+  resolveHospitalWhatsAppConfig,
+  isHospitalLiveWhatsAppEnabled,
   sendTransactionalEmail,
   resolveEmailProvider,
   isLiveEmailNotificationEnabled,
@@ -357,7 +359,7 @@ async function enqueueNotification({
           : (settings.emailProvider && settings.emailProvider !== 'mock' ? settings.emailProvider : resolveEmailProvider()))
         : 'mock')
       : channel === 'whatsapp'
-        ? (isLiveWhatsAppEnabled() && settings.whatsappProvider === 'meta' ? 'meta' : 'mock')
+        ? (isHospitalLiveWhatsAppEnabled(hospital) && settings.whatsappProvider === 'meta' ? 'meta' : 'mock')
         : (process.env.NOTIFICATION_DELIVERY_MODE === 'live' && process.env.HMS_DEMO_MODE !== 'true' && process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT
           ? settings.smsProvider
           : 'mock')
@@ -507,6 +509,13 @@ async function providerSend(notification) {
   }
 
   if (notification.provider === 'meta') {
+    const hospitalWithToken = await Hospital.findById(notification.hospital)
+      .select('+settings.notifications.whatsappBusiness.encryptedAccessToken')
+      .lean()
+    const hospitalWaCfg = resolveHospitalWhatsAppConfig(hospitalWithToken)
+    if (!hospitalWaCfg.configured) {
+      throw Object.assign(new Error('Hospital WhatsApp Business Account is not connected'), { permanent: true })
+    }
     const effectiveTemplate = template || getDefaultWhatsAppTemplate(notification.eventType, notification.language)
     return sendMetaWhatsAppTemplate({
       mobile: notification.recipientPhone,
@@ -516,6 +525,7 @@ async function providerSend(notification) {
       headerDocument: notification.deliveryMode === 'direct_attachment' && notification.mediaId
         ? { id: notification.mediaId, filename: notification.attachmentFilename || 'document.pdf' }
         : null,
+      whatsappConfig: hospitalWaCfg,
     })
   }
 
@@ -731,9 +741,9 @@ async function queueDueReminders() {
   return appointments.length + bookings.length
 }
 
-async function updateDelivery(providerReference, status, provider, failureReason = '') {
+async function updateDelivery(providerReference, status, provider, failureReason = '', hospitalId = null) {
   if (!providerReference || !['sent', 'delivered', 'read', 'bounced', 'complained', 'failed'].includes(status)) return null
-  const notification = await Notification.findOne({ providerReference, ...(provider ? { provider } : {}) })
+  const notification = await Notification.findOne({ providerReference, ...(provider ? { provider } : {}), ...(hospitalId ? { hospital: hospitalId } : {}) })
   if (!notification) return null
   const ranks = { queued: 0, processing: 0, sent: 1, failed: 1, delivered: 2, read: 3, bounced: 4, complained: 4, cancelled: 5 }
   if ((ranks[status] || 0) <= (ranks[notification.status] || 0)) return notification

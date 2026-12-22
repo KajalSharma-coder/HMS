@@ -8,7 +8,8 @@ const AuditLog = require('../models/AuditLog')
 const { enqueueNotification } = require('./notifications')
 const {
   uploadMetaWhatsAppMedia,
-  isLiveWhatsAppEnabled,
+  resolveHospitalWhatsAppConfig,
+  isHospitalLiveWhatsAppEnabled,
   maskPhone,
 } = require('./notificationProviders')
 
@@ -261,12 +262,17 @@ async function releaseDocumentForWhatsApp({
 
   if (wantsDirect && recipientVerified) {
     deliveryMode = 'direct_attachment'
-    if (isLiveWhatsAppEnabled() && settings.whatsappProvider === 'meta') {
+    const hospitalWithToken = await Hospital.findById(hospitalId)
+      .select('+settings.notifications.whatsappBusiness.encryptedAccessToken')
+      .lean()
+    const hospitalWaCfg = resolveHospitalWhatsAppConfig(hospitalWithToken)
+    if (isHospitalLiveWhatsAppEnabled(hospitalWithToken) && settings.whatsappProvider === 'meta' && hospitalWaCfg.configured) {
       try {
         const uploaded = await uploadMetaWhatsAppMedia({
           buffer: fileBuffer,
           mimeType: fileCheck.mimeType,
           filename: fileCheck.filename,
+          whatsappConfig: hospitalWaCfg,
         })
         mediaId = uploaded.mediaId
       } catch {

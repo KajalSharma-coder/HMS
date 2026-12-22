@@ -1,6 +1,7 @@
 const crypto = require('node:crypto')
 const nodemailer = require('nodemailer')
 const { reserveEmailQuota, getEmailQuotaSnapshot } = require('../models/EmailQuotaUsage')
+const { decryptSecret } = require('../utils/secretCrypto')
 
 function normalizePhone(value, countryCode = '+91') {
   const raw = String(value || '').trim()
@@ -775,8 +776,53 @@ function isLiveWhatsAppEnabled(env = process.env) {
   return Boolean(liveFlag && cfg.configured)
 }
 
-async function uploadMetaWhatsAppMedia({ buffer, mimeType, filename }) {
-  const cfg = getWhatsAppConfig()
+function resolveHospitalWhatsAppConfig(hospital, env = process.env) {
+  const wb = hospital?.settings?.notifications?.whatsappBusiness || {}
+  const connectionStatus = String(wb.connectionStatus || 'disconnected')
+  const phoneNumberId = String(wb.phoneNumberId || '').trim()
+  const wabaId = String(wb.wabaId || '').trim()
+  const businessPhoneNumber = String(wb.businessPhoneNumber || '').trim()
+  const displayName = String(wb.displayName || '').trim()
+  let accessToken = ''
+  if (wb.encryptedAccessToken) {
+    try {
+      accessToken = decryptSecret(wb.encryptedAccessToken, env)
+    } catch {
+      accessToken = ''
+    }
+  }
+  const configured = Boolean(
+    connectionStatus === 'connected' &&
+    phoneNumberId &&
+    wabaId &&
+    accessToken
+  )
+  return {
+    configured,
+    connectionStatus,
+    phoneNumberId,
+    businessAccountId: wabaId,
+    businessPhoneNumber,
+    displayName,
+    accessToken,
+    liveApproved: Boolean(wb.liveApproved),
+    templateApprovalStatus: wb.templateApprovalStatus || 'not_submitted',
+    graphVersion: resolveGraphVersion(),
+  }
+}
+
+function isHospitalLiveWhatsAppEnabled(hospital, env = process.env) {
+  if (env.NODE_ENV === 'test' || Boolean(env.NODE_TEST_CONTEXT) || env.HMS_DEMO_MODE === 'true') {
+    return false
+  }
+  const liveFlag = env.WHATSAPP_DELIVERY_MODE === 'live' || env.NOTIFICATION_DELIVERY_MODE === 'live'
+  if (!liveFlag) return false
+  const cfg = resolveHospitalWhatsAppConfig(hospital, env)
+  return Boolean(cfg.configured && cfg.liveApproved)
+}
+
+async function uploadMetaWhatsAppMedia({ buffer, mimeType, filename, whatsappConfig = null }) {
+  const cfg = whatsappConfig || getWhatsAppConfig()
   if (!cfg.configured) {
     throw Object.assign(new Error('Meta WhatsApp is not configured'), { permanent: true })
   }
@@ -817,8 +863,9 @@ async function sendMetaWhatsAppTemplate({
   buttonUrlParam = '',
   isAuthOtp = false,
   otpCode = '',
+  whatsappConfig = null,
 }) {
-  const cfg = getWhatsAppConfig()
+  const cfg = whatsappConfig || getWhatsAppConfig()
   if (!cfg.configured || !templateName) {
     throw Object.assign(new Error('Meta WhatsApp is not configured with an approved template'), { permanent: true })
   }
@@ -901,8 +948,8 @@ async function sendMetaWhatsAppTemplate({
   }
 }
 
-async function sendMetaWhatsAppText({ mobile, text }) {
-  const cfg = getWhatsAppConfig()
+async function sendMetaWhatsAppText({ mobile, text, whatsappConfig = null }) {
+  const cfg = whatsappConfig || getWhatsAppConfig()
   if (!cfg.configured) {
     throw Object.assign(new Error('Meta WhatsApp is not configured'), { permanent: true })
   }
@@ -1016,7 +1063,9 @@ module.exports = {
   safeFailure,
   resolveGraphVersion,
   getWhatsAppConfig,
+  resolveHospitalWhatsAppConfig,
   isLiveWhatsAppEnabled,
+  isHospitalLiveWhatsAppEnabled,
   uploadMetaWhatsAppMedia,
   resolveEmailProvider,
   hasResendCreds,
