@@ -15,6 +15,7 @@ const STATUS_BADGE = {
 
 export default function SystemStatusPanel() {
   const [data, setData] = useState(null)
+  const [storageStatus, setStorageStatus] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -22,8 +23,12 @@ export default function SystemStatusPanel() {
     setLoading(true)
     setError('')
     try {
-      const res = await api.get('/hospitals/system-status')
-      setData(res.data?.data || null)
+      const [sysRes, stRes] = await Promise.all([
+        api.get('/hospitals/system-status'),
+        api.get('/storage/status').catch(() => null),
+      ])
+      setData(sysRes.data?.data || null)
+      setStorageStatus(stRes?.data?.data || null)
     } catch (err) {
       setError(err?.response?.data?.message || t('Unable to load system status'))
     } finally {
@@ -79,6 +84,29 @@ export default function SystemStatusPanel() {
               })}
             </div>
           </div>
+
+          {storageStatus && (
+            <div className="ws-panel" style={{ display: 'grid', gap: 10 }}>
+              <h3 style={{ margin: 0 }}>{t('Persistent File Storage & Quota')}</h3>
+              <div className="hd-appt-row">
+                <div className="hd-appt-main">
+                  <b>{t('Provider')}: {String(storageStatus.provider || 'local').toUpperCase()}</b>
+                  <small>
+                    {t('Used')}: {(Number(storageStatus.usedBytes || 0) / (1024 * 1024)).toFixed(2)} MB / {(Number(storageStatus.quotaBytes || 0) / (1024 * 1024 * 1024)).toFixed(2)} GB ({storageStatus.usagePercent || 0}%)
+                  </small>
+                  {storageStatus.errorReason && <small style={{ color: '#b91c1c' }}>{storageStatus.errorReason}</small>}
+                </div>
+                <span
+                  className="hd-status"
+                  style={storageStatus.uploadAvailable
+                    ? { background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' }
+                    : { background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}
+                >
+                  {storageStatus.uploadAvailable ? t('Uploads Available') : t('Storage Not Configured')}
+                </span>
+              </div>
+            </div>
+          )}
 
           {hospital && (
             <div className="ws-panel" style={{ display: 'grid', gap: 10 }}>

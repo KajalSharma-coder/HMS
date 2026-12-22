@@ -90,6 +90,11 @@ Object.assign(supplementalHi, {
   'Approve live delivery': 'लाइव डिलीवरी स्वीकृत करें',
   'Send test message': 'परीक्षण संदेश भेजें',
   'Disconnect account': 'खाता डिस्कनेक्ट करें',
+  'Persistent File Storage & Quota': 'स्थायी फ़ाइल संग्रहण और कोटा',
+  'Provider': 'प्रदाता',
+  'Used': 'उपयोग किया गया',
+  'Uploads Available': 'अपलोड उपलब्ध',
+  'Storage Not Configured': 'संग्रहण कॉन्फ़िगर नहीं है',
 })
 
 Object.assign(supplementalHi, {

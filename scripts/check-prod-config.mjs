@@ -29,7 +29,8 @@ const emailProvider = String(process.env.EMAIL_PROVIDER || 'smtp').trim().toLowe
 const resendKeyPresent = Boolean(String(process.env.RESEND_API_KEY || '').trim())
 const gmailEnabled = Boolean(String(process.env.GMAIL_OAUTH_REFRESH_TOKEN || '').trim())
 const publicUrl = String(process.env.PUBLIC_PORTAL_BASE_URL || process.env.APP_BASE_URL || '').trim()
-const s3Bucket = String(process.env.RADIOLOGY_S3_BUCKET || process.env.BACKUP_S3_BUCKET || '').trim()
+const s3Bucket = String(process.env.FILE_STORAGE_BUCKET || process.env.RADIOLOGY_S3_BUCKET || process.env.BACKUP_S3_BUCKET || '').trim()
+const storageProvider = String(process.env.FILE_STORAGE_PROVIDER || process.env.RADIOLOGY_STORAGE_PROVIDER || '').trim().toLowerCase()
 const backupKeyCheck = checkKey32(process.env.BACKUP_ENCRYPTION_KEY)
 const waTokenPresent = Boolean(String(process.env.META_WHATSAPP_ACCESS_TOKEN || '').trim())
 const waCredKeyCheck = checkKey32(process.env.WHATSAPP_CREDENTIAL_KEY)
@@ -84,7 +85,7 @@ const checks = [
   {
     area: 'Persistent Medical Document Storage (S3 / R2)',
     status: s3Bucket ? 'CONFIGURED_UNVERIFIED' : 'INTENTIONALLY_DISABLED',
-    detail: s3Bucket ? 'Bucket configured (verify IAM & restore drill)' : 'Deferred / not configured (externalStorageStatus=deferred_not_configured)',
+    detail: s3Bucket ? `Provider=${storageProvider || 's3'}, bucket configured (verify IAM & restore drill)` : 'Deferred / not configured (externalStorageStatus=deferred_not_configured)',
   },
   {
     area: 'Backup Encryption Key (AES-256-GCM)',

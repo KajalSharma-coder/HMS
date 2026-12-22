@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'whatsapp')]
+  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'whatsapp', 'storage')]
   [string]$Module,
 
   [ValidateSet('DryRun', 'Apply')]
@@ -71,6 +71,11 @@ $ModuleRegistry = @{
       @{ modulePath = './backend/src/models/NotificationWebhookEvent'; modelName = 'NotificationWebhookEvent'; collection = 'notificationwebhookevents'; onlyIndexKeys = @(@{ hospital = 1 }) }
     )
     collections = @('hospitals', 'notificationwebhookevents')
+  }
+  storage = @{
+    modulePath  = './backend/src/models/StoredFile'
+    modelNames  = @('StoredFile')
+    collections = @('storedfiles')
   }
 }
 
