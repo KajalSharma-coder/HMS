@@ -211,7 +211,7 @@ async function main() {
           if (m.opts.unique && beforeCount > 0) {
             const matchStage = m.opts.partialFilterExpression ? [{ $match: m.opts.partialFilterExpression }] : [];
             const groupId = {};
-            for (const k of Object.keys(m.key)) groupId[k] = `$${k}`;
+            Object.keys(m.key).forEach((k, idx) => { groupId[`f${idx}`] = `$${k}`; });
             const dups = await Model.collection.aggregate([
               ...matchStage,
               { $group: { _id: groupId, count: { $sum: 1 } } },
@@ -279,7 +279,7 @@ try {
   $env:MONGODB_URI = $ResolvedUri
   $env:HMS_DEPLOY_ENV = 'staging'
   $env:NODE_ENV = 'production'
-  $env:CAREFLOW_INDEX_SPEC = ($Spec | ConvertTo-Json -Compress)
+  $env:CAREFLOW_INDEX_SPEC = ($Spec | ConvertTo-Json -Depth 10 -Compress)
   $env:CAREFLOW_EXPECTED_DB = $ExpectedDatabase
   $env:CAREFLOW_INDEX_MODE = $Mode
   $env:CAREFLOW_MODULE_NAME = $Module
