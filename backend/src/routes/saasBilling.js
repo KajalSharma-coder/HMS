@@ -1153,6 +1153,275 @@ router.post('/quotations/:id/accept', requireRoles('super_admin'), async (req, r
   } catch (err) { return next(err) }
 })
 
+router.post('/quotations/:id/convert', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })
+    const quotation = await SaasQuotation.findById(req.params.id)
+    if (!quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
+    if (quotation.status !== 'accepted') {
+      return res.status(409).json({ success: false, message: `Only accepted quotations can be converted (current status: ${quotation.status}).` })
+    }
+    const existingAgreement = await SaasAgreement.findOne({ quotation: quotation._id }).lean()
+    if (existingAgreement) {
+      return res.status(409).json({ success: false, message: `Quotation already converted to agreement ${existingAgreement.agreementNumber}.` })
+    }
+
+    const b = req.body || {}
+    const mode = b.mode === 'link_existing' ? 'link_existing' : (b.mode === 'create_new' ? 'create_new' : (quotation.hospital ? 'link_existing' : 'create_new'))
+
+    let hospital = null
+    let adminUser = null
+    let createdNewHospital = false
+
+    if (mode === 'link_existing') {
+      const targetHospitalId = b.hospitalId || quotation.hospital
+      if (!mongoose.isValidObjectId(targetHospitalId)) {
+        return res.status(400).json({ success: false, message: 'Valid hospitalId is required to link an existing hospital.' })
+      }
+      hospital = await Hospital.findById(targetHospitalId)
+      if (!hospital) return res.status(404).json({ success: false, message: 'Selected hospital not found' })
+    } else {
+      const hNameCheck = validateHospitalName(b.hospitalName || quotation.customerSnapshot?.hospitalName || '')
+      if (!hNameCheck.valid) return res.status(400).json({ success: false, message: hNameCheck.message })
+
+      const hEmail = String(b.hospitalEmail || quotation.customerSnapshot?.email || '').trim().toLowerCase()
+      const hPhone = String(b.hospitalPhone || quotation.customerSnapshot?.phone || '').trim()
+      const hAddress = String(b.hospitalAddress || quotation.customerSnapshot?.address || '').trim()
+      const admName = String(b.adminName || quotation.customerSnapshot?.contactName || '').trim()
+      const admEmail = String(b.adminEmail || '').trim().toLowerCase()
+      const admPhone = String(b.adminPhone || hPhone).trim()
+      const admPassword = String(b.adminPassword || '')
+
+      if (!hEmail || !admName || !admEmail || admPassword.length < 8) {
+        return res.status(400).json({ success: false, message: 'Hospital email, administrator name, administrator email, and password (min 8 chars) are required.' })
+      }
+
+      const [dupHosp, dupUser] = await Promise.all([
+        Hospital.findOne({ email: hEmail }).lean(),
+        User.findOne({ email: admEmail }).lean(),
+      ])
+      if (dupHosp || dupUser) {
+        return res.status(409).json({ success: false, message: 'A hospital or administrator account with this email already exists. Link the existing hospital instead.' })
+      }
+
+      const code = await generateUniqueHospitalCode(hNameCheck.value)
+      // Restricted pending-activation state until contractual payment/approval conditions are met
+      hospital = await Hospital.create({
+        name: hNameCheck.value,
+        code,
+        email: hEmail,
+        phone: hPhone,
+        address: hAddress,
+        isActive: false,
+        settings: {
+          modules: buildModuleMap(quotation.selectedModules || []),
+          branding: { displayName: hNameCheck.value },
+        },
+      })
+      createdNewHospital = true
+
+      try {
+        adminUser = await User.create({
+          name: admName,
+          email: admEmail,
+          phone: admPhone,
+          password: admPassword,
+          role: 'hospital_admin',
+          hospital: hospital._id,
+          isActive: true,
+        })
+      } catch (userErr) {
+        await Hospital.deleteOne({ _id: hospital._id }).catch(() => {})
+        throw userErr
+      }
+    }
+
+    const now = new Date()
+    const fy = (now.getMonth() + 1) >= 4 ? `${now.getFullYear()}-${now.getFullYear() + 1}` : `${now.getFullYear() - 1}-${now.getFullYear()}`
+    const aSeq = await nextCounter(`digisky-agr-${fy}`)
+    const agreementNumber = `AGR/${fy}/${String(aSeq).padStart(5, '0')}`
+    const isPerpetual = quotation.licensingModel === 'lifetime_perpetual'
+    const totalContractPaise = Number(quotation.totalPaise || 0)
+    const advanceRequiredPaise = Math.min(totalContractPaise, Number(quotation.advanceRequiredPaise || 0))
+    const rawInstallments = quotation.installmentPlan?.length
+      ? quotation.installmentPlan
+      : [{ label: 'Full / Initial Settlement', amountPaise: Math.max(1, totalContractPaise) }]
+
+    let agreement
+    try {
+      agreement = await SaasAgreement.create({
+        agreementNumber,
+        hospital: hospital._id,
+        quotation: quotation._id,
+        licensingModel: quotation.licensingModel,
+        isPerpetual,
+        effectiveDate: quotation.licenseConfig?.startDate || now,
+        expiryDate: isPerpetual ? null : (quotation.licenseConfig?.expiryDate || null),
+        totalContractPaise,
+        softwareAmountPaise: quotation.softwareAmountPaise,
+        setupFeePaise: quotation.setupFeePaise,
+        implementationFeePaise: quotation.implementationFeePaise,
+        additionalCharges: quotation.additionalCharges || [],
+        discountPaise: quotation.discountPaise,
+        gstRatePercent: quotation.gstRatePercent,
+        totalTaxPaise: quotation.totalTaxPaise,
+        selectedModules: quotation.selectedModules || [],
+        limits: quotation.limits,
+        implementationScope: quotation.serviceConfig?.implementationScope || '',
+        updateEligibility: quotation.serviceConfig?.updateEligibility || '',
+        advanceRequiredPaise,
+        amountPaidPaise: 0,
+        balancePaise: totalContractPaise,
+        allowActivationBeforeFullPayment: Boolean(b.allowActivationBeforeFullPayment),
+        installments: rawInstallments.map((inst, idx) => ({
+          installmentNumber: idx + 1,
+          label: String(inst.label || `Installment ${idx + 1}`).trim(),
+          dueDate: inst.dueDate ? new Date(inst.dueDate) : null,
+          amountPaise: Math.max(1, Math.round(Number(inst.amountPaise || 0))),
+          paidPaise: 0,
+          status: 'pending',
+        })),
+        hostingResponsibility: quotation.serviceConfig?.hostingResponsibility || 'digisky_managed',
+        supportTerms: quotation.supportTerms || '',
+        amcTerms: quotation.amcTerms || '',
+        sourceCodeTransferred: false,
+        specialTerms: quotation.specialConditions || '',
+        status: b.approveNow !== false ? 'approved' : 'pending_approval',
+        createdBy: req.user._id,
+        ...(b.approveNow !== false ? { approvedBy: req.user._id, approvedAt: now } : {}),
+      })
+    } catch (agrErr) {
+      if (createdNewHospital) {
+        if (adminUser) await User.deleteOne({ _id: adminUser._id }).catch(() => {})
+        await Hospital.deleteOne({ _id: hospital._id }).catch(() => {})
+      }
+      throw agrErr
+    }
+
+    quotation.hospital = hospital._id
+    quotation.status = 'converted'
+    await quotation.save()
+    if (quotation.inquiry) {
+      await EnterpriseInquiry.updateOne({ _id: quotation.inquiry }, { $set: { status: 'converted' } })
+    }
+
+    await recordAudit(req, {
+      action: 'saas.quotation.convert',
+      hospital: hospital._id,
+      resource: 'SaasAgreement',
+      resourceId: String(agreement._id),
+      details: { quotationNumber: quotation.quotationNumber, agreementNumber, mode, createdNewHospital },
+    })
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        agreement,
+        quotation,
+        hospital: { _id: hospital._id, name: hospital.name, code: hospital.code, isActive: hospital.isActive },
+        adminUser: adminUser ? { _id: adminUser._id, name: adminUser.name, email: adminUser.email } : null,
+      },
+    })
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate hospital, administrator, or agreement record' })
+    return next(err)
+  }
+})
+
+router.post('/agreements/:id/activate-license', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid agreement ID' })
+    const agr = await SaasAgreement.findById(req.params.id)
+    if (!agr) return res.status(404).json({ success: false, message: 'Agreement not found' })
+    const hospital = await Hospital.findById(agr.hospital)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
+
+    const paidEnough = agr.balancePaise === 0 || (agr.amountPaidPaise >= agr.advanceRequiredPaise && (agr.allowActivationBeforeFullPayment || Boolean(req.body?.authorizeActivation)))
+    if (!paidEnough) {
+      return res.status(409).json({
+        success: false,
+        message: 'Contractual payment or advance requirement is not satisfied for license activation.',
+      })
+    }
+
+    const now = new Date()
+    const isPerpetual = Boolean(agr.isPerpetual || agr.licensingModel === 'lifetime_perpetual')
+    const snapshot = {
+      planCode: agr.agreementNumber,
+      name: `${String(agr.licensingModel || '').replace(/_/g, ' ').toUpperCase()} Agreement`,
+      licensingModel: agr.licensingModel,
+      limits: agr.limits || { maxUsers: 50, maxDoctors: 20, maxBeds: 100, maxStorageBytes: 10 * 1024 * 1024 * 1024 },
+      enabledModules: agr.selectedModules || [],
+    }
+
+    let sub = await HospitalSubscription.findOne({ hospital: hospital._id })
+    if (!sub) {
+      sub = await HospitalSubscription.create({
+        subscriptionId: await nextIdentifier('SUB'),
+        hospital: hospital._id,
+        billingCycle: isPerpetual ? 'one_time' : (agr.licensingModel === 'fixed_term' ? 'fixed_term' : 'custom'),
+        licenseType: isPerpetual ? 'lifetime_perpetual' : (agr.licensingModel === 'fixed_term' ? 'fixed_term' : 'custom_enterprise'),
+        isPerpetual,
+        licenseEffectiveAt: agr.effectiveDate || now,
+        licenseExpiresAt: isPerpetual ? null : (agr.expiryDate || null),
+        planSnapshot: snapshot,
+        status: 'active',
+        gatewayMode: 'offline',
+        currentPeriodStart: agr.effectiveDate || now,
+        currentPeriodEnd: isPerpetual ? null : (agr.expiryDate || null),
+        nextRenewalAt: null,
+        contractDetails: {
+          agreementNumber: agr.agreementNumber,
+          oneTimePurchasePaise: agr.softwareAmountPaise || agr.totalContractPaise,
+          implementationFeePaise: agr.implementationFeePaise || 0,
+          hostingResponsibility: agr.hostingResponsibility,
+          updateEligibility: agr.updateEligibility || '',
+          sourceCodeTransferred: Boolean(agr.sourceCodeTransferred),
+          specialTerms: agr.specialTerms || '',
+          approvedBy: agr.approvedBy || req.user._id,
+          approvedAt: agr.approvedAt || now,
+          activatedBy: req.user._id,
+          activatedAt: now,
+        },
+        updatedBy: req.user._id,
+      })
+    } else {
+      sub.licenseType = isPerpetual ? 'lifetime_perpetual' : (agr.licensingModel === 'fixed_term' ? 'fixed_term' : 'custom_enterprise')
+      sub.isPerpetual = isPerpetual
+      sub.planSnapshot = snapshot
+      sub.status = 'active'
+      sub.licenseEffectiveAt = agr.effectiveDate || now
+      sub.licenseExpiresAt = isPerpetual ? null : (agr.expiryDate || null)
+      sub.currentPeriodEnd = isPerpetual ? null : (agr.expiryDate || null)
+      sub.nextRenewalAt = null
+      sub.updatedBy = req.user._id
+      await sub.save()
+    }
+
+    hospital.isActive = true
+    hospital.settings = { ...(hospital.settings || {}), modules: buildModuleMap(agr.selectedModules || []) }
+    await hospital.save()
+
+    agr.subscription = sub._id
+    agr.status = agr.balancePaise === 0 ? 'completed' : 'active'
+    if (req.body?.authorizeActivation) agr.allowActivationBeforeFullPayment = true
+    await agr.save()
+
+    await SaasLifecycleEvent.create({
+      hospital: hospital._id,
+      subscription: sub._id,
+      eventType: 'saas.agreement.license_activated',
+      actorRole: req.user.role,
+      actor: req.user._id,
+      source: 'super_admin_api',
+      summary: `Activated ${agr.licensingModel} license for ${hospital.code} under ${agr.agreementNumber}`,
+    })
+    await recordAudit(req, { action: 'saas.agreement.activate_license', hospital: hospital._id, resource: 'SaasAgreement', resourceId: String(agr._id) })
+
+    return res.json({ success: true, data: { agreement: agr, subscription: sub, hospital: { _id: hospital._id, code: hospital.code, isActive: hospital.isActive } } })
+  } catch (err) { return next(err) }
+})
+
 router.get('/quotations/:id.pdf', requireRoles('super_admin'), async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })

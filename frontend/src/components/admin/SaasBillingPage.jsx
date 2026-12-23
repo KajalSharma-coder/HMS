@@ -177,6 +177,23 @@ export default function SaasBillingPage() {
   const [previewQuotation, setPreviewQuotation] = useState(null)
   const [cancelQuotationTarget, setCancelQuotationTarget] = useState(null)
   const [cancelQuotationReason, setCancelQuotationReason] = useState('')
+  const [convertQuotationTarget, setConvertQuotationTarget] = useState(null)
+  const [convertStep, setConvertStep] = useState(1)
+  const [convertForm, setConvertForm] = useState({
+    mode: 'create_new',
+    hospitalId: '',
+    hospitalName: '',
+    hospitalEmail: '',
+    hospitalPhone: '',
+    hospitalAddress: '',
+    gstin: '',
+    adminName: '',
+    adminEmail: '',
+    adminPhone: '',
+    adminPassword: '',
+    adminConfirmPassword: '',
+    allowActivationBeforeFullPayment: false,
+  })
   const [quotationForm, setQuotationForm] = useState({
     hospitalId: '',
     hospitalName: '',
@@ -564,25 +581,70 @@ export default function SaasBillingPage() {
     }
   }
 
-  const handleConvertQuotationToAgreement = async (q) => {
-    if (!q.hospital?._id && !q.hospital) {
-      toast.error('Link or create the hospital before converting a quotation into an agreement')
+  const openConvertModal = (q) => {
+    const linkedHospId = q.hospital?._id || q.hospital || ''
+    setConvertQuotationTarget(q)
+    setConvertStep(1)
+    setConvertForm({
+      mode: linkedHospId ? 'link_existing' : 'create_new',
+      hospitalId: linkedHospId,
+      hospitalName: q.customerSnapshot?.hospitalName || '',
+      hospitalEmail: q.customerSnapshot?.email || '',
+      hospitalPhone: q.customerSnapshot?.phone || '',
+      hospitalAddress: q.customerSnapshot?.address || '',
+      gstin: q.customerSnapshot?.gstin || '',
+      adminName: q.customerSnapshot?.contactName || '',
+      adminEmail: q.customerSnapshot?.email || '',
+      adminPhone: q.customerSnapshot?.phone || '',
+      adminPassword: '',
+      adminConfirmPassword: '',
+      allowActivationBeforeFullPayment: false,
+    })
+  }
+
+  const handleConfirmConversion = async () => {
+    if (!convertQuotationTarget) return
+    if (convertForm.mode === 'create_new' && convertForm.adminPassword !== convertForm.adminConfirmPassword) {
+      toast.error('Administrator password and confirm password do not match')
       return
     }
     setSaving(true)
     try {
-      await api.post('/saas/agreements', {
-        hospitalId: q.hospital._id || q.hospital,
-        quotationId: q._id,
-        licensingModel: q.licensingModel,
-        totalContractPaise: q.totalPaise,
-        advanceRequiredPaise: q.advanceRequiredPaise,
+      const res = await api.post(`/saas/quotations/${convertQuotationTarget._id}/convert`, {
+        mode: convertForm.mode,
+        hospitalId: convertForm.mode === 'link_existing' ? convertForm.hospitalId : undefined,
+        hospitalName: convertForm.hospitalName,
+        hospitalEmail: convertForm.hospitalEmail,
+        hospitalPhone: convertForm.hospitalPhone,
+        hospitalAddress: convertForm.hospitalAddress,
+        gstin: convertForm.gstin,
+        adminName: convertForm.adminName,
+        adminEmail: convertForm.adminEmail,
+        adminPhone: convertForm.adminPhone,
+        adminPassword: convertForm.adminPassword,
+        allowActivationBeforeFullPayment: convertForm.allowActivationBeforeFullPayment,
         approveNow: true,
       })
-      toast.success('Agreement created and approved')
+      toast.success(`Agreement ${res.data?.data?.agreement?.agreementNumber || ''} created`)
+      setConvertQuotationTarget(null)
       await loadAll()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to create agreement')
+      toast.error(err.response?.data?.message || 'Failed to convert quotation to agreement')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleActivateAgreementLicense = async (agr) => {
+    setSaving(true)
+    try {
+      await api.post(`/saas/agreements/${agr._id}/activate-license`, {
+        authorizeActivation: Boolean(agr.allowActivationBeforeFullPayment),
+      })
+      toast.success(`License activated for ${agr.agreementNumber}`)
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Unable to activate license')
     } finally {
       setSaving(false)
     }
@@ -1485,10 +1547,15 @@ export default function SaasBillingPage() {
                           <td style={{ textTransform: 'capitalize' }}>{a.licensingModel.replace(/_/g, ' ')}</td>
                           <td>{formatInr(a.totalContractPaise)} / {formatInr(a.amountPaidPaise)} / <strong>{formatInr(a.balancePaise)}</strong></td>
                           <td><StatusBadge value={a.status} /></td>
-                          <td>
+                          <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                             {a.balancePaise > 0 && (
                               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setOfflineTarget(a)}>
                                 Record Offline Payment
+                              </button>
+                            )}
+                            {!a.subscription && ['approved', 'active', 'completed'].includes(a.status) && (
+                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" disabled={saving} onClick={() => handleActivateAgreementLicense(a)}>
+                                Activate License
                               </button>
                             )}
                           </td>
@@ -1538,7 +1605,7 @@ export default function SaasBillingPage() {
                               <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleQuotationAction(q, 'accept')}>Accept</button>
                             )}
                             {q.status === 'accepted' && (
-                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleConvertQuotationToAgreement(q)}>
+                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => openConvertModal(q)}>
                                 Convert to Agreement
                               </button>
                             )}
@@ -1946,6 +2013,170 @@ export default function SaasBillingPage() {
               <div className="saas-summary-row total"><span>Grand Total</span><span>{formatInr(previewQuotation.totalPaise)}</span></div>
               <div className="saas-summary-row"><span>Advance / Remaining</span><strong>{formatInr(previewQuotation.advanceRequiredPaise)} / {formatInr(previewQuotation.remainingPayablePaise)}</strong></div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Super Admin: Convert Quotation to Agreement 4-Step Wizard Modal */}
+      {convertQuotationTarget && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Convert Quotation to Agreement">
+          <div className="saas-modal" style={{ maxWidth: 640 }}>
+            <div className="saas-card-header">
+              <h3>Convert {convertQuotationTarget.quotationNumber} to Agreement (Step {convertStep} of 4)</h3>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setConvertQuotationTarget(null)}><X size={14} /></button>
+            </div>
+
+            {convertStep === 1 && (
+              <div className="saas-form-grid">
+                <div className="saas-checkbox-row">
+                  <label className="saas-checkbox-label">
+                    <input type="radio" name="conv-mode" checked={convertForm.mode === 'create_new'} onChange={() => setConvertForm({ ...convertForm, mode: 'create_new' })} />
+                    <span>Create New Hospital</span>
+                  </label>
+                  <label className="saas-checkbox-label">
+                    <input type="radio" name="conv-mode" checked={convertForm.mode === 'link_existing'} onChange={() => setConvertForm({ ...convertForm, mode: 'link_existing' })} />
+                    <span>Link Existing Hospital</span>
+                  </label>
+                </div>
+
+                {convertForm.mode === 'link_existing' ? (
+                  <div className="saas-field full">
+                    <label htmlFor="conv-hosp-sel">Select Existing Hospital *</label>
+                    <select id="conv-hosp-sel" className="saas-select" value={convertForm.hospitalId} onChange={(e) => setConvertForm({ ...convertForm, hospitalId: e.target.value })}>
+                      <option value="">Select hospital</option>
+                      {hospitals.map((h) => <option key={h._id} value={h._id}>{h.name} ({h.code})</option>)}
+                    </select>
+                  </div>
+                ) : (
+                  <>
+                    <div className="saas-field">
+                      <label htmlFor="conv-hname">Registered Hospital Name *</label>
+                      <input id="conv-hname" className="saas-input" required value={convertForm.hospitalName} onChange={(e) => setConvertForm({ ...convertForm, hospitalName: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="conv-hemail">Hospital Email *</label>
+                      <input id="conv-hemail" type="email" className="saas-input" required value={convertForm.hospitalEmail} onChange={(e) => setConvertForm({ ...convertForm, hospitalEmail: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="conv-hphone">Hospital Phone</label>
+                      <input id="conv-hphone" className="saas-input" value={convertForm.hospitalPhone} onChange={(e) => setConvertForm({ ...convertForm, hospitalPhone: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="conv-hgst">GSTIN (Optional)</label>
+                      <input id="conv-hgst" className="saas-input" value={convertForm.gstin} onChange={(e) => setConvertForm({ ...convertForm, gstin: e.target.value })} />
+                    </div>
+                    <div className="saas-field full">
+                      <label htmlFor="conv-haddr">Billing Address</label>
+                      <input id="conv-haddr" className="saas-input" value={convertForm.hospitalAddress} onChange={(e) => setConvertForm({ ...convertForm, hospitalAddress: e.target.value })} />
+                    </div>
+                  </>
+                )}
+
+                <div className="saas-form-actions">
+                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertQuotationTarget(null)}>Cancel</button>
+                  <button
+                    type="button"
+                    className="saas-btn saas-btn-primary"
+                    onClick={() => {
+                      if (convertForm.mode === 'link_existing') {
+                        if (!convertForm.hospitalId) { toast.error('Select a hospital to link'); return }
+                        setConvertStep(3)
+                      } else {
+                        if (!convertForm.hospitalName.trim() || !convertForm.hospitalEmail.trim()) { toast.error('Hospital name and email are required'); return }
+                        setConvertStep(2)
+                      }
+                    }}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {convertStep === 2 && (
+              <div className="saas-form-grid">
+                <div className="saas-field">
+                  <label htmlFor="conv-aname">Administrator Full Name *</label>
+                  <input id="conv-aname" className="saas-input" required value={convertForm.adminName} onChange={(e) => setConvertForm({ ...convertForm, adminName: e.target.value })} />
+                </div>
+                <div className="saas-field">
+                  <label htmlFor="conv-aemail">Administrator Email *</label>
+                  <input id="conv-aemail" type="email" className="saas-input" required value={convertForm.adminEmail} onChange={(e) => setConvertForm({ ...convertForm, adminEmail: e.target.value })} />
+                </div>
+                <div className="saas-field">
+                  <label htmlFor="conv-aphone">Administrator Mobile</label>
+                  <input id="conv-aphone" className="saas-input" value={convertForm.adminPhone} onChange={(e) => setConvertForm({ ...convertForm, adminPhone: e.target.value })} />
+                </div>
+                <div className="saas-field">
+                  <label htmlFor="conv-apass">Password (min 8 chars) *</label>
+                  <input id="conv-apass" type="password" minLength={8} className="saas-input" required value={convertForm.adminPassword} onChange={(e) => setConvertForm({ ...convertForm, adminPassword: e.target.value })} />
+                </div>
+                <div className="saas-field full">
+                  <label htmlFor="conv-acpass">Confirm Password *</label>
+                  <input id="conv-acpass" type="password" minLength={8} className="saas-input" required value={convertForm.adminConfirmPassword} onChange={(e) => setConvertForm({ ...convertForm, adminConfirmPassword: e.target.value })} />
+                </div>
+                <div className="saas-form-actions">
+                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertStep(1)}>Back</button>
+                  <button
+                    type="button"
+                    className="saas-btn saas-btn-primary"
+                    onClick={() => {
+                      if (!convertForm.adminName.trim() || !convertForm.adminEmail.trim() || convertForm.adminPassword.length < 8) {
+                        toast.error('Administrator name, email, and 8+ character password are required')
+                        return
+                      }
+                      if (convertForm.adminPassword !== convertForm.adminConfirmPassword) {
+                        toast.error('Passwords do not match')
+                        return
+                      }
+                      setConvertStep(3)
+                    }}
+                  >
+                    Next: Review Agreement
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {convertStep === 3 && (
+              <div className="saas-form-grid">
+                <div className="saas-summary-panel">
+                  <div className="saas-summary-row"><span>Hospital</span><strong>{convertForm.mode === 'link_existing' ? (hospitals.find((h) => h._id === convertForm.hospitalId)?.name || 'Linked Hospital') : `${convertForm.hospitalName} (Pending Activation)`}</strong></div>
+                  <div className="saas-summary-row"><span>Licensing Model</span><strong style={{ textTransform: 'capitalize' }}>{convertQuotationTarget.licensingModel.replace(/_/g, ' ')}</strong></div>
+                  <div className="saas-summary-row"><span>Resource Limits</span><strong>{convertQuotationTarget.limits?.maxDoctors ?? 20} Docs · {convertQuotationTarget.limits?.maxUsers ?? 50} Staff · {convertQuotationTarget.limits?.maxBeds ?? 100} Beds</strong></div>
+                  <div className="saas-summary-row total"><span>Total Contract Value</span><span>{formatInr(convertQuotationTarget.totalPaise)}</span></div>
+                  <div className="saas-summary-row"><span>Advance Required</span><strong>{formatInr(convertQuotationTarget.advanceRequiredPaise)}</strong></div>
+                </div>
+                <div className="saas-checkbox-row">
+                  <label className="saas-checkbox-label">
+                    <input type="checkbox" checked={convertForm.allowActivationBeforeFullPayment} onChange={(e) => setConvertForm({ ...convertForm, allowActivationBeforeFullPayment: e.target.checked })} />
+                    <span>Allow license activation after advance payment (before full settlement)</span>
+                  </label>
+                </div>
+                <div className="saas-form-actions">
+                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertStep(convertForm.mode === 'create_new' ? 2 : 1)}>Back</button>
+                  <button type="button" className="saas-btn saas-btn-primary" onClick={() => setConvertStep(4)}>Next: Confirm</button>
+                </div>
+              </div>
+            )}
+
+            {convertStep === 4 && (
+              <div className="saas-form-grid">
+                <div className="saas-summary-panel">
+                  <p style={{ margin: 0, fontSize: 13.5, color: '#334155' }}>
+                    {convertForm.mode === 'create_new'
+                      ? `This will create ${convertForm.hospitalName} in a restricted pending-activation state, create Hospital Admin ${convertForm.adminEmail}, and issue the commercial agreement. Unrestricted workspace access remains blocked until payment/advance and license activation complete.`
+                      : 'This will link the selected existing hospital and create the commercial agreement preserving all quotation terms.'}
+                  </p>
+                </div>
+                <div className="saas-form-actions">
+                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertStep(3)}>Back</button>
+                  <button type="button" className="saas-btn saas-btn-primary" disabled={saving} onClick={handleConfirmConversion}>
+                    {saving ? 'Converting...' : 'Confirm & Create Agreement'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -60,7 +60,7 @@ subscriptionPlanSchema.index({ publicationStatus: 1, isPublic: 1, isActive: 1, d
 const hospitalSubscriptionSchema = new Schema({
   subscriptionId: { type: String, required: true, unique: true, immutable: true },
   hospital: { type: Schema.Types.ObjectId, ref: 'Hospital', required: true, unique: true, index: true },
-  plan: { type: Schema.Types.ObjectId, ref: 'SubscriptionPlan', required: true },
+  plan: { type: Schema.Types.ObjectId, ref: 'SubscriptionPlan', default: null },
   billingCycle: { type: String, enum: ['monthly', 'yearly', 'one_time', 'fixed_term', 'custom'], default: 'monthly' },
   licenseType: { type: String, enum: ['subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'], default: 'subscription', index: true },
   isPerpetual: { type: Boolean, default: false, index: true },

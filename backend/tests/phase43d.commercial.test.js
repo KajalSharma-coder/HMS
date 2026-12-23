@@ -487,3 +487,90 @@ test('4. Phase 43D.1 Quotation validation, lifecycle (draft/edit/send/revise/can
 
   await SaasQuotation.deleteMany({ _id: { $in: [q1._id, revRes.body.data.quotation._id, longRes.body.data.quotation._id] } })
 })
+
+test('5. Phase 43D.3 Prospect Quotation -> Sent -> Accepted -> Create Hospital -> Agreement -> Advance Payment -> License Activation', async () => {
+  const suffix = Date.now().toString().slice(-6)
+  // Prospect quotation (no hospitalId)
+  const qRes = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: {
+      hospitalName: `Prospect Memorial ${suffix}`,
+      contactName: 'Dr. Meera',
+      email: `prospect.${suffix}@43d.test`,
+      phone: '+919876543210',
+      licensingModel: 'lifetime_perpetual',
+      softwareAmountPaise: 2000000,
+      gstRatePercent: 18,
+      advanceRequiredPaise: 1000000,
+      maxDoctors: 30,
+      maxUsers: 80,
+      maxBeds: 120,
+      selectedModules: ['patients', 'appointments', 'ot', 'pharmacy'],
+    },
+  })
+  assert.equal(qRes.status, 201)
+  const quo = qRes.body.data.quotation
+
+  await apiReq('POST', `/api/v1/saas/quotations/${quo._id}/send`, { token: superToken, body: {} })
+  await apiReq('POST', `/api/v1/saas/quotations/${quo._id}/accept`, { token: superToken, body: {} })
+
+  // Convert prospect quotation -> create new hospital in restricted pending-activation state
+  const convRes = await apiReq('POST', `/api/v1/saas/quotations/${quo._id}/convert`, {
+    token: superToken,
+    body: {
+      mode: 'create_new',
+      hospitalName: `Prospect Memorial ${suffix}`,
+      hospitalEmail: `prospect.${suffix}@43d.test`,
+      adminName: 'Dr. Meera',
+      adminEmail: `adm.prospect.${suffix}@43d.test`,
+      adminPassword: 'StrongPassword#123',
+      allowActivationBeforeFullPayment: true,
+    },
+  })
+  assert.equal(convRes.status, 201)
+  assert.equal(convRes.body.data.hospital.isActive, false)
+  const hospId = convRes.body.data.hospital._id
+  const agrId = convRes.body.data.agreement._id
+  createdHospitalIds.push(hospId)
+
+  // Duplicate conversion must be rejected (409)
+  const dupConv = await apiReq('POST', `/api/v1/saas/quotations/${quo._id}/convert`, {
+    token: superToken,
+    body: { mode: 'link_existing', hospitalId: hospId },
+  })
+  assert.equal(dupConv.status, 409)
+
+  // License activation before advance payment must be rejected (409)
+  const earlyAct = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/activate-license`, {
+    token: superToken,
+    body: {},
+  })
+  assert.equal(earlyAct.status, 409)
+
+  // Record verified advance payment (1000000 paise)
+  const advPay = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/record-payment`, {
+    token: superToken,
+    body: {
+      amountPaise: 1000000,
+      paymentMethod: 'neft',
+      referenceNumber: `UTR-PROS-${suffix}`,
+      verifyImmediately: true,
+    },
+  })
+  assert.equal(advPay.status, 201)
+
+  // Now activate license -> hospital becomes active & perpetual subscription is created
+  const actRes = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/activate-license`, {
+    token: superToken,
+    body: { authorizeActivation: true },
+  })
+  assert.equal(actRes.status, 200)
+  assert.equal(actRes.body.data.hospital.isActive, true)
+  assert.equal(actRes.body.data.subscription.isPerpetual, true)
+  assert.equal(actRes.body.data.subscription.planSnapshot.limits.maxBeds, 120)
+
+  const ent = await getHospitalEntitlement(hospId)
+  assert.equal(ent.isPerpetual, true)
+  assert.equal(ent.limits.maxDoctors, 30)
+  assert.ok(ent.enabledModules.includes('ot'))
+})
