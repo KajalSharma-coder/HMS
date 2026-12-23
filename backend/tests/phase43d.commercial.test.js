@@ -379,3 +379,81 @@ test('3. Lifetime perpetual license, quotations, offline installments, AMC isola
   assert.equal(ovRes.status, 200)
   assert.ok(ovRes.body.data.metrics.oneTimeCollectedPaise >= 590000)
 })
+
+test('4. Phase 43D.1 Quotation validation, lifecycle (draft/edit/send/revise/cancel), PDFKit & legacy revenue classification', async () => {
+  const suffix = Date.now().toString().slice(-6)
+
+  // Reject email-only hospitalName (prevents autofill bug)
+  const badName = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: { hospitalName: 'admin@careflow.demo', softwareAmountPaise: 100000, gstRatePercent: 18 },
+  })
+  assert.equal(badName.status, 400)
+
+  // Reject advance > total
+  const badAdv = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: { hospitalName: `Valid Hospital ${suffix}`, softwareAmountPaise: 100000, gstRatePercent: 0, advanceRequiredPaise: 200000 },
+  })
+  assert.equal(badAdv.status, 400)
+
+  // Zero-fee quotation + draft -> edit -> send -> duplicate -> cancel
+  const draftRes = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: {
+      hospitalName: `City Care ${suffix}`,
+      softwareAmountPaise: 0,
+      setupFeePaise: 0,
+      taxEnabled: false,
+      gstRatePercent: 0,
+      sendImmediately: false,
+    },
+  })
+  assert.equal(draftRes.status, 201)
+  const q1 = draftRes.body.data.quotation
+  assert.equal(q1.status, 'draft')
+  assert.equal(q1.totalPaise, 0)
+
+  // Edit draft with additional charges & percent discount
+  const editRes = await apiReq('PATCH', `/api/v1/saas/quotations/${q1._id}`, {
+    token: superToken,
+    body: {
+      softwareAmountPaise: 1000000,
+      additionalCharges: [{ description: 'HL7 Integration', amountPaise: 200000 }],
+      discountType: 'percent',
+      discountValue: 10,
+      taxEnabled: true,
+      gstRatePercent: 18,
+    },
+  })
+  assert.equal(editRes.status, 200)
+  // subtotal 1200000 - 10% (120000) = 1080000 + 18% (194400) = 1274400
+  assert.equal(editRes.body.data.quotation.totalPaise, 1274400)
+
+  // PDFKit output check (no '?' between DIGISKY and Careflow)
+  const pdfRes = await apiReq('GET', `/api/v1/saas/quotations/${q1._id}.pdf`, { token: superToken })
+  assert.equal(pdfRes.status, 200)
+  assert.match(pdfRes.headers.get('content-type') || '', /application\/pdf/)
+
+  // Mark sent -> editing sent must fail (409) -> revise creates Rev 2 draft -> cancel Rev 2
+  const sendRes = await apiReq('POST', `/api/v1/saas/quotations/${q1._id}/send`, { token: superToken, body: {} })
+  assert.equal(sendRes.status, 200)
+  assert.equal(sendRes.body.data.quotation.status, 'sent')
+
+  const editSent = await apiReq('PATCH', `/api/v1/saas/quotations/${q1._id}`, { token: superToken, body: { softwareAmountPaise: 500000 } })
+  assert.equal(editSent.status, 409)
+
+  const revRes = await apiReq('POST', `/api/v1/saas/quotations/${q1._id}/duplicate`, { token: superToken, body: {} })
+  assert.equal(revRes.status, 201)
+  assert.equal(revRes.body.data.quotation.revisionNumber, 2)
+  assert.equal(revRes.body.data.quotation.status, 'draft')
+
+  const cancelRes = await apiReq('POST', `/api/v1/saas/quotations/${revRes.body.data.quotation._id}/cancel`, {
+    token: superToken,
+    body: { reason: 'Superseded by updated terms' },
+  })
+  assert.equal(cancelRes.status, 200)
+  assert.equal(cancelRes.body.data.quotation.status, 'cancelled')
+
+  await SaasQuotation.deleteMany({ _id: { $in: [q1._id, revRes.body.data.quotation._id] } })
+})

@@ -543,6 +543,60 @@
   font-size: 13.5px;
 }
 
+.saas-form-section-title {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #0f766e;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 6px;
+  margin-top: 6px;
+}
+
+.saas-summary-panel {
+  grid-column: 1 / -1;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saas-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: #334155;
+}
+
+.saas-summary-row.total {
+  border-top: 1px solid #cbd5e1;
+  padding-top: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.saas-inline-item-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px auto;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 640px) {
+  .saas-inline-item-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 1080px) {
   .saas-grid-2 {
     grid-template-columns: 1fr;

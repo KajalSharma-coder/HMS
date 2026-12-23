@@ -149,9 +149,10 @@ function getSellerIdentity() {
   return {
     legalName: String(process.env.DIGISKY_BUSINESS_NAME || 'DIGISKY').trim(),
     tradeName: String(process.env.DIGISKY_TRADE_NAME || 'Careflow HMS').trim(),
-    email: String(process.env.DIGISKY_BILLING_EMAIL || process.env.RESEND_FROM_EMAIL || 'info@digiskyit.com').trim(),
-    phone: String(process.env.DIGISKY_BILLING_PHONE || '').trim(),
-    address: String(process.env.DIGISKY_BILLING_ADDRESS || '').trim(),
+    email: String(process.env.DIGISKY_BILLING_EMAIL || 'info@digiskyit.com').trim(),
+    supportEmail: String(process.env.DIGISKY_SUPPORT_EMAIL || 'support@digiskyit.com').trim(),
+    phone: String(process.env.DIGISKY_BILLING_PHONE || '+91 9119115813').trim(),
+    address: String(process.env.DIGISKY_BILLING_ADDRESS || '23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan - 302033, India').trim(),
     gstin: String(process.env.DIGISKY_GSTIN || '').trim(),
   }
 }

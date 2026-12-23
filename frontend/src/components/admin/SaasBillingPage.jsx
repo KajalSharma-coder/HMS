@@ -152,19 +152,44 @@ export default function SaasBillingPage() {
     discountPercent: 0,
     notes: '',
   })
+  const [editingQuotationId, setEditingQuotationId] = useState(null)
+  const [previewQuotation, setPreviewQuotation] = useState(null)
+  const [cancelQuotationTarget, setCancelQuotationTarget] = useState(null)
+  const [cancelQuotationReason, setCancelQuotationReason] = useState('')
   const [quotationForm, setQuotationForm] = useState({
     hospitalId: '',
     hospitalName: '',
     contactName: '',
     email: '',
     phone: '',
+    address: '',
+    gstin: '',
     licensingModel: 'lifetime_perpetual',
     softwareRupees: 150000,
     setupFeeRupees: 15000,
     implementationFeeRupees: 10000,
-    discountRupees: 0,
+    additionalCharges: [],
+    discountType: 'flat',
+    discountValue: 0,
+    taxEnabled: true,
     gstRatePercent: 18,
     advanceRequiredRupees: 50000,
+    validUntil: new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10),
+    installmentPlan: [],
+    maxDoctors: 20,
+    maxUsers: 50,
+    maxBeds: 100,
+    selectedModules: 'patients,appointments,doctors,staff,tests,admissions,pharmacy,accounts',
+    additionalModules: '',
+    licenseStartDate: new Date().toISOString().slice(0, 10),
+    licenseExpiryDate: '',
+    hostingResponsibility: 'digisky_managed',
+    supportDurationMonths: 12,
+    amcApplicable: true,
+    amcAmountRupees: 24000,
+    updateEligibility: 'Security and minor updates during active support/AMC.',
+    implementationScope: 'Initial tenant setup, master configuration, and admin training.',
+    specialConditions: 'Software license grants usage rights only; source code and intellectual property remain with DIGISKY.',
   })
   const [offlineTarget, setOfflineTarget] = useState(null)
   const [offlineForm, setOfflineForm] = useState({
@@ -178,9 +203,13 @@ export default function SaasBillingPage() {
     hospitalId: '',
     serviceType: 'amc',
     title: 'Annual Maintenance & Support Contract',
+    startDate: new Date().toISOString().slice(0, 10),
+    endDate: new Date(Date.now() + 365 * 86400_000).toISOString().slice(0, 10),
     renewalFrequency: 'yearly',
     amountRupees: 24000,
+    gstRatePercent: 18,
     paymentStatus: 'paid',
+    renewalTerms: 'Optional annual renewal; perpetual software license remains valid independently.',
   })
 
   // Hospital Admin state
@@ -399,23 +428,110 @@ export default function SaasBillingPage() {
     }
   }
 
-  const handleCreateQuotation = async (e) => {
-    e.preventDefault()
+  const quotationPreview = useMemo(() => {
+    const sw = Math.max(0, Math.round(Number(quotationForm.softwareRupees || 0) * 100))
+    const setup = Math.max(0, Math.round(Number(quotationForm.setupFeeRupees || 0) * 100))
+    const impl = Math.max(0, Math.round(Number(quotationForm.implementationFeeRupees || 0) * 100))
+    const addTotal = (quotationForm.additionalCharges || []).reduce((s, c) => s + Math.max(0, Math.round(Number(c.amountRupees || 0) * 100)), 0)
+    const subtotalPaise = sw + setup + impl + addTotal
+    const rawDisc = Math.max(0, Number(quotationForm.discountValue || 0))
+    const discPaise = Math.min(subtotalPaise, quotationForm.discountType === 'percent' ? Math.round(subtotalPaise * (Math.min(100, rawDisc) / 100)) : Math.round(rawDisc * 100))
+    const taxablePaise = Math.max(0, subtotalPaise - discPaise)
+    const gstRate = quotationForm.taxEnabled ? Math.max(0, Math.min(28, Number(quotationForm.gstRatePercent ?? 0))) : 0
+    const totalTaxPaise = Math.round(taxablePaise * (gstRate / 100))
+    const totalPaise = taxablePaise + totalTaxPaise
+    const advancePaise = Math.max(0, Math.round(Number(quotationForm.advanceRequiredRupees || 0) * 100))
+    const remainingPaise = Math.max(0, totalPaise - advancePaise)
+    return { sw, setup, impl, addTotal, subtotalPaise, discPaise, taxablePaise, gstRate, totalTaxPaise, totalPaise, advancePaise, remainingPaise }
+  }, [quotationForm])
+
+  const handleSaveQuotation = async (sendImmediately = false) => {
     setSaving(true)
     try {
-      await api.post('/saas/quotations', {
-        ...quotationForm,
-        softwareAmountPaise: Math.round(Number(quotationForm.softwareRupees || 0) * 100),
-        setupFeePaise: Math.round(Number(quotationForm.setupFeeRupees || 0) * 100),
-        implementationFeePaise: Math.round(Number(quotationForm.implementationFeeRupees || 0) * 100),
-        discountPaise: Math.round(Number(quotationForm.discountRupees || 0) * 100),
-        advanceRequiredPaise: Math.round(Number(quotationForm.advanceRequiredRupees || 0) * 100),
-        sendImmediately: true,
-      })
-      toast.success('Commercial quotation created')
+      const payload = {
+        hospitalId: quotationForm.hospitalId || undefined,
+        hospitalName: quotationForm.hospitalName,
+        contactName: quotationForm.contactName,
+        email: quotationForm.email,
+        phone: quotationForm.phone,
+        address: quotationForm.address,
+        gstin: quotationForm.gstin,
+        licensingModel: quotationForm.licensingModel,
+        softwareAmountPaise: quotationPreview.sw,
+        setupFeePaise: quotationPreview.setup,
+        implementationFeePaise: quotationPreview.impl,
+        additionalCharges: (quotationForm.additionalCharges || [])
+          .filter((c) => String(c.description || '').trim())
+          .map((c) => ({ description: c.description, amountPaise: Math.max(0, Math.round(Number(c.amountRupees || 0) * 100)) })),
+        discountType: quotationForm.discountType,
+        discountValue: quotationForm.discountType === 'percent' ? Number(quotationForm.discountValue || 0) : Math.round(Number(quotationForm.discountValue || 0) * 100),
+        taxEnabled: quotationForm.taxEnabled,
+        gstRatePercent: quotationPreview.gstRate,
+        advanceRequiredPaise: quotationPreview.advancePaise,
+        installmentPlan: (quotationForm.installmentPlan || [])
+          .filter((i) => Number(i.amountRupees || 0) > 0)
+          .map((i) => ({ label: i.label || 'Installment', dueDate: i.dueDate || undefined, amountPaise: Math.round(Number(i.amountRupees) * 100) })),
+        validUntil: quotationForm.validUntil || undefined,
+        maxDoctors: Number(quotationForm.maxDoctors || 20),
+        maxUsers: Number(quotationForm.maxUsers || 50),
+        maxBeds: Number(quotationForm.maxBeds || 100),
+        selectedModules: String(quotationForm.selectedModules || '').split(',').map((s) => s.trim()).filter(Boolean),
+        additionalModules: String(quotationForm.additionalModules || '').split(',').map((s) => s.trim()).filter(Boolean),
+        licenseStartDate: quotationForm.licenseStartDate || undefined,
+        licenseExpiryDate: quotationForm.licenseExpiryDate || undefined,
+        hostingResponsibility: quotationForm.hostingResponsibility,
+        supportDurationMonths: Number(quotationForm.supportDurationMonths ?? 12),
+        amcApplicable: quotationForm.amcApplicable,
+        amcAmountPaise: Math.round(Number(quotationForm.amcAmountRupees || 0) * 100),
+        updateEligibility: quotationForm.updateEligibility,
+        implementationScope: quotationForm.implementationScope,
+        specialConditions: quotationForm.specialConditions,
+        sendImmediately,
+      }
+      if (editingQuotationId) {
+        await api.patch(`/saas/quotations/${editingQuotationId}`, payload)
+        if (sendImmediately) await api.post(`/saas/quotations/${editingQuotationId}/send`)
+        toast.success(sendImmediately ? 'Draft quotation updated & marked sent' : 'Draft quotation updated')
+        setEditingQuotationId(null)
+      } else {
+        await api.post('/saas/quotations', payload)
+        toast.success(sendImmediately ? 'Quotation created & marked sent' : 'Quotation saved as draft')
+      }
       await loadAll()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to create quotation')
+      toast.error(err.response?.data?.message || 'Failed to save quotation')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleQuotationAction = async (q, action) => {
+    setSaving(true)
+    try {
+      if (action === 'send') await api.post(`/saas/quotations/${q._id}/send`)
+      else if (action === 'duplicate') await api.post(`/saas/quotations/${q._id}/duplicate`)
+      else if (action === 'accept') await api.post(`/saas/quotations/${q._id}/accept`, {})
+      toast.success(`Quotation ${action} completed`)
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || `Failed to ${action} quotation`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleCancelQuotation = async (e) => {
+    e.preventDefault()
+    if (!cancelQuotationTarget) return
+    setSaving(true)
+    try {
+      await api.post(`/saas/quotations/${cancelQuotationTarget._id}/cancel`, { reason: cancelQuotationReason })
+      toast.success(`Quotation ${cancelQuotationTarget.quotationNumber} cancelled`)
+      setCancelQuotationTarget(null)
+      setCancelQuotationReason('')
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to cancel quotation')
     } finally {
       setSaving(false)
     }
@@ -1005,39 +1121,207 @@ export default function SaasBillingPage() {
               <div className="saas-grid-2">
                 <div className="saas-card">
                   <div className="saas-card-header">
-                    <h3>Create Custom Quotation</h3>
+                    <h3>{editingQuotationId ? 'Edit Draft Quotation' : 'Create Custom Commercial Quotation'}</h3>
+                    {editingQuotationId && (
+                      <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingQuotationId(null)}>
+                        Cancel Edit
+                      </button>
+                    )}
                   </div>
-                  <form onSubmit={handleCreateQuotation} className="saas-form-grid">
+                  <form onSubmit={(e) => { e.preventDefault(); void handleSaveQuotation(false) }} className="saas-form-grid" autoComplete="off">
+                    <div className="saas-form-section-title">1. Customer Information</div>
                     <div className="saas-field full">
                       <label htmlFor="quo-hosp">Existing Hospital (Optional)</label>
-                      <select id="quo-hosp" className="saas-select" value={quotationForm.hospitalId} onChange={(e) => setQuotationForm({ ...quotationForm, hospitalId: e.target.value })}>
+                      <select
+                        id="quo-hosp"
+                        className="saas-select"
+                        value={quotationForm.hospitalId}
+                        onChange={(e) => {
+                          const hId = e.target.value
+                          const h = hospitals.find((item) => item._id === hId)
+                          setQuotationForm({
+                            ...quotationForm,
+                            hospitalId: hId,
+                            ...(h ? { hospitalName: h.name || '', email: h.email || '', phone: h.phone || '', address: h.address || '' } : {}),
+                          })
+                        }}
+                      >
                         <option value="">Prospect / New Hospital</option>
                         {hospitals.map((h) => <option key={h._id} value={h._id}>{h.name} ({h.code})</option>)}
                       </select>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-name">Hospital Name *</label>
-                      <input id="quo-name" className="saas-input" required value={quotationForm.hospitalName} onChange={(e) => setQuotationForm({ ...quotationForm, hospitalName: e.target.value })} />
+                      <label htmlFor="quo-name">Registered Hospital Name *</label>
+                      <input id="quo-name" name="quotation_hospital_name" autoComplete="off" className="saas-input" required placeholder="e.g. City Care Hospital" value={quotationForm.hospitalName} onChange={(e) => setQuotationForm({ ...quotationForm, hospitalName: e.target.value })} />
                     </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-contact">Contact Person</label>
+                      <input id="quo-contact" name="quotation_contact_name" autoComplete="off" className="saas-input" value={quotationForm.contactName} onChange={(e) => setQuotationForm({ ...quotationForm, contactName: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-email">Customer Email</label>
+                      <input id="quo-email" name="quotation_customer_email" autoComplete="off" type="email" className="saas-input" value={quotationForm.email} onChange={(e) => setQuotationForm({ ...quotationForm, email: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-phone">Mobile Number</label>
+                      <input id="quo-phone" name="quotation_customer_phone" autoComplete="off" className="saas-input" value={quotationForm.phone} onChange={(e) => setQuotationForm({ ...quotationForm, phone: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-addr">Billing Address</label>
+                      <input id="quo-addr" name="quotation_billing_address" autoComplete="off" className="saas-input" value={quotationForm.address} onChange={(e) => setQuotationForm({ ...quotationForm, address: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-gstin">Customer GSTIN (Optional)</label>
+                      <input id="quo-gstin" name="quotation_customer_gstin" autoComplete="off" className="saas-input" value={quotationForm.gstin} onChange={(e) => setQuotationForm({ ...quotationForm, gstin: e.target.value })} />
+                    </div>
+
+                    <div className="saas-form-section-title">2. Commercial Configuration</div>
                     <div className="saas-field">
                       <label htmlFor="quo-model">Licensing Model</label>
                       <select id="quo-model" className="saas-select" value={quotationForm.licensingModel} onChange={(e) => setQuotationForm({ ...quotationForm, licensingModel: e.target.value })}>
                         <option value="lifetime_perpetual">Lifetime / Perpetual License</option>
-                        <option value="custom_enterprise">Custom Enterprise</option>
+                        <option value="custom_enterprise">Custom Enterprise Agreement</option>
                         <option value="fixed_term">Fixed-Term License</option>
                         <option value="yearly_subscription">Yearly Subscription</option>
+                        <option value="monthly_subscription">Monthly Subscription</option>
                       </select>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-sw">Software Amount (INR)</label>
+                      <label htmlFor="quo-sw">Software Purchase / License Fee (INR)</label>
                       <input id="quo-sw" type="number" min={0} className="saas-input" value={quotationForm.softwareRupees} onChange={(e) => setQuotationForm({ ...quotationForm, softwareRupees: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-setup">Setup Fee (INR)</label>
+                      <input id="quo-setup" type="number" min={0} className="saas-input" value={quotationForm.setupFeeRupees} onChange={(e) => setQuotationForm({ ...quotationForm, setupFeeRupees: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-impl">Implementation Fee (INR)</label>
+                      <input id="quo-impl" type="number" min={0} className="saas-input" value={quotationForm.implementationFeeRupees} onChange={(e) => setQuotationForm({ ...quotationForm, implementationFeeRupees: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-disc-type">Discount Type</label>
+                      <select id="quo-disc-type" className="saas-select" value={quotationForm.discountType} onChange={(e) => setQuotationForm({ ...quotationForm, discountType: e.target.value })}>
+                        <option value="flat">Flat Amount (INR)</option>
+                        <option value="percent">Percentage (%)</option>
+                      </select>
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-disc-val">Discount ({quotationForm.discountType === 'percent' ? '%' : 'INR'})</label>
+                      <input id="quo-disc-val" type="number" min={0} className="saas-input" value={quotationForm.discountValue} onChange={(e) => setQuotationForm({ ...quotationForm, discountValue: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-gst">GST Rate (%)</label>
+                      <input id="quo-gst" type="number" min={0} max={28} disabled={!quotationForm.taxEnabled} className="saas-input" value={quotationForm.gstRatePercent} onChange={(e) => setQuotationForm({ ...quotationForm, gstRatePercent: e.target.value })} />
                     </div>
                     <div className="saas-field">
                       <label htmlFor="quo-adv">Advance Required (INR)</label>
                       <input id="quo-adv" type="number" min={0} className="saas-input" value={quotationForm.advanceRequiredRupees} onChange={(e) => setQuotationForm({ ...quotationForm, advanceRequiredRupees: e.target.value })} />
                     </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-valid">Valid Until</label>
+                      <input id="quo-valid" type="date" className="saas-input" value={quotationForm.validUntil} onChange={(e) => setQuotationForm({ ...quotationForm, validUntil: e.target.value })} />
+                    </div>
+                    <div className="saas-checkbox-row">
+                      <label className="saas-checkbox-label">
+                        <input type="checkbox" checked={quotationForm.taxEnabled} onChange={(e) => setQuotationForm({ ...quotationForm, taxEnabled: e.target.checked })} />
+                        <span>Apply GST Tax</span>
+                      </label>
+                      <button
+                        type="button"
+                        className="saas-btn saas-btn-secondary saas-btn-sm"
+                        onClick={() => setQuotationForm({ ...quotationForm, additionalCharges: [...(quotationForm.additionalCharges || []), { description: '', amountRupees: 0 }] })}
+                      >
+                        <Plus size={12} /> Add Charge Line
+                      </button>
+                      <button
+                        type="button"
+                        className="saas-btn saas-btn-secondary saas-btn-sm"
+                        onClick={() => setQuotationForm({ ...quotationForm, installmentPlan: [...(quotationForm.installmentPlan || []), { label: `Installment ${(quotationForm.installmentPlan?.length || 0) + 1}`, dueDate: '', amountRupees: 0 }] })}
+                      >
+                        <Plus size={12} /> Add Installment
+                      </button>
+                    </div>
+                    {(quotationForm.additionalCharges || []).map((c, idx) => (
+                      <div key={`chg-${idx}`} className="saas-inline-item-row">
+                        <input className="saas-input" placeholder="Additional charge description" value={c.description} onChange={(e) => {
+                          const next = [...quotationForm.additionalCharges]
+                          next[idx] = { ...next[idx], description: e.target.value }
+                          setQuotationForm({ ...quotationForm, additionalCharges: next })
+                        }} />
+                        <input type="number" min={0} className="saas-input" placeholder="INR" value={c.amountRupees} onChange={(e) => {
+                          const next = [...quotationForm.additionalCharges]
+                          next[idx] = { ...next[idx], amountRupees: e.target.value }
+                          setQuotationForm({ ...quotationForm, additionalCharges: next })
+                        }} />
+                        <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setQuotationForm({ ...quotationForm, additionalCharges: quotationForm.additionalCharges.filter((_, i) => i !== idx) })}>
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ))}
+                    {(quotationForm.installmentPlan || []).map((inst, idx) => (
+                      <div key={`inst-${idx}`} className="saas-inline-item-row">
+                        <input className="saas-input" placeholder="Installment label" value={inst.label} onChange={(e) => {
+                          const next = [...quotationForm.installmentPlan]
+                          next[idx] = { ...next[idx], label: e.target.value }
+                          setQuotationForm({ ...quotationForm, installmentPlan: next })
+                        }} />
+                        <input type="number" min={0} className="saas-input" placeholder="INR" value={inst.amountRupees} onChange={(e) => {
+                          const next = [...quotationForm.installmentPlan]
+                          next[idx] = { ...next[idx], amountRupees: e.target.value }
+                          setQuotationForm({ ...quotationForm, installmentPlan: next })
+                        }} />
+                        <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setQuotationForm({ ...quotationForm, installmentPlan: quotationForm.installmentPlan.filter((_, i) => i !== idx) })}>
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ))}
+
+                    <div className="saas-form-section-title">3. License &amp; Service Configuration</div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-docs">Max Doctors</label>
+                      <input id="quo-docs" type="number" min={1} className="saas-input" value={quotationForm.maxDoctors} onChange={(e) => setQuotationForm({ ...quotationForm, maxDoctors: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-users">Max Staff Users</label>
+                      <input id="quo-users" type="number" min={1} className="saas-input" value={quotationForm.maxUsers} onChange={(e) => setQuotationForm({ ...quotationForm, maxUsers: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-hosting">Hosting Responsibility</label>
+                      <select id="quo-hosting" className="saas-select" value={quotationForm.hostingResponsibility} onChange={(e) => setQuotationForm({ ...quotationForm, hostingResponsibility: e.target.value })}>
+                        <option value="digisky_managed">DIGISKY Managed Cloud</option>
+                        <option value="hospital_self_hosted">Hospital Self-Hosted</option>
+                        <option value="hybrid">Hybrid Deployment</option>
+                      </select>
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-supp">Support Duration (Months)</label>
+                      <input id="quo-supp" type="number" min={0} className="saas-input" value={quotationForm.supportDurationMonths} onChange={(e) => setQuotationForm({ ...quotationForm, supportDurationMonths: e.target.value })} />
+                    </div>
+                    <div className="saas-field full">
+                      <label htmlFor="quo-mods">Included Modules (comma-separated)</label>
+                      <input id="quo-mods" className="saas-input" value={quotationForm.selectedModules} onChange={(e) => setQuotationForm({ ...quotationForm, selectedModules: e.target.value })} />
+                    </div>
+                    <div className="saas-field full">
+                      <label htmlFor="quo-terms">Special Contractual Terms</label>
+                      <input id="quo-terms" className="saas-input" value={quotationForm.specialConditions} onChange={(e) => setQuotationForm({ ...quotationForm, specialConditions: e.target.value })} />
+                    </div>
+
+                    <div className="saas-summary-panel">
+                      <div className="saas-summary-row"><span>Software + Setup + Implementation + Add-ons</span><strong>{formatInr(quotationPreview.subtotalPaise)}</strong></div>
+                      {quotationPreview.discPaise > 0 && <div className="saas-summary-row"><span>Discount</span><strong>-{formatInr(quotationPreview.discPaise)}</strong></div>}
+                      <div className="saas-summary-row"><span>Taxable Value</span><strong>{formatInr(quotationPreview.taxablePaise)}</strong></div>
+                      <div className="saas-summary-row"><span>GST ({quotationPreview.gstRate}%)</span><strong>{formatInr(quotationPreview.totalTaxPaise)}</strong></div>
+                      <div className="saas-summary-row total"><span>Grand Total</span><span>{formatInr(quotationPreview.totalPaise)}</span></div>
+                      <div className="saas-summary-row"><span>Advance Required / Remaining Payable</span><strong>{formatInr(quotationPreview.advancePaise)} / {formatInr(quotationPreview.remainingPaise)}</strong></div>
+                    </div>
+
                     <div className="saas-form-actions">
-                      <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Creating...' : 'Create Quotation'}</button>
+                      <button type="submit" className="saas-btn saas-btn-secondary" disabled={saving}>
+                        {saving ? 'Saving...' : 'Save as Draft'}
+                      </button>
+                      <button type="button" className="saas-btn saas-btn-primary" disabled={saving} onClick={() => void handleSaveQuotation(true)}>
+                        {saving ? 'Sending...' : 'Save & Mark Sent'}
+                      </button>
                     </div>
                   </form>
                 </div>
@@ -1059,13 +1343,38 @@ export default function SaasBillingPage() {
                       <select id="sa-type" className="saas-select" value={serviceAgrForm.serviceType} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, serviceType: e.target.value })}>
                         <option value="amc">Annual Maintenance (AMC)</option>
                         <option value="cloud_hosting">Cloud Hosting</option>
+                        <option value="database_hosting">Database Hosting</option>
                         <option value="technical_support">Technical Support</option>
                         <option value="cloud_storage">Cloud Storage</option>
                       </select>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="sa-amt">Amount (INR)</label>
+                      <label htmlFor="sa-freq">Billing Frequency</label>
+                      <select id="sa-freq" className="saas-select" value={serviceAgrForm.renewalFrequency} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, renewalFrequency: e.target.value })}>
+                        <option value="yearly">Yearly</option>
+                        <option value="monthly">Monthly</option>
+                        <option value="one_time">One-Time</option>
+                      </select>
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="sa-start">Start Date</label>
+                      <input id="sa-start" type="date" className="saas-input" value={serviceAgrForm.startDate} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, startDate: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="sa-end">End Date</label>
+                      <input id="sa-end" type="date" className="saas-input" value={serviceAgrForm.endDate} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, endDate: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="sa-amt">Service Amount (INR)</label>
                       <input id="sa-amt" type="number" min={0} className="saas-input" value={serviceAgrForm.amountRupees} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, amountRupees: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="sa-gst">GST (%)</label>
+                      <input id="sa-gst" type="number" min={0} max={28} className="saas-input" value={serviceAgrForm.gstRatePercent} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, gstRatePercent: e.target.value })} />
+                    </div>
+                    <div className="saas-field full">
+                      <label htmlFor="sa-terms">Renewal Terms</label>
+                      <input id="sa-terms" className="saas-input" value={serviceAgrForm.renewalTerms} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, renewalTerms: e.target.value })} />
                     </div>
                     <div className="saas-form-actions">
                       <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Create Service Agreement'}</button>
@@ -1102,17 +1411,49 @@ export default function SaasBillingPage() {
                       ))}
                       {(overview.quotations || []).map((q) => (
                         <tr key={q._id}>
-                          <td><strong>{q.quotationNumber}</strong><span className="saas-subtext">Quotation</span></td>
+                          <td><strong>{q.quotationNumber}</strong><span className="saas-subtext">Quotation · Rev {q.revisionNumber || 1}</span></td>
                           <td>{q.customerSnapshot?.hospitalName}</td>
                           <td style={{ textTransform: 'capitalize' }}>{q.licensingModel.replace(/_/g, ' ')}</td>
                           <td>{formatInr(q.totalPaise)}</td>
                           <td><StatusBadge value={q.status} /></td>
                           <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPreviewQuotation(q)}>Preview</button>
                             <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/quotations/${q._id}.pdf`} target="_blank" rel="noreferrer">PDF</a>
-                            {q.status !== 'converted' && (
+                            {q.status === 'draft' && (
+                              <>
+                                <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => {
+                                  setEditingQuotationId(q._id)
+                                  setQuotationForm({
+                                    ...quotationForm,
+                                    hospitalId: q.hospital?._id || q.hospital || '',
+                                    hospitalName: q.customerSnapshot?.hospitalName || '',
+                                    contactName: q.customerSnapshot?.contactName || '',
+                                    email: q.customerSnapshot?.email || '',
+                                    phone: q.customerSnapshot?.phone || '',
+                                    address: q.customerSnapshot?.address || '',
+                                    gstin: q.customerSnapshot?.gstin || '',
+                                    licensingModel: q.licensingModel,
+                                    softwareRupees: (q.softwareAmountPaise || 0) / 100,
+                                    setupFeeRupees: (q.setupFeePaise || 0) / 100,
+                                    implementationFeeRupees: (q.implementationFeePaise || 0) / 100,
+                                    gstRatePercent: q.gstRatePercent ?? 18,
+                                    advanceRequiredRupees: (q.advanceRequiredPaise || 0) / 100,
+                                  })
+                                }}>Edit</button>
+                                <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleQuotationAction(q, 'send')}>Mark Sent</button>
+                              </>
+                            )}
+                            <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleQuotationAction(q, 'duplicate')}>Revise</button>
+                            {['draft', 'sent'].includes(q.status) && (
+                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleQuotationAction(q, 'accept')}>Accept</button>
+                            )}
+                            {q.status === 'accepted' && (
                               <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleConvertQuotationToAgreement(q)}>
                                 Convert to Agreement
                               </button>
+                            )}
+                            {!['converted', 'cancelled'].includes(q.status) && (
+                              <button type="button" className="saas-btn saas-btn-danger saas-btn-sm" onClick={() => setCancelQuotationTarget(q)}>Cancel</button>
                             )}
                           </td>
                         </tr>
@@ -1497,6 +1838,48 @@ export default function SaasBillingPage() {
         </>
       ) : (
         <div className="saas-card saas-empty">No subscription data available.</div>
+      )}
+
+      {/* Super Admin: Quotation Preview Modal */}
+      {previewQuotation && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Quotation Preview">
+          <div className="saas-modal">
+            <div className="saas-card-header">
+              <h3>{previewQuotation.quotationNumber} (Rev {previewQuotation.revisionNumber || 1})</h3>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPreviewQuotation(null)}><X size={14} /></button>
+            </div>
+            <div className="saas-summary-panel">
+              <div className="saas-summary-row"><span>Hospital</span><strong>{previewQuotation.customerSnapshot?.hospitalName}</strong></div>
+              <div className="saas-summary-row"><span>Software License</span><strong>{formatInr(previewQuotation.softwareAmountPaise)}</strong></div>
+              <div className="saas-summary-row"><span>Setup + Implementation</span><strong>{formatInr((previewQuotation.setupFeePaise || 0) + (previewQuotation.implementationFeePaise || 0))}</strong></div>
+              <div className="saas-summary-row"><span>GST ({previewQuotation.gstRatePercent || 0}%)</span><strong>{formatInr(previewQuotation.totalTaxPaise)}</strong></div>
+              <div className="saas-summary-row total"><span>Grand Total</span><span>{formatInr(previewQuotation.totalPaise)}</span></div>
+              <div className="saas-summary-row"><span>Advance / Remaining</span><strong>{formatInr(previewQuotation.advanceRequiredPaise)} / {formatInr(previewQuotation.remainingPayablePaise)}</strong></div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Super Admin: Cancel Quotation Modal */}
+      {cancelQuotationTarget && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Cancel Quotation">
+          <form className="saas-modal" onSubmit={handleCancelQuotation}>
+            <div className="saas-card-header">
+              <h3>Cancel {cancelQuotationTarget.quotationNumber}</h3>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setCancelQuotationTarget(null)}><X size={14} /></button>
+            </div>
+            <div className="saas-form-grid">
+              <div className="saas-field full">
+                <label htmlFor="quo-cancel-reason">Cancellation Reason *</label>
+                <input id="quo-cancel-reason" required className="saas-input" value={cancelQuotationReason} onChange={(e) => setCancelQuotationReason(e.target.value)} placeholder="e.g. Incorrect test entry / Superseded by revision" />
+              </div>
+              <div className="saas-form-actions">
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setCancelQuotationTarget(null)}>Back</button>
+                <button type="submit" className="saas-btn saas-btn-danger" disabled={saving}>{saving ? 'Cancelling...' : 'Confirm Cancel'}</button>
+              </div>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Super Admin: Manual Hospital Onboarding Modal */}

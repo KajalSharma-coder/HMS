@@ -1,6 +1,7 @@
 const crypto = require('node:crypto')
 const mongoose = require('mongoose')
 const bcrypt = require('bcryptjs')
+const PDFDocument = require('pdfkit')
 const {
   SubscriptionPlan,
   HospitalSubscription,
@@ -12,7 +13,6 @@ const { SaasOnboardingSession } = require('../models/SaasCommercial')
 const Hospital = require('../models/Hospital')
 const User = require('../models/User')
 const { nextIdentifier, nextCounter } = require('./sequence')
-const { createTextPdf } = require('../utils/pdf')
 const { getSellerIdentity, resolveDigiskyCredentials } = require('./saasBilling')
 const { sendEmailMessage } = require('./notificationProviders')
 
@@ -141,36 +141,228 @@ function formatInr(paise) {
   return `INR ${(Number(paise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+function validateHospitalName(name) {
+  const clean = String(name || '').trim()
+  if (clean.length < 2) return { valid: false, message: 'Hospital name must be at least 2 characters.' }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+    return { valid: false, message: 'Hospital name cannot be an email address. Enter the registered hospital name.' }
+  }
+  return { valid: true, value: clean }
+}
+
+function calculateQuotationBreakdown(input = {}) {
+  const softwareAmountPaise = Math.max(0, Math.round(Number(input.softwareAmountPaise || 0)))
+  const setupFeePaise = Math.max(0, Math.round(Number(input.setupFeePaise || 0)))
+  const implementationFeePaise = Math.max(0, Math.round(Number(input.implementationFeePaise || 0)))
+  const additionalCharges = Array.isArray(input.additionalCharges)
+    ? input.additionalCharges
+        .filter((c) => String(c?.description || '').trim() && Number(c?.amountPaise || 0) >= 0)
+        .map((c) => ({
+          description: String(c.description).trim().slice(0, 160),
+          amountPaise: Math.max(0, Math.round(Number(c.amountPaise || 0))),
+        }))
+    : []
+  const additionalTotalPaise = additionalCharges.reduce((s, c) => s + c.amountPaise, 0)
+  const subtotalPaise = softwareAmountPaise + setupFeePaise + implementationFeePaise + additionalTotalPaise
+
+  const discountType = input.discountType === 'percent' ? 'percent' : 'flat'
+  const rawDiscountVal = Math.max(0, Number(input.discountValue ?? input.discountPaise ?? 0))
+  const computedDiscount = discountType === 'percent'
+    ? Math.round(subtotalPaise * (Math.min(100, rawDiscountVal) / 100))
+    : Math.round(rawDiscountVal)
+  const discountPaise = Math.min(subtotalPaise, Math.max(0, computedDiscount))
+  const taxablePaise = Math.max(0, subtotalPaise - discountPaise)
+
+  const taxEnabled = input.taxEnabled !== false
+  const gstRatePercent = taxEnabled ? Math.max(0, Math.min(28, Number(input.gstRatePercent ?? 0))) : 0
+  const totalTaxPaise = Math.round(taxablePaise * (gstRatePercent / 100))
+  const totalPaise = taxablePaise + totalTaxPaise
+
+  const advanceRequiredPaise = Math.max(0, Math.round(Number(input.advanceRequiredPaise || 0)))
+  if (advanceRequiredPaise > totalPaise) {
+    throw Object.assign(new Error('Advance required cannot exceed the total quotation amount'), { status: 400 })
+  }
+  const remainingPayablePaise = Math.max(0, totalPaise - advanceRequiredPaise)
+
+  const installmentPlan = Array.isArray(input.installmentPlan)
+    ? input.installmentPlan
+        .filter((i) => Number(i?.amountPaise || 0) > 0)
+        .map((i, idx) => ({
+          label: String(i.label || `Installment ${idx + 1}`).trim().slice(0, 120),
+          dueDate: i.dueDate ? new Date(i.dueDate) : null,
+          amountPaise: Math.max(1, Math.round(Number(i.amountPaise || 0))),
+        }))
+    : []
+  const installmentSum = installmentPlan.reduce((s, i) => s + i.amountPaise, 0)
+  if (installmentPlan.length > 0 && installmentSum > totalPaise) {
+    throw Object.assign(new Error('Total installment schedule cannot exceed the quotation total'), { status: 400 })
+  }
+
+  return {
+    softwareAmountPaise,
+    setupFeePaise,
+    implementationFeePaise,
+    additionalCharges,
+    additionalTotalPaise,
+    subtotalPaise,
+    discountType,
+    discountValue: rawDiscountVal,
+    discountPaise,
+    taxablePaise,
+    taxEnabled,
+    gstRatePercent,
+    totalTaxPaise,
+    totalPaise,
+    advanceRequiredPaise,
+    remainingPayablePaise,
+    installmentPlan,
+  }
+}
+
 function createQuotationPdf(quotation) {
-  const seller = getSellerIdentity()
-  const cust = quotation.customerSnapshot || {}
-  const lines = [
-    `Quotation Number: ${quotation.quotationNumber}`,
-    `Status: ${String(quotation.status || '').toUpperCase()} | Valid Until: ${new Date(quotation.validUntil).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}`,
-    `Prepared By: ${seller.legalName} (${seller.tradeName})`,
-    ...(seller.gstin ? [`Seller GSTIN: ${seller.gstin}`] : ['Seller GSTIN: Not configured']),
-    `Seller Contact: ${seller.email}${seller.phone ? ` | ${seller.phone}` : ''}`,
-    `Customer: ${cust.hospitalName || 'Hospital'}${cust.contactName ? ` (Attn: ${cust.contactName})` : ''}`,
-    ...(cust.email ? [`Customer Email: ${cust.email}`] : []),
-    `Licensing Model: ${String(quotation.licensingModel || '').replace(/_/g, ' ').toUpperCase()}`,
-    `Limits: ${quotation.limits?.maxDoctors ?? 10} Doctors | ${quotation.limits?.maxUsers ?? 25} Staff | ${quotation.limits?.maxBeds ?? 50} Beds`,
-    `Modules: ${(quotation.selectedModules || []).join(', ') || 'Standard HMS Modules'}`,
-    '--- Commercial Summary ---',
-    `Software License Amount: ${formatInr(quotation.softwareAmountPaise)}`,
-    ...(quotation.setupFeePaise > 0 ? [`Setup Fee: ${formatInr(quotation.setupFeePaise)}`] : []),
-    ...(quotation.implementationFeePaise > 0 ? [`Implementation Fee: ${formatInr(quotation.implementationFeePaise)}`] : []),
-    ...(quotation.discountPaise > 0 ? [`Negotiated Discount: -${formatInr(quotation.discountPaise)}`] : []),
-    `Taxable Value: ${formatInr(quotation.taxablePaise)}`,
-    `GST (${quotation.gstRatePercent || 0}%): ${formatInr(quotation.totalTaxPaise)}`,
-    `Total Quotation Value: ${formatInr(quotation.totalPaise)}`,
-    ...(quotation.advanceRequiredPaise > 0 ? [`Advance Required: ${formatInr(quotation.advanceRequiredPaise)}`] : []),
-    '--- Contractual & Service Terms ---',
-    `Hosting: ${quotation.hostingTerms || 'As agreed'}`,
-    `Support: ${quotation.supportTerms || 'As agreed'}`,
-    `AMC: ${quotation.amcTerms || 'Optional separate agreement'}`,
-    `Conditions: ${quotation.specialConditions || 'Usage license only; IP and source code remain with DIGISKY.'}`,
-  ]
-  return createTextPdf(`${seller.legalName} — Careflow HMS Commercial Quotation`, lines)
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: 'A4', margin: 42 })
+    const chunks = []
+    doc.on('data', (c) => chunks.push(c))
+    doc.on('end', () => resolve(Buffer.concat(chunks)))
+    doc.on('error', reject)
+
+    const seller = getSellerIdentity()
+    const cust = quotation.customerSnapshot || {}
+    const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : 'N/A')
+
+    // Top Header Banner
+    doc.rect(0, 0, doc.page.width, 86).fill('#0b1525')
+    // Careflow Pulse Mark
+    doc.roundedRect(42, 22, 34, 34, 8).fill('#087f8c')
+    doc.lineWidth(2).strokeColor('#ffffff')
+      .moveTo(49, 39).lineTo(54, 39).lineTo(57, 30).lineTo(61, 47).lineTo(64, 39).lineTo(69, 39).stroke()
+
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(17)
+      .text(`${seller.tradeName} - Commercial Quotation`, 88, 24)
+    doc.fillColor('#94a3b8').font('Helvetica').fontSize(9.5)
+      .text(`Issued by ${seller.legalName} | ${seller.email} | ${seller.phone}`, 88, 46)
+
+    doc.fillColor('#5eead4').font('Helvetica-Bold').fontSize(10)
+      .text(String(quotation.quotationNumber || ''), 400, 26, { width: 153, align: 'right' })
+    doc.fillColor('#cbd5e1').font('Helvetica').fontSize(8.5)
+      .text(`Status: ${String(quotation.status || 'draft').toUpperCase()}  |  Rev ${quotation.revisionNumber || 1}`, 400, 42, { width: 153, align: 'right' })
+      .text(`Date: ${fmtDate(quotation.createdAt)}  |  Valid: ${fmtDate(quotation.validUntil)}`, 360, 55, { width: 193, align: 'right' })
+
+    let y = 104
+
+    // Seller & Customer Two-Column Cards
+    doc.roundedRect(42, y, 248, 86, 6).fillAndStroke('#f8fafc', '#e2e8f0')
+    doc.roundedRect(305, y, 248, 86, 6).fillAndStroke('#f8fafc', '#e2e8f0')
+
+    doc.fillColor('#0f766e').font('Helvetica-Bold').fontSize(8.5).text('PREPARED BY (SELLER)', 52, y + 10)
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10).text(`${seller.legalName} (${seller.tradeName})`, 52, y + 23, { width: 228 })
+    doc.fillColor('#475569').font('Helvetica').fontSize(8.5)
+      .text(`GSTIN: ${seller.gstin || 'Pending GST Certificate Confirmation'}`, 52, y + 37, { width: 228 })
+      .text(seller.address, 52, y + 49, { width: 228 })
+
+    doc.fillColor('#0f766e').font('Helvetica-Bold').fontSize(8.5).text('QUOTATION FOR (CUSTOMER)', 315, y + 10)
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10).text(cust.hospitalName || 'Hospital', 315, y + 23, { width: 228 })
+    doc.fillColor('#475569').font('Helvetica').fontSize(8.5)
+      .text(`${cust.contactName ? `Attn: ${cust.contactName} | ` : ''}${cust.phone || ''}`, 315, y + 37, { width: 228 })
+      .text(`${cust.email || ''}${cust.gstin ? ` | GSTIN: ${cust.gstin}` : ''}`, 315, y + 49, { width: 228 })
+      .text(cust.address || '', 315, y + 61, { width: 228 })
+
+    y += 102
+
+    // Itemized Commercial Table
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(11).text('Commercial Breakdown', 42, y)
+    y += 16
+    doc.rect(42, y, 511, 22).fill('#0f172a')
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8.5)
+      .text('LINE ITEM DESCRIPTION', 52, y + 7)
+      .text('SAC', 370, y + 7)
+      .text('AMOUNT (INR)', 440, y + 7, { width: 103, align: 'right' })
+    y += 22
+
+    const items = [
+      { desc: `${String(quotation.licensingModel || '').replace(/_/g, ' ').toUpperCase()} - Careflow HMS Software License`, amt: quotation.softwareAmountPaise },
+      ...(quotation.setupFeePaise > 0 ? [{ desc: 'Initial Setup & Onboarding Fee', amt: quotation.setupFeePaise }] : []),
+      ...(quotation.implementationFeePaise > 0 ? [{ desc: 'Custom Implementation & Training Fee', amt: quotation.implementationFeePaise }] : []),
+      ...(quotation.additionalCharges || []).map((c) => ({ desc: c.description, amt: c.amountPaise })),
+    ]
+
+    items.forEach((it, idx) => {
+      doc.rect(42, y, 511, 22).fillAndStroke(idx % 2 === 0 ? '#ffffff' : '#f8fafc', '#e2e8f0')
+      doc.fillColor('#0f172a').font('Helvetica').fontSize(9).text(it.desc, 52, y + 7, { width: 310 })
+      doc.fillColor('#64748b').text('998314', 370, y + 7)
+      doc.fillColor('#0f172a').font('Helvetica-Bold').text(formatInr(it.amt), 440, y + 7, { width: 103, align: 'right' })
+      y += 22
+    })
+
+    // Totals Block
+    y += 8
+    const totRows = [
+      ['Subtotal', formatInr(quotation.subtotalPaise ?? (Number(quotation.taxablePaise || 0) + Number(quotation.discountPaise || 0)))],
+      ...(quotation.discountPaise > 0 ? [['Discount', `-${formatInr(quotation.discountPaise)}`]] : []),
+      ['Taxable Value', formatInr(quotation.taxablePaise)],
+      [`GST (${quotation.gstRatePercent || 0}%)`, formatInr(quotation.totalTaxPaise)],
+    ]
+    totRows.forEach(([lbl, val]) => {
+      doc.fillColor('#475569').font('Helvetica').fontSize(9).text(lbl, 340, y, { width: 100 })
+      doc.fillColor('#0f172a').font('Helvetica-Bold').text(val, 440, y, { width: 103, align: 'right' })
+      y += 15
+    })
+
+    doc.roundedRect(332, y + 2, 221, 26, 4).fill('#ecfdf5')
+    doc.fillColor('#047857').font('Helvetica-Bold').fontSize(10.5)
+      .text('GRAND TOTAL', 342, y + 9)
+      .text(formatInr(quotation.totalPaise), 440, y + 9, { width: 103, align: 'right' })
+    y += 34
+
+    if (quotation.advanceRequiredPaise > 0) {
+      doc.fillColor('#334155').font('Helvetica').fontSize(9)
+        .text(`Advance Payable: ${formatInr(quotation.advanceRequiredPaise)}   |   Remaining Balance: ${formatInr(quotation.remainingPayablePaise ?? Math.max(0, Number(quotation.totalPaise || 0) - Number(quotation.advanceRequiredPaise || 0)))}`, 42, y)
+      y += 16
+    }
+
+    // Installments if present
+    if (quotation.installmentPlan?.length > 0) {
+      doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10).text('Installment Schedule', 42, y)
+      y += 14
+      quotation.installmentPlan.forEach((inst, i) => {
+        doc.fillColor('#334155').font('Helvetica').fontSize(8.5)
+          .text(`${i + 1}. ${inst.label} - ${formatInr(inst.amountPaise)}${inst.dueDate ? ` (Due: ${fmtDate(inst.dueDate)})` : ''}`, 50, y)
+        y += 13
+      })
+      y += 6
+    }
+
+    // License Limits & Modules
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10).text('License Scope, Resource Limits & Terms', 42, y)
+    y += 14
+    const storageGb = ((quotation.limits?.maxStorageBytes || 0) / (1024 * 1024 * 1024)).toFixed(1)
+    doc.fillColor('#334155').font('Helvetica').fontSize(8.5)
+      .text(`Limits: ${quotation.limits?.maxDoctors ?? 10} Doctors | ${quotation.limits?.maxUsers ?? 25} Staff | ${quotation.limits?.maxBeds ?? 50} Beds | ${storageGb} GB Cloud Storage`, 42, y, { width: 511 })
+    y += 13
+    doc.text(`Modules: ${(quotation.selectedModules || []).join(', ') || 'Standard HMS Modules'}`, 42, y, { width: 511 })
+    y += 16
+    doc.text(`Hosting: ${quotation.hostingTerms || 'As agreed'}`, 42, y, { width: 511 })
+    y += 13
+    doc.text(`Support & Updates: ${quotation.supportTerms || 'As agreed'}`, 42, y, { width: 511 })
+    y += 13
+    doc.text(`AMC: ${quotation.amcTerms || 'Optional separate agreement'}`, 42, y, { width: 511 })
+    y += 13
+    doc.text(`Contractual Conditions: ${quotation.specialConditions || 'Software usage license only; IP and source code remain with DIGISKY.'}`, 42, y, { width: 511 })
+
+    // Acceptance & Footer
+    const signY = Math.max(y + 28, 710)
+    doc.moveTo(42, signY).lineTo(220, signY).strokeColor('#cbd5e1').stroke()
+    doc.moveTo(370, signY).lineTo(553, signY).strokeColor('#cbd5e1').stroke()
+    doc.fillColor('#475569').font('Helvetica').fontSize(8)
+      .text(`Authorized Signatory (${seller.legalName})`, 42, signY + 5)
+      .text(`Customer Acceptance (${cust.hospitalName || 'Hospital'})`, 370, signY + 5)
+
+    doc.fillColor('#64748b').fontSize(8)
+      .text(`Support: ${seller.supportEmail || 'support@digiskyit.com'} | Phone: ${seller.phone} | ${seller.address}`, 42, 795, { width: 511, align: 'center' })
+
+    doc.end()
+  })
 }
 
 async function generateUniqueHospitalCode(hospitalName) {
@@ -443,6 +635,8 @@ module.exports = {
   buildPlanSnapshot,
   buildPublicPlanProjection,
   calculatePublicQuote,
+  validateHospitalName,
+  calculateQuotationBreakdown,
   createQuotationPdf,
   generateUniqueHospitalCode,
   buildModuleMap,

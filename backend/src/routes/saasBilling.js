@@ -24,6 +24,8 @@ const { nextIdentifier, nextCounter } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
 const {
   buildPlanSnapshot,
+  validateHospitalName,
+  calculateQuotationBreakdown,
   createQuotationPdf,
   provisionHospitalFromOnboarding,
   buildModuleMap,
@@ -381,12 +383,30 @@ router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => 
     }
     const arrPaise = mrrPaise * 12
     const outstandingInvoices = invoices.filter((i) => ['issued', 'partially_paid'].includes(i.status))
-    const capturedPayments = payments.filter((p) => ['captured', 'partially_refunded'].includes(p.status) && p.revenueCategory !== 'mandate_auth' && p.paymentKind !== 'mandate_authorization')
+    const invoiceById = new Map(invoices.map((i) => [String(i._id), i]))
+    const subById = new Map(subs.map((s) => [String(s._id), s]))
+    const classifyRevenue = (p) => {
+      if (p.paymentKind === 'mandate_authorization' || p.revenueCategory === 'mandate_auth') return 'mandate_auth'
+      if (['one_time_license', 'amc_service'].includes(p.revenueCategory)) return p.revenueCategory
+      if (['one_time_license', 'advance_payment', 'installment_payment'].includes(p.paymentKind)) return 'one_time_license'
+      if (p.paymentKind === 'amc_service') return 'amc_service'
+      const inv = p.saasInvoice ? invoiceById.get(String(p.saasInvoice)) : null
+      if (inv && ['one_time_license', 'amc_service', 'recurring_subscription'].includes(inv.revenueCategory)) {
+        return inv.revenueCategory
+      }
+      const sub = p.subscription ? subById.get(String(p.subscription)) : null
+      if (sub && (sub.isPerpetual || sub.licenseType === 'lifetime_perpetual' || sub.billingCycle === 'one_time')) {
+        return 'one_time_license'
+      }
+      return p.revenueCategory || 'recurring_subscription'
+    }
+
+    const capturedPayments = payments.filter((p) => ['captured', 'partially_refunded'].includes(p.status) && classifyRevenue(p) !== 'mandate_auth')
     const netAmount = (p) => Math.max(0, Number(p.amountPaise || 0) - Number(p.refundedPaise || 0))
     const totalCollectedPaise = capturedPayments.reduce((sum, p) => sum + netAmount(p), 0)
-    const recurringCollectedPaise = capturedPayments.filter((p) => p.revenueCategory === 'recurring_subscription').reduce((s, p) => s + netAmount(p), 0)
-    const oneTimeCollectedPaise = capturedPayments.filter((p) => p.revenueCategory === 'one_time_license').reduce((s, p) => s + netAmount(p), 0)
-    const amcCollectedPaise = capturedPayments.filter((p) => p.revenueCategory === 'amc_service').reduce((s, p) => s + netAmount(p), 0)
+    const recurringCollectedPaise = capturedPayments.filter((p) => classifyRevenue(p) === 'recurring_subscription').reduce((s, p) => s + netAmount(p), 0)
+    const oneTimeCollectedPaise = capturedPayments.filter((p) => classifyRevenue(p) === 'one_time_license').reduce((s, p) => s + netAmount(p), 0)
+    const amcCollectedPaise = capturedPayments.filter((p) => classifyRevenue(p) === 'amc_service').reduce((s, p) => s + netAmount(p), 0)
     const installmentReceivablePaise = agreements.filter((a) => ['approved', 'active'].includes(a.status)).reduce((s, a) => s + Number(a.balancePaise || 0), 0)
     const creds = resolveDigiskyCredentials()
 
@@ -867,23 +887,24 @@ router.patch('/inquiries/:id', requireRoles('super_admin'), async (req, res, nex
   } catch (err) { return next(err) }
 })
 
+router.post('/quotations/preview', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const breakdown = calculateQuotationBreakdown(req.body || {})
+    return res.json({ success: true, data: { breakdown } })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  }
+})
+
 router.post('/quotations', requireRoles('super_admin'), async (req, res, next) => {
   try {
     const b = req.body || {}
     const hospital = b.hospitalId && mongoose.isValidObjectId(b.hospitalId) ? await Hospital.findById(b.hospitalId).lean() : null
-    const hospitalName = String(b.hospitalName || hospital?.name || '').trim()
-    if (!hospitalName) return res.status(400).json({ success: false, message: 'hospitalName or valid hospitalId is required' })
+    const nameCheck = validateHospitalName(b.hospitalName || hospital?.name || '')
+    if (!nameCheck.valid) return res.status(400).json({ success: false, message: nameCheck.message })
 
-    const softwareAmountPaise = Math.max(0, Math.round(Number(b.softwareAmountPaise || 0)))
-    const setupFeePaise = Math.max(0, Math.round(Number(b.setupFeePaise || 0)))
-    const implementationFeePaise = Math.max(0, Math.round(Number(b.implementationFeePaise || 0)))
-    const discountPaise = Math.max(0, Math.round(Number(b.discountPaise || 0)))
-    const subtotal = softwareAmountPaise + setupFeePaise + implementationFeePaise
-    const taxablePaise = Math.max(0, subtotal - Math.min(subtotal, discountPaise))
-    const gstRatePercent = Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18)))
-    const totalTaxPaise = Math.round(taxablePaise * (gstRatePercent / 100))
-    const totalPaise = taxablePaise + totalTaxPaise
-
+    const calc = calculateQuotationBreakdown(b)
     const now = new Date()
     const fy = (now.getMonth() + 1) >= 4 ? `${now.getFullYear()}-${now.getFullYear() + 1}` : `${now.getFullYear() - 1}-${now.getFullYear()}`
     const qSeq = await nextCounter(`digisky-quo-${fy}`)
@@ -894,7 +915,7 @@ router.post('/quotations', requireRoles('super_admin'), async (req, res, next) =
       inquiry: b.inquiryId && mongoose.isValidObjectId(b.inquiryId) ? b.inquiryId : null,
       hospital: hospital?._id || null,
       customerSnapshot: {
-        hospitalName,
+        hospitalName: nameCheck.value,
         contactName: String(b.contactName || '').trim(),
         email: String(b.email || hospital?.email || '').trim().toLowerCase(),
         phone: String(b.phone || hospital?.phone || '').trim(),
@@ -910,22 +931,43 @@ router.post('/quotations', requireRoles('super_admin'), async (req, res, next) =
         maxBeds: Math.max(0, Number(b.maxBeds ?? 100)),
         maxStorageBytes: Math.max(0, Number(b.maxStorageBytes ?? 10 * 1024 * 1024 * 1024)),
       },
-      softwareAmountPaise,
-      setupFeePaise,
-      implementationFeePaise,
-      discountPaise,
-      taxablePaise,
-      gstRatePercent,
-      totalTaxPaise,
-      totalPaise,
-      advanceRequiredPaise: Math.max(0, Math.min(totalPaise, Math.round(Number(b.advanceRequiredPaise || 0)))),
-      installmentPlan: Array.isArray(b.installmentPlan) ? b.installmentPlan : [],
+      softwareAmountPaise: calc.softwareAmountPaise,
+      setupFeePaise: calc.setupFeePaise,
+      implementationFeePaise: calc.implementationFeePaise,
+      additionalCharges: calc.additionalCharges,
+      subtotalPaise: calc.subtotalPaise,
+      discountType: calc.discountType,
+      discountValue: calc.discountValue,
+      discountPaise: calc.discountPaise,
+      taxablePaise: calc.taxablePaise,
+      taxEnabled: calc.taxEnabled,
+      gstRatePercent: calc.gstRatePercent,
+      totalTaxPaise: calc.totalTaxPaise,
+      totalPaise: calc.totalPaise,
+      advanceRequiredPaise: calc.advanceRequiredPaise,
+      remainingPayablePaise: calc.remainingPayablePaise,
+      installmentPlan: calc.installmentPlan,
+      licenseConfig: {
+        startDate: b.licenseStartDate ? new Date(b.licenseStartDate) : now,
+        expiryDate: b.licenseExpiryDate ? new Date(b.licenseExpiryDate) : null,
+        additionalModules: Array.isArray(b.additionalModules) ? b.additionalModules.map(String) : [],
+        usageRights: String(b.usageRights || 'Non-exclusive, non-transferable hospital operational usage license.').slice(0, 400),
+      },
+      serviceConfig: {
+        hostingResponsibility: ['digisky_managed', 'hospital_self_hosted', 'hybrid'].includes(b.hostingResponsibility) ? b.hostingResponsibility : 'digisky_managed',
+        supportDurationMonths: Math.max(0, Number(b.supportDurationMonths ?? 12)),
+        amcApplicable: Boolean(b.amcApplicable),
+        amcAmountPaise: Math.max(0, Math.round(Number(b.amcAmountPaise || 0))),
+        updateEligibility: String(b.updateEligibility || 'Security and minor updates during active support/AMC.').slice(0, 300),
+        implementationScope: String(b.implementationScope || 'Initial tenant setup, master configuration, and admin training.').slice(0, 600),
+      },
       hostingTerms: b.hostingTerms,
       supportTerms: b.supportTerms,
       amcTerms: b.amcTerms,
       specialConditions: b.specialConditions,
       validUntil: b.validUntil ? new Date(b.validUntil) : new Date(Date.now() + 30 * 86400_000),
       status: b.sendImmediately ? 'sent' : 'draft',
+      ...(b.sendImmediately ? { sentAt: now, sentBy: req.user._id } : {}),
       createdBy: req.user._id,
     })
 
@@ -933,6 +975,137 @@ router.post('/quotations', requireRoles('super_admin'), async (req, res, next) =
       await EnterpriseInquiry.updateOne({ _id: quotation.inquiry }, { $set: { status: 'quoted', linkedQuotation: quotation._id } })
     }
     return res.status(201).json({ success: true, data: { quotation } })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  }
+})
+
+router.patch('/quotations/:id', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })
+    const quotation = await SaasQuotation.findById(req.params.id)
+    if (!quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
+    if (quotation.status !== 'draft') {
+      return res.status(409).json({ success: false, message: 'Only draft quotations can be edited. Duplicate/revise to create a new revision.' })
+    }
+    const b = req.body || {}
+    if (b.hospitalName !== undefined) {
+      const nameCheck = validateHospitalName(b.hospitalName)
+      if (!nameCheck.valid) return res.status(400).json({ success: false, message: nameCheck.message })
+      quotation.customerSnapshot.hospitalName = nameCheck.value
+    }
+    if (b.contactName !== undefined) quotation.customerSnapshot.contactName = String(b.contactName).trim()
+    if (b.email !== undefined) quotation.customerSnapshot.email = String(b.email).trim().toLowerCase()
+    if (b.phone !== undefined) quotation.customerSnapshot.phone = String(b.phone).trim()
+    if (b.address !== undefined) quotation.customerSnapshot.address = String(b.address).trim()
+    if (b.gstin !== undefined) quotation.customerSnapshot.gstin = String(b.gstin).trim().toUpperCase()
+    if (b.licensingModel) quotation.licensingModel = b.licensingModel
+    if (Array.isArray(b.selectedModules)) quotation.selectedModules = b.selectedModules.map(String)
+    const calc = calculateQuotationBreakdown({
+      softwareAmountPaise: b.softwareAmountPaise ?? quotation.softwareAmountPaise,
+      setupFeePaise: b.setupFeePaise ?? quotation.setupFeePaise,
+      implementationFeePaise: b.implementationFeePaise ?? quotation.implementationFeePaise,
+      additionalCharges: b.additionalCharges ?? quotation.additionalCharges,
+      discountType: b.discountType ?? quotation.discountType,
+      discountValue: b.discountValue ?? quotation.discountValue,
+      discountPaise: b.discountPaise ?? quotation.discountPaise,
+      taxEnabled: b.taxEnabled ?? quotation.taxEnabled,
+      gstRatePercent: b.gstRatePercent ?? quotation.gstRatePercent,
+      advanceRequiredPaise: b.advanceRequiredPaise ?? quotation.advanceRequiredPaise,
+      installmentPlan: b.installmentPlan ?? quotation.installmentPlan,
+    })
+    Object.assign(quotation, {
+      softwareAmountPaise: calc.softwareAmountPaise,
+      setupFeePaise: calc.setupFeePaise,
+      implementationFeePaise: calc.implementationFeePaise,
+      additionalCharges: calc.additionalCharges,
+      subtotalPaise: calc.subtotalPaise,
+      discountType: calc.discountType,
+      discountValue: calc.discountValue,
+      discountPaise: calc.discountPaise,
+      taxablePaise: calc.taxablePaise,
+      taxEnabled: calc.taxEnabled,
+      gstRatePercent: calc.gstRatePercent,
+      totalTaxPaise: calc.totalTaxPaise,
+      totalPaise: calc.totalPaise,
+      advanceRequiredPaise: calc.advanceRequiredPaise,
+      remainingPayablePaise: calc.remainingPayablePaise,
+      installmentPlan: calc.installmentPlan,
+    })
+    if (b.validUntil) quotation.validUntil = new Date(b.validUntil)
+    await quotation.save()
+    return res.json({ success: true, data: { quotation } })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  }
+})
+
+router.post('/quotations/:id/send', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })
+    const quotation = await SaasQuotation.findById(req.params.id)
+    if (!quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
+    if (!['draft', 'sent'].includes(quotation.status)) {
+      return res.status(409).json({ success: false, message: `Cannot mark ${quotation.status} quotation as sent` })
+    }
+    quotation.status = 'sent'
+    quotation.sentAt = quotation.sentAt || new Date()
+    quotation.sentBy = req.user._id
+    await quotation.save()
+    return res.json({ success: true, data: { quotation } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/quotations/:id/duplicate', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })
+    const src = await SaasQuotation.findById(req.params.id).lean()
+    if (!src) return res.status(404).json({ success: false, message: 'Quotation not found' })
+    const now = new Date()
+    const fy = (now.getMonth() + 1) >= 4 ? `${now.getFullYear()}-${now.getFullYear() + 1}` : `${now.getFullYear() - 1}-${now.getFullYear()}`
+    const qSeq = await nextCounter(`digisky-quo-${fy}`)
+    const quotationNumber = `QUO/${fy}/${String(qSeq).padStart(5, '0')}`
+    const copy = await SaasQuotation.create({
+      ...src,
+      _id: undefined,
+      createdAt: undefined,
+      updatedAt: undefined,
+      quotationNumber,
+      status: 'draft',
+      revisedFrom: src._id,
+      revisionNumber: Number(src.revisionNumber || 1) + 1,
+      sentAt: null,
+      sentBy: null,
+      acceptedAt: null,
+      acceptedByNote: '',
+      cancelledAt: null,
+      cancelledBy: null,
+      cancellationReason: '',
+      createdBy: req.user._id,
+    })
+    return res.status(201).json({ success: true, data: { quotation: copy } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/quotations/:id/cancel', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })
+    const quotation = await SaasQuotation.findById(req.params.id)
+    if (!quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
+    if (quotation.status === 'converted') {
+      return res.status(409).json({ success: false, message: 'Converted quotations cannot be cancelled' })
+    }
+    const reason = String(req.body?.reason || '').trim()
+    if (!reason) return res.status(400).json({ success: false, message: 'Cancellation reason is required' })
+    quotation.status = 'cancelled'
+    quotation.cancelledAt = new Date()
+    quotation.cancelledBy = req.user._id
+    quotation.cancellationReason = reason.slice(0, 400)
+    await quotation.save()
+    await recordAudit(req, { action: 'saas.quotation.cancel', resource: 'SaasQuotation', resourceId: String(quotation._id), details: { quotationNumber: quotation.quotationNumber, reason } })
+    return res.json({ success: true, data: { quotation } })
   } catch (err) { return next(err) }
 })
 
@@ -941,6 +1114,7 @@ router.post('/quotations/:id/accept', requireRoles('super_admin'), async (req, r
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })
     const quotation = await SaasQuotation.findById(req.params.id)
     if (!quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
+    if (quotation.status === 'cancelled') return res.status(409).json({ success: false, message: 'Cancelled quotation cannot be accepted' })
     quotation.status = 'accepted'
     quotation.acceptedAt = new Date()
     quotation.acceptedByNote = String(req.body?.note || 'Customer acceptance recorded by Super Admin').slice(0, 300)
@@ -954,7 +1128,7 @@ router.get('/quotations/:id.pdf', requireRoles('super_admin'), async (req, res, 
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })
     const quotation = await SaasQuotation.findById(req.params.id).lean()
     if (!quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
-    const pdf = createQuotationPdf(quotation)
+    const pdf = await createQuotationPdf(quotation)
     res.setHeader('Content-Type', 'application/pdf')
     res.setHeader('Content-Disposition', `attachment; filename="${quotation.quotationNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
     return res.send(pdf)
@@ -998,9 +1172,20 @@ router.post('/agreements', requireRoles('super_admin'), async (req, res, next) =
       quotation: quotation?._id || null,
       licensingModel,
       isPerpetual,
-      effectiveDate: b.effectiveDate ? new Date(b.effectiveDate) : now,
-      expiryDate: isPerpetual ? null : (b.expiryDate ? new Date(b.expiryDate) : null),
+      effectiveDate: b.effectiveDate ? new Date(b.effectiveDate) : (quotation?.licenseConfig?.startDate || now),
+      expiryDate: isPerpetual ? null : (b.expiryDate ? new Date(b.expiryDate) : (quotation?.licenseConfig?.expiryDate || null)),
       totalContractPaise,
+      softwareAmountPaise: Number(b.softwareAmountPaise ?? quotation?.softwareAmountPaise ?? 0),
+      setupFeePaise: Number(b.setupFeePaise ?? quotation?.setupFeePaise ?? 0),
+      implementationFeePaise: Number(b.implementationFeePaise ?? quotation?.implementationFeePaise ?? 0),
+      additionalCharges: b.additionalCharges ?? quotation?.additionalCharges ?? [],
+      discountPaise: Number(b.discountPaise ?? quotation?.discountPaise ?? 0),
+      gstRatePercent: Number(b.gstRatePercent ?? quotation?.gstRatePercent ?? 18),
+      totalTaxPaise: Number(b.totalTaxPaise ?? quotation?.totalTaxPaise ?? 0),
+      selectedModules: b.selectedModules ?? quotation?.selectedModules ?? [],
+      limits: b.limits ?? quotation?.limits ?? undefined,
+      implementationScope: String(b.implementationScope || quotation?.serviceConfig?.implementationScope || ''),
+      updateEligibility: String(b.updateEligibility || quotation?.serviceConfig?.updateEligibility || ''),
       advanceRequiredPaise,
       amountPaidPaise: 0,
       balancePaise: totalContractPaise,
@@ -1192,6 +1377,9 @@ router.post('/service-agreements', requireRoles('super_admin'), async (req, res,
       renewalFrequency: ['monthly', 'yearly', 'one_time'].includes(b.renewalFrequency) ? b.renewalFrequency : 'yearly',
       amountPaise: Math.max(0, Math.round(Number(b.amountPaise || 0))),
       gstRatePercent: Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18))),
+      gstAmountPaise: Math.round(Math.max(0, Math.round(Number(b.amountPaise || 0))) * (Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18))) / 100)),
+      totalAmountPaise: Math.max(0, Math.round(Number(b.amountPaise || 0))) + Math.round(Math.max(0, Math.round(Number(b.amountPaise || 0))) * (Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18))) / 100)),
+      renewalTerms: String(b.renewalTerms || '').trim().slice(0, 400),
       paymentStatus: ['pending', 'paid', 'overdue'].includes(b.paymentStatus) ? b.paymentStatus : 'pending',
       status: ['active', 'expiring_soon', 'expired', 'cancelled'].includes(b.status) ? b.status : 'active',
       includedServices: Array.isArray(b.includedServices) ? b.includedServices.map(String) : [],
