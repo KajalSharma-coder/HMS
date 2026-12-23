@@ -177,6 +177,8 @@ export default function SaasBillingPage() {
   const [previewQuotation, setPreviewQuotation] = useState(null)
   const [cancelQuotationTarget, setCancelQuotationTarget] = useState(null)
   const [cancelQuotationReason, setCancelQuotationReason] = useState('')
+  const [policyTarget, setPolicyTarget] = useState(null)
+  const [policyForm, setPolicyForm] = useState({ allowActivationBeforeFullPayment: true, justification: '', confirmed: false })
   const [convertQuotationTarget, setConvertQuotationTarget] = useState(null)
   const [convertStep, setConvertStep] = useState(1)
   const [convertForm, setConvertForm] = useState({
@@ -638,13 +640,35 @@ export default function SaasBillingPage() {
   const handleActivateAgreementLicense = async (agr) => {
     setSaving(true)
     try {
-      await api.post(`/saas/agreements/${agr._id}/activate-license`, {
-        authorizeActivation: Boolean(agr.allowActivationBeforeFullPayment),
-      })
+      await api.post(`/saas/agreements/${agr._id}/activate-license`, {})
       toast.success(`License activated for ${agr.agreementNumber}`)
       await loadAll()
     } catch (err) {
       toast.error(err.response?.data?.message || 'Unable to activate license')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleAmendActivationPolicy = async (e) => {
+    e.preventDefault()
+    if (!policyTarget) return
+    if (!policyForm.confirmed) {
+      toast.error('Please confirm the contractual activation policy amendment')
+      return
+    }
+    setSaving(true)
+    try {
+      await api.patch(`/saas/agreements/${policyTarget._id}/activation-policy`, {
+        allowActivationBeforeFullPayment: Boolean(policyForm.allowActivationBeforeFullPayment),
+        justification: policyForm.justification,
+      })
+      toast.success(`Activation policy updated for ${policyTarget.agreementNumber}`)
+      setPolicyTarget(null)
+      setPolicyForm({ allowActivationBeforeFullPayment: true, justification: '', confirmed: false })
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to amend activation policy')
     } finally {
       setSaving(false)
     }
@@ -1540,27 +1564,86 @@ export default function SaasBillingPage() {
                       <tr><th>Reference</th><th>Hospital</th><th>Model</th><th>Total / Paid / Balance</th><th>Status</th><th>Actions</th></tr>
                     </thead>
                     <tbody>
-                      {(overview.agreements || []).map((a) => (
-                        <tr key={a._id}>
-                          <td><strong>{a.agreementNumber}</strong><span className="saas-subtext">Agreement</span></td>
-                          <td>{a.hospital?.name}</td>
-                          <td style={{ textTransform: 'capitalize' }}>{a.licensingModel.replace(/_/g, ' ')}</td>
-                          <td>{formatInr(a.totalContractPaise)} / {formatInr(a.amountPaidPaise)} / <strong>{formatInr(a.balancePaise)}</strong></td>
-                          <td><StatusBadge value={a.status} /></td>
-                          <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            {a.balancePaise > 0 && (
-                              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setOfflineTarget(a)}>
-                                Record Offline Payment
-                              </button>
-                            )}
-                            {!a.subscription && ['approved', 'active', 'completed'].includes(a.status) && (
-                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" disabled={saving} onClick={() => handleActivateAgreementLicense(a)}>
-                                Activate License
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                      {(overview.agreements || []).map((a) => {
+                        const agrPayments = (overview.payments || []).filter((p) => String(p.agreement || '') === String(a._id))
+                        const hasPending = agrPayments.some((p) => p.status === 'pending' && p.offlineDetails?.verificationStatus === 'pending')
+                        const payStatus = a.balancePaise === 0 ? 'Paid' : (hasPending ? 'Pending Verification' : (a.amountPaidPaise > 0 ? 'Advance Verified' : 'Unpaid'))
+                        const isActivated = Boolean(a.subscription)
+                        const fullPaid = a.balancePaise === 0
+                        const advanceMet = a.allowActivationBeforeFullPayment && Number(a.amountPaidPaise || 0) >= Number(a.advanceRequiredPaise || 0) && (Number(a.advanceRequiredPaise || 0) > 0 || Number(a.amountPaidPaise || 0) > 0 || a.totalContractPaise === 0)
+                        const eligible = !isActivated && (fullPaid || advanceMet)
+                        const eligibilityNote = isActivated
+                          ? 'License active'
+                          : eligible
+                            ? 'Eligible for activation'
+                            : (!a.allowActivationBeforeFullPayment && a.balancePaise > 0)
+                              ? 'Full payment required (or amend policy)'
+                              : 'Verified advance payment required'
+
+                        return (
+                          <tr key={a._id}>
+                            <td>
+                              <strong>{a.agreementNumber}</strong>
+                              <span className="saas-subtext">
+                                {a.allowActivationBeforeFullPayment ? 'Policy: Advance Authorized' : 'Policy: Full Payment Required'}
+                              </span>
+                            </td>
+                            <td>
+                              {a.hospital?.name}
+                              <span className="saas-subtext">License: {isActivated ? 'Activated' : 'Pending Activation'}</span>
+                            </td>
+                            <td style={{ textTransform: 'capitalize' }}>
+                              {a.licensingModel.replace(/_/g, ' ')}
+                              <span className="saas-subtext">Advance Req: {formatInr(a.advanceRequiredPaise)}</span>
+                            </td>
+                            <td>
+                              Total: {formatInr(a.totalContractPaise)}
+                              <span className="saas-subtext">Verified Paid: {formatInr(a.amountPaidPaise)} · Bal: <strong>{formatInr(a.balancePaise)}</strong></span>
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                <StatusBadge value={a.status} />
+                                <StatusBadge value={payStatus === 'Paid' || payStatus === 'Advance Verified' ? 'verified' : 'warning'} label={payStatus} />
+                                <span className="saas-subtext">{eligibilityNote}</span>
+                              </div>
+                            </td>
+                            <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              {a.balancePaise > 0 && (
+                                <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setOfflineTarget(a)}>
+                                  Record Offline Payment
+                                </button>
+                              )}
+                              {!isActivated && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="saas-btn saas-btn-secondary saas-btn-sm"
+                                    onClick={() => {
+                                      setPolicyTarget(a)
+                                      setPolicyForm({
+                                        allowActivationBeforeFullPayment: !a.allowActivationBeforeFullPayment,
+                                        justification: '',
+                                        confirmed: false,
+                                      })
+                                    }}
+                                  >
+                                    Amend Policy
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="saas-btn saas-btn-primary saas-btn-sm"
+                                    disabled={saving || !eligible}
+                                    title={eligibilityNote}
+                                    onClick={() => handleActivateAgreementLicense(a)}
+                                  >
+                                    Activate License
+                                  </button>
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
                       {(overview.quotations || []).map((q) => (
                         <tr key={q._id}>
                           <td><strong>{q.quotationNumber}</strong><span className="saas-subtext">Quotation · Rev {q.revisionNumber || 1}</span></td>
@@ -2178,6 +2261,54 @@ export default function SaasBillingPage() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Super Admin: Amend Agreement Activation Policy Modal */}
+      {policyTarget && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Amend Activation Policy">
+          <form className="saas-modal" onSubmit={handleAmendActivationPolicy}>
+            <div className="saas-card-header">
+              <h3>Amend Activation Policy — {policyTarget.agreementNumber}</h3>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPolicyTarget(null)}><X size={14} /></button>
+            </div>
+            <div className="saas-form-grid">
+              <div className="saas-field full">
+                <label htmlFor="pol-mode">Contractual Activation Policy</label>
+                <select
+                  id="pol-mode"
+                  className="saas-select"
+                  value={policyForm.allowActivationBeforeFullPayment ? 'advance' : 'full'}
+                  onChange={(e) => setPolicyForm({ ...policyForm, allowActivationBeforeFullPayment: e.target.value === 'advance' })}
+                >
+                  <option value="advance">Allow Activation After Verified Advance Payment</option>
+                  <option value="full">Require Full Payment Before Activation</option>
+                </select>
+              </div>
+              <div className="saas-field full">
+                <label htmlFor="pol-just">Contractual Justification (Required for Audit) *</label>
+                <input
+                  id="pol-just"
+                  required
+                  minLength={5}
+                  className="saas-input"
+                  placeholder="e.g. Verified advance INR 5,000 received; remaining installments scheduled per approved deal."
+                  value={policyForm.justification}
+                  onChange={(e) => setPolicyForm({ ...policyForm, justification: e.target.value })}
+                />
+              </div>
+              <div className="saas-checkbox-row">
+                <label className="saas-checkbox-label">
+                  <input type="checkbox" checked={policyForm.confirmed} onChange={(e) => setPolicyForm({ ...policyForm, confirmed: e.target.checked })} />
+                  <span>I confirm this contractual policy amendment is authorized and auditable.</span>
+                </label>
+              </div>
+              <div className="saas-form-actions">
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setPolicyTarget(null)}>Cancel</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Updating...' : 'Save Policy Amendment'}</button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
 

@@ -1328,6 +1328,48 @@ router.post('/quotations/:id/convert', requireRoles('super_admin'), async (req, 
   }
 })
 
+router.patch('/agreements/:id/activation-policy', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid agreement ID' })
+    const agr = await SaasAgreement.findById(req.params.id)
+    if (!agr) return res.status(404).json({ success: false, message: 'Agreement not found' })
+
+    const allow = Boolean(req.body?.allowActivationBeforeFullPayment)
+    const justification = String(req.body?.justification || '').trim()
+    if (justification.length < 5) {
+      return res.status(400).json({ success: false, message: 'Contractual justification (min 5 characters) is required to amend activation policy.' })
+    }
+
+    agr.allowActivationBeforeFullPayment = allow
+    agr.activationPolicyHistory.push({
+      allowActivationBeforeFullPayment: allow,
+      justification: justification.slice(0, 500),
+      amendedBy: req.user._id,
+      amendedAt: new Date(),
+    })
+    await agr.save()
+
+    await SaasLifecycleEvent.create({
+      hospital: agr.hospital,
+      eventType: 'saas.agreement.activation_policy_amended',
+      actorRole: req.user.role,
+      actor: req.user._id,
+      source: 'super_admin_api',
+      summary: `Amended activation policy for ${agr.agreementNumber}: allowActivationBeforeFullPayment=${allow}`,
+      metadata: { justification },
+    })
+    await recordAudit(req, {
+      action: 'saas.agreement.activation_policy_amended',
+      hospital: agr.hospital,
+      resource: 'SaasAgreement',
+      resourceId: String(agr._id),
+      details: { agreementNumber: agr.agreementNumber, allowActivationBeforeFullPayment: allow, justification },
+    })
+
+    return res.json({ success: true, data: { agreement: agr } })
+  } catch (err) { return next(err) }
+})
+
 router.post('/agreements/:id/activate-license', requireRoles('super_admin'), async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid agreement ID' })
@@ -1336,12 +1378,24 @@ router.post('/agreements/:id/activate-license', requireRoles('super_admin'), asy
     const hospital = await Hospital.findById(agr.hospital)
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
 
-    const paidEnough = agr.balancePaise === 0 || (agr.amountPaidPaise >= agr.advanceRequiredPaise && (agr.allowActivationBeforeFullPayment || Boolean(req.body?.authorizeActivation)))
-    if (!paidEnough) {
-      return res.status(409).json({
-        success: false,
-        message: 'Contractual payment or advance requirement is not satisfied for license activation.',
-      })
+    if (agr.subscription && hospital.isActive) {
+      return res.status(409).json({ success: false, message: 'License is already activated for this agreement.' })
+    }
+
+    const verifiedPayments = await SaasPayment.find({
+      agreement: agr._id,
+      status: { $in: ['captured', 'partially_refunded'] },
+    }).lean()
+    const verifiedPaidPaise = verifiedPayments.reduce((sum, p) => sum + Math.max(0, Number(p.amountPaise || 0) - Number(p.refundedPaise || 0)), 0)
+
+    const fullPaid = agr.balancePaise === 0 && verifiedPaidPaise >= agr.totalContractPaise
+    const advancePaid = agr.allowActivationBeforeFullPayment && verifiedPaidPaise >= Number(agr.advanceRequiredPaise || 0) && (Number(agr.advanceRequiredPaise || 0) > 0 || verifiedPaidPaise > 0 || agr.totalContractPaise === 0)
+
+    if (!fullPaid && !advancePaid) {
+      const reason = !agr.allowActivationBeforeFullPayment && agr.balancePaise > 0
+        ? 'Full payment is required by the current agreement policy. Amend the activation policy if advance-based activation is contractually approved.'
+        : 'Verified advance or full payment requirement is not yet satisfied for license activation.'
+      return res.status(409).json({ success: false, message: reason })
     }
 
     const now = new Date()

@@ -574,3 +574,136 @@ test('5. Phase 43D.3 Prospect Quotation -> Sent -> Accepted -> Create Hospital -
   assert.equal(ent.limits.maxDoctors, 30)
   assert.ok(ent.enabledModules.includes('ot'))
 })
+
+test('6. Phase 43D.4: advance-based activation policy amendment, unverified payment guard, and duplicate activation protection', async () => {
+  const suffix = `${Date.now().toString().slice(-6)}43d4`
+  const quoteRes = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: {
+      hospitalName: `Advance Policy Test Hospital ${suffix}`,
+      contactName: 'Advance Policy Contact',
+      email: `policy.${suffix}@43d.test`,
+      phone: '+919876500099',
+      licensingModel: 'lifetime_perpetual',
+      softwareAmountPaise: 3000000,
+      gstRatePercent: 18,
+      advanceRequiredPaise: 500000,
+      maxDoctors: 25,
+      maxUsers: 80,
+      maxBeds: 100,
+      selectedModules: ['patients', 'appointments', 'lab'],
+    },
+  })
+  assert.equal(quoteRes.status, 201)
+  const quoteId = quoteRes.body.data.quotation._id
+  assert.equal(quoteRes.body.data.quotation.totalPaise, 3540000)
+
+  const sendRes = await apiReq('POST', `/api/v1/saas/quotations/${quoteId}/send`, { token: superToken, body: {} })
+  assert.equal(sendRes.status, 200)
+  const acceptRes = await apiReq('POST', `/api/v1/saas/quotations/${quoteId}/accept`, { token: superToken, body: {} })
+  assert.equal(acceptRes.status, 200)
+
+  // Convert while creating a new hospital, with allowActivationBeforeFullPayment = false (matching AGR/2026-2027/00001)
+  const convertRes = await apiReq('POST', `/api/v1/saas/quotations/${quoteId}/convert`, {
+    token: superToken,
+    body: {
+      mode: 'create_new',
+      hospitalName: `Advance Policy Test Hospital ${suffix}`,
+      hospitalEmail: `policy.${suffix}@43d.test`,
+      adminName: 'Advance Policy Admin',
+      adminEmail: `adm.policy.${suffix}@43d.test`,
+      adminPassword: 'StrongPassword#123',
+      allowActivationBeforeFullPayment: false,
+    },
+  })
+  assert.equal(convertRes.status, 201)
+  const agrId = convertRes.body.data.agreement._id
+  const hospId = convertRes.body.data.hospital._id
+  createdHospitalIds.push(hospId)
+  assert.equal(convertRes.body.data.agreement.allowActivationBeforeFullPayment, false)
+  assert.equal(convertRes.body.data.agreement.advanceRequiredPaise, 500000)
+
+  // Record an UNVERIFIED pending advance payment -> must NOT activate
+  const unverifiedPay = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/record-payment`, {
+    token: superToken,
+    body: {
+      amountPaise: 500000,
+      paymentMethod: 'neft',
+      referenceNumber: `NEFT-UNVERIFIED-${suffix}`,
+      verifyImmediately: false,
+    },
+  })
+  assert.equal(unverifiedPay.status, 201)
+  assert.equal(unverifiedPay.body.data.payment.status, 'pending')
+
+  // Even if authorizeActivation is passed, unverified payment must block activation
+  const failUnverifiedAct = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/activate-license`, {
+    token: superToken,
+    body: { authorizeActivation: true },
+  })
+  assert.equal(failUnverifiedAct.status, 409)
+
+  // Now record a VERIFIED ₹5,000 advance payment
+  const verifiedPay = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/record-payment`, {
+    token: superToken,
+    body: {
+      amountPaise: 500000,
+      paymentMethod: 'upi',
+      referenceNumber: `UPI-VERIFIED-${suffix}`,
+      verifyImmediately: true,
+    },
+  })
+  assert.equal(verifiedPay.status, 201)
+  assert.equal(verifiedPay.body.data.payment.status, 'captured')
+  assert.equal(verifiedPay.body.data.agreement.amountPaidPaise, 500000)
+  assert.equal(verifiedPay.body.data.agreement.balancePaise, 3040000)
+
+  // Policy is still false -> activation must be blocked (409) even if authorizeActivation: true is passed
+  const blockedByPolicy = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/activate-license`, {
+    token: superToken,
+    body: { authorizeActivation: true },
+  })
+  assert.equal(blockedByPolicy.status, 409)
+
+  // Amending policy without valid contractual justification must fail (400)
+  const badPolicyRes = await apiReq('PATCH', `/api/v1/saas/agreements/${agrId}/activation-policy`, {
+    token: superToken,
+    body: { allowActivationBeforeFullPayment: true, justification: 'ok' },
+  })
+  assert.equal(badPolicyRes.status, 400)
+
+  // Amend policy with valid contractual justification -> succeeds & records audit history
+  const amendRes = await apiReq('PATCH', `/api/v1/saas/agreements/${agrId}/activation-policy`, {
+    token: superToken,
+    body: {
+      allowActivationBeforeFullPayment: true,
+      justification: 'Verified INR 5,000 advance received; remaining INR 30,400 scheduled per signed agreement.',
+    },
+  })
+  assert.equal(amendRes.status, 200)
+  assert.equal(amendRes.body.data.agreement.allowActivationBeforeFullPayment, true)
+  assert.equal(amendRes.body.data.agreement.activationPolicyHistory.length, 1)
+
+  // Now activate license -> succeeds, preserves balance, grants perpetual entitlement
+  const actRes = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/activate-license`, {
+    token: superToken,
+    body: {},
+  })
+  assert.equal(actRes.status, 200)
+  assert.equal(actRes.body.data.hospital.isActive, true)
+  assert.equal(actRes.body.data.subscription.isPerpetual, true)
+  assert.equal(actRes.body.data.agreement.balancePaise, 3040000)
+  assert.equal(actRes.body.data.agreement.amountPaidPaise, 500000)
+
+  // Duplicate activation attempt must be rejected (409)
+  const dupActRes = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/activate-license`, {
+    token: superToken,
+    body: {},
+  })
+  assert.equal(dupActRes.status, 409)
+
+  const ent = await getHospitalEntitlement(hospId)
+  assert.equal(ent.isPerpetual, true)
+  assert.equal(ent.limits.maxDoctors, 25)
+  assert.ok(ent.enabledModules.includes('lab'))
+})

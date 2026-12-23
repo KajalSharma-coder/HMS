@@ -225,6 +225,12 @@ const saasAgreementSchema = new Schema({
   amountPaidPaise: { type: Number, default: 0, min: 0 },
   balancePaise: { type: Number, required: true, min: 0 },
   allowActivationBeforeFullPayment: { type: Boolean, default: false },
+  activationPolicyHistory: [{
+    allowActivationBeforeFullPayment: { type: Boolean, required: true },
+    justification: { type: String, required: true, trim: true, maxlength: 500 },
+    amendedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    amendedAt: { type: Date, default: Date.now },
+  }],
   installments: [{
     installmentNumber: { type: Number, required: true, min: 1 },
     label: { type: String, required: true, trim: true },
