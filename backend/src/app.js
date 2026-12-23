@@ -30,6 +30,7 @@ const storageRoutes = require('./routes/storage')
 const revisitRoutes = require('./routes/revisits')
 const dischargeRoutes = require('./routes/discharges')
 const accountRoutes = require('./routes/accounts')
+const saasBillingRoutes = require('./routes/saasBilling')
 const notificationRoutes = require('./routes/notifications')
 const operationsRoutes = require('./routes/operations')
 const operationsReportsRoutes = require('./routes/operationsReports')
@@ -125,7 +126,7 @@ app.use(cookieParser())
 
 app.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-    if (req.path.startsWith('/api/v1/accounts/webhook') || req.path.startsWith('/api/v1/notifications/webhooks/')) {
+    if (req.path.startsWith('/api/v1/accounts/webhook') || req.path.startsWith('/api/v1/saas/webhook') || req.path.startsWith('/api/v1/notifications/webhooks/')) {
       return next()
     }
     const token = req.cookies?.[process.env.COOKIE_NAME || 'hms_token']
@@ -144,6 +145,7 @@ app.use((req, res, next) => {
   next()
 })
 app.post('/api/v1/accounts/webhook', express.raw({ type: 'application/json', limit: '1mb' }), (req, res, next) => next())
+app.post('/api/v1/saas/webhook', express.raw({ type: 'application/json', limit: '1mb' }), (req, res, next) => next())
 app.post('/api/v1/notifications/webhooks/meta',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
 app.post('/api/v1/notifications/webhooks/resend',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
 app.post('/api/v1/notifications/webhooks/msg91',express.raw({type:'application/json',limit:'1mb'}),(req,res,next)=>next())
@@ -259,6 +261,7 @@ app.use('/api/v1/hr', hrRoutes)
 app.use('/api/v1/revisits', revisitRoutes)
 app.use('/api/v1/discharges', dischargeRoutes)
 app.use('/api/v1/accounts', accountRoutes)
+app.use('/api/v1/saas', saasBillingRoutes)
 app.use('/api/v1/notifications',notificationRoutes)
 app.use('/api/v1/operations', prescriptionRoutes)
 app.use('/api/v1/operations', generalInventoryRoutes)

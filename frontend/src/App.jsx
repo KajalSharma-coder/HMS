@@ -4,7 +4,7 @@ import {
   Activity, Bell, Building2, CalendarDays, ChevronLeft, ChevronRight,
   Clock3, LayoutDashboard, LogOut, Menu, Settings,
   ShieldCheck, ScrollText, Stethoscope, Users, X, QrCode, ClipboardList, HeartPulse, Database,
-  BedDouble, WalletCards, Pill,
+  BedDouble, WalletCards, Pill, CreditCard,
   Languages, Plus,
 } from 'lucide-react'
 import toast, { Toaster } from 'react-hot-toast'
@@ -41,6 +41,7 @@ const OperationTheatrePage = lazy(() => import('./components/admin/OperationThea
 const BloodBankPage = lazy(() => import('./components/admin/BloodBankPage'))
 const InsurancePage = lazy(() => import('./components/admin/InsurancePage'))
 const BackupExportPage = lazy(() => import('./components/admin/BackupExportPage'))
+const SaasBillingPage = lazy(() => import('./components/admin/SaasBillingPage'))
 const InpatientCareWorkspace = lazy(() => import('./components/admin/InpatientCareWorkspace'))
 const HrOperationsPage = lazy(() => import('./components/admin/HrOperationsPage'))
 const DashboardHome = lazy(() => import('./components/admin/DashboardHome'))
@@ -60,6 +61,7 @@ const SUPER_ADMIN_NAV = [
   { id: 'Overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'Hospitals', label: 'Hospitals', icon: Building2 },
   { id: 'Administrators', label: 'Administrators', icon: Users },
+  { id: 'SaasBilling', label: 'Subscriptions & Billing', icon: CreditCard },
   { id: 'BackupExport', label: 'Backup & DR', icon: Database },
   { id: 'Audit & Activity', label: 'Audit & Activity', icon: ScrollText },
   { id: 'Settings', label: 'Settings', icon: Settings },
@@ -163,6 +165,7 @@ const HOSPITAL_NAV = [
       { id: 'Hospital Analytics', label: 'Hospital Analytics', permission: 'analytics:view', moduleKey: 'reports' },
     ],
   },
+  { id: 'MySubscription', label: 'My Subscription', icon: CreditCard, permissions: ['settings:view'] },
   {
     id: 'Settings',
     label: 'Settings',
@@ -432,7 +435,7 @@ function Dashboard() {
   const navItems = useMemo(() => {
     if (isSuperAdmin) return SUPER_ADMIN_NAV
     const isDoctor = user?.role === 'doctor'
-    const DOCTOR_EXCLUDED_IDS = new Set(['Nursing', 'Insurance', 'Inventory', 'Accounts', 'Doctors & Staff', 'HR & Duty Roster', 'BackupExport'])
+    const DOCTOR_EXCLUDED_IDS = new Set(['Nursing', 'Insurance', 'Inventory', 'Accounts', 'Doctors & Staff', 'HR & Duty Roster', 'BackupExport', 'MySubscription'])
     const DOCTOR_LABELS = {
       Patients: 'My Patients',
       Laboratory: 'Laboratory Reports',
@@ -571,6 +574,7 @@ function Dashboard() {
       }
       if (currentNavItem?.id === 'Hospitals') return <HospitalsPage />
       if (currentNavItem?.id === 'Administrators') return <AdministratorsPage />
+      if (currentNavItem?.id === 'SaasBilling') return <SaasBillingPage />
       if (currentNavItem?.id === 'BackupExport') return <BackupExportPage />
       if (currentNavItem?.id === 'Audit & Activity') return <OperationsPage view="Audit Logs" />
       if (currentNavItem?.id === 'Settings') return <CustomizationPage user={user} />
@@ -638,6 +642,7 @@ function Dashboard() {
   if (view === 'BloodBank') return <BloodBankPage />
   if (view === 'Insurance') return <InsurancePage />
   if (view === 'BackupExport') return <BackupExportPage />
+  if (view === 'MySubscription') return <SaasBillingPage />
     if (view === 'HR & Duty Roster') return <HrOperationsPage key={`hr-${navIntent?.tab || 'roster'}`} initialTab={navIntent?.tab || 'roster'} />
     if (view === 'My Workspace') return <HrOperationsPage key="hr-my" initialTab="my" />
 

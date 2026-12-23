@@ -9,6 +9,7 @@ const User = require('../models/User')
 const AuditLog = require('../models/AuditLog')
 const BrandingAsset = require('../models/BrandingAsset')
 const { protect, requirePermission } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { ROLE_PERMISSIONS } = require('../config/constants')
 const { hospitalFilter, resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
@@ -157,7 +158,7 @@ async function validateDepartment(departmentId, hospitalId) {
   return Boolean(await Department.exists({ _id: departmentId, hospital: hospitalId, isActive: true }))
 }
 
-router.post('/', requirePermission('doctors:create'), doctorFields, async (req, res, next) => {
+router.post('/', requirePermission('doctors:create'), enforceSubscriptionEntitlement({ featureModule: 'doctors', limitKey: 'maxDoctors' }), doctorFields, async (req, res, next) => {
   const session = await mongoose.startSession()
   try {
     const validationErr = collectDoctorValidationErrors(req)

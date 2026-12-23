@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'whatsapp', 'storage')]
+  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'whatsapp', 'storage', 'saas_billing')]
   [string]$Module,
 
   [ValidateSet('DryRun', 'Apply')]
@@ -76,6 +76,11 @@ $ModuleRegistry = @{
     modulePath  = './backend/src/models/StoredFile'
     modelNames  = @('StoredFile')
     collections = @('storedfiles')
+  }
+  saas_billing = @{
+    modulePath  = './backend/src/models/SaasBilling'
+    modelNames  = @('SubscriptionPlan', 'HospitalSubscription', 'SaasInvoice', 'SaasPayment', 'SaasRefund', 'SaasLifecycleEvent', 'SaasWebhookEvent')
+    collections = @('subscriptionplans', 'hospitalsubscriptions', 'saasinvoices', 'saaspayments', 'saasrefunds', 'saaslifecycleevents', 'saaswebhookevents')
   }
 }
 

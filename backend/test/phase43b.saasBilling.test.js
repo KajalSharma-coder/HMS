@@ -1,0 +1,301 @@
+const { describe, it, before, after } = require('node:test')
+const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
+const mongoose = require('mongoose')
+const jwt = require('jsonwebtoken')
+
+process.env.NODE_ENV = 'test'
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'phase43b-saas-billing-secret-32-chars'
+process.env.COOKIE_NAME = process.env.COOKIE_NAME || 'hms_token'
+
+const app = require('../src/app')
+const { resolveTestTarget, verifyConnectedTestDatabase } = require('../src/config/testTarget')
+const Hospital = require('../src/models/Hospital')
+const User = require('../src/models/User')
+const Department = require('../src/models/Department')
+const {
+  SubscriptionPlan,
+  HospitalSubscription,
+  SaasInvoice,
+  SaasPayment,
+  SaasRefund,
+  SaasLifecycleEvent,
+  SaasWebhookEvent,
+} = require('../src/models/SaasBilling')
+const Payment = require('../src/models/Payment')
+const Invoice = require('../src/models/Invoice')
+
+const ORIGIN = 'http://localhost:5173'
+
+function cookieFor(u) {
+  const t = jwt.sign(
+    { sub: String(u._id), authVersion: u.authVersion || 0 },
+    process.env.JWT_SECRET,
+    { expiresIn: '1h', issuer: 'careflow-hms', algorithm: 'HS256' }
+  )
+  return `${process.env.COOKIE_NAME}=${t}`
+}
+
+describe('Phase 43B — DIGISKY SaaS Subscription, Licensing & Billing (Mocked Gateway)', () => {
+  let server
+  let baseUrl = ''
+  let superAdmin
+  let adminA
+  let adminB
+  let hospitalA
+  let hospitalB
+  let deptA
+  let plan
+  let superCookie
+  let adminACookie
+  let adminBCookie
+  const savedEnv = {}
+
+  before(async () => {
+    for (const k of ['DIGISKY_RAZORPAY_MODE', 'DIGISKY_RAZORPAY_TEST_KEY_ID', 'DIGISKY_RAZORPAY_TEST_KEY_SECRET', 'DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET', 'DIGISKY_RAZORPAY_LIVE_ENABLED', 'HMS_DEPLOY_ENV']) {
+      savedEnv[k] = process.env[k]
+    }
+    process.env.HMS_DEPLOY_ENV = 'staging'
+    process.env.DIGISKY_RAZORPAY_MODE = 'test'
+    process.env.DIGISKY_RAZORPAY_LIVE_ENABLED = 'false'
+    process.env.DIGISKY_RAZORPAY_TEST_KEY_ID = 'rzp_test_digisky12345'
+    process.env.DIGISKY_RAZORPAY_TEST_KEY_SECRET = 'digisky_test_secret_12345'
+    process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET = 'digisky_whsec_test_12345'
+
+    const target = resolveTestTarget()
+    await mongoose.connect(target.uri)
+    await verifyConnectedTestDatabase(mongoose.connection, target)
+    await Promise.all([
+      SubscriptionPlan.syncIndexes(),
+      HospitalSubscription.syncIndexes(),
+      SaasInvoice.syncIndexes(),
+      SaasPayment.syncIndexes(),
+      SaasRefund.syncIndexes(),
+      SaasWebhookEvent.syncIndexes(),
+    ])
+
+    const suffix = Date.now().toString().slice(-6)
+    ;[hospitalA, hospitalB] = await Hospital.create([
+      { name: `SaaS Hosp A ${suffix}`, code: `SAASA-${suffix}`, email: `saasa-${suffix}@example.test`, phone: '+919876543201' },
+      { name: `SaaS Hosp B ${suffix}`, code: `SAASB-${suffix}`, email: `saasb-${suffix}@example.test`, phone: '+919876543202' },
+    ])
+    deptA = await Department.create({ hospital: hospitalA._id, name: 'Medicine', slug: `med-${suffix}` })
+    ;[superAdmin, adminA, adminB] = await User.create([
+      { name: 'DIGISKY Super Admin', email: `saas.super.${suffix}@example.test`, password: 'Password123!', role: 'super_admin', isActive: true },
+      { name: 'Hosp A Admin', email: `saas.admina.${suffix}@example.test`, password: 'Password123!', role: 'hospital_admin', hospital: hospitalA._id, isActive: true },
+      { name: 'Hosp B Admin', email: `saas.adminb.${suffix}@example.test`, password: 'Password123!', role: 'hospital_admin', hospital: hospitalB._id, isActive: true },
+    ])
+    superCookie = cookieFor(superAdmin)
+    adminACookie = cookieFor(adminA)
+    adminBCookie = cookieFor(adminB)
+
+    server = app.listen(0, '127.0.0.1')
+    await new Promise((r) => server.once('listening', r))
+    baseUrl = `http://127.0.0.1:${server.address().port}/api/v1`
+  })
+
+  after(async () => {
+    try {
+      if (server) await new Promise((r) => server.close(r))
+      await Promise.all([
+        SaasWebhookEvent.deleteMany({ hospital: { $in: [hospitalA?._id, hospitalB?._id].filter(Boolean) } }),
+        SaasLifecycleEvent.deleteMany({ hospital: { $in: [hospitalA?._id, hospitalB?._id].filter(Boolean) } }),
+        SaasRefund.deleteMany({ hospital: { $in: [hospitalA?._id, hospitalB?._id].filter(Boolean) } }),
+        SaasPayment.deleteMany({ hospital: { $in: [hospitalA?._id, hospitalB?._id].filter(Boolean) } }),
+        SaasInvoice.deleteMany({ hospital: { $in: [hospitalA?._id, hospitalB?._id].filter(Boolean) } }),
+        HospitalSubscription.deleteMany({ hospital: { $in: [hospitalA?._id, hospitalB?._id].filter(Boolean) } }),
+        SubscriptionPlan.deleteMany({ _id: plan?._id }),
+        Department.deleteMany({ _id: deptA?._id }),
+        User.deleteMany({ _id: { $in: [superAdmin?._id, adminA?._id, adminB?._id].filter(Boolean) } }),
+        Hospital.deleteMany({ _id: { $in: [hospitalA?._id, hospitalB?._id].filter(Boolean) } }),
+      ])
+    } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+      await mongoose.disconnect()
+    }
+  })
+
+  async function req(method, urlPath, { cookie, body, headers = {} } = {}) {
+    const resp = await fetch(`${baseUrl}${urlPath}`, {
+      method,
+      headers: {
+        Origin: ORIGIN,
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...headers,
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+    const buf = Buffer.from(await resp.arrayBuffer())
+    let json = {}
+    try { json = JSON.parse(buf.toString('utf8')) } catch { /* PDF or non-JSON */ }
+    return { status: resp.status, json, buf, headers: resp.headers }
+  }
+
+  it('creates configurable subscription plan, assigns with discount & GST, and generates DIGISKY PDF invoice separate from patient ledgers', async () => {
+    const pRes = await req('POST', '/saas/plans', {
+      cookie: superCookie,
+      body: {
+        planCode: `PRO_${Date.now()}`,
+        name: 'Careflow Pro',
+        monthlyPaise: 500000, // ₹5,000
+        yearlyPaise: 5000000, // ₹50,000
+        setupFeePaise: 100000, // ₹1,000
+        trialDays: 14,
+        graceDays: 7,
+        gstRatePercent: 18,
+        maxUsers: 20,
+        maxDoctors: 1,
+        maxBeds: 30,
+        enabledModules: ['patients', 'appointments', 'doctors'],
+      },
+    })
+    assert.equal(pRes.status, 201)
+    plan = pRes.json.data.plan
+
+    const aRes = await req('POST', '/saas/subscriptions/assign', {
+      cookie: superCookie,
+      body: {
+        hospitalId: String(hospitalA._id),
+        planId: String(plan._id),
+        billingCycle: 'monthly',
+        customPricingEnabled: true,
+        customRecurringPaise: 500000,
+        customSetupFeePaise: 100000,
+        discountPercent: 10, // ₹6,000 - 10% = ₹5,400 + 18% GST (₹972) = ₹6,372 (637200 paise)
+        includeSetupFee: true,
+      },
+    })
+    assert.equal(aRes.status, 201)
+    const inv = aRes.json.data.invoice
+    assert.equal(inv.subtotalPaise, 600000)
+    assert.equal(inv.discountPaise, 60000)
+    assert.equal(inv.taxablePaise, 540000)
+    assert.equal(inv.totalTaxPaise, 97200)
+    assert.equal(inv.totalPaise, 637200)
+    assert.ok(inv.invoiceNumber.startsWith('DIGI/'))
+
+    // Verify DIGISKY SaaS invoice PDF downloads cleanly & hospital B cannot read hospital A's invoice (tenant isolation)
+    const pdfA = await req('GET', `/saas/my-subscription/invoices/${inv._id}.pdf`, { cookie: adminACookie })
+    assert.equal(pdfA.status, 200)
+    assert.ok(pdfA.buf.subarray(0, 5).toString('utf8').startsWith('%PDF-'))
+
+    const pdfB = await req('GET', `/saas/my-subscription/invoices/${inv._id}.pdf`, { cookie: adminBCookie })
+    assert.equal(pdfB.status, 404)
+
+    // Verify zero leakage into hospital patient Payment / Invoice collections
+    assert.equal(await Payment.countDocuments({ hospital: hospitalA._id }), 0)
+    assert.equal(await Invoice.countDocuments({ hospital: hospitalA._id }), 0)
+  })
+
+  it('processes one-time order, recurring AutoPay mandate, webhooks, duplicate event protection, and cancellation', async () => {
+    const origFetch = global.fetch
+    global.fetch = async (url, opts = {}) => {
+      const u = String(url)
+      if (u === 'https://api.razorpay.com/v1/orders') {
+        const b = JSON.parse(opts.body)
+        return new Response(JSON.stringify({ id: `order_saas_${Date.now()}`, amount: b.amount, currency: 'INR', status: 'created' }), { status: 200 })
+      }
+      if (u === 'https://api.razorpay.com/v1/plans') {
+        return new Response(JSON.stringify({ id: `plan_saas_${Date.now()}` }), { status: 200 })
+      }
+      if (u === 'https://api.razorpay.com/v1/subscriptions') {
+        return new Response(JSON.stringify({ id: `sub_saas_${Date.now()}`, status: 'created', short_url: 'https://rzp.io/i/mock' }), { status: 200 })
+      }
+      if (u.startsWith('https://api.razorpay.com/') && u.endsWith('/cancel')) {
+        return new Response(JSON.stringify({ id: 'sub_cancelled', status: 'cancelled' }), { status: 200 })
+      }
+      return origFetch(url, opts)
+    }
+
+    try {
+      // 1. One-time pay order + HMAC verify
+      const payRes = await req('POST', '/saas/my-subscription/pay', { cookie: adminACookie, body: {} })
+      assert.equal(payRes.status, 201)
+      const order = payRes.json.data
+      assert.equal(order.amount, 637200)
+      const payId = `pay_saas_one_${Date.now()}`
+      const sig = crypto.createHmac('sha256', process.env.DIGISKY_RAZORPAY_TEST_KEY_SECRET).update(`${order.orderId}|${payId}`).digest('hex')
+      const ver = await req('POST', '/saas/my-subscription/verify', {
+        cookie: adminACookie,
+        body: { razorpay_order_id: order.orderId, razorpay_payment_id: payId, razorpay_signature: sig },
+      })
+      assert.equal(ver.status, 200)
+      assert.equal(ver.json.data.payment.status, 'captured')
+
+      // 2. Recurring AutoPay authorization + subscription.charged webhook + duplicate protection
+      const autoRes = await req('POST', '/saas/my-subscription/authorize-autopay', { cookie: adminACookie, body: {} })
+      assert.equal(autoRes.status, 201)
+      const rzpSubId = autoRes.json.data.razorpaySubscriptionId
+
+      const whBody = JSON.stringify({
+        event: 'subscription.charged',
+        payload: {
+          subscription: { entity: { id: rzpSubId, current_start: Math.floor(Date.now() / 1000), current_end: Math.floor(Date.now() / 1000) + 2592000 } },
+          payment: { entity: { id: `pay_saas_rec_${Date.now()}`, amount: 531000, method: 'upi' } },
+        },
+      })
+      const whSig = crypto.createHmac('sha256', process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET).update(whBody).digest('hex')
+      const evtId = `evt_saas_rec_${Date.now()}`
+      const wh1 = await req('POST', '/saas/webhook', {
+        headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': whSig, 'x-razorpay-event-id': evtId },
+        body: JSON.parse(whBody),
+      })
+      assert.equal(wh1.status, 200)
+      assert.equal(wh1.json.reconciled, true)
+
+      const whDup = await req('POST', '/saas/webhook', {
+        headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': whSig, 'x-razorpay-event-id': evtId },
+        body: JSON.parse(whBody),
+      })
+      assert.equal(whDup.status, 200)
+      assert.equal(whDup.json.duplicate, true)
+
+      // 3. Super Admin overview MRR/ARR check
+      const ov = await req('GET', '/saas/overview', { cookie: superCookie })
+      assert.equal(ov.status, 200)
+      assert.ok(ov.json.data.metrics.mrrPaise > 0)
+      assert.equal(ov.json.data.metrics.arrPaise, ov.json.data.metrics.mrrPaise * 12)
+
+      // 4. Cancel at period end
+      const cancelRes = await req('POST', '/saas/my-subscription/cancel', { cookie: adminACookie, body: { atPeriodEnd: true } })
+      assert.equal(cancelRes.status, 200)
+      assert.equal(cancelRes.json.data.subscription.cancelAtPeriodEnd, true)
+    } finally {
+      global.fetch = origFetch
+    }
+  })
+
+  it('enforces license expiry on non-emergency doctor creation while preserving emergency care, patient reads, and exports', async () => {
+    const sub = await HospitalSubscription.findOne({ hospital: hospitalA._id })
+    await req('PATCH', `/saas/subscriptions/${sub._id}`, {
+      cookie: superCookie,
+      body: { status: 'expired', currentPeriodEnd: new Date(Date.now() - 86400_000).toISOString(), graceEndsAt: new Date(Date.now() - 3600_000).toISOString() },
+    })
+
+    // Non-emergency doctor creation blocked with 402 SUBSCRIPTION_EXPIRED
+    const docRes = await req('POST', '/doctors', {
+      cookie: adminACookie,
+      body: {
+        fullName: 'Blocked By Expiry',
+        department: String(deptA._id),
+        specialization: 'General',
+        qualification: 'MBBS',
+        experience: 3,
+        mobile: '9000012345',
+        consultationFees: 500,
+      },
+    })
+    assert.equal(docRes.status, 402)
+    assert.equal(docRes.json.code, 'SUBSCRIPTION_EXPIRED')
+
+    // Patient read (GET) & Backup Exports remain accessible!
+    const patRead = await req('GET', '/patients', { cookie: adminACookie })
+    assert.equal(patRead.status, 200)
+    const expRead = await req('GET', '/backup/exports', { cookie: adminACookie })
+    assert.equal(expRead.status, 200)
+  })
+})

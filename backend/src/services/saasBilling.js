@@ -1,0 +1,472 @@
+const crypto = require('node:crypto')
+const mongoose = require('mongoose')
+const {
+  SubscriptionPlan,
+  HospitalSubscription,
+  SaasInvoice,
+  SaasPayment,
+  SaasLifecycleEvent,
+} = require('../models/SaasBilling')
+const Hospital = require('../models/Hospital')
+const User = require('../models/User')
+const Doctor = require('../models/Doctor')
+const Bed = require('../models/Bed')
+const StoredFile = require('../models/StoredFile')
+const { nextCounter } = require('./sequence')
+const { createTextPdf } = require('../utils/pdf')
+
+function maskKey(keyId) {
+  const s = String(keyId || '').trim()
+  if (!s) return 'none'
+  return s.length <= 12 ? `${s.slice(0, 4)}****` : `${s.slice(0, 9)}****${s.slice(-4)}`
+}
+
+function isDigiskyLiveAllowed() {
+  if (process.env.NODE_ENV !== 'production') return false
+  if (String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase() !== 'production') return false
+  if (String(process.env.DIGISKY_RAZORPAY_LIVE_ENABLED || 'false').trim().toLowerCase() !== 'true') return false
+  const dbName = String(mongoose.connection?.name || '').trim().toLowerCase()
+  const prodDb = String(process.env.HMS_PROD_DB_NAME || 'careflow_hms_prod').trim().toLowerCase()
+  return Boolean(dbName && dbName === prodDb)
+}
+
+function resolveDigiskyCredentials(requestedMode = null) {
+  const envMode = String(process.env.DIGISKY_RAZORPAY_MODE || 'test').trim().toLowerCase()
+  const mode = requestedMode === 'live' ? 'live' : requestedMode === 'test' ? 'test' : (envMode === 'live' ? 'live' : 'test')
+  if (mode === 'live') {
+    if (!isDigiskyLiveAllowed()) {
+      return { configured: false, mode: 'live', keyId: '', keySecret: '', webhookSecret: '', reason: 'DIGISKY SaaS Live Mode is disabled in this environment' }
+    }
+    const keyId = String(process.env.DIGISKY_RAZORPAY_LIVE_KEY_ID || '').trim()
+    const keySecret = String(process.env.DIGISKY_RAZORPAY_LIVE_KEY_SECRET || '').trim()
+    const webhookSecret = String(process.env.DIGISKY_RAZORPAY_LIVE_WEBHOOK_SECRET || '').trim()
+    const configured = Boolean(keyId.startsWith('rzp_live_') && keySecret)
+    return { configured, mode: 'live', keyId, keySecret, webhookSecret, reason: configured ? '' : 'DIGISKY live Razorpay credentials not configured' }
+  }
+  const keyId = String(process.env.DIGISKY_RAZORPAY_TEST_KEY_ID || '').trim()
+  const keySecret = String(process.env.DIGISKY_RAZORPAY_TEST_KEY_SECRET || '').trim()
+  const webhookSecret = String(process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET || '').trim()
+  const configured = Boolean(keyId.startsWith('rzp_test_') && keySecret)
+  return { configured, mode: 'test', keyId, keySecret, webhookSecret, reason: configured ? '' : 'DIGISKY test Razorpay credentials not configured' }
+}
+
+function verifyDigiskyCheckoutSignature(orderId, paymentId, signature, mode = 'test') {
+  const { keySecret } = resolveDigiskyCredentials(mode)
+  if (!keySecret) return false
+  const expected = crypto.createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest()
+  let supplied
+  try { supplied = Buffer.from(signature || '', 'hex') } catch { return false }
+  return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied)
+}
+
+function verifyDigiskySubscriptionSignature(subscriptionId, paymentId, signature, mode = 'test') {
+  const { keySecret } = resolveDigiskyCredentials(mode)
+  if (!keySecret) return false
+  const expected = crypto.createHmac('sha256', keySecret).update(`${paymentId}|${subscriptionId}`).digest()
+  let supplied
+  try { supplied = Buffer.from(signature || '', 'hex') } catch { return false }
+  return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied)
+}
+
+function calculateInvoiceBreakdown(plan, subscription, { includeSetupFee = false, billingCycle = null } = {}) {
+  const cycle = billingCycle || subscription?.billingCycle || 'monthly'
+  const custom = subscription?.customPricing?.enabled ? subscription.customPricing : null
+
+  const baseRecurring = custom
+    ? Number(custom.recurringPaise || 0)
+    : cycle === 'yearly'
+      ? Number(plan?.billingCycles?.yearlyPaise || 0)
+      : Number(plan?.billingCycles?.monthlyPaise || 0)
+
+  const setupFeePaise = includeSetupFee
+    ? (custom ? Number(custom.setupFeePaise || 0) : Number(plan?.setupFeePaise || 0))
+    : 0
+
+  const lineItems = []
+  if (baseRecurring > 0) {
+    lineItems.push({
+      description: `${plan?.name || 'Careflow HMS'} (${cycle} subscription)`,
+      hsnSac: plan?.hsnSacCode || '998314',
+      quantity: 1,
+      unitPaise: baseRecurring,
+      amountPaise: baseRecurring,
+    })
+  }
+  if (setupFeePaise > 0) {
+    lineItems.push({
+      description: 'One-time installation & onboarding charge',
+      hsnSac: plan?.hsnSacCode || '998314',
+      quantity: 1,
+      unitPaise: setupFeePaise,
+      amountPaise: setupFeePaise,
+    })
+  }
+
+  const subtotalPaise = lineItems.reduce((sum, l) => sum + l.amountPaise, 0)
+  const pctDiscount = custom?.discountPercent ? Math.round(subtotalPaise * (Number(custom.discountPercent) / 100)) : 0
+  const flatDiscount = custom?.discountPaise ? Number(custom.discountPaise) : 0
+  const discountPaise = Math.min(subtotalPaise, Math.max(0, pctDiscount + flatDiscount))
+  const taxablePaise = Math.max(0, subtotalPaise - discountPaise)
+  const gstRatePercent = Number(plan?.gstRatePercent ?? 0)
+  const totalTaxPaise = Math.round(taxablePaise * (gstRatePercent / 100))
+  const totalPaise = taxablePaise + totalTaxPaise
+
+  return {
+    cycle,
+    lineItems,
+    subtotalPaise,
+    discountPaise,
+    taxablePaise,
+    gstRatePercent,
+    totalTaxPaise,
+    totalPaise,
+  }
+}
+
+function getSellerIdentity() {
+  return {
+    legalName: String(process.env.DIGISKY_BUSINESS_NAME || 'DIGISKY').trim(),
+    tradeName: String(process.env.DIGISKY_TRADE_NAME || 'Careflow HMS').trim(),
+    email: String(process.env.DIGISKY_BILLING_EMAIL || process.env.RESEND_FROM_EMAIL || 'info@digiskyit.com').trim(),
+    phone: String(process.env.DIGISKY_BILLING_PHONE || '').trim(),
+    address: String(process.env.DIGISKY_BILLING_ADDRESS || '').trim(),
+    gstin: String(process.env.DIGISKY_GSTIN || '').trim(),
+  }
+}
+
+async function createSaasInvoice({ hospital, subscription, plan, includeSetupFee = false, periodStart = null, periodEnd = null, billingCycle = null }) {
+  const breakdown = calculateInvoiceBreakdown(plan, subscription, { includeSetupFee, billingCycle })
+  const at = new Date()
+  const month = at.getMonth() + 1
+  const fy = month >= 4 ? `${at.getFullYear()}-${at.getFullYear() + 1}` : `${at.getFullYear() - 1}-${at.getFullYear()}`
+  const seq = await nextCounter(`digisky-saas-inv-${fy}`)
+  const invoiceNumber = `DIGI/${fy}/${String(seq).padStart(6, '0')}`
+
+  return SaasInvoice.create({
+    invoiceNumber,
+    hospital: hospital._id,
+    subscription: subscription._id,
+    financialYear: fy,
+    currency: 'INR',
+    periodStart: periodStart || subscription.currentPeriodStart || at,
+    periodEnd: periodEnd || subscription.currentPeriodEnd || null,
+    lineItems: breakdown.lineItems,
+    subtotalPaise: breakdown.subtotalPaise,
+    discountPaise: breakdown.discountPaise,
+    taxablePaise: breakdown.taxablePaise,
+    gstRatePercent: breakdown.gstRatePercent,
+    totalTaxPaise: breakdown.totalTaxPaise,
+    totalPaise: breakdown.totalPaise,
+    amountPaidPaise: 0,
+    balancePaise: breakdown.totalPaise,
+    status: breakdown.totalPaise === 0 ? 'paid' : 'issued',
+    sellerSnapshot: getSellerIdentity(),
+    buyerSnapshot: {
+      hospitalName: hospital.name || '',
+      hospitalCode: hospital.code || '',
+      address: hospital.address || '',
+      email: hospital.email || '',
+      phone: hospital.phone || '',
+      gstin: hospital.gstin || '',
+    },
+    dueDate: new Date(at.getTime() + 7 * 86400_000),
+    ...(breakdown.totalPaise === 0 ? { paidAt: at } : {}),
+  })
+}
+
+async function createDigiskyOrder(saasPayment, invoice) {
+  const creds = resolveDigiskyCredentials(saasPayment.gatewayMode)
+  if (!creds.configured) throw new Error(creds.reason || 'DIGISKY Razorpay credentials are not configured')
+  const resp = await fetch('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: { Authorization: `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      amount: saasPayment.amountPaise,
+      currency: saasPayment.currency || 'INR',
+      receipt: saasPayment.saasPaymentId,
+      notes: {
+        saasPaymentId: saasPayment.saasPaymentId,
+        hospitalId: String(saasPayment.hospital),
+        invoiceNumber: invoice?.invoiceNumber || '',
+        billingScope: 'digisky_saas',
+      },
+    }),
+    signal: AbortSignal.timeout(12_000),
+  })
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok || !data?.id) {
+    throw new Error(data?.error?.description || 'Failed to create DIGISKY Razorpay order')
+  }
+  return { order: data, keyId: creds.keyId, mode: creds.mode }
+}
+
+async function createDigiskyRazorpaySubscription({ subscription, plan, hospital }) {
+  const creds = resolveDigiskyCredentials(subscription.gatewayMode)
+  if (!creds.configured) throw new Error(creds.reason || 'DIGISKY Razorpay credentials are not configured')
+  const cycle = subscription.billingCycle === 'yearly' ? 'yearly' : 'monthly'
+  let razorpayPlanId = plan?.razorpayPlanIds?.[cycle] || ''
+
+  if (!razorpayPlanId) {
+    const breakdown = calculateInvoiceBreakdown(plan, subscription, { includeSetupFee: false, billingCycle: cycle })
+    const planResp = await fetch('https://api.razorpay.com/v1/plans', {
+      method: 'POST',
+      headers: { Authorization: `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        period: cycle === 'yearly' ? 'yearly' : 'monthly',
+        interval: 1,
+        item: {
+          name: `${plan.name} (${cycle})`,
+          amount: breakdown.totalPaise,
+          currency: 'INR',
+          description: `Careflow HMS ${plan.planCode} ${cycle} SaaS license`,
+        },
+        notes: { planCode: plan.planCode, billingScope: 'digisky_saas' },
+      }),
+      signal: AbortSignal.timeout(12_000),
+    })
+    const planData = await planResp.json().catch(() => ({}))
+    if (!planResp.ok || !planData?.id) {
+      throw new Error(planData?.error?.description || 'Failed to create DIGISKY Razorpay subscription plan')
+    }
+    razorpayPlanId = planData.id
+  }
+
+  const subResp = await fetch('https://api.razorpay.com/v1/subscriptions', {
+    method: 'POST',
+    headers: { Authorization: `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      plan_id: razorpayPlanId,
+      total_count: cycle === 'yearly' ? 10 : 120,
+      customer_notify: 1,
+      notes: {
+        subscriptionId: subscription.subscriptionId,
+        hospitalId: String(hospital._id),
+        hospitalCode: hospital.code || '',
+        billingScope: 'digisky_saas',
+      },
+    }),
+    signal: AbortSignal.timeout(12_000),
+  })
+  const subData = await subResp.json().catch(() => ({}))
+  if (!subResp.ok || !subData?.id) {
+    throw new Error(subData?.error?.description || 'Failed to create DIGISKY Razorpay subscription')
+  }
+  return { razorpaySubscription: subData, razorpayPlanId, keyId: creds.keyId, mode: creds.mode }
+}
+
+async function cancelDigiskyRazorpaySubscription(subscription, { cancelAtPeriodEnd = true } = {}) {
+  if (!subscription?.razorpaySubscriptionId) return { cancelledRemote: false }
+  const creds = resolveDigiskyCredentials(subscription.gatewayMode)
+  if (!creds.configured) return { cancelledRemote: false }
+  const resp = await fetch(`https://api.razorpay.com/v1/subscriptions/${encodeURIComponent(subscription.razorpaySubscriptionId)}/cancel`, {
+    method: 'POST',
+    headers: { Authorization: `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cancel_at_cycle_end: cancelAtPeriodEnd ? 1 : 0 }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  return { cancelledRemote: resp.ok }
+}
+
+function addBillingPeriod(fromDate, cycle = 'monthly') {
+  const d = new Date(fromDate || Date.now())
+  if (cycle === 'yearly') d.setUTCFullYear(d.getUTCFullYear() + 1)
+  else d.setUTCMonth(d.getUTCMonth() + 1)
+  return d
+}
+
+async function finalizeSaasPaymentCapture(saasPayment, gatewayPaymentId, method = '', source = 'verification') {
+  if (['refunded', 'partially_refunded'].includes(saasPayment.status)) return saasPayment
+  if (saasPayment.status === 'captured') return saasPayment
+
+  const session = await mongoose.startSession()
+  let capturedDoc = null
+  try {
+    await session.withTransaction(async () => {
+      const now = new Date()
+      const updated = await SaasPayment.findOneAndUpdate(
+        { _id: saasPayment._id, status: { $in: ['created', 'pending', 'authorized'] } },
+        {
+          $set: {
+            status: 'captured',
+            gatewayPaymentId: gatewayPaymentId || saasPayment.gatewayPaymentId,
+            paymentMethod: method || saasPayment.paymentMethod || '',
+            capturedAt: now,
+          },
+          $push: { timeline: { status: 'captured', source } },
+        },
+        { returnDocument: 'after', session }
+      )
+      if (!updated) {
+        capturedDoc = await SaasPayment.findById(saasPayment._id).session(session)
+        return
+      }
+      capturedDoc = updated
+
+      if (updated.saasInvoice) {
+        const inv = await SaasInvoice.findById(updated.saasInvoice).session(session)
+        if (inv && inv.status !== 'paid') {
+          inv.amountPaidPaise = Math.min(inv.totalPaise, Number(inv.amountPaidPaise || 0) + updated.amountPaise)
+          inv.balancePaise = Math.max(0, inv.totalPaise - inv.amountPaidPaise)
+          inv.status = inv.balancePaise === 0 ? 'paid' : 'partially_paid'
+          if (inv.status === 'paid') inv.paidAt = now
+          inv.saasPayment = updated._id
+          await inv.save({ session })
+        }
+      }
+
+      const sub = await HospitalSubscription.findById(updated.subscription).session(session)
+      if (sub) {
+        const baseStart = sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > now ? new Date(sub.currentPeriodEnd) : now
+        const nextEnd = addBillingPeriod(baseStart, sub.billingCycle)
+        sub.status = 'active'
+        sub.currentPeriodStart = sub.currentPeriodStart || now
+        sub.currentPeriodEnd = nextEnd
+        sub.nextRenewalAt = nextEnd
+        sub.graceEndsAt = null
+        sub.lastPaymentAt = now
+        if (updated.paymentKind === 'setup_and_first_cycle') sub.setupFeePaid = true
+        await sub.save({ session })
+      }
+
+      await SaasLifecycleEvent.create([{
+        hospital: updated.hospital,
+        subscription: updated.subscription,
+        eventType: 'saas.payment.captured',
+        actorRole: 'system',
+        source,
+        summary: `Captured INR ${(updated.amountPaise / 100).toFixed(2)} (${updated.saasPaymentId})`,
+        metadata: { saasPaymentId: updated.saasPaymentId, gatewayPaymentId, method },
+      }], { session })
+    })
+  } finally {
+    await session.endSession()
+  }
+  return capturedDoc || SaasPayment.findById(saasPayment._id)
+}
+
+async function getHospitalEntitlement(hospitalId) {
+  const sub = await HospitalSubscription.findOne({ hospital: hospitalId }).populate('plan').lean()
+  if (!sub) {
+    return {
+      hasSubscription: false,
+      status: 'unassigned',
+      planCode: 'NONE',
+      planName: 'No Plan Assigned',
+      inTrial: false,
+      inGrace: false,
+      isExpired: false,
+      clinicalReadAccessPreserved: true,
+      emergencyBypass: true,
+      limits: null,
+      enabledModules: null,
+      usage: null,
+    }
+  }
+
+  const now = new Date()
+  let effectiveStatus = sub.status
+  if (effectiveStatus === 'trialing' && sub.trialEndAt && now > new Date(sub.trialEndAt)) {
+    effectiveStatus = sub.graceEndsAt && now <= new Date(sub.graceEndsAt) ? 'grace_period' : 'expired'
+  } else if (['active', 'past_due'].includes(effectiveStatus) && sub.currentPeriodEnd && now > new Date(sub.currentPeriodEnd)) {
+    const graceDays = Number(sub.plan?.graceDays ?? 7)
+    const graceEnd = sub.graceEndsAt ? new Date(sub.graceEndsAt) : new Date(new Date(sub.currentPeriodEnd).getTime() + graceDays * 86400_000)
+    effectiveStatus = now <= graceEnd ? 'grace_period' : 'expired'
+  }
+
+  const [usersCount, doctorsCount, bedsCount, storageAgg] = await Promise.all([
+    User.countDocuments({ hospital: hospitalId, isActive: true }),
+    Doctor.countDocuments({ hospital: hospitalId, isActive: true }),
+    Bed.countDocuments({ hospital: hospitalId, isActive: true }),
+    StoredFile.aggregate([{ $match: { hospital: new mongoose.Types.ObjectId(hospitalId), status: 'active' } }, { $group: { _id: null, bytes: { $sum: '$sizeBytes' } } }]),
+  ])
+
+  const planLimits = sub.plan?.limits || {}
+  const limits = {
+    maxUsers: sub.limitsOverride?.maxUsers ?? planLimits.maxUsers ?? 25,
+    maxDoctors: sub.limitsOverride?.maxDoctors ?? planLimits.maxDoctors ?? 10,
+    maxBeds: sub.limitsOverride?.maxBeds ?? planLimits.maxBeds ?? 50,
+    maxStorageBytes: sub.limitsOverride?.maxStorageBytes ?? planLimits.maxStorageBytes ?? (5 * 1024 * 1024 * 1024),
+  }
+
+  const enabledModules = sub.enabledModulesOverride?.length
+    ? sub.enabledModulesOverride
+    : (sub.plan?.enabledModules || [])
+
+  return {
+    hasSubscription: true,
+    subscriptionId: sub.subscriptionId,
+    status: effectiveStatus,
+    planCode: sub.plan?.planCode || '',
+    planName: sub.plan?.name || '',
+    billingCycle: sub.billingCycle,
+    inTrial: effectiveStatus === 'trialing',
+    inGrace: effectiveStatus === 'grace_period' || effectiveStatus === 'past_due',
+    isExpired: effectiveStatus === 'expired' || effectiveStatus === 'cancelled',
+    clinicalReadAccessPreserved: true,
+    emergencyBypass: true,
+    limits,
+    enabledModules,
+    usage: {
+      users: usersCount,
+      doctors: doctorsCount,
+      beds: bedsCount,
+      storageBytes: Number(storageAgg?.[0]?.bytes || 0),
+    },
+    trialEndAt: sub.trialEndAt,
+    currentPeriodEnd: sub.currentPeriodEnd,
+    nextRenewalAt: sub.nextRenewalAt,
+    graceEndsAt: sub.graceEndsAt,
+  }
+}
+
+function formatInr(paiseVal) {
+  return `INR ${(Number(paiseVal || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+function formatInDate(dateVal) {
+  if (!dateVal) return 'N/A'
+  return new Date(dateVal).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
+}
+
+function createSaasInvoicePdf(invoice) {
+  const seller = invoice.sellerSnapshot || {}
+  const buyer = invoice.buyerSnapshot || {}
+  const lines = [
+    `Invoice Number: ${invoice.invoiceNumber}`,
+    `Issue Date: ${formatInDate(invoice.createdAt)} | Status: ${String(invoice.status || '').toUpperCase()}`,
+    `Seller: ${seller.legalName || 'DIGISKY'} (${seller.tradeName || 'Careflow HMS'})`,
+    ...(seller.gstin ? [`Seller GSTIN: ${seller.gstin}`] : ['Seller GSTIN: Not configured']),
+    ...(seller.address ? [`Seller Address: ${seller.address}`] : []),
+    `Seller Contact: ${seller.email || 'info@digiskyit.com'}${seller.phone ? ` | ${seller.phone}` : ''}`,
+    `Billed To: ${buyer.hospitalName || 'Hospital'} (${buyer.hospitalCode || ''})`,
+    ...(buyer.address ? [`Hospital Address: ${buyer.address}`] : []),
+    `Billing Period: ${formatInDate(invoice.periodStart)} to ${formatInDate(invoice.periodEnd)}`,
+    '--- Itemized Charges ---',
+    ...(invoice.lineItems || []).map((li) => `${li.description} [SAC ${li.hsnSac || '998314'}]: ${formatInr(li.amountPaise)}`),
+    `Subtotal: ${formatInr(invoice.subtotalPaise)}`,
+    ...(invoice.discountPaise > 0 ? [`Discount: -${formatInr(invoice.discountPaise)}`] : []),
+    `Taxable Value: ${formatInr(invoice.taxablePaise)}`,
+    `Tax (${invoice.gstRatePercent || 0}%): ${formatInr(invoice.totalTaxPaise)}`,
+    `Total Payable: ${formatInr(invoice.totalPaise)}`,
+    `Amount Paid: ${formatInr(invoice.amountPaidPaise)} | Balance: ${formatInr(invoice.balancePaise)}`,
+    ...(invoice.paidAt ? [`Paid On: ${formatInDate(invoice.paidAt)}`] : []),
+  ]
+  return createTextPdf(`${seller.legalName || 'DIGISKY'} — Careflow HMS Tax Invoice`, lines)
+}
+
+module.exports = {
+  maskKey,
+  isDigiskyLiveAllowed,
+  resolveDigiskyCredentials,
+  verifyDigiskyCheckoutSignature,
+  verifyDigiskySubscriptionSignature,
+  calculateInvoiceBreakdown,
+  getSellerIdentity,
+  createSaasInvoice,
+  createDigiskyOrder,
+  createDigiskyRazorpaySubscription,
+  cancelDigiskyRazorpaySubscription,
+  finalizeSaasPaymentCapture,
+  getHospitalEntitlement,
+  createSaasInvoicePdf,
+}
