@@ -353,7 +353,13 @@ export default function SaasBillingPage() {
             <div className="emg-card" style={{ marginTop: 16, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <ShieldCheck size={18} color="#0f766e" />
               <button type="button" className="primary-btn" onClick={() => handleHospitalPayNow()} disabled={saving}>Pay Now / Renew</button>
-              <button type="button" className="btn-secondary" onClick={handleAuthorizeAutopay} disabled={saving}>Authorize AutoPay</button>
+              {myData.subscription?.mandateStatus === 'authorized' ? (
+                <span className="emg-status-pill" aria-label="AutoPay Authorized">AutoPay Authorized</span>
+              ) : (
+                <button type="button" className="btn-secondary" onClick={handleAuthorizeAutopay} disabled={saving || myData.subscription?.mandateStatus === 'pending'}>
+                  {myData.subscription?.mandateStatus === 'pending' ? 'AutoPay Pending...' : 'Authorize AutoPay'}
+                </button>
+              )}
               {myData.subscription && myData.subscription.status !== 'cancelled' && (
                 <button type="button" className="btn-secondary" onClick={handleCancelSubscription} disabled={saving}>Cancel at Period End</button>
               )}
@@ -385,3 +391,4 @@ export default function SaasBillingPage() {
     </div>
   )
 }
+

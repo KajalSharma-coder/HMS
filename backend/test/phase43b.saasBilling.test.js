@@ -373,4 +373,116 @@ describe('Phase 43B — DIGISKY SaaS Subscription, Licensing & Billing (Mocked G
     await Department.deleteMany({ _id: deptB._id })
     await mongoose.model('Doctor').deleteMany({ hospital: hospitalB._id })
   })
+
+  it('preserves paid validity on AutoPay authorization, blocks concurrent/duplicate mandates, and prevents overlapping invoices', async () => {
+    const paidUntil = new Date('2027-02-06T00:00:00.000Z')
+    const sub = await HospitalSubscription.findOneAndUpdate(
+      { hospital: hospitalA._id },
+      { $set: { status: 'active', mandateStatus: 'none', razorpaySubscriptionId: '', currentPeriodStart: new Date('2026-12-23T00:00:00.000Z'), currentPeriodEnd: paidUntil, nextRenewalAt: paidUntil } },
+      { returnDocument: 'after' }
+    )
+    await SaasInvoice.create({
+      invoiceNumber: `DIGI/2026-2027/99${Date.now().toString().slice(-4)}`,
+      hospital: hospitalA._id,
+      subscription: sub._id,
+      financialYear: '2026-2027',
+      periodStart: new Date('2026-12-23T00:00:00.000Z'),
+      periodEnd: paidUntil,
+      lineItems: [{ description: 'Paid Period', quantity: 1, unitPaise: 1000, amountPaise: 1000 }],
+      subtotalPaise: 1000,
+      taxablePaise: 1000,
+      totalPaise: 1000,
+      amountPaidPaise: 1000,
+      balancePaise: 0,
+      status: 'paid',
+      paidAt: new Date(),
+    })
+
+    const origFetch = global.fetch
+    let capturedStartAt = null
+    let rzpSubCalls = 0
+    global.fetch = async (url, opts = {}) => {
+      const u = String(url)
+      if (u === 'https://api.razorpay.com/v1/plans') {
+        return new Response(JSON.stringify({ id: `plan_p43b2_${Date.now()}` }), { status: 200 })
+      }
+      if (u === 'https://api.razorpay.com/v1/subscriptions') {
+        rzpSubCalls += 1
+        const body = JSON.parse(opts.body)
+        capturedStartAt = body.start_at
+        return new Response(JSON.stringify({ id: `sub_p43b2_${rzpSubCalls}_${Date.now()}`, status: 'created' }), { status: 200 })
+      }
+      return origFetch(url, opts)
+    }
+
+    try {
+      // 1. Concurrent authorize-autopay: only 1 succeeds (201), other blocked (409)
+      const [a1, a2] = await Promise.all([
+        req('POST', '/saas/my-subscription/authorize-autopay', { cookie: adminACookie, body: {} }),
+        req('POST', '/saas/my-subscription/authorize-autopay', { cookie: adminACookie, body: {} }),
+      ])
+      const statuses = [a1.status, a2.status].sort((x, y) => x - y)
+      assert.deepEqual(statuses, [201, 409])
+      assert.equal(rzpSubCalls, 1)
+      assert.equal(capturedStartAt, Math.floor(paidUntil.getTime() / 1000))
+
+      const subAfterAuth = await HospitalSubscription.findById(sub._id)
+      // 2. subscription.activated with earlier 2027-01-23 current_end must NOT shrink paidUntil (2027-02-06)
+      const actBody = JSON.stringify({
+        event: 'subscription.activated',
+        created_at: Math.floor(Date.now() / 1000),
+        payload: {
+          subscription: {
+            entity: {
+              id: subAfterAuth.razorpaySubscriptionId,
+              current_end: Math.floor(new Date('2027-01-23T00:00:00.000Z').getTime() / 1000),
+              charge_at: Math.floor(new Date('2027-01-23T00:00:00.000Z').getTime() / 1000),
+              notes: { billingScope: 'digisky_saas' },
+            },
+          },
+        },
+      })
+      const actSig = crypto.createHmac('sha256', process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET).update(actBody).digest('hex')
+      const actRes = await req('POST', '/saas/webhook', {
+        headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': actSig, 'x-razorpay-event-id': `evt_act_${Date.now()}` },
+        body: JSON.parse(actBody),
+      })
+      assert.equal(actRes.status, 200)
+      const afterActSub = await HospitalSubscription.findById(sub._id)
+      assert.equal(new Date(afterActSub.currentPeriodEnd).toISOString(), paidUntil.toISOString())
+      assert.equal(new Date(afterActSub.nextRenewalAt).toISOString(), paidUntil.toISOString())
+      assert.equal(afterActSub.mandateStatus, 'authorized')
+
+      // 3. Re-authorizing when already authorized returns 409 MANDATE_ALREADY_AUTHORIZED
+      const dupAuth = await req('POST', '/saas/my-subscription/authorize-autopay', { cookie: adminACookie, body: {} })
+      assert.equal(dupAuth.status, 409)
+      assert.equal(dupAuth.json.code, 'MANDATE_ALREADY_AUTHORIZED')
+
+      // 4. Overlapping subscription.charged shifts new invoice periodStart to >= paidUntil (zero overlap) & preserves/extends validity
+      const chgStart = Math.floor(new Date('2026-12-23T00:00:00.000Z').getTime() / 1000)
+      const chgEnd = Math.floor(new Date('2027-01-23T00:00:00.000Z').getTime() / 1000)
+      const chgPayId = `pay_overlap_${Date.now()}`
+      const chgBody = JSON.stringify({
+        event: 'subscription.charged',
+        created_at: Math.floor(Date.now() / 1000),
+        payload: {
+          subscription: { entity: { id: subAfterAuth.razorpaySubscriptionId, current_start: chgStart, current_end: chgEnd, notes: { billingScope: 'digisky_saas' } } },
+          payment: { entity: { id: chgPayId, amount: 1000, currency: 'INR', method: 'upi', notes: { billingScope: 'digisky_saas' } } },
+        },
+      })
+      const chgSig = crypto.createHmac('sha256', process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET).update(chgBody).digest('hex')
+      const chgRes = await req('POST', '/saas/webhook', {
+        headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': chgSig, 'x-razorpay-event-id': `evt_chg_${Date.now()}` },
+        body: JSON.parse(chgBody),
+      })
+      assert.equal(chgRes.status, 200)
+      const chgPayDoc = await SaasPayment.findOne({ gatewayPaymentId: chgPayId })
+      const chgInvDoc = await SaasInvoice.findById(chgPayDoc.saasInvoice)
+      assert.ok(new Date(chgInvDoc.periodStart) >= paidUntil, `Expected non-overlapping periodStart >= ${paidUntil.toISOString()}, got ${chgInvDoc.periodStart}`)
+      const afterChgSub = await HospitalSubscription.findById(sub._id)
+      assert.ok(new Date(afterChgSub.currentPeriodEnd) >= paidUntil)
+    } finally {
+      global.fetch = origFetch
+    }
+  })
 })

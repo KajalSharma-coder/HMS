@@ -234,6 +234,11 @@ async function createDigiskyRazorpaySubscription({ subscription, plan, hospital 
     razorpayPlanId = planData.id
   }
 
+  const nowSec = Math.floor(Date.now() / 1000)
+  const paidUntilSec = subscription?.currentPeriodEnd ? Math.floor(new Date(subscription.currentPeriodEnd).getTime() / 1000) : 0
+  // Preserve existing paid validity: schedule first recurring charge at currentPeriodEnd (min +60s buffer if future)
+  const startAt = paidUntilSec > nowSec + 60 ? paidUntilSec : undefined
+
   const subResp = await fetch('https://api.razorpay.com/v1/subscriptions', {
     method: 'POST',
     headers: { Authorization: `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
@@ -241,6 +246,7 @@ async function createDigiskyRazorpaySubscription({ subscription, plan, hospital 
       plan_id: razorpayPlanId,
       total_count: cycle === 'yearly' ? 10 : 120,
       customer_notify: 1,
+      ...(startAt ? { start_at: startAt } : {}),
       notes: {
         subscriptionId: subscription.subscriptionId,
         hospitalId: String(hospital._id),

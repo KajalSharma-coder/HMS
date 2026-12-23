@@ -151,27 +151,49 @@ router.post('/webhook', async (req, res) => {
             sub.autoRenew = true
             sub.status = 'active'
           }
-          if (subEntity.current_end) sub.currentPeriodEnd = new Date(subEntity.current_end * 1000)
-          if (subEntity.charge_at) sub.nextRenewalAt = new Date(subEntity.charge_at * 1000)
+          // Preserve existing paid validity: NEVER shrink currentPeriodEnd or nextRenewalAt on mandate authorization
+          const remoteEnd = subEntity.current_end ? new Date(subEntity.current_end * 1000) : null
+          const remoteChargeAt = subEntity.charge_at ? new Date(subEntity.charge_at * 1000) : null
+          if (remoteEnd && (!sub.currentPeriodEnd || remoteEnd > new Date(sub.currentPeriodEnd))) {
+            sub.currentPeriodEnd = remoteEnd
+          }
+          const candidateRenewal = remoteChargeAt || remoteEnd
+          if (candidateRenewal && (!sub.nextRenewalAt || candidateRenewal > new Date(sub.nextRenewalAt))) {
+            sub.nextRenewalAt = candidateRenewal
+          }
         } else if (event.event === 'subscription.charged' && payEntity) {
           sub.mandateStatus = 'authorized'
           sub.autoRenew = true
           sub.status = 'active'
           sub.lastPaymentAt = new Date()
-          if (subEntity.current_end) {
-            sub.currentPeriodEnd = new Date(subEntity.current_end * 1000)
-            sub.nextRenewalAt = new Date(subEntity.current_end * 1000)
-          }
+          const remoteStart = subEntity.current_start ? new Date(subEntity.current_start * 1000) : new Date()
+          const remoteEnd = subEntity.current_end ? new Date(subEntity.current_end * 1000) : null
           const hospital = await Hospital.findById(sub.hospital).lean()
           const existingPay = await SaasPayment.findOne({ gatewayPaymentId: payEntity.id })
           if (!existingPay && hospital && (!payEntity.currency || payEntity.currency === 'INR') && Number.isSafeInteger(payEntity.amount) && payEntity.amount > 0) {
+            // Prevent overlapping invoice periods: if a paid invoice already overlaps remoteStart..remoteEnd, advance periodEnd after existing paid coverage
+            const overlappingPaid = remoteEnd
+              ? await SaasInvoice.findOne({
+                  hospital: sub.hospital,
+                  status: 'paid',
+                  periodStart: { $lt: remoteEnd },
+                  periodEnd: { $gt: remoteStart },
+                }).sort({ periodEnd: -1 }).lean()
+              : null
+            const periodStart = overlappingPaid?.periodEnd && new Date(overlappingPaid.periodEnd) > remoteStart
+              ? new Date(overlappingPaid.periodEnd)
+              : remoteStart
+            const periodEnd = overlappingPaid?.periodEnd && new Date(overlappingPaid.periodEnd) > remoteStart
+              ? new Date(new Date(periodStart).getTime() + Math.max(86400_000, (remoteEnd ? remoteEnd.getTime() - remoteStart.getTime() : 30 * 86400_000)))
+              : remoteEnd
+
             const inv = await createSaasInvoice({
               hospital,
               subscription: sub,
               plan: sub.plan,
               includeSetupFee: !sub.setupFeePaid,
-              periodStart: subEntity.current_start ? new Date(subEntity.current_start * 1000) : new Date(),
-              periodEnd: subEntity.current_end ? new Date(subEntity.current_end * 1000) : null,
+              periodStart,
+              periodEnd,
             })
             let sp = null
             try {
@@ -202,6 +224,16 @@ router.post('/webhook', async (req, res) => {
               await finalizeSaasPaymentCapture(sp, payEntity.id, payEntity.method || 'autopay', 'saas_webhook_subscription_charged')
             }
             if (sp) resolvedPaymentId = sp.saasPaymentId
+          }
+          // Reload sub after finalizeSaasPaymentCapture so extended validity is preserved, and never shrink dates
+          const freshSub = await HospitalSubscription.findById(sub._id).lean()
+          if (freshSub?.currentPeriodEnd && (!sub.currentPeriodEnd || new Date(freshSub.currentPeriodEnd) > new Date(sub.currentPeriodEnd))) {
+            sub.currentPeriodEnd = freshSub.currentPeriodEnd
+            sub.nextRenewalAt = freshSub.nextRenewalAt || freshSub.currentPeriodEnd
+          }
+          if (remoteEnd && (!sub.currentPeriodEnd || remoteEnd > new Date(sub.currentPeriodEnd))) {
+            sub.currentPeriodEnd = remoteEnd
+            sub.nextRenewalAt = remoteEnd
           }
         } else if (event.event === 'subscription.pending' || event.event === 'subscription.halted') {
           // Out-of-order guard: do not downgrade if a newer payment/webhook already renewed the subscription
@@ -748,13 +780,37 @@ router.post('/my-subscription/pay', requireRoles('hospital_admin'), async (req, 
 router.post('/my-subscription/authorize-autopay', requireRoles('hospital_admin'), async (req, res, next) => {
   try {
     const hospitalId = req.user.hospital
-    const sub = await HospitalSubscription.findOne({ hospital: hospitalId }).populate('plan')
-    if (!sub) return res.status(404).json({ success: false, message: 'No subscription assigned to this hospital' })
+    const existing = await HospitalSubscription.findOne({ hospital: hospitalId }).populate('plan')
+    if (!existing) return res.status(404).json({ success: false, message: 'No subscription assigned to this hospital' })
+    if (existing.mandateStatus === 'authorized' && existing.razorpaySubscriptionId) {
+      return res.status(409).json({ success: false, code: 'MANDATE_ALREADY_AUTHORIZED', message: 'AutoPay mandate is already authorized for this subscription.' })
+    }
+
+    // Atomic claim prevents concurrent duplicate Razorpay subscription creation
+    const sub = await HospitalSubscription.findOneAndUpdate(
+      { _id: existing._id, mandateStatus: { $in: ['none', 'cancelled'] } },
+      { $set: { mandateStatus: 'pending' } },
+      { returnDocument: 'after' }
+    ).populate('plan')
+    if (!sub) {
+      return res.status(409).json({ success: false, code: 'MANDATE_IN_PROGRESS', message: 'An AutoPay authorization is already pending or active.' })
+    }
+
     const hospital = await Hospital.findById(hospitalId).lean()
     const creds = resolveDigiskyCredentials(sub.gatewayMode)
-    if (!creds.configured) return res.status(503).json({ success: false, message: creds.reason || 'DIGISKY Razorpay is not configured for AutoPay' })
+    if (!creds.configured) {
+      await HospitalSubscription.updateOne({ _id: sub._id, mandateStatus: 'pending' }, { $set: { mandateStatus: 'none' } })
+      return res.status(503).json({ success: false, message: creds.reason || 'DIGISKY Razorpay is not configured for AutoPay' })
+    }
 
-    const { razorpaySubscription, keyId } = await createDigiskyRazorpaySubscription({ subscription: sub, plan: sub.plan, hospital })
+    let created
+    try {
+      created = await createDigiskyRazorpaySubscription({ subscription: sub, plan: sub.plan, hospital })
+    } catch (gwErr) {
+      await HospitalSubscription.updateOne({ _id: sub._id, mandateStatus: 'pending' }, { $set: { mandateStatus: 'none' } })
+      throw gwErr
+    }
+    const { razorpaySubscription, keyId } = created
     sub.razorpaySubscriptionId = razorpaySubscription.id
     sub.mandateStatus = 'pending'
     await sub.save()
