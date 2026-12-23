@@ -1,10 +1,10 @@
 const {Router}=require('express')
 const crypto=require('node:crypto')
 const {body,validationResult}=require('express-validator')
-const {protect,requirePermission}=require('../middleware/auth')
+const {protect,requirePermission,requireRoles}=require('../middleware/auth')
 const {resolveHospital,hospitalFilter}=require('../services/tenant')
-const {eventCategory,renderTemplate,enqueueTestNotification,updateDelivery}=require('../services/notifications')
-const {getProviderCapabilities,getWhatsAppConfig,resolveHospitalWhatsAppConfig,verifyHospitalWhatsAppWithMeta,getResendConfig,getEmailQuotaSnapshot,maskPhone,isValidE164Phone}=require('../services/notificationProviders')
+const {eventCategory,renderTemplate,enqueueNotification,enqueueTestNotification,updateDelivery}=require('../services/notifications')
+const {getProviderCapabilities,getWhatsAppConfig,resolveHospitalWhatsAppConfig,verifyHospitalWhatsAppWithMeta,isLiveWhatsAppEnabled,getResendConfig,getEmailQuotaSnapshot,maskPhone,isValidE164Phone}=require('../services/notificationProviders')
 const {encryptSecret,decryptSecret}=require('../utils/secretCrypto')
 const {listWhatsAppTemplateCatalog}=require('../services/defaultWhatsAppTemplates')
 const {releaseDocumentForWhatsApp,getDocumentDeliveryStatus,resendDocumentNotification,verifySignedDocumentAccessToken}=require('../services/whatsappDocumentService')
@@ -285,5 +285,115 @@ router.post('/whatsapp/test-message',requirePermission('notifications:manage'),[
 })
 
 router.post('/test',requirePermission('notifications:manage'),[body('channel').isIn(channels),body('templateId').isMongoId()],async(req,res,next)=>{try{if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Select a valid test channel and template'});const scope=await resolveHospital(req,req.body.hospitalId);if(scope.error)return res.status(scope.status).json({success:false,message:scope.error});const notification=await enqueueTestNotification(scope.hospitalId,req.body.channel,req.body.templateId);await audit(req,'notifications.test.queued',scope.hospitalId,notification._id);const saved=await Notification.findById(notification._id).select('-recipientPhone -renderedText -templateParameters').lean();return res.status(201).json({success:true,data:{notification:saved}})}catch(e){if(/Configure|Select|Template|Missing/.test(e.message))return res.status(400).json({success:false,message:e.message});next(e)}})
+
+router.post('/billing/send-reminder', requirePermission('notifications:manage'), [
+  body('patientId').isMongoId(),
+  body('amount').isString().trim().isLength({ min: 1, max: 40 }),
+  body('serviceName').optional().isString().trim().isLength({ max: 120 }),
+  body('referenceId').optional().isString().trim().isLength({ max: 80 }),
+], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Valid patientId and amount are required' })
+    const scope = await resolveHospital(req, req.body.hospitalId)
+    if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const dayKey = new Date().toISOString().slice(0, 10)
+    const refKey = String(req.body.referenceId || 'general').replace(/[^A-Za-z0-9_-]/g, '')
+    const result = await enqueueNotification({
+      hospitalId: scope.hospitalId,
+      patientId: req.body.patientId,
+      eventType: 'payment_reminder',
+      idempotencyKey: `payment_reminder:${scope.hospitalId}:${req.body.patientId}:${refKey}:${dayKey}`,
+      variables: {
+        amount: req.body.amount,
+        serviceName: req.body.serviceName || 'Hospital Balance',
+        invoiceNumber: refKey,
+      },
+    })
+    await audit(req, 'notifications.whatsapp.bill_reminder', scope.hospitalId, req.body.patientId)
+    return res.status(201).json({ success: true, data: result })
+  } catch (e) { return next(e) }
+})
+
+router.get('/whatsapp/super-admin-overview', requireRoles('super_admin'), async (_req, res, next) => {
+  try {
+    const waCfg = getWhatsAppConfig()
+    const [hospitals, aggStats, recentFailed, auditHistory] = await Promise.all([
+      Hospital.find({}).select('name code settings.notifications.whatsappEnabled settings.notifications.whatsappProvider settings.notifications.whatsappBusiness').sort({ name: 1 }).lean(),
+      Notification.aggregate([
+        { $match: { channel: 'whatsapp' } },
+        {
+          $group: {
+            _id: '$hospital',
+            total: { $sum: 1 },
+            sent: { $sum: { $cond: [{ $eq: ['$status', 'sent'] }, 1, 0] } },
+            delivered: { $sum: { $cond: [{ $eq: ['$status', 'delivered'] }, 1, 0] } },
+            read: { $sum: { $cond: [{ $eq: ['$status', 'read'] }, 1, 0] } },
+            failed: { $sum: { $cond: [{ $eq: ['$status', 'failed'] }, 1, 0] } },
+            pending: { $sum: { $cond: [{ $in: ['$status', ['queued', 'retrying', 'processing']] }, 1, 0] } },
+          },
+        },
+      ]),
+      Notification.find({ channel: 'whatsapp', status: 'failed' })
+        .populate('hospital', 'name code')
+        .select('hospital maskedPhone eventType failureReason attemptCount maxAttempts createdAt')
+        .sort({ createdAt: -1 })
+        .limit(25)
+        .lean(),
+      AuditLog.find({ action: /^notifications\.whatsapp\./ })
+        .populate('hospital', 'name code')
+        .populate('actor', 'name email role')
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .lean(),
+    ])
+
+    const statsMap = new Map(aggStats.map((s) => [String(s._id), s]))
+    const hospitalRows = hospitals.map((h) => {
+      const wb = h.settings?.notifications?.whatsappBusiness || {}
+      const st = statsMap.get(String(h._id)) || { total: 0, sent: 0, delivered: 0, read: 0, failed: 0, pending: 0 }
+      return {
+        hospitalId: String(h._id),
+        name: h.name,
+        code: h.code,
+        whatsappEnabled: Boolean(h.settings?.notifications?.whatsappEnabled),
+        provider: h.settings?.notifications?.whatsappProvider || 'mock',
+        connectionStatus: wb.connectionStatus || 'disconnected',
+        metaVerified: Boolean(wb.metaVerified),
+        liveApproved: Boolean(wb.liveApproved),
+        templateApprovalStatus: wb.templateApprovalStatus || 'not_submitted',
+        displayName: wb.displayName || '',
+        businessPhoneNumber: wb.businessPhoneNumber || '',
+        wabaId: wb.wabaId || '',
+        phoneNumberId: wb.phoneNumberId || '',
+        tokenConfigured: Boolean(wb.tokenConfigured),
+        stats: { total: st.total, sent: st.sent, delivered: st.delivered, read: st.read, failed: st.failed, pending: st.pending },
+      }
+    })
+
+    const totals = hospitalRows.reduce((acc, row) => ({
+      total: acc.total + row.stats.total,
+      delivered: acc.delivered + row.stats.delivered,
+      read: acc.read + row.stats.read,
+      failed: acc.failed + row.stats.failed,
+      connectedHospitals: acc.connectedHospitals + (row.connectionStatus !== 'disconnected' ? 1 : 0),
+    }), { total: 0, delivered: 0, read: 0, failed: 0, connectedHospitals: 0 })
+
+    return res.json({
+      success: true,
+      data: {
+        integrationHealth: {
+          credentialKeyConfigured: Boolean(String(process.env.WHATSAPP_CREDENTIAL_KEY || '').trim()),
+          liveGloballyEnabled: isLiveWhatsAppEnabled(),
+          metaWebhookConfigured: Boolean(waCfg.webhookVerifyToken && waCfg.appSecret),
+          graphVersion: waCfg.graphVersion,
+        },
+        totals,
+        hospitals: hospitalRows,
+        recentFailed,
+        auditHistory,
+      },
+    })
+  } catch (e) { return next(e) }
+})
 async function audit(req,action,hospital,resourceId){await AuditLog.create({actor:req.user._id,hospital,action,resource:'Notification',resourceId:String(resourceId),ip:req.ip})}
 module.exports=router

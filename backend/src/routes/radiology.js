@@ -862,6 +862,20 @@ router.post('/requests/:id/verify', requirePermission('radiology:verify'), async
     rr.statusHistory.push({ fromStatus: prev, toStatus: latest.status, reason: releaseNow ? 'Verified and released' : 'Verified', actor: req.user._id, at: now })
     await rr.save()
 
+    const { releaseDocumentForWhatsApp } = require('../services/whatsappDocumentService')
+    if (releaseNow) {
+      void releaseDocumentForWhatsApp({
+        hospitalId: scope.hospitalId,
+        patientId: rr.patient,
+        documentType: 'imaging_report',
+        documentId: String(rr._id),
+        documentVersion: latest.version || 1,
+        releaseStatus: 'released',
+        serviceName: rr.examinationName || 'Radiology Report',
+        actorId: req.user._id,
+      }).catch(() => {})
+    }
+
     await recordAudit(req, {
       action: releaseNow ? 'radiology.report.release' : 'radiology.report.verify',
       hospital: scope.hospitalId,
