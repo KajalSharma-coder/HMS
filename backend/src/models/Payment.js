@@ -16,6 +16,7 @@ const schema = new mongoose.Schema({
   evidenceNote: { type: String, trim: true, maxlength: 500, default: '' },
   gatewayOrderId: { type: String, default: '', index: true }, gatewayPaymentId: { type: String, default: '', index: true },
   gatewayMode: { type: String, enum: ['test', 'live', 'offline'], default: 'test' },
+  gatewayKeyId: { type: String, default: '' },
   merchantAccountId: { type: String, default: '' },
   gatewayFeePaise: { type: Number, default: 0, min: 0 },
   gatewayTaxPaise: { type: Number, default: 0, min: 0 },

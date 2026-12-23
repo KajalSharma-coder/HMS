@@ -44,12 +44,15 @@ app.disable('x-powered-by')
 app.set('trust proxy', 1)
 app.use(helmet({
   frameguard: false,
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", 'https://checkout.razorpay.com'],
-      connectSrc: ["'self'", 'https://api.razorpay.com'],
-      frameSrc: ["'self'", 'https://checkout.razorpay.com', 'https://api.razorpay.com'],
+      scriptSrc: ["'self'", 'https://checkout.razorpay.com', 'https://*.razorpay.com'],
+      connectSrc: ["'self'", 'https://api.razorpay.com', 'https://lumberjack.razorpay.com', 'https://*.razorpay.com'],
+      frameSrc: ["'self'", 'https://checkout.razorpay.com', 'https://api.razorpay.com', 'https://*.razorpay.com'],
+      childSrc: ["'self'", 'https://checkout.razorpay.com', 'https://api.razorpay.com', 'https://*.razorpay.com'],
+      formAction: ["'self'", 'https://api.razorpay.com', 'https://*.razorpay.com', 'https:'],
       frameAncestors: ["'self'", 'https://ais-dev-q3cnsqjk75dw74io62a2q4-948314846858.asia-northeast1.run.app', 'https://ais-pre-q3cnsqjk75dw74io62a2q4-948314846858.asia-northeast1.run.app', 'https://aistudio.google.com', 'https://*.aistudio.google.com'],
       imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],

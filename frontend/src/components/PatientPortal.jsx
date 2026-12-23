@@ -556,16 +556,25 @@ export default function PatientPortal() {
         setBusy(false)
         return
       }
-      let script = document.querySelector('script[data-razorpay]')
-      if (!script) {
-        script = document.createElement('script')
-        script.src = 'https://checkout.razorpay.com/v1/checkout.js'
-        script.dataset.razorpay = 'true'
-        document.body.appendChild(script)
+      if (!order?.orderId || !String(order?.keyId || '').startsWith('rzp_')) {
+        throw new Error('Invalid payment order received from server. Please refresh and try again.')
+      }
+      if (typeof window.Razorpay !== 'function') {
+        let script = document.querySelector('script[data-razorpay]')
+        if (!script) {
+          script = document.createElement('script')
+          script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+          script.dataset.razorpay = 'true'
+          document.body.appendChild(script)
+        }
         await new Promise((resolve, reject) => {
-          script.onload = resolve
-          script.onerror = reject
+          if (typeof window.Razorpay === 'function') { resolve(); return }
+          script.addEventListener('load', resolve, { once: true })
+          script.addEventListener('error', () => reject(new Error('Unable to load Razorpay checkout script')), { once: true })
         })
+      }
+      if (typeof window.Razorpay !== 'function') {
+        throw new Error('Razorpay checkout failed to initialize')
       }
       const checkout = new window.Razorpay({
         key: order.keyId,
@@ -575,6 +584,7 @@ export default function PatientPortal() {
         description: order.serviceDescription,
         order_id: order.orderId,
         prefill: { name: order.patientName },
+        retry: { enabled: true },
         theme: { color: '#087E8B' },
         modal: { ondismiss: () => setPaymentResult({ status: 'cancelled', paymentId: order.paymentId }) },
         handler: async (response) => {

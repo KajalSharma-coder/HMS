@@ -99,29 +99,38 @@ function isLiveEnvironmentAllowed() {
   return true
 }
 
+function maskKeyId(keyId) {
+  const s = String(keyId || '').trim()
+  if (!s) return 'none'
+  if (s.length <= 12) return `${s.slice(0, 4)}****`
+  return `${s.slice(0, 9)}****${s.slice(-4)}`
+}
+
 function resolveModeCredentials(mode, hospital = null) {
   if (mode === 'live') {
     const paymentCfg = hospital?.settings?.payment || {}
     if (paymentCfg.settlementMode === 'direct_merchant') {
       const merchantId = String(paymentCfg.merchantAccountId || '').trim()
       const envKey = merchantId.replace(/[^A-Za-z0-9_]/g, '_')
-      if (!envKey) return { keyId: '', keySecret: '', webhookSecret: '', directMerchant: true, merchantAccountId: '' }
+      if (!envKey) return { keyId: '', keySecret: '', webhookSecret: '', directMerchant: true, merchantAccountId: '', keySource: 'none' }
       const keyId = String(process.env[`RAZORPAY_DIRECT_${envKey}_KEY_ID`] || '').trim()
       const keySecret = String(process.env[`RAZORPAY_DIRECT_${envKey}_KEY_SECRET`] || '').trim()
       const webhookSecret = String(process.env[`RAZORPAY_DIRECT_${envKey}_WEBHOOK_SECRET`] || '').trim()
-      return { keyId, keySecret, webhookSecret, directMerchant: true, merchantAccountId: merchantId }
+      return { keyId, keySecret, webhookSecret, directMerchant: true, merchantAccountId: merchantId, keySource: `RAZORPAY_DIRECT_${envKey}` }
     }
     const envMode = String(process.env.RAZORPAY_MODE || 'test').toLowerCase()
     const keyId = String(process.env.RAZORPAY_LIVE_KEY_ID || (envMode === 'live' ? process.env.RAZORPAY_KEY_ID : '') || '').trim()
     const keySecret = String(process.env.RAZORPAY_LIVE_KEY_SECRET || (envMode === 'live' ? process.env.RAZORPAY_KEY_SECRET : '') || '').trim()
     const webhookSecret = String(process.env.RAZORPAY_LIVE_WEBHOOK_SECRET || (envMode === 'live' ? process.env.RAZORPAY_WEBHOOK_SECRET : '') || '').trim()
-    return { keyId, keySecret, webhookSecret, directMerchant: false, merchantAccountId: String(paymentCfg.merchantAccountId || '').trim() }
+    const keySource = process.env.RAZORPAY_LIVE_KEY_ID ? 'RAZORPAY_LIVE_KEY_ID' : (envMode === 'live' && process.env.RAZORPAY_KEY_ID ? 'RAZORPAY_KEY_ID' : 'none')
+    return { keyId, keySecret, webhookSecret, directMerchant: false, merchantAccountId: String(paymentCfg.merchantAccountId || '').trim(), keySource }
   }
   const envMode = String(process.env.RAZORPAY_MODE || 'test').toLowerCase()
   const keyId = String(process.env.RAZORPAY_TEST_KEY_ID || (envMode === 'test' ? process.env.RAZORPAY_KEY_ID : '') || '').trim()
   const keySecret = String(process.env.RAZORPAY_TEST_KEY_SECRET || (envMode === 'test' ? process.env.RAZORPAY_KEY_SECRET : '') || '').trim()
   const webhookSecret = String(process.env.RAZORPAY_TEST_WEBHOOK_SECRET || (envMode === 'test' ? process.env.RAZORPAY_WEBHOOK_SECRET : '') || '').trim()
-  return { keyId, keySecret, webhookSecret, directMerchant: false, merchantAccountId: '' }
+  const keySource = process.env.RAZORPAY_TEST_KEY_ID ? 'RAZORPAY_TEST_KEY_ID' : (envMode === 'test' && process.env.RAZORPAY_KEY_ID ? 'RAZORPAY_KEY_ID' : 'none')
+  return { keyId, keySecret, webhookSecret, directMerchant: false, merchantAccountId: '', keySource }
 }
 
 function resolveGatewayConfig(hospital = null) {
@@ -217,7 +226,27 @@ async function createGatewayOrder(payment, hospital = null) {
     headers: { Authorization: `Basic ${Buffer.from(`${cfg.keyId}:${cfg.keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(orderPayload),
   })
-  const data = await response.json(); if (!response.ok) throw new Error('Payment gateway could not create an order'); return { ...data, _gatewayMode: cfg.mode, _merchantAccountId: cfg.merchantAccountId }
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok || !data?.id || !String(data.id).startsWith('order_')) {
+    console.warn('[razorpay] order.create.failed', JSON.stringify({
+      paymentId: payment.paymentId,
+      gatewayMode: cfg.mode,
+      keyId: maskKeyId(cfg.keyId),
+      httpStatus: response.status,
+      errorCode: data?.error?.code || 'UNKNOWN',
+      errorDescription: String(data?.error?.description || 'Invalid order response').slice(0, 160),
+    }))
+    throw new Error('Payment gateway could not create an order')
+  }
+  console.info('[razorpay] order.created', JSON.stringify({
+    paymentId: payment.paymentId,
+    orderId: data.id,
+    gatewayMode: cfg.mode,
+    keyId: maskKeyId(cfg.keyId),
+    amountPaise: data.amount,
+    currency: data.currency,
+  }))
+  return { ...data, _gatewayMode: cfg.mode, _gatewayKeyId: cfg.keyId, _merchantAccountId: cfg.merchantAccountId }
 }
 
 function validCheckoutSignature(orderId, paymentId, signature, modeOrHospital = 'test') {
@@ -427,4 +456,4 @@ async function finalizeRefund(refund, gatewayRefundId, source = 'webhook') {
   }) } finally { await session.endSession() }
   const completed=await Refund.findById(refund._id);if(completed?.status==='processed'){const payment=await Payment.findById(completed.payment).select('hospital patient');if(payment){const invoice=await Invoice.findOne({payment:payment._id}).select('invoiceNumber').lean();void notifyEvent({hospitalId:payment.hospital,patientId:payment.patient,eventType:'refund_completed',idempotencyKey:`refund:${completed._id}:completed`,variables:{amount:`INR ${(completed.amountPaise/100).toFixed(2)}`,invoiceNumber:invoice?.invoiceNumber||completed.refundId||'N/A'}})}}return completed
 }
-module.exports = { quote, paise, isLiveEnvironmentAllowed, resolveModeCredentials, resolveGatewayConfig, gatewayConfigured, createGatewayOrder, validCheckoutSignature, capture, generateInvoice, finalizeRefund }
+module.exports = { quote, paise, maskKeyId, isLiveEnvironmentAllowed, resolveModeCredentials, resolveGatewayConfig, gatewayConfigured, createGatewayOrder, validCheckoutSignature, capture, generateInvoice, finalizeRefund }

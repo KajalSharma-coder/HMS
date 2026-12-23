@@ -5,7 +5,7 @@ const { body, validationResult } = require('express-validator')
 const { rateLimit } = require('express-rate-limit')
 const { protect, requirePermission, requireAnyPermission } = require('../middleware/auth')
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
-const { quote, createGatewayOrder, gatewayConfigured, resolveGatewayConfig, resolveModeCredentials, isLiveEnvironmentAllowed, validCheckoutSignature, capture, paise } = require('../services/payments')
+const { quote, createGatewayOrder, gatewayConfigured, resolveGatewayConfig, resolveModeCredentials, isLiveEnvironmentAllowed, validCheckoutSignature, capture, paise, maskKeyId } = require('../services/payments')
 const Payment = require('../models/Payment')
 const Patient = require('../models/Patient')
 const Hospital = require('../models/Hospital')
@@ -32,13 +32,39 @@ async function createOrReusePayment(hospitalId, patient, serviceType, serviceRef
   const quoteData = await quote(serviceType, serviceReference, hospitalId, patient._id)
   const activeServiceKey = `${hospitalId}:${serviceType}:${quoteData.service._id}`
   let payment = await Payment.findOne({ activeServiceKey })
-  if (payment?.gatewayOrderId && payment.amountPaise === quoteData.amountPaise) {
+  const isReusableOrder = Boolean(
+    payment?.gatewayOrderId &&
+    payment.amountPaise === quoteData.amountPaise &&
+    payment.gatewayMode === gatewayConfig.mode &&
+    (allowSimulated
+      ? payment.gatewayOrderId.startsWith('order_sim_')
+      : (!payment.gatewayOrderId.startsWith('order_sim_') && payment.gatewayKeyId === gatewayConfig.keyId))
+  )
+  if (isReusableOrder) {
+    console.info('[razorpay] order.reused', JSON.stringify({
+      paymentId: payment.paymentId,
+      orderId: payment.gatewayOrderId,
+      gatewayMode: payment.gatewayMode,
+      keyId: maskKeyId(gatewayConfig.keyId),
+      simulated: payment.gatewayOrderId.startsWith('order_sim_'),
+    }))
     return { payment, hospital, gatewayConfig, simulated: payment.gatewayOrderId.startsWith('order_sim_') }
   }
-  if (payment && payment.amountPaise !== quoteData.amountPaise) {
+  if (payment) {
+    console.info('[razorpay] order.superseded', JSON.stringify({
+      paymentId: payment.paymentId,
+      oldOrderId: payment.gatewayOrderId || '',
+      oldKeyId: maskKeyId(payment.gatewayKeyId),
+      newKeyId: maskKeyId(gatewayConfig.keyId),
+      reason: payment.amountPaise !== quoteData.amountPaise ? 'stale_quote' : 'key_or_mode_mismatch',
+    }))
     payment.status = 'failed'
     payment.activeServiceKey = undefined
-    payment.timeline.push({ status: 'failed', source: 'stale_quote', note: 'Superseded by updated service balance' })
+    payment.timeline.push({
+      status: 'failed',
+      source: payment.amountPaise !== quoteData.amountPaise ? 'stale_quote' : 'stale_gateway_order',
+      note: 'Superseded by updated service balance or gateway credentials',
+    })
     await payment.save()
     payment = null
   }
@@ -54,6 +80,7 @@ async function createOrReusePayment(hospitalId, patient, serviceType, serviceRef
       description: quoteData.description,
       status: 'pending',
       gatewayMode: gatewayConfig.mode,
+      gatewayKeyId: gatewayConfig.keyId || '',
       merchantAccountId: gatewayConfig.merchantAccountId || '',
       activeServiceKey,
       timeline: [{ status: 'created', source: 'api' }],
@@ -75,6 +102,7 @@ async function createOrReusePayment(hospitalId, patient, serviceType, serviceRef
     const order = await createGatewayOrder(payment, hospital)
     payment.gatewayOrderId = order.id
     payment.gatewayMode = order._gatewayMode || gatewayConfig.mode
+    payment.gatewayKeyId = order._gatewayKeyId || gatewayConfig.keyId || ''
     payment.merchantAccountId = order._merchantAccountId || gatewayConfig.merchantAccountId || ''
     payment.timeline.push({ status: 'pending', source: 'gateway_order' })
     await payment.save()
@@ -703,6 +731,7 @@ router.post('/webhook', async (req, res) => {
       }
     }
     await WebhookEvent.create({ eventId, eventType: event.event, gatewayMode: matched.mode, hospital: resolvedHospital, merchantAccountId: resolvedMerchant, paymentId: resolvedPaymentId, replayChecked: true })
+    console.info('[razorpay] webhook.processed', JSON.stringify({ eventId, eventType: event.event, gatewayMode: matched.mode, paymentId: resolvedPaymentId || 'unmatched' }))
     return res.json({ success: true, gatewayMode: matched.mode })
   } catch (error) { if (error.code === 11000) return res.json({ success: true, duplicate: true }); console.error('Payment webhook processing failed'); return res.status(500).json({ success: false, message: 'Webhook processing failed' }) }
 })
