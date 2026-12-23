@@ -8,6 +8,7 @@ const Department = require('../models/Department')
 const Doctor = require('../models/Doctor')
 const CustomRole = require('../models/CustomRole')
 const { protect, requirePermission, publicUser } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { PERMISSIONS, ROLE_PERMISSIONS } = require('../config/constants')
 const { nextIdentifier } = require('../services/sequence')
 const { notifyEvent } = require('../services/notifications')
@@ -58,7 +59,7 @@ router.get('/:id', requirePermission('users:view'), async (req, res, next) => {
     return res.json({ success: true, data: { user: publicUser(user) } })
   } catch (error) { return next(error) }
 })
-router.post('/', requirePermission('users:create'), [body('name').trim().isLength({ min: 2, max: 100 }), body('email').isEmail().normalizeEmail(), body('password').isLength({ min: 10, max: 128 }), body('role').isIn(staffRoles), body('mobile').optional({ values: 'falsy' }).matches(/^[+\d][\d\s().-]{6,22}$/), body('jobTitle').optional().trim().isLength({ max: 100 }), body('employeeId').optional({ values: 'falsy' }).trim().matches(/^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$/), body('department').optional({ values: 'falsy' }).isMongoId(), body('customRole').optional({ values: 'falsy' }).isMongoId(), body('permissions').optional().isArray({ max: 100 }), body('permissions.*').optional().isIn(PERMISSIONS), body('permissionOverrides').optional().isObject(), body('permissionOverrides.allow').optional().isArray({ max: 100 }), body('permissionOverrides.allow.*').optional().isIn(PERMISSIONS), body('permissionOverrides.deny').optional().isArray({ max: 100 }), body('permissionOverrides.deny.*').optional().isIn(PERMISSIONS)], async (req, res, next) => {
+router.post('/', requirePermission('users:create'), enforceSubscriptionEntitlement({ featureModule: 'staff', limitKey: 'maxUsers' }), [body('name').trim().isLength({ min: 2, max: 100 }), body('email').isEmail().normalizeEmail(), body('password').isLength({ min: 10, max: 128 }), body('role').isIn(staffRoles), body('mobile').optional({ values: 'falsy' }).matches(/^[+\d][\d\s().-]{6,22}$/), body('jobTitle').optional().trim().isLength({ max: 100 }), body('employeeId').optional({ values: 'falsy' }).trim().matches(/^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$/), body('department').optional({ values: 'falsy' }).isMongoId(), body('customRole').optional({ values: 'falsy' }).isMongoId(), body('permissions').optional().isArray({ max: 100 }), body('permissions.*').optional().isIn(PERMISSIONS), body('permissionOverrides').optional().isObject(), body('permissionOverrides.allow').optional().isArray({ max: 100 }), body('permissionOverrides.allow.*').optional().isIn(PERMISSIONS), body('permissionOverrides.deny').optional().isArray({ max: 100 }), body('permissionOverrides.deny.*').optional().isIn(PERMISSIONS)], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check user details and assigned role' })
     const hospitalId = req.user.role === 'super_admin' ? req.body.hospital : req.user.hospital?._id

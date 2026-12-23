@@ -81,6 +81,14 @@ router.post('/webhook', async (req, res) => {
     const payEntity = event.payload?.payment?.entity
     const subEntity = event.payload?.subscription?.entity
     const refEntity = event.payload?.refund?.entity
+    const eventAt = event.created_at ? new Date(event.created_at * 1000) : new Date()
+
+    // Explicit cross-billing isolation: ignore patient-billing events on shared Razorpay Test accounts
+    const entityScope = payEntity?.notes?.billingScope || subEntity?.notes?.billingScope || refEntity?.notes?.billingScope || ''
+    if ((entityScope && entityScope !== 'digisky_saas') || (payEntity?.notes?.paymentId && !payEntity?.notes?.saasPaymentId)) {
+      console.info('[digisky-saas] webhook.ignored_patient_scope', JSON.stringify({ eventId, eventType: event.event }))
+      return res.status(200).json({ success: true, reconciled: false, ignored: true, reason: 'non_saas_billing_scope' })
+    }
 
     if (event.event === 'payment.captured' && payEntity) {
       const sp = await SaasPayment.findOne({
@@ -89,7 +97,7 @@ router.post('/webhook', async (req, res) => {
           ...(payEntity.notes?.saasPaymentId ? [{ saasPaymentId: payEntity.notes.saasPaymentId }] : []),
         ],
       })
-      if (sp && (sp.gatewayMode || 'test') === matched.mode && payEntity.amount === sp.amountPaise) {
+      if (sp && (sp.gatewayMode || 'test') === matched.mode && payEntity.amount === sp.amountPaise && (!payEntity.currency || payEntity.currency === sp.currency)) {
         resolvedHospital = sp.hospital
         resolvedPaymentId = sp.saasPaymentId
         await finalizeSaasPaymentCapture(sp, payEntity.id, payEntity.method || '', 'saas_webhook')
@@ -138,9 +146,11 @@ router.post('/webhook', async (req, res) => {
         sub.razorpaySubscriptionId = sub.razorpaySubscriptionId || subEntity.id
 
         if (event.event === 'subscription.activated') {
-          sub.mandateStatus = 'authorized'
-          sub.autoRenew = true
-          sub.status = 'active'
+          if (!sub.cancelledAt || eventAt >= sub.cancelledAt) {
+            sub.mandateStatus = 'authorized'
+            sub.autoRenew = true
+            sub.status = 'active'
+          }
           if (subEntity.current_end) sub.currentPeriodEnd = new Date(subEntity.current_end * 1000)
           if (subEntity.charge_at) sub.nextRenewalAt = new Date(subEntity.charge_at * 1000)
         } else if (event.event === 'subscription.charged' && payEntity) {
@@ -154,7 +164,7 @@ router.post('/webhook', async (req, res) => {
           }
           const hospital = await Hospital.findById(sub.hospital).lean()
           const existingPay = await SaasPayment.findOne({ gatewayPaymentId: payEntity.id })
-          if (!existingPay && hospital) {
+          if (!existingPay && hospital && (!payEntity.currency || payEntity.currency === 'INR') && Number.isSafeInteger(payEntity.amount) && payEntity.amount > 0) {
             const inv = await createSaasInvoice({
               hospital,
               subscription: sub,
@@ -163,34 +173,50 @@ router.post('/webhook', async (req, res) => {
               periodStart: subEntity.current_start ? new Date(subEntity.current_start * 1000) : new Date(),
               periodEnd: subEntity.current_end ? new Date(subEntity.current_end * 1000) : null,
             })
-            const sp = await SaasPayment.create({
-              saasPaymentId: await nextIdentifier('SPAY'),
-              hospital: sub.hospital,
-              subscription: sub._id,
-              saasInvoice: inv._id,
-              paymentKind: 'subscription_charge',
-              amountPaise: payEntity.amount || inv.totalPaise,
-              currency: 'INR',
-              status: 'pending',
-              gatewayMode: matched.mode,
-              gatewayPaymentId: payEntity.id,
-              gatewaySubscriptionId: subEntity.id,
-              paymentMethod: payEntity.method || 'autopay',
-              description: `Recurring subscription charge (${inv.invoiceNumber})`,
-            })
-            await finalizeSaasPaymentCapture(sp, payEntity.id, payEntity.method || 'autopay', 'saas_webhook_subscription_charged')
-            resolvedPaymentId = sp.saasPaymentId
+            let sp = null
+            try {
+              sp = await SaasPayment.create({
+                saasPaymentId: await nextIdentifier('SPAY'),
+                hospital: sub.hospital,
+                subscription: sub._id,
+                saasInvoice: inv._id,
+                paymentKind: 'subscription_charge',
+                amountPaise: payEntity.amount,
+                currency: 'INR',
+                status: 'pending',
+                gatewayMode: matched.mode,
+                gatewayPaymentId: payEntity.id,
+                gatewaySubscriptionId: subEntity.id,
+                paymentMethod: payEntity.method || 'autopay',
+                description: `Recurring subscription charge (${inv.invoiceNumber})`,
+              })
+            } catch (dupErr) {
+              if (dupErr.code === 11000) {
+                await SaasInvoice.deleteOne({ _id: inv._id })
+                sp = await SaasPayment.findOne({ gatewayPaymentId: payEntity.id })
+              } else {
+                throw dupErr
+              }
+            }
+            if (sp && sp.status !== 'captured') {
+              await finalizeSaasPaymentCapture(sp, payEntity.id, payEntity.method || 'autopay', 'saas_webhook_subscription_charged')
+            }
+            if (sp) resolvedPaymentId = sp.saasPaymentId
           }
         } else if (event.event === 'subscription.pending' || event.event === 'subscription.halted') {
-          const graceDays = Number(sub.plan?.graceDays ?? 7)
-          sub.status = event.event === 'subscription.halted' ? 'expired' : 'past_due'
-          sub.graceEndsAt = sub.graceEndsAt || new Date(Date.now() + graceDays * 86400_000)
+          // Out-of-order guard: do not downgrade if a newer payment/webhook already renewed the subscription
+          if (!sub.lastWebhookAt || eventAt >= sub.lastWebhookAt) {
+            const graceDays = Number(sub.plan?.graceDays ?? 7)
+            sub.status = event.event === 'subscription.halted' ? 'expired' : 'past_due'
+            sub.graceEndsAt = sub.graceEndsAt || new Date(Date.now() + graceDays * 86400_000)
+          }
         } else if (event.event === 'subscription.cancelled' || event.event === 'subscription.completed') {
           sub.status = 'cancelled'
           sub.mandateStatus = 'cancelled'
           sub.autoRenew = false
           sub.cancelledAt = new Date()
         }
+        if (!sub.lastWebhookAt || eventAt > sub.lastWebhookAt) sub.lastWebhookAt = eventAt
         await sub.save()
         await SaasLifecycleEvent.create({
           hospital: sub.hospital,
@@ -204,29 +230,34 @@ router.post('/webhook', async (req, res) => {
 
     if (event.event === 'refund.processed' && refEntity) {
       const sp = await SaasPayment.findOne({ gatewayPaymentId: refEntity.payment_id })
-      if (sp && (sp.gatewayMode || 'test') === matched.mode) {
+      if (sp && (sp.gatewayMode || 'test') === matched.mode && Number.isSafeInteger(refEntity.amount) && refEntity.amount > 0) {
         resolvedHospital = sp.hospital
         resolvedPaymentId = sp.saasPaymentId
-        let sr = await SaasRefund.findOne({ hospital: sp.hospital, gatewayRefundId: refEntity.id })
-        if (!sr) {
-          sr = await SaasRefund.create({
-            saasRefundId: await nextIdentifier('SRFD'),
-            hospital: sp.hospital,
-            saasPayment: sp._id,
-            amountPaise: refEntity.amount,
-            reason: 'Processed via DIGISKY Razorpay',
-            status: 'processed',
-            gatewayRefundId: refEntity.id,
-            processedAt: new Date(),
-          })
-        } else if (sr.status !== 'processed') {
-          sr.status = 'processed'
-          sr.processedAt = new Date()
-          await sr.save()
+        const sr = await SaasRefund.findOneAndUpdate(
+          { hospital: sp.hospital, gatewayRefundId: refEntity.id },
+          {
+            $setOnInsert: {
+              saasRefundId: await nextIdentifier('SRFD'),
+              hospital: sp.hospital,
+              saasPayment: sp._id,
+              amountPaise: refEntity.amount,
+              reason: 'Processed via DIGISKY Razorpay',
+              status: 'processing',
+              gatewayRefundId: refEntity.id,
+            },
+          },
+          { upsert: true, returnDocument: 'after' }
+        )
+        const finalized = await SaasRefund.findOneAndUpdate(
+          { _id: sr._id, status: { $ne: 'processed' } },
+          { $set: { status: 'processed', processedAt: new Date() } },
+          { returnDocument: 'after' }
+        )
+        if (finalized) {
+          sp.refundedPaise = Math.min(sp.amountPaise, Number(sp.refundedPaise || 0) + Number(refEntity.amount || 0))
+          sp.status = sp.refundedPaise >= sp.amountPaise ? 'refunded' : 'partially_refunded'
+          await sp.save()
         }
-        sp.refundedPaise = Math.min(sp.amountPaise, Number(sp.refundedPaise || 0) + Number(refEntity.amount || 0))
-        sp.status = sp.refundedPaise >= sp.amountPaise ? 'refunded' : 'partially_refunded'
-        await sp.save()
       }
     }
 
@@ -636,6 +667,32 @@ router.post('/my-subscription/pay', requireRoles('hospital_admin'), async (req, 
       return res.status(503).json({ success: false, message: creds.reason || 'DIGISKY payment gateway is not configured' })
     }
 
+    // Idempotent reuse of an existing pending order for this invoice & active key (prevents duplicate concurrent renewal orders)
+    const existingPending = await SaasPayment.findOne({
+      hospital: hospitalId,
+      saasInvoice: invoice._id,
+      status: 'pending',
+      amountPaise: invoice.balancePaise,
+      gatewayMode: creds.mode,
+      gatewayKeyId: creds.keyId || '',
+      gatewayOrderId: canSimulate ? /^order_saas_sim_/ : /^order_/,
+    })
+    if (existingPending) {
+      return res.status(200).json({
+        success: true,
+        reused: true,
+        data: {
+          simulated: canSimulate,
+          saasPaymentId: existingPending.saasPaymentId,
+          orderId: existingPending.gatewayOrderId,
+          keyId: canSimulate ? 'rzp_test_simulated' : creds.keyId,
+          amount: existingPending.amountPaise,
+          currency: 'INR',
+          invoiceNumber: invoice.invoiceNumber,
+        },
+      })
+    }
+
     const sp = await SaasPayment.create({
       saasPaymentId: await nextIdentifier('SPAY'),
       hospital: hospitalId,
@@ -833,3 +890,4 @@ router.get('/my-subscription/invoices/:id.pdf', requireRoles('hospital_admin'), 
 })
 
 module.exports = router
+

@@ -24,6 +24,7 @@ const {
 } = require('../src/models/SaasBilling')
 const Payment = require('../src/models/Payment')
 const Invoice = require('../src/models/Invoice')
+const { isDigiskyLiveAllowed } = require('../src/services/saasBilling')
 
 const ORIGIN = 'http://localhost:5173'
 
@@ -297,5 +298,79 @@ describe('Phase 43B — DIGISKY SaaS Subscription, Licensing & Billing (Mocked G
     assert.equal(patRead.status, 200)
     const expRead = await req('GET', '/backup/exports', { cookie: adminACookie })
     assert.equal(expRead.status, 200)
+  })
+
+  it('enforces cross-billing webhook isolation, concurrent charge deduplication, out-of-order protection, staging live guard, and legacy hospital access', async () => {
+    // 1. Patient payment webhook sent to /saas/webhook is ignored cleanly
+    const patWh = JSON.stringify({
+      event: 'payment.captured',
+      payload: { payment: { entity: { id: 'pay_pat_only_1', order_id: 'order_pat_1', amount: 10000, currency: 'INR', notes: { paymentId: 'PAY-PATIENT-1' } } } },
+    })
+    const patSig = crypto.createHmac('sha256', process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET).update(patWh).digest('hex')
+    const resPatToSaas = await req('POST', '/saas/webhook', {
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': patSig, 'x-razorpay-event-id': `evt_pat_to_saas_${Date.now()}` },
+      body: JSON.parse(patWh),
+    })
+    assert.equal(resPatToSaas.status, 200)
+    assert.equal(resPatToSaas.json.ignored, true)
+    assert.equal(resPatToSaas.json.reason, 'non_saas_billing_scope')
+
+    // 2. Concurrent subscription.charged with same gatewayPaymentId produces only 1 SaasPayment & 1 SaasInvoice
+    const sub = await HospitalSubscription.findOne({ hospital: hospitalA._id })
+    const dupPayId = `pay_saas_conc_${Date.now()}`
+    const makeChargeBody = () => JSON.stringify({
+      event: 'subscription.charged',
+      created_at: Math.floor(Date.now() / 1000),
+      payload: {
+        subscription: { entity: { id: sub.razorpaySubscriptionId, current_start: Math.floor(Date.now() / 1000), current_end: Math.floor(Date.now() / 1000) + 2592000, notes: { billingScope: 'digisky_saas' } } },
+        payment: { entity: { id: dupPayId, amount: 531000, currency: 'INR', method: 'upi', notes: { billingScope: 'digisky_saas' } } },
+      },
+    })
+    const cBody1 = makeChargeBody()
+    const cSig1 = crypto.createHmac('sha256', process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET).update(cBody1).digest('hex')
+    const [c1, c2] = await Promise.all([
+      req('POST', '/saas/webhook', { headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': cSig1, 'x-razorpay-event-id': `evt_c1_${Date.now()}` }, body: JSON.parse(cBody1) }),
+      req('POST', '/saas/webhook', { headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': cSig1, 'x-razorpay-event-id': `evt_c2_${Date.now()}` }, body: JSON.parse(cBody1) }),
+    ])
+    assert.equal(c1.status, 200)
+    assert.equal(c2.status, 200)
+    assert.equal(await SaasPayment.countDocuments({ gatewayPaymentId: dupPayId }), 1)
+
+    // 3. Out-of-order subscription.pending (older timestamp) cannot downgrade active subscription
+    const stalePending = JSON.stringify({
+      event: 'subscription.pending',
+      created_at: Math.floor(Date.now() / 1000) - 7200,
+      payload: { subscription: { entity: { id: sub.razorpaySubscriptionId, notes: { billingScope: 'digisky_saas' } } } },
+    })
+    const staleSig = crypto.createHmac('sha256', process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET).update(stalePending).digest('hex')
+    await req('POST', '/saas/webhook', {
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': staleSig, 'x-razorpay-event-id': `evt_stale_${Date.now()}` },
+      body: JSON.parse(stalePending),
+    })
+    const refreshedSub = await HospitalSubscription.findById(sub._id)
+    assert.equal(refreshedSub.status, 'active')
+
+    // 4. DIGISKY live mode blocked even if env misconfigured on non-prod DB
+    process.env.DIGISKY_RAZORPAY_LIVE_ENABLED = 'true'
+    assert.equal(isDigiskyLiveAllowed(), false)
+    process.env.DIGISKY_RAZORPAY_LIVE_ENABLED = 'false'
+
+    // 5. Legacy hospitalB (no assigned subscription) retains staff/doctor creation access
+    const deptB = await Department.create({ hospital: hospitalB._id, name: 'General', slug: `genb-${Date.now()}` })
+    const docB = await req('POST', '/doctors', {
+      cookie: adminBCookie,
+      body: {
+        fullName: 'Legacy Hospital Doctor',
+        department: String(deptB._id),
+        specialization: 'General',
+        qualification: 'MBBS',
+        experience: 4,
+        mobile: '9000054321',
+        consultationFees: 300,
+      },
+    })
+    assert.equal(docB.status, 201)
+    await Department.deleteMany({ _id: deptB._id })
+    await mongoose.model('Doctor').deleteMany({ hospital: hospitalB._id })
   })
 })

@@ -72,6 +72,7 @@ const hospitalSubscriptionSchema = new Schema({
   cancelAtPeriodEnd: { type: Boolean, default: false },
   setupFeePaid: { type: Boolean, default: false },
   lastPaymentAt: { type: Date, default: null },
+  lastWebhookAt: { type: Date, default: null },
   upgradeRequest: {
     requestedPlan: { type: Schema.Types.ObjectId, ref: 'SubscriptionPlan', default: null },
     requestedCycle: { type: String, default: '' },

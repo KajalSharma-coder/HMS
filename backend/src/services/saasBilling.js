@@ -26,8 +26,11 @@ function isDigiskyLiveAllowed() {
   if (String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase() !== 'production') return false
   if (String(process.env.DIGISKY_RAZORPAY_LIVE_ENABLED || 'false').trim().toLowerCase() !== 'true') return false
   const dbName = String(mongoose.connection?.name || '').trim().toLowerCase()
+  if (!dbName || ['careflow_hms_staging', 'careflow_hms_dev', 'careflow_hms_phase7_test'].includes(dbName) || dbName.startsWith('careflow_hms_restorecheck_')) {
+    return false
+  }
   const prodDb = String(process.env.HMS_PROD_DB_NAME || 'careflow_hms_prod').trim().toLowerCase()
-  return Boolean(dbName && dbName === prodDb)
+  return dbName === prodDb
 }
 
 function resolveDigiskyCredentials(requestedMode = null) {
