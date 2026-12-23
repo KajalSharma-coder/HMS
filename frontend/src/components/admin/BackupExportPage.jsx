@@ -205,7 +205,7 @@ export default function BackupExportPage() {
             <div className="emg-kpi">
               <span>Cloud Backup Storage</span>
               <strong>{dr.runtimeCapabilities?.persistentStorageConfigured ? dr.runtimeCapabilities.backupStorageProvider : 'Not Configured'}</strong>
-              <small>AES-256-GCM: {dr.runtimeCapabilities?.encryptionConfigured ? 'Ready' : 'Missing'}</small>
+              <small>AES-256-GCM: {dr.runtimeCapabilities?.encryptionConfigured ? 'Ready' : 'Missing'} · Assets: {dr.assetBackupCoverage === 'full_object_archive' ? 'Full Objects' : 'Metadata Manifest'}</small>
             </div>
             <div className="emg-kpi">
               <span>RPO / RTO Targets</span>

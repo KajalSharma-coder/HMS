@@ -50,6 +50,7 @@ const backupJobSchema = new Schema({
   storageRef: { type: String, default: '' },
   collectionManifest: [{ name: String, documentCount: Number, indexCount: Number }],
   assetManifest: [{ kind: String, count: Number, note: String }],
+  assetBackupCoverage: { type: String, enum: ['none', 'metadata_manifest_only', 'full_object_archive'], default: 'metadata_manifest_only' },
   storedFileManifestCount: { type: Number, default: 0, min: 0 },
   verificationStatus: { type: String, enum: ['pending', 'verified', 'failed'], default: 'pending' },
   verifiedAt: { type: Date, default: null },

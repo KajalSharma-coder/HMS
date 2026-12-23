@@ -32,6 +32,20 @@ function getBackupS3Config() {
       dedicated: true,
     }
   }
+  const deployEnv = String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase()
+  if (deployEnv === 'production') {
+    // Production MUST use dedicated BACKUP_S3_* credentials; never fall back to FILE_STORAGE_*
+    return {
+      endpoint: '',
+      region: 'us-east-1',
+      bucket: '',
+      accessKeyId: '',
+      secretAccessKey: '',
+      forcePathStyle: true,
+      configured: false,
+      dedicated: false,
+    }
+  }
   return { ...getS3Config(), dedicated: false }
 }
 
@@ -233,6 +247,15 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
   const encFileName = `${job.backupId}.${fenceId}.archive.gz.cfbk`
 
   let conn = null
+  const leaseIntervalMs = Math.max(500, Math.floor(lockTtlMs / 3))
+  const leaseTimer = setInterval(() => {
+    void BackupJob.updateOne(
+      { _id: job._id, status: 'running', lockOwner: fencedOwner },
+      { $set: { lockUntil: new Date(Date.now() + lockTtlMs) } }
+    ).catch(() => {})
+  }, leaseIntervalMs)
+  if (typeof leaseTimer.unref === 'function') leaseTimer.unref()
+
   try {
     execFileSync(mongodump, [`--uri=${baseUri}`, `--db=${targetDb}`, '--gzip', `--archive=${tempPlain}`], { timeout: 60_000, stdio: 'pipe' })
     const plainBuf = fs.readFileSync(tempPlain)
@@ -285,6 +308,7 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
           storageRef: uploaded.storageRef,
           collectionManifest: manifest,
           assetManifest,
+          assetBackupCoverage: 'metadata_manifest_only',
           storedFileManifestCount,
           durationMs,
           verificationStatus: 'verified',
@@ -310,6 +334,7 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
     }
     throw err
   } finally {
+    clearInterval(leaseTimer)
     if (fs.existsSync(tempPlain)) fs.rmSync(tempPlain, { force: true })
     if (conn) await conn.close().catch(() => {})
   }

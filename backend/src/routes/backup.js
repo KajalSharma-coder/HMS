@@ -306,6 +306,8 @@ router.get('/dr-status', requireRoles('super_admin'), async (req, res, next) => 
         backupAgeHours: latestVerified?.completedAt ? Math.round((Date.now() - new Date(latestVerified.completedAt).getTime()) / 3600_000) : null,
         rpoMinutes: latestVerified?.completedAt ? Math.round((Date.now() - new Date(latestVerified.completedAt).getTime()) / 60_000) : null,
         lastRtoMs: latestRestore?.durationMs || null,
+        assetBackupCoverage: latestVerified?.assetBackupCoverage || 'metadata_manifest_only',
+        objectContentBackupNote: 'MongoDB encrypted archives include StoredFile metadata manifests; S3/R2 medical object binaries require bucket versioning / cross-region replication.',
         runtimeCapabilities: {
           mongodumpAvailable: Boolean(mongodumpPath),
           mongorestoreAvailable: Boolean(mongorestorePath),
