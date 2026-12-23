@@ -889,23 +889,91 @@ router.post('/webhook', async (req, res) => {
       }
     }
     if (['refund.created', 'refund.processed', 'refund.failed'].includes(event.event)) {
-      const entity = event.payload?.refund?.entity; const refund = entity && await Refund.findOne({ $or: [{ gatewayRefundId: entity.id }, { refundId: entity.notes?.refundId }] })
-      const refundPayment = refund && await Payment.findById(refund.payment)
+      const entity = event.payload?.refund?.entity
+      let refund = entity && await Refund.findOne({ $or: [{ gatewayRefundId: entity.id }, ...(entity.notes?.refundId ? [{ refundId: entity.notes.refundId }] : [])] })
+      let refundPayment = refund
+        ? await Payment.findById(refund.payment)
+        : (entity?.payment_id
+            ? await Payment.findOne({
+                gatewayPaymentId: entity.payment_id,
+                ...(matched.hospitalId ? { hospital: matched.hospitalId } : {}),
+              })
+            : null)
+
+      if (refundPayment && (refundPayment.gatewayMode || 'test') !== matched.mode) {
+        refundPayment = null
+      }
+
+      // Support refunds initiated directly from Razorpay Dashboard (no prior internal Refund doc)
+      if (!refund && refundPayment && entity?.id && Number.isSafeInteger(entity.amount) && entity.amount > 0 && ['refund.created', 'refund.processed'].includes(event.event)) {
+        const remainingRefundable = Math.max(0, Number(refundPayment.amountPaise || 0) - Number(refundPayment.refundPaise || 0))
+        if (entity.amount <= remainingRefundable) {
+          try {
+            refund = await Refund.findOneAndUpdate(
+              { hospital: refundPayment.hospital, gatewayRefundId: entity.id },
+              {
+                $setOnInsert: {
+                  refundId: `RFD-${crypto.randomUUID()}`,
+                  hospital: refundPayment.hospital,
+                  payment: refundPayment._id,
+                  amountPaise: entity.amount,
+                  reason: String(entity.notes?.reason || 'Initiated via Razorpay Dashboard').slice(0, 500),
+                  status: 'processing',
+                  gatewayRefundId: entity.id,
+                  timeline: [{ status: 'processing', source: 'webhook_external_dashboard' }],
+                },
+              },
+              { upsert: true, returnDocument: 'after' }
+            )
+          } catch (upsertErr) {
+            if (upsertErr.code === 11000) {
+              refund = await Refund.findOne({ hospital: refundPayment.hospital, gatewayRefundId: entity.id })
+            } else {
+              throw upsertErr
+            }
+          }
+        } else {
+          console.warn('[razorpay] webhook.refund_exceeds_balance', JSON.stringify({
+            eventId,
+            eventType: event.event,
+            paymentId: refundPayment.paymentId,
+            gatewayRefundId: entity.id,
+            refundAmountPaise: entity.amount,
+            remainingRefundable,
+          }))
+        }
+      }
+
       if (refund && refundPayment && (refundPayment.gatewayMode || 'test') === matched.mode) {
-        resolvedHospital = refundPayment.hospital; resolvedMerchant = refundPayment.merchantAccountId || ''; resolvedPaymentId = refundPayment.paymentId
+        resolvedHospital = refundPayment.hospital
+        resolvedMerchant = refundPayment.merchantAccountId || ''
+        resolvedPaymentId = refundPayment.paymentId
         if (event.event === 'refund.created' && refundPayment.gatewayPaymentId === entity.payment_id && entity.amount === refund.amountPaise) {
           refund.gatewayRefundId = refund.gatewayRefundId || entity.id
-          if (refund.status === 'approved') refund.status = 'processing'
-          refund.timeline.push({ status: 'processing', source: 'webhook_refund_created' })
+          if (['requested', 'approved'].includes(refund.status)) refund.status = 'processing'
+          if (refund.status === 'processing') {
+            refund.timeline.push({ status: 'processing', source: 'webhook_refund_created' })
+            await refund.save()
+          }
+        }
+        if (event.event === 'refund.processed' && refundPayment.gatewayPaymentId === entity.payment_id && entity.amount === refund.amountPaise) {
+          await finalizeRefund(refund, entity.id, 'webhook_refund_processed')
+        }
+        if (event.event === 'refund.failed' && ['processing', 'approved'].includes(refund.status)) {
+          refund.status = 'failed'
+          refund.timeline.push({ status: 'failed', source: 'webhook', note: String(entity?.failure_reason || '').slice(0, 200) })
           await refund.save()
         }
-        if (event.event === 'refund.processed' && refundPayment.gatewayPaymentId === entity.payment_id && entity.amount === refund.amountPaise) await finalizeRefund(refund, entity.id)
-        if (event.event === 'refund.failed' && ['processing','approved'].includes(refund.status)) { refund.status = 'failed'; refund.timeline.push({ status: 'failed', source: 'webhook' }); await refund.save() }
       }
     }
+    const isFinancialEvent = ['payment.captured', 'order.paid', 'payment.failed', 'payment.authorized', 'refund.created', 'refund.processed', 'refund.failed'].includes(event.event)
+    if (isFinancialEvent && !resolvedPaymentId) {
+      console.warn('[razorpay] webhook.unmatched', JSON.stringify({ eventId, eventType: event.event, gatewayMode: matched.mode }))
+      return res.status(200).json({ success: true, reconciled: false, unmatched: true, gatewayMode: matched.mode, message: 'No matching HMS payment found for webhook event' })
+    }
     await WebhookEvent.create({ eventId, eventType: event.event, gatewayMode: matched.mode, hospital: resolvedHospital, merchantAccountId: resolvedMerchant, paymentId: resolvedPaymentId, replayChecked: true })
-    console.info('[razorpay] webhook.processed', JSON.stringify({ eventId, eventType: event.event, gatewayMode: matched.mode, paymentId: resolvedPaymentId || 'unmatched' }))
-    return res.json({ success: true, gatewayMode: matched.mode })
+    console.info('[razorpay] webhook.processed', JSON.stringify({ eventId, eventType: event.event, gatewayMode: matched.mode, paymentId: resolvedPaymentId }))
+    return res.json({ success: true, reconciled: true, gatewayMode: matched.mode })
   } catch (error) { if (error.code === 11000) return res.json({ success: true, duplicate: true }); console.error('Payment webhook processing failed'); return res.status(500).json({ success: false, message: 'Webhook processing failed' }) }
 })
 module.exports = router

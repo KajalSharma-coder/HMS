@@ -17,6 +17,7 @@ const Payment = require('../src/models/Payment')
 const Refund = require('../src/models/Refund')
 const LedgerEntry = require('../src/models/LedgerEntry')
 const WebhookEvent = require('../src/models/PaymentWebhookEvent')
+const { reconcileMissedRefunds } = require('../src/scripts/reconcileMissedRazorpayRefunds')
 
 const ORIGIN = 'http://localhost:5173'
 
@@ -209,6 +210,128 @@ describe('Phase 43 — Razorpay Refund & Webhook Final Fix (Mocked Gateway)', ()
     })
     assert.equal(okWh.status, 200)
     assert.equal(await LedgerEntry.countDocuments({ hospital: hospital._id, entryType: 'refund_issued' }), 1)
+  })
+
+  it('reconciles external Razorpay Dashboard partial/full refunds, out-of-order events, unmatched 202s, and CLI dry-run/apply idempotently', async () => {
+    const extPay = await Payment.create({
+      paymentId: `PAY-EXT-${Date.now()}`,
+      hospital: hospital._id,
+      patient: patient._id,
+      serviceType: 'appointment',
+      serviceReference: new mongoose.Types.ObjectId(),
+      amountPaise: 1000, // ₹10 captured
+      currency: 'INR',
+      description: 'Consultation ₹10',
+      status: 'captured',
+      gatewayOrderId: `order_ext_${Date.now()}`,
+      gatewayPaymentId: `pay_ext_${Date.now()}`,
+      gatewayMode: 'test',
+      gatewayKeyId: 'rzp_test_refund123456',
+      capturedAt: new Date(),
+    })
+
+    const sendWh = async (eventId, payloadObj) => {
+      const body = JSON.stringify(payloadObj)
+      const sig = crypto.createHmac('sha256', process.env.RAZORPAY_TEST_WEBHOOK_SECRET).update(body).digest('hex')
+      const resp = await fetch(`${baseUrl}/accounts/webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': sig, 'x-razorpay-event-id': eventId },
+        body,
+      })
+      return { status: resp.status, json: await resp.json() }
+    }
+
+    // 1. Unmatched refund event -> 200 { reconciled: false, unmatched: true }, no WebhookEvent persisted
+    const unmatched = await sendWh(`evt_unmatched_${Date.now()}`, {
+      event: 'refund.processed',
+      payload: { refund: { entity: { id: 'rfnd_unknown_1', payment_id: 'pay_does_not_exist', amount: 500 } } },
+    })
+    assert.equal(unmatched.status, 200)
+    assert.equal(unmatched.json.reconciled, false)
+    assert.equal(unmatched.json.unmatched, true)
+
+    // 2. External ₹5 partial refund via Dashboard: refund.created then refund.processed
+    const r1Created = await sendWh(`evt_ext_c1_${Date.now()}`, {
+      event: 'refund.created',
+      payload: { refund: { entity: { id: 'rfnd_ext_500_1', payment_id: extPay.gatewayPaymentId, amount: 500, status: 'pending', notes: {} } } },
+    })
+    assert.equal(r1Created.status, 200)
+    assert.equal(r1Created.json.reconciled, true)
+
+    const r1ProcessedEvt = `evt_ext_p1_${Date.now()}`
+    const r1Processed = await sendWh(r1ProcessedEvt, {
+      event: 'refund.processed',
+      payload: { refund: { entity: { id: 'rfnd_ext_500_1', payment_id: extPay.gatewayPaymentId, amount: 500, status: 'processed', notes: {} } } },
+    })
+    assert.equal(r1Processed.status, 200)
+
+    // Duplicate replay -> 200 duplicate:true, no double refund
+    const r1Dup = await sendWh(r1ProcessedEvt, {
+      event: 'refund.processed',
+      payload: { refund: { entity: { id: 'rfnd_ext_500_1', payment_id: extPay.gatewayPaymentId, amount: 500, status: 'processed', notes: {} } } },
+    })
+    assert.equal(r1Dup.json.duplicate, true)
+
+    let refreshedPay = await Payment.findById(extPay._id)
+    assert.equal(refreshedPay.refundPaise, 500)
+    assert.equal(refreshedPay.status, 'partially_refunded')
+
+    // 3. Out-of-order second ₹5 partial refund: refund.processed arrives BEFORE refund.created
+    const r2Processed = await sendWh(`evt_ext_p2_${Date.now()}`, {
+      event: 'refund.processed',
+      payload: { refund: { entity: { id: 'rfnd_ext_500_2', payment_id: extPay.gatewayPaymentId, amount: 500, status: 'processed', notes: {} } } },
+    })
+    assert.equal(r2Processed.status, 200)
+    const r2CreatedLate = await sendWh(`evt_ext_c2_${Date.now()}`, {
+      event: 'refund.created',
+      payload: { refund: { entity: { id: 'rfnd_ext_500_2', payment_id: extPay.gatewayPaymentId, amount: 500, status: 'pending', notes: {} } } },
+    })
+    assert.equal(r2CreatedLate.status, 200)
+
+    refreshedPay = await Payment.findById(extPay._id)
+    assert.equal(refreshedPay.refundPaise, 1000)
+    assert.equal(refreshedPay.status, 'refunded')
+    const r2Doc = await Refund.findOne({ hospital: hospital._id, gatewayRefundId: 'rfnd_ext_500_2' })
+    assert.equal(r2Doc.status, 'processed')
+
+    // 4. Missed refund reconciliation utility (DryRun -> Apply -> Idempotent re-run)
+    const missedPay = await Payment.create({
+      paymentId: `PAY-MISSED-${Date.now()}`,
+      hospital: hospital._id,
+      patient: patient._id,
+      serviceType: 'appointment',
+      serviceReference: new mongoose.Types.ObjectId(),
+      amountPaise: 1000,
+      currency: 'INR',
+      description: 'Missed Refund Test ₹10',
+      status: 'captured',
+      gatewayOrderId: `order_missed_${Date.now()}`,
+      gatewayPaymentId: `pay_missed_${Date.now()}`,
+      gatewayMode: 'test',
+      gatewayKeyId: 'rzp_test_refund123456',
+      capturedAt: new Date(),
+    })
+
+    const mockFetch = async () => new Response(JSON.stringify({
+      items: [{ id: 'rfnd_missed_500', payment_id: missedPay.gatewayPaymentId, amount: 500, status: 'processed', notes: {} }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+    const dry = await reconcileMissedRefunds({ mode: 'test', apply: false, paymentId: missedPay.paymentId, fetchImpl: mockFetch })
+    assert.equal(dry.wouldCreateOrFinalize, 1)
+    assert.equal(dry.reconciledCount, 0)
+
+    const applied = await reconcileMissedRefunds({ mode: 'test', apply: true, paymentId: missedPay.paymentId, fetchImpl: mockFetch })
+    assert.equal(applied.reconciledCount, 1)
+    assert.equal(applied.totalReconciledPaise, 500)
+
+    const rerun = await reconcileMissedRefunds({ mode: 'test', apply: true, paymentId: missedPay.paymentId, fetchImpl: mockFetch })
+    assert.equal(rerun.wouldCreateOrFinalize, 0)
+    assert.equal(rerun.alreadyReconciled, 1)
+
+    await Promise.all([
+      Refund.deleteMany({ payment: { $in: [extPay._id, missedPay._id] } }),
+      Payment.deleteMany({ _id: { $in: [extPay._id, missedPay._id] } }),
+    ])
   })
 })
 
