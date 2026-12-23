@@ -130,7 +130,7 @@
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
-  padding: 20px;
+  padding: 24px;
   min-width: 0;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
@@ -140,22 +140,26 @@
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 18px;
   flex-wrap: wrap;
 }
 
 .saas-card-header h2,
 .saas-card-header h3 {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 700;
   color: #0f172a;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .saas-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
+  gap: 20px;
+  align-items: start;
 }
 
 .saas-toolbar {
@@ -181,53 +185,126 @@
   pointer-events: none;
 }
 
-.saas-input,
-.saas-select,
-.saas-textarea {
+.saas-page .saas-input,
+.saas-page .saas-select,
+.saas-page .saas-textarea,
+.saas-modal .saas-input,
+.saas-modal .saas-select,
+.saas-modal .saas-textarea {
+  display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: 42px;
+  min-height: 42px;
   box-sizing: border-box;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
-  padding: 8px 11px;
+  padding: 9px 12px;
+  font-family: inherit;
   font-size: 13.5px;
+  line-height: 1.4;
   color: #0f172a;
   background: #ffffff;
-  min-width: 0;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.saas-search-input {
-  padding-left: 32px;
+.saas-page .saas-textarea,
+.saas-modal .saas-textarea {
+  height: auto;
+  min-height: 88px;
+  resize: vertical;
 }
 
-.saas-input:focus,
-.saas-select:focus,
-.saas-textarea:focus {
-  outline: 2px solid rgba(15, 118, 110, 0.2);
+.saas-page .saas-search-input {
+  padding-left: 34px;
+}
+
+.saas-page .saas-input:focus,
+.saas-page .saas-select:focus,
+.saas-page .saas-textarea:focus,
+.saas-modal .saas-input:focus,
+.saas-modal .saas-select:focus,
+.saas-modal .saas-textarea:focus {
+  outline: none;
   border-color: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
 }
 
-.saas-form-grid {
+.saas-page .saas-form-grid,
+.saas-modal .saas-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
+  width: 100%;
 }
 
-.saas-field {
+.saas-page .saas-field,
+.saas-modal .saas-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
   min-width: 0;
 }
 
-.saas-field.full {
+.saas-page .saas-field.full,
+.saas-modal .saas-field.full {
   grid-column: 1 / -1;
 }
 
-.saas-field label,
-.saas-field-label {
-  font-size: 12px;
+.saas-page .saas-field > label,
+.saas-page .saas-field-label,
+.saas-modal .saas-field > label,
+.saas-modal .saas-field-label {
+  display: block;
+  margin: 0;
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.35;
   color: #334155;
+}
+
+.saas-checkbox-row {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+}
+
+.saas-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: #1e293b;
+  cursor: pointer;
+}
+
+.saas-checkbox-label input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  margin: 0;
+  accent-color: #0f766e;
+  cursor: pointer;
+}
+
+.saas-form-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  padding-top: 4px;
 }
 
 .saas-table-wrap {
@@ -455,7 +532,7 @@
   background: #ffffff;
   border-radius: 14px;
   border: 1px solid #e2e8f0;
-  padding: 20px;
+  padding: 24px;
   box-shadow: 0 20px 40px rgba(15, 23, 42, 0.18);
 }
 
@@ -466,18 +543,26 @@
   font-size: 13.5px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .saas-grid-2 {
     grid-template-columns: 1fr;
   }
 }
 
-@media (max-width: 600px) {
-  .saas-form-grid {
+@media (max-width: 640px) {
+  .saas-page .saas-form-grid,
+  .saas-modal .saas-form-grid {
     grid-template-columns: 1fr;
   }
-  .saas-card {
-    padding: 14px;
+  .saas-card,
+  .saas-modal {
+    padding: 16px;
+  }
+  .saas-form-actions {
+    justify-content: stretch;
+  }
+  .saas-form-actions .saas-btn {
+    width: 100%;
   }
 }
 

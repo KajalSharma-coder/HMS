@@ -591,7 +591,7 @@ export default function SaasBillingPage() {
             <div className="saas-grid-2">
               <div className="saas-card">
                 <div className="saas-card-header">
-                  <h3><Plus size={15} style={{ verticalAlign: 'text-bottom' }} /> Create Subscription Plan</h3>
+                  <h3><Plus size={15} /> Create Subscription Plan</h3>
                 </div>
                 <form onSubmit={handleCreatePlan} className="saas-form-grid">
                   <div className="saas-field">
@@ -603,11 +603,11 @@ export default function SaasBillingPage() {
                     <input id="plan-name" className="saas-input" required placeholder="Careflow Growth" value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-monthly">Monthly Price (INR)</label>
+                    <label htmlFor="plan-monthly">Monthly Fee (INR)</label>
                     <input id="plan-monthly" type="number" min={0} className="saas-input" value={planForm.monthlyRupees} onChange={(e) => setPlanForm({ ...planForm, monthlyRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-yearly">Yearly Price (INR)</label>
+                    <label htmlFor="plan-yearly">Yearly Fee (INR)</label>
                     <input id="plan-yearly" type="number" min={0} className="saas-input" value={planForm.yearlyRupees} onChange={(e) => setPlanForm({ ...planForm, yearlyRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
@@ -615,7 +615,7 @@ export default function SaasBillingPage() {
                     <input id="plan-setup" type="number" min={0} className="saas-input" value={planForm.setupFeeRupees} onChange={(e) => setPlanForm({ ...planForm, setupFeeRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-gst">GST Rate (%)</label>
+                    <label htmlFor="plan-gst">GST (%)</label>
                     <input id="plan-gst" type="number" min={0} max={28} className="saas-input" value={planForm.gstRatePercent} onChange={(e) => setPlanForm({ ...planForm, gstRatePercent: e.target.value })} />
                   </div>
                   <div className="saas-field">
@@ -626,11 +626,27 @@ export default function SaasBillingPage() {
                     <label htmlFor="plan-users">Max Staff Users</label>
                     <input id="plan-users" type="number" min={1} className="saas-input" value={planForm.maxUsers} onChange={(e) => setPlanForm({ ...planForm, maxUsers: e.target.value })} />
                   </div>
+                  <div className="saas-field">
+                    <label htmlFor="plan-beds">Max Beds</label>
+                    <input id="plan-beds" type="number" min={0} className="saas-input" value={planForm.maxBeds} onChange={(e) => setPlanForm({ ...planForm, maxBeds: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
+                    <label htmlFor="plan-trial">Free Trial (Days)</label>
+                    <input id="plan-trial" type="number" min={0} className="saas-input" value={planForm.trialDays} onChange={(e) => setPlanForm({ ...planForm, trialDays: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
+                    <label htmlFor="plan-grace">Grace Period (Days)</label>
+                    <input id="plan-grace" type="number" min={0} className="saas-input" value={planForm.graceDays} onChange={(e) => setPlanForm({ ...planForm, graceDays: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
+                    <label htmlFor="plan-desc">Description</label>
+                    <input id="plan-desc" className="saas-input" placeholder="Hospital tier summary" value={planForm.description} onChange={(e) => setPlanForm({ ...planForm, description: e.target.value })} />
+                  </div>
                   <div className="saas-field full">
                     <label htmlFor="plan-modules">Enabled Modules (comma-separated)</label>
                     <input id="plan-modules" className="saas-input" value={planForm.enabledModules} onChange={(e) => setPlanForm({ ...planForm, enabledModules: e.target.value })} />
                   </div>
-                  <div className="saas-field full">
+                  <div className="saas-form-actions">
                     <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>
                       {saving ? 'Saving Plan...' : 'Create Plan'}
                     </button>
@@ -669,22 +685,22 @@ export default function SaasBillingPage() {
                     </select>
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="assign-disc">Discount (%)</label>
+                    <label htmlFor="assign-disc">Hospital Discount (%)</label>
                     <input id="assign-disc" type="number" min={0} max={100} className="saas-input" value={assignForm.discountPercent} onChange={(e) => setAssignForm({ ...assignForm, discountPercent: e.target.value })} />
                   </div>
-                  <div className="saas-field full" style={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div className="saas-checkbox-row">
+                    <label className="saas-checkbox-label">
                       <input type="checkbox" checked={assignForm.startWithTrial} onChange={(e) => setAssignForm({ ...assignForm, startWithTrial: e.target.checked })} />
-                      Start with Free Trial
+                      <span>Start with Free Trial</span>
                     </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <label className="saas-checkbox-label">
                       <input type="checkbox" checked={assignForm.includeSetupFee} onChange={(e) => setAssignForm({ ...assignForm, includeSetupFee: e.target.checked })} />
-                      Include Setup Fee
+                      <span>Include Setup Fee</span>
                     </label>
                   </div>
-                  <div className="saas-field full">
+                  <div className="saas-form-actions">
                     <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>
-                      {saving ? 'Assigning...' : 'Assign Subscription & Issue Invoice'}
+                      {saving ? 'Assigning...' : 'Assign Subscription'}
                     </button>
                   </div>
                 </form>
@@ -1051,7 +1067,7 @@ export default function SaasBillingPage() {
                 <label>GST (%)</label>
                 <input type="number" min={0} max={28} className="saas-input" value={editingPlan.gstRatePercent} onChange={(e) => setEditingPlan({ ...editingPlan, gstRatePercent: e.target.value })} />
               </div>
-              <div className="saas-field full" style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+              <div className="saas-form-actions">
                 <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setEditingPlan(null)}>Cancel</button>
                 <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Changes'}</button>
               </div>
@@ -1092,7 +1108,7 @@ export default function SaasBillingPage() {
                 <label>Grace End Date</label>
                 <input type="date" className="saas-input" value={managingSub.graceEndsAtDate} onChange={(e) => setManagingSub({ ...managingSub, graceEndsAtDate: e.target.value })} />
               </div>
-              <div className="saas-field full" style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+              <div className="saas-form-actions">
                 <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setManagingSub(null)}>Cancel</button>
                 <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Update Subscription'}</button>
               </div>
@@ -1118,7 +1134,7 @@ export default function SaasBillingPage() {
                 <label>Reason</label>
                 <input type="text" required className="saas-input" value={refundForm.reason} onChange={(e) => setRefundForm({ ...refundForm, reason: e.target.value })} />
               </div>
-              <div className="saas-field full" style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+              <div className="saas-form-actions">
                 <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setRefundTarget(null)}>Cancel</button>
                 <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Processing...' : 'Submit & Approve Refund'}</button>
               </div>
@@ -1155,7 +1171,7 @@ export default function SaasBillingPage() {
                 <label>Notes for DIGISKY</label>
                 <textarea rows={3} className="saas-textarea" value={upgradeForm.note} onChange={(e) => setUpgradeForm({ ...upgradeForm, note: e.target.value })} placeholder="Optional expansion requirements..." />
               </div>
-              <div className="saas-field full" style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+              <div className="saas-form-actions">
                 <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setUpgradeModalOpen(false)}>Cancel</button>
                 <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Submitting...' : 'Submit Upgrade Request'}</button>
               </div>
