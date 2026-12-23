@@ -374,7 +374,10 @@ async function getHospitalEntitlement(hospitalId) {
 
   const now = new Date()
   let effectiveStatus = sub.status
-  if (effectiveStatus === 'trialing' && sub.trialEndAt && now > new Date(sub.trialEndAt)) {
+  if (effectiveStatus === 'cancelled' && sub.currentPeriodEnd && now <= new Date(sub.currentPeriodEnd)) {
+    // Cancelling AutoPay does not revoke already-paid active license validity
+    effectiveStatus = 'active'
+  } else if (effectiveStatus === 'trialing' && sub.trialEndAt && now > new Date(sub.trialEndAt)) {
     effectiveStatus = sub.graceEndsAt && now <= new Date(sub.graceEndsAt) ? 'grace_period' : 'expired'
   } else if (['active', 'past_due'].includes(effectiveStatus) && sub.currentPeriodEnd && now > new Date(sub.currentPeriodEnd)) {
     const graceDays = Number(sub.plan?.graceDays ?? 7)

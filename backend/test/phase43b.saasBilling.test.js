@@ -25,6 +25,7 @@ const {
 const Payment = require('../src/models/Payment')
 const Invoice = require('../src/models/Invoice')
 const { isDigiskyLiveAllowed } = require('../src/services/saasBilling')
+const { reconcileCareflowDemoSubscription } = require('../src/scripts/reconcileCareflowDemoSub43b3')
 
 const ORIGIN = 'http://localhost:5173'
 
@@ -484,5 +485,118 @@ describe('Phase 43B — DIGISKY SaaS Subscription, Licensing & Billing (Mocked G
     } finally {
       global.fetch = origFetch
     }
+  })
+
+  it('preserves active license on AutoPay cancellation, ignores delayed old-mandate events, and runs idempotent 43B.3 reconciliation', async () => {
+    const sub = await HospitalSubscription.findOne({ hospital: hospitalA._id })
+    const oldRzpSubId = sub.razorpaySubscriptionId || `sub_old_${Date.now()}`
+    const paidUntil = new Date('2027-02-06T00:00:00.000Z')
+    await HospitalSubscription.updateOne(
+      { _id: sub._id },
+      { $set: { status: 'active', mandateStatus: 'authorized', razorpaySubscriptionId: oldRzpSubId, currentPeriodEnd: paidUntil, nextRenewalAt: paidUntil } }
+    )
+
+    // 1. subscription.cancelled webhook keeps status='active' because paidUntil is in future!
+    const canBody = JSON.stringify({
+      event: 'subscription.cancelled',
+      created_at: Math.floor(Date.now() / 1000),
+      payload: { subscription: { entity: { id: oldRzpSubId, notes: { billingScope: 'digisky_saas' } } } },
+    })
+    const canSig = crypto.createHmac('sha256', process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET).update(canBody).digest('hex')
+    const canWh = await req('POST', '/saas/webhook', {
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': canSig, 'x-razorpay-event-id': `evt_can_keep_${Date.now()}` },
+      body: JSON.parse(canBody),
+    })
+    assert.equal(canWh.status, 200)
+    const afterCan = await HospitalSubscription.findById(sub._id)
+    assert.equal(afterCan.status, 'active')
+    assert.equal(afterCan.mandateStatus, 'cancelled')
+    assert.equal(afterCan.autoRenew, false)
+
+    // 2. Replacement mandate ignores delayed events from old cancelled mandate
+    await HospitalSubscription.updateOne({ _id: sub._id }, { $set: { razorpaySubscriptionId: 'sub_replacement_999', mandateStatus: 'authorized' } })
+    const delayedOld = JSON.stringify({
+      event: 'subscription.halted',
+      created_at: Math.floor(Date.now() / 1000),
+      payload: { subscription: { entity: { id: oldRzpSubId, notes: { billingScope: 'digisky_saas', subscriptionId: sub.subscriptionId } } } },
+    })
+    const delayedSig = crypto.createHmac('sha256', process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET).update(delayedOld).digest('hex')
+    const delayedRes = await req('POST', '/saas/webhook', {
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': delayedSig, 'x-razorpay-event-id': `evt_delayed_${Date.now()}` },
+      body: JSON.parse(delayedOld),
+    })
+    assert.equal(delayedRes.status, 200)
+    assert.equal(delayedRes.json.ignored, true)
+    assert.equal(delayedRes.json.reason, 'superseded_mandate_event')
+    assert.equal((await HospitalSubscription.findById(sub._id)).status, 'active')
+
+    // 3. 43B.3 Reconciliation utility: refuses non-staging by default, DryRun -> Apply -> Idempotent re-run
+    const demoHosp = await Hospital.create({ name: 'Demo Reconcile Hosp', code: 'CAREFLOW-DEMO-TEST', email: `demo-rec-${Date.now()}@example.test`, phone: '+919876500001' })
+    const demoSub = await HospitalSubscription.create({
+      subscriptionId: 'SUB-TEST-43B3',
+      hospital: demoHosp._id,
+      plan: plan._id,
+      billingCycle: 'monthly',
+      status: 'cancelled',
+      mandateStatus: 'cancelled',
+      razorpaySubscriptionId: 'sub_old_cancelled_demo',
+      trialStartAt: new Date('2026-12-23T00:00:00.000Z'),
+      trialEndAt: new Date('2027-01-06T00:00:00.000Z'),
+      currentPeriodEnd: new Date('2027-01-23T00:00:00.000Z'),
+      nextRenewalAt: new Date('2027-01-23T00:00:00.000Z'),
+    })
+    const inv1 = await SaasInvoice.create({
+      invoiceNumber: `DIGI/TEST/001-${Date.now()}`,
+      hospital: demoHosp._id,
+      subscription: demoSub._id,
+      financialYear: '2026-2027',
+      periodStart: new Date('2027-01-06T00:00:00.000Z'),
+      periodEnd: new Date('2027-02-06T00:00:00.000Z'),
+      lineItems: [{ description: 'Cycle 1', quantity: 1, unitPaise: 1000, amountPaise: 1000 }],
+      subtotalPaise: 1000, taxablePaise: 1000, totalPaise: 1000, amountPaidPaise: 1000, balancePaise: 0, status: 'paid', paidAt: new Date(),
+    })
+    const inv2 = await SaasInvoice.create({
+      invoiceNumber: `DIGI/TEST/002-${Date.now()}`,
+      hospital: demoHosp._id,
+      subscription: demoSub._id,
+      financialYear: '2026-2027',
+      periodStart: new Date('2026-12-23T00:00:00.000Z'),
+      periodEnd: new Date('2027-01-23T00:00:00.000Z'),
+      lineItems: [{ description: 'Cycle 2', quantity: 1, unitPaise: 1000, amountPaise: 1000 }],
+      subtotalPaise: 1000, taxablePaise: 1000, totalPaise: 1000, amountPaidPaise: 1000, balancePaise: 0, status: 'paid', paidAt: new Date(),
+    })
+    await SaasPayment.create([
+      { saasPaymentId: `SPAY-43B3-1-${Date.now()}`, hospital: demoHosp._id, subscription: demoSub._id, saasInvoice: inv1._id, amountPaise: 1000, status: 'captured', gatewayPaymentId: `pay_43b3_1_${Date.now()}` },
+      { saasPaymentId: `SPAY-43B3-2-${Date.now()}`, hospital: demoHosp._id, subscription: demoSub._id, saasInvoice: inv2._id, amountPaise: 1000, status: 'captured', gatewayPaymentId: `pay_43b3_2_${Date.now()}` },
+    ])
+
+    await assert.rejects(() => reconcileCareflowDemoSubscription({ apply: false, hospitalCode: 'CAREFLOW-DEMO-TEST', subscriptionId: 'SUB-TEST-43B3' }), /Safety abort/)
+
+    const dry = await reconcileCareflowDemoSubscription({ apply: false, hospitalCode: 'CAREFLOW-DEMO-TEST', subscriptionId: 'SUB-TEST-43B3', allowNonStagingDb: true })
+    assert.equal(dry.alreadyReconciled, false)
+    assert.equal(new Date(dry.proposed.nextRenewalAt).toISOString(), '2027-03-06T00:00:00.000Z')
+
+    const applied = await reconcileCareflowDemoSubscription({ apply: true, hospitalCode: 'CAREFLOW-DEMO-TEST', subscriptionId: 'SUB-TEST-43B3', allowNonStagingDb: true })
+    assert.equal(applied.applied, true)
+    const demoSubAfter = await HospitalSubscription.findById(demoSub._id)
+    assert.equal(demoSubAfter.status, 'active')
+    assert.equal(demoSubAfter.mandateStatus, 'cancelled')
+    assert.equal(new Date(demoSubAfter.nextRenewalAt).toISOString(), '2027-03-06T00:00:00.000Z')
+    const inv2After = await SaasInvoice.findById(inv2._id)
+    assert.equal(new Date(inv2After.periodStart).toISOString(), '2027-02-06T00:00:00.000Z')
+    assert.equal(new Date(inv2After.periodEnd).toISOString(), '2027-03-06T00:00:00.000Z')
+
+    // Repeated Apply is strictly idempotent
+    const rerun = await reconcileCareflowDemoSubscription({ apply: true, hospitalCode: 'CAREFLOW-DEMO-TEST', subscriptionId: 'SUB-TEST-43B3', allowNonStagingDb: true })
+    assert.equal(rerun.alreadyReconciled, true)
+    assert.equal(new Date(rerun.nextRenewalAt).toISOString(), '2027-03-06T00:00:00.000Z')
+
+    await Promise.all([
+      SaasLifecycleEvent.deleteMany({ hospital: demoHosp._id }),
+      SaasPayment.deleteMany({ hospital: demoHosp._id }),
+      SaasInvoice.deleteMany({ hospital: demoHosp._id }),
+      HospitalSubscription.deleteMany({ _id: demoSub._id }),
+      Hospital.deleteMany({ _id: demoHosp._id }),
+    ])
   })
 })

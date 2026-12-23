@@ -141,6 +141,16 @@ router.post('/webhook', async (req, res) => {
         ],
       }).populate('plan')
       if (sub && (sub.gatewayMode || 'test') === matched.mode) {
+        // Prevent delayed events from an old/cancelled mandate from affecting a replacement mandate
+        if (sub.razorpaySubscriptionId && subEntity.id && sub.razorpaySubscriptionId !== subEntity.id) {
+          console.info('[digisky-saas] webhook.ignored_superseded_mandate', JSON.stringify({
+            eventId,
+            eventType: event.event,
+            subscriptionId: sub.subscriptionId,
+            incomingRzpSubId: subEntity.id,
+          }))
+          return res.status(200).json({ success: true, reconciled: false, ignored: true, reason: 'superseded_mandate_event' })
+        }
         resolvedHospital = sub.hospital
         resolvedSubId = sub.subscriptionId
         sub.razorpaySubscriptionId = sub.razorpaySubscriptionId || subEntity.id
@@ -243,10 +253,13 @@ router.post('/webhook', async (req, res) => {
             sub.graceEndsAt = sub.graceEndsAt || new Date(Date.now() + graceDays * 86400_000)
           }
         } else if (event.event === 'subscription.cancelled' || event.event === 'subscription.completed') {
-          sub.status = 'cancelled'
           sub.mandateStatus = 'cancelled'
           sub.autoRenew = false
+          sub.cancelAtPeriodEnd = true
           sub.cancelledAt = new Date()
+          // Preserve active paid license validity until currentPeriodEnd expires
+          const hasPaidValidity = Boolean(sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > new Date())
+          sub.status = hasPaidValidity ? 'active' : 'cancelled'
         }
         if (!sub.lastWebhookAt || eventAt > sub.lastWebhookAt) sub.lastWebhookAt = eventAt
         await sub.save()
@@ -914,10 +927,14 @@ router.post('/my-subscription/cancel', requireRoles('hospital_admin'), async (re
     const atPeriodEnd = req.body?.atPeriodEnd !== false
     await cancelDigiskyRazorpaySubscription(sub, { cancelAtPeriodEnd: atPeriodEnd })
     sub.autoRenew = false
+    sub.mandateStatus = 'cancelled'
     sub.cancelAtPeriodEnd = atPeriodEnd
-    if (!atPeriodEnd) {
+    sub.cancelledAt = new Date()
+    const hasPaidValidity = Boolean(sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > new Date())
+    if (!atPeriodEnd && !hasPaidValidity) {
       sub.status = 'cancelled'
-      sub.cancelledAt = new Date()
+    } else if (hasPaidValidity && sub.status === 'cancelled') {
+      sub.status = 'active'
     }
     await sub.save()
     await SaasLifecycleEvent.create({
