@@ -116,31 +116,172 @@ async function createOrReusePayment(hospitalId, patient, serviceType, serviceRef
   }
 }
 async function submitRefundToGateway(refund, actorId, source) {
-  const payment=await Payment.findById(refund.payment);if(!payment?.gatewayPaymentId)throw new Error('Captured gateway payment reference is unavailable')
-  const reserved=await Refund.aggregate([{$match:{payment:payment._id,_id:{$ne:refund._id},status:{$in:['approved','processing']}}},{$group:{_id:null,total:{$sum:'$amountPaise'}}}]);if((reserved[0]?.total||0)+refund.amountPaise>payment.amountPaise-payment.refundPaise)throw new Error('Refund amount is no longer available')
-  refund.status='approved';refund.approvedBy=actorId;refund.timeline.push({status:'approved',actor:actorId,source});await refund.save();refund.status='processing';refund.timeline.push({status:'processing',actor:actorId,source});await refund.save()
+  const payment = await Payment.findById(refund.payment)
+  if (!payment?.gatewayPaymentId) throw new Error('Captured gateway payment reference is unavailable')
+  const reserved = await Refund.aggregate([
+    { $match: { payment: payment._id, _id: { $ne: refund._id }, status: { $in: ['approved', 'processing'] } } },
+    { $group: { _id: null, total: { $sum: '$amountPaise' } } },
+  ])
+  if ((reserved[0]?.total || 0) + refund.amountPaise > payment.amountPaise - payment.refundPaise) {
+    throw new Error('Refund amount is no longer available')
+  }
+
+  // Atomically claim refund from requested/failed -> approved -> processing so concurrent approvals cannot double-submit
+  const claimed = await Refund.findOneAndUpdate(
+    { _id: refund._id, status: { $in: ['requested', 'failed'] } },
+    {
+      $set: { status: 'approved', approvedBy: actorId },
+      $push: { timeline: { status: 'approved', actor: actorId, source } },
+    },
+    { returnDocument: 'after' }
+  )
+  if (!claimed) {
+    const err = new Error('Refund request is already processing or completed')
+    err.status = 409
+    throw err
+  }
+  refund = claimed
+  refund.status = 'processing'
+  refund.timeline.push({ status: 'processing', actor: actorId, source })
+  await refund.save()
+
   if (payment.gatewayPaymentId.startsWith('OFFLINE-') || (process.env.NODE_ENV !== 'production' && payment.gatewayPaymentId.startsWith('pay_sim_'))) {
     const modeSource = payment.gatewayPaymentId.startsWith('OFFLINE-') ? 'offline_refund' : 'simulated_refund'
     return finalizeRefund(refund, `RFD-${refund.refundId}`, modeSource)
   }
+
   const refundMode = payment.gatewayMode === 'live' ? 'live' : 'test'
   if (refundMode === 'live' && !isLiveEnvironmentAllowed()) {
-    refund.status = 'failed'; refund.timeline.push({ status: 'failed', actor: actorId, source: 'env_guard' }); await refund.save()
+    refund.status = 'failed'
+    refund.timeline.push({ status: 'failed', actor: actorId, source: 'env_guard' })
+    await refund.save()
     throw new Error('Razorpay Live Mode refunds are disabled in this environment')
   }
   const refundHospital = refundMode === 'live' ? await Hospital.findById(payment.hospital).select('settings.payment').lean() : null
   const { keyId, keySecret } = resolveModeCredentials(refundMode, refundHospital)
   if (!keyId || !keySecret) {
-    refund.status = 'failed'; refund.timeline.push({ status: 'failed', actor: actorId, source: 'missing_credentials' }); await refund.save()
+    refund.status = 'failed'
+    refund.timeline.push({ status: 'failed', actor: actorId, source: 'missing_credentials' })
+    await refund.save()
     throw new Error(`Razorpay ${refundMode} credentials are not configured`)
   }
-  let response,gateway
-  try{response=await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}/refund`,{method:'POST',headers:{Authorization:`Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`,'Content-Type':'application/json'},body:JSON.stringify({amount:refund.amountPaise,notes:{refundId:refund.refundId,reason:refund.reason,gatewayMode:refundMode}})});gateway=await response.json()}catch(error){refund.status='failed';refund.timeline.push({status:'failed',actor:actorId,source:'gateway_transport'});await refund.save();throw error}
-  if(!response.ok||!gateway.id||gateway.amount!==refund.amountPaise){refund.status='failed';refund.timeline.push({status:'failed',actor:actorId,source:'gateway'});await refund.save();throw new Error('Gateway did not accept the refund')}
-  refund.gatewayRefundId=gateway.id
-  if(gateway.status==='processed')return finalizeRefund(refund,gateway.id,'gateway_response')
-  if(gateway.status==='failed'){refund.status='failed';refund.timeline.push({status:'failed',actor:actorId,source:'gateway_response'})}
-  await refund.save();return refund
+
+  const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`
+
+  // Reconcile existing gateway refunds BEFORE submitting another refund (prevents duplicate refunds after ambiguous retries)
+  try {
+    const listResp = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}/refunds`, {
+      headers: { Authorization: authHeader },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (listResp.ok) {
+      const listData = await listResp.json().catch(() => ({}))
+      const items = Array.isArray(listData?.items) ? listData.items : []
+      const existing = items.find((r) =>
+        (refund.gatewayRefundId && r.id === refund.gatewayRefundId) ||
+        r.receipt === refund.refundId ||
+        r.notes?.refundId === refund.refundId
+      )
+      if (existing && existing.amount === refund.amountPaise && existing.status !== 'failed') {
+        refund.gatewayRefundId = existing.id
+        console.info('[razorpay] refund.reconciled_existing', JSON.stringify({
+          refundId: refund.refundId,
+          gatewayRefundId: existing.id,
+          gatewayStatus: existing.status,
+          gatewayMode: refundMode,
+          keyId: maskKeyId(keyId),
+        }))
+        if (existing.status === 'processed') {
+          return finalizeRefund(refund, existing.id, 'gateway_reconcile')
+        }
+        refund.timeline.push({ status: 'processing', actor: actorId, source: 'gateway_reconcile' })
+        await refund.save()
+        return refund
+      }
+    }
+  } catch (reconcileErr) {
+    console.warn('[razorpay] refund.pre_reconcile_skipped', JSON.stringify({
+      refundId: refund.refundId,
+      gatewayMode: refundMode,
+      reason: String(reconcileErr.message || 'timeout').slice(0, 120),
+    }))
+  }
+
+  let response
+  let gateway
+  try {
+    response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}/refund`, {
+      method: 'POST',
+      headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        amount: refund.amountPaise,
+        receipt: refund.refundId,
+        notes: { refundId: refund.refundId, reason: String(refund.reason || '').slice(0, 200), gatewayMode: refundMode },
+      }),
+      signal: AbortSignal.timeout(12000),
+    })
+    gateway = await response.json().catch(() => ({}))
+  } catch (error) {
+    console.warn('[razorpay] refund.transport_error', JSON.stringify({
+      refundId: refund.refundId,
+      paymentId: payment.paymentId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      gatewayMode: refundMode,
+      keyId: maskKeyId(keyId),
+      error: String(error.message || 'Network timeout').slice(0, 160),
+    }))
+    refund.status = 'failed'
+    refund.timeline.push({ status: 'failed', actor: actorId, source: 'gateway_transport', note: String(error.message || 'Transport error').slice(0, 200) })
+    await refund.save()
+    throw Object.assign(new Error('Could not reach Razorpay refund API; safe to retry after checking status.'), { status: 502 })
+  }
+
+  if (!response.ok || !gateway?.id || gateway.amount !== refund.amountPaise) {
+    const gwErr = gateway?.error || {}
+    const safeErrorCode = String(gwErr.code || 'GATEWAY_REJECTED').slice(0, 64)
+    const safeErrorDesc = String(gwErr.description || 'Gateway did not accept the refund').slice(0, 200)
+    const safeErrorSource = String(gwErr.source || '').slice(0, 64)
+    const safeErrorReason = String(gwErr.reason || '').slice(0, 64)
+    console.warn('[razorpay] refund.rejected', JSON.stringify({
+      refundId: refund.refundId,
+      paymentId: payment.paymentId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      gatewayMode: refundMode,
+      keyId: maskKeyId(keyId),
+      amountPaise: refund.amountPaise,
+      httpStatus: response.status,
+      errorCode: safeErrorCode,
+      errorDescription: safeErrorDesc,
+      errorSource: safeErrorSource,
+      errorReason: safeErrorReason,
+    }))
+    refund.status = 'failed'
+    refund.timeline.push({
+      status: 'failed',
+      actor: actorId,
+      source: 'gateway',
+      note: `${safeErrorCode}: ${safeErrorDesc}`.slice(0, 240),
+    })
+    await refund.save()
+    throw Object.assign(new Error(`Gateway did not accept the refund (${safeErrorCode}: ${safeErrorDesc})`), { status: 502 })
+  }
+
+  refund.gatewayRefundId = gateway.id
+  console.info('[razorpay] refund.submitted', JSON.stringify({
+    refundId: refund.refundId,
+    gatewayRefundId: gateway.id,
+    gatewayStatus: gateway.status,
+    gatewayMode: refundMode,
+    keyId: maskKeyId(keyId),
+    amountPaise: refund.amountPaise,
+  }))
+  if (gateway.status === 'processed') return finalizeRefund(refund, gateway.id, 'gateway_response')
+  if (gateway.status === 'failed') {
+    refund.status = 'failed'
+    refund.timeline.push({ status: 'failed', actor: actorId, source: 'gateway_response' })
+  }
+  await refund.save()
+  return refund
 }
 
 router.post('/portal/:slug/orders', requirePatientPortal, orderLimit, [body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale']), body('serviceReference').isString().isLength({ min: 3, max: 80 })], async (req, res, next) => {
@@ -500,10 +641,21 @@ router.get('/refunds', protect, requirePermission('accounts:view'), async (req, 
 })
 router.post('/refunds/:id/approve', protect, requireAnyPermission('accounts:approve','accounts:manage'), async (req, res, next) => {
   try {
-    const refund = await Refund.findOne({ _id: req.params.id, ...hospitalFilter(req, req.body.hospitalId) }); if (!refund) return res.status(404).json({ success: false, message: 'Refund request not found' }); if (refund.status !== 'requested') return res.status(409).json({ success: false, message: 'Refund request is not awaiting approval' })
+    const refund = await Refund.findOne({ _id: req.params.id, ...hospitalFilter(req, req.body.hospitalId) })
+    if (!refund) return res.status(404).json({ success: false, message: 'Refund request not found' })
+    if (!['requested', 'failed'].includes(refund.status)) {
+      return res.status(409).json({ success: false, message: 'Refund request is not awaiting approval or retry' })
+    }
     let resultRefund = refund
-    try { resultRefund = await submitRefundToGateway(refund,req.user._id,'approval') } catch(error) { return res.status(error.message==='Refund amount is no longer available'?409:502).json({success:false,message:error.message,data:{refund}}) }
-    await recordAudit(req, { action: 'accounts.refund.approve', hospital: refund.hospital, resource: 'Refund', resourceId: refund._id }); return res.json({ success: true, data: { refund: resultRefund } })
+    try {
+      resultRefund = await submitRefundToGateway(refund, req.user._id, refund.status === 'failed' ? 'retry_approval' : 'approval')
+    } catch (error) {
+      const latestRefund = await Refund.findById(refund._id).lean()
+      const status = error.status || (error.message === 'Refund amount is no longer available' ? 409 : 502)
+      return res.status(status).json({ success: false, message: error.message, data: { refund: latestRefund || refund } })
+    }
+    await recordAudit(req, { action: 'accounts.refund.approve', hospital: refund.hospital, resource: 'Refund', resourceId: refund._id })
+    return res.json({ success: true, data: { refund: resultRefund } })
   } catch (error) { return next(error) }
 })
 router.post('/refunds/:id/reject', protect, requireAnyPermission('accounts:approve','accounts:manage'), async (req, res, next) => {
@@ -650,8 +802,12 @@ router.post('/reconciliation/exceptions/:paymentId/resolve', protect, requirePer
 
 router.post('/webhook', async (req, res) => {
   const raw = req.body
-  if (!Buffer.isBuffer(raw)) return res.status(400).json({ success: false, message: 'Webhook is not configured' })
-  const testSecret = resolveModeCredentials('test').webhookSecret
+  if (!Buffer.isBuffer(raw)) {
+    console.warn('[razorpay] webhook.rejected', JSON.stringify({ reason: 'non_buffer_body' }))
+    return res.status(400).json({ success: false, message: 'Webhook is not configured' })
+  }
+  const testCreds = resolveModeCredentials('test')
+  const testSecret = testCreds.webhookSecret
   const liveAllowed = isLiveEnvironmentAllowed()
   const liveSecret = liveAllowed ? resolveModeCredentials('live').webhookSecret : ''
   const directHospitals = liveAllowed ? await Hospital.find({ 'settings.payment.mode': 'live', 'settings.payment.liveApproved': true, 'settings.payment.settlementMode': 'direct_merchant' }).select('_id settings.payment').lean() : []
@@ -664,7 +820,10 @@ router.post('/webhook', async (req, res) => {
     ...(liveSecret ? [{ mode: 'live', secret: liveSecret }] : []),
     ...directCandidates,
   ]
-  if (!candidates.length) return res.status(400).json({ success: false, message: 'Webhook is not configured' })
+  if (!candidates.length) {
+    console.warn('[razorpay] webhook.rejected', JSON.stringify({ reason: 'no_webhook_secret_configured', liveAllowed }))
+    return res.status(400).json({ success: false, message: 'Webhook is not configured' })
+  }
   const signature = req.get('x-razorpay-signature') || ''
   let supplied
   try { supplied = Buffer.from(signature, 'hex') } catch { supplied = Buffer.alloc(0) }
@@ -672,9 +831,23 @@ router.post('/webhook', async (req, res) => {
     const expected = crypto.createHmac('sha256', c.secret).update(raw).digest()
     return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied)
   })
-  if (!matched) return res.status(400).json({ success: false, message: 'Invalid webhook signature' })
-  let event; try { event = JSON.parse(raw.toString('utf8')) } catch { return res.status(400).json({ success: false, message: 'Invalid webhook payload' }) }
-  const eventId = req.get('x-razorpay-event-id'); if (!eventId) return res.status(400).json({ success: false, message: 'Missing webhook event identifier' })
+  if (!matched) {
+    console.warn('[razorpay] webhook.rejected', JSON.stringify({
+      reason: 'signature_mismatch',
+      hasSignature: Boolean(signature),
+      candidateModes: candidates.map((c) => c.mode),
+      bodyBytes: raw.length,
+    }))
+    return res.status(400).json({ success: false, message: 'Invalid webhook signature' })
+  }
+  let event; try { event = JSON.parse(raw.toString('utf8')) } catch {
+    console.warn('[razorpay] webhook.rejected', JSON.stringify({ reason: 'invalid_json_payload', matchedMode: matched.mode }))
+    return res.status(400).json({ success: false, message: 'Invalid webhook payload' })
+  }
+  const eventId = req.get('x-razorpay-event-id'); if (!eventId) {
+    console.warn('[razorpay] webhook.rejected', JSON.stringify({ reason: 'missing_event_id', eventType: event?.event || 'unknown', matchedMode: matched.mode }))
+    return res.status(400).json({ success: false, message: 'Missing webhook event identifier' })
+  }
   try {
     const exists = await WebhookEvent.findOne({ eventId }); if (exists) return res.json({ success: true, duplicate: true })
     const webhookMatchesPayment = (p) => Boolean(p && (p.gatewayMode || 'test') === matched.mode && (!matched.hospitalId || String(p.hospital) === matched.hospitalId))
