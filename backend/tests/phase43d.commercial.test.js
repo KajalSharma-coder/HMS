@@ -707,3 +707,233 @@ test('6. Phase 43D.4: advance-based activation policy amendment, unverified paym
   assert.equal(ent.limits.maxDoctors, 25)
   assert.ok(ent.enabledModules.includes('lab'))
 })
+
+test('7. Phase 43D.5: outstanding receivables, installment settlement, refund-adjusted eligibility, receipts, AMC independence & tenant isolation', async () => {
+  const suffix = `${Date.now().toString().slice(-6)}43d5`
+  const pastDue = new Date(Date.now() - 5 * 86400_000).toISOString()
+  const futureDue = new Date(Date.now() + 20 * 86400_000).toISOString()
+
+  // 1. Create quotation with 2 installments (one overdue, one upcoming), advance 5,000, total 35,400
+  const quoteRes = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: {
+      hospitalName: `Lifetime Installment Hospital ${suffix}`,
+      contactName: 'Installment Admin',
+      email: `inst.${suffix}@43d.test`,
+      phone: '+919876504321',
+      licensingModel: 'lifetime_perpetual',
+      softwareAmountPaise: 3000000,
+      gstRatePercent: 18,
+      advanceRequiredPaise: 500000,
+      installmentPlan: [
+        { label: 'Installment 1 (Overdue)', dueDate: pastDue, amountPaise: 1500000 },
+        { label: 'Installment 2 (Upcoming)', dueDate: futureDue, amountPaise: 1540000 },
+      ],
+      maxDoctors: 20,
+      maxUsers: 60,
+      maxBeds: 80,
+      selectedModules: ['patients', 'appointments', 'accounts'],
+    },
+  })
+  assert.equal(quoteRes.status, 201)
+  const quoId = quoteRes.body.data.quotation._id
+  await apiReq('POST', `/api/v1/saas/quotations/${quoId}/send`, { token: superToken, body: {} })
+  await apiReq('POST', `/api/v1/saas/quotations/${quoId}/accept`, { token: superToken, body: {} })
+
+  const convRes = await apiReq('POST', `/api/v1/saas/quotations/${quoId}/convert`, {
+    token: superToken,
+    body: {
+      mode: 'create_new',
+      hospitalName: `Lifetime Installment Hospital ${suffix}`,
+      hospitalEmail: `inst.${suffix}@43d.test`,
+      adminName: 'Installment Admin',
+      adminEmail: `adm.inst.${suffix}@43d.test`,
+      adminPassword: 'StrongPassword#123',
+      allowActivationBeforeFullPayment: true,
+    },
+  })
+  assert.equal(convRes.status, 201)
+  const agrId = convRes.body.data.agreement._id
+  const hospId = convRes.body.data.hospital._id
+  createdHospitalIds.push(hospId)
+
+  // 2. Record ₹5,000 advance offline payment, then refund ₹2,000 -> net ₹3,000 < ₹5,000 advance -> activation must be blocked!
+  const advPay = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 500000, paymentMethod: 'neft', referenceNumber: `ADV-${suffix}`, verifyImmediately: true },
+  })
+  assert.equal(advPay.status, 201)
+  const advPaymentId = advPay.body.data.payment._id
+
+  const rfdReq = await apiReq('POST', '/api/v1/saas/refunds', {
+    token: superToken,
+    body: { saasPaymentId: advPaymentId, amountPaise: 200000, reason: 'Partial advance reversal' },
+  })
+  assert.equal(rfdReq.status, 201)
+  const rfdApprove = await apiReq('POST', `/api/v1/saas/refunds/${rfdReq.body.data.refund._id}/approve`, {
+    token: superToken,
+    body: {},
+  })
+  assert.equal(rfdApprove.status, 200)
+  assert.equal(rfdApprove.body.data.refund.status, 'processed')
+
+  // Activation must fail (409) because net verified payment (₹3,000) < required advance (₹5,000)
+  const blockedAct = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/activate-license`, {
+    token: superToken,
+    body: {},
+  })
+  assert.equal(blockedAct.status, 409)
+
+  // Top up remaining ₹2,000 advance -> net ₹5,000 -> activate license succeeds
+  const topUpPay = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 200000, paymentMethod: 'upi', referenceNumber: `TOPUP-${suffix}`, verifyImmediately: true },
+  })
+  assert.equal(topUpPay.status, 201)
+
+  const actRes = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/activate-license`, {
+    token: superToken,
+    body: {},
+  })
+  assert.equal(actRes.status, 200)
+
+  // Add an unpaid AMC service agreement expiring in the past (to verify AMC expiry independence & dues)
+  await apiReq('POST', '/api/v1/saas/service-agreements', {
+    token: superToken,
+    body: {
+      hospitalId: hospId,
+      parentAgreement: agrId,
+      serviceType: 'amc',
+      title: 'Annual Maintenance Contract',
+      startDate: pastDue,
+      endDate: pastDue,
+      amountPaise: 1000000,
+      gstRatePercent: 18,
+      paymentStatus: 'pending',
+      status: 'expired',
+    },
+  })
+
+  // 3. Authenticate as Hospital Admin and verify server-authoritative outstandingSummary
+  const hospAdmin = await User.findOne({ hospital: hospId, role: 'hospital_admin' })
+  const hospToken = signToken(hospAdmin)
+
+  // Link an open invoice to installment #1 to ensure NO double counting!
+  await SaasInvoice.create({
+    invoiceNumber: `INV-LINKED-${suffix}`,
+    hospital: hospId,
+    subscription: actRes.body.data.subscription._id,
+    financialYear: '2026-27',
+    subtotalPaise: 1500000,
+    taxablePaise: 1500000,
+    totalTaxPaise: 0,
+    totalPaise: 1500000,
+    amountPaidPaise: 0,
+    balancePaise: 1500000,
+    status: 'issued',
+    agreement: agrId,
+    installmentNumber: 1,
+  })
+
+  const myRes = await apiReq('GET', '/api/v1/saas/my-subscription', { token: hospToken })
+  assert.equal(myRes.status, 200)
+  const sum = myRes.body.data.outstandingSummary
+  assert.equal(sum.agreementReceivablePaise, 3040000)
+  assert.equal(sum.overdueInstallmentsPaise, 1500000)
+  assert.equal(sum.upcomingInstallmentsPaise, 1540000)
+  assert.equal(sum.outstandingInvoicesPaise, 0) // Linked invoice not double-counted!
+  assert.equal(sum.amcHostingDuesPaise, 1180000)
+  assert.equal(sum.totalOutstandingPaise, 3040000 + 1180000)
+
+  // Entitlement remains active/perpetual despite expired AMC
+  assert.equal(myRes.body.data.entitlement.isPerpetual, true)
+  assert.equal(myRes.body.data.entitlement.status, 'active')
+
+  // 4. Overpayment prevention
+  const overInst = await apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrId}/pay`, {
+    token: hospToken,
+    body: { installmentNumber: 1, amountPaise: 1600000 },
+  })
+  assert.equal(overInst.status, 400)
+
+  // 5. Partial installment #1 payment (₹5,000) + duplicate pending order reuse
+  const partPay1 = await apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrId}/pay`, {
+    token: hospToken,
+    body: { installmentNumber: 1, amountPaise: 500000 },
+  })
+  assert.equal(partPay1.status, 201)
+  const dupPending = await apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrId}/pay`, {
+    token: hospToken,
+    body: { installmentNumber: 1, amountPaise: 500000 },
+  })
+  assert.equal(dupPending.status, 200)
+  assert.equal(dupPending.body.reused, true)
+  assert.equal(dupPending.body.data.saasPaymentId, partPay1.body.data.saasPaymentId)
+
+  const ver1 = await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+    token: hospToken,
+    body: { simulatedSaasPaymentId: partPay1.body.data.saasPaymentId },
+  })
+  assert.equal(ver1.status, 200)
+
+  // Complete remaining ₹10,000 of installment #1
+  const partPay2 = await apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrId}/pay`, {
+    token: hospToken,
+    body: { installmentNumber: 1 },
+  })
+  assert.equal(partPay2.status, 201)
+  assert.equal(partPay2.body.data.amount, 1000000)
+  await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+    token: hospToken,
+    body: { simulatedSaasPaymentId: partPay2.body.data.saasPaymentId },
+  })
+
+  // Paying already-paid installment #1 must be rejected (409)
+  const paidInstAgain = await apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrId}/pay`, {
+    token: hospToken,
+    body: { installmentNumber: 1 },
+  })
+  assert.equal(paidInstAgain.status, 409)
+
+  // 6. Pay remaining agreement balance (₹15,400)
+  const balPay = await apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrId}/pay`, {
+    token: hospToken,
+    body: {},
+  })
+  assert.equal(balPay.status, 201)
+  assert.equal(balPay.body.data.amount, 1540000)
+  await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+    token: hospToken,
+    body: { simulatedSaasPaymentId: balPay.body.data.saasPaymentId },
+  })
+
+  const myAfter = await apiReq('GET', '/api/v1/saas/my-subscription', { token: hospToken })
+  assert.equal(myAfter.body.data.outstandingSummary.agreementReceivablePaise, 0)
+  assert.equal(myAfter.body.data.agreements[0].status, 'completed')
+
+  // 7. Download Agreement PDF & Payment Receipt PDF + Tenant Isolation check
+  const agrPdf = await apiReq('GET', `/api/v1/saas/my-subscription/agreements/${agrId}.pdf`, { token: hospToken })
+  assert.equal(agrPdf.status, 200)
+  assert.match(agrPdf.headers.get('content-type') || '', /application\/pdf/)
+
+  const recPdf = await apiReq('GET', `/api/v1/saas/my-subscription/payments/${topUpPay.body.data.payment._id}/receipt.pdf`, { token: hospToken })
+  assert.equal(recPdf.status, 200)
+  assert.match(recPdf.headers.get('content-type') || '', /application\/pdf/)
+
+  // Other hospital admin cannot access this hospital's agreement or receipt
+  const otherAdmin = await User.findOne({ hospital: createdHospitalIds[0], role: 'hospital_admin' })
+  if (otherAdmin && String(otherAdmin.hospital) !== String(hospId)) {
+    const otherToken = signToken(otherAdmin)
+    const crossPay = await apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrId}/pay`, { token: otherToken, body: {} })
+    assert.equal(crossPay.status, 404)
+    const crossPdf = await apiReq('GET', `/api/v1/saas/my-subscription/agreements/${agrId}.pdf`, { token: otherToken })
+    assert.equal(crossPdf.status, 404)
+  }
+
+  // Upgrade request without planId works for perpetual hospital
+  const upgRes = await apiReq('POST', '/api/v1/saas/my-subscription/upgrade-request', {
+    token: hospToken,
+    body: { note: 'Need Blood Bank & Radiology modules + 20 doctors' },
+  })
+  assert.equal(upgRes.status, 200)
+})

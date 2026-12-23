@@ -385,16 +385,23 @@ async function finalizeSaasPaymentCapture(saasPayment, gatewayPaymentId, method 
       if (updated.agreement) {
         const agr = await SaasAgreement.findById(updated.agreement).session(session)
         if (agr) {
-          agr.amountPaidPaise = Math.min(agr.totalContractPaise, Number(agr.amountPaidPaise || 0) + updated.amountPaise)
-          agr.balancePaise = Math.max(0, agr.totalContractPaise - agr.amountPaidPaise)
+          if (updated.amountPaise > Number(agr.balancePaise || 0)) {
+            throw Object.assign(new Error('Payment exceeds remaining commercial agreement balance'), { status: 409 })
+          }
           if (updated.installmentIndex !== null && updated.installmentIndex !== undefined) {
             const inst = agr.installments.find((i) => i.installmentNumber === Number(updated.installmentIndex))
             if (inst) {
+              const instRemaining = Math.max(0, Number(inst.amountPaise || 0) - Number(inst.paidPaise || 0))
+              if (updated.amountPaise > instRemaining) {
+                throw Object.assign(new Error(`Payment exceeds remaining balance for installment #${inst.installmentNumber}`), { status: 409 })
+              }
               inst.paidPaise = Math.min(inst.amountPaise, Number(inst.paidPaise || 0) + updated.amountPaise)
               inst.status = inst.paidPaise >= inst.amountPaise ? 'paid' : 'partial'
               if (inst.status === 'paid') inst.paidAt = now
             }
           }
+          agr.amountPaidPaise = Math.min(agr.totalContractPaise, Number(agr.amountPaidPaise || 0) + updated.amountPaise)
+          agr.balancePaise = Math.max(0, agr.totalContractPaise - agr.amountPaidPaise)
           agr.status = agr.balancePaise === 0 ? 'completed' : 'active'
           await agr.save({ session })
         }
@@ -544,6 +551,191 @@ function createSaasInvoicePdf(invoice) {
   return createTextPdf(`${seller.legalName || 'DIGISKY'} — Careflow HMS Tax Invoice`, lines)
 }
 
+async function reconcileAgreementPayments(agreementOrId, session = null) {
+  const agr = typeof agreementOrId?.save === 'function'
+    ? agreementOrId
+    : await SaasAgreement.findById(agreementOrId).session(session)
+  if (!agr) return null
+
+  const payments = await SaasPayment.find({
+    agreement: agr._id,
+    status: { $in: ['captured', 'partially_refunded'] },
+  }).session(session).lean()
+
+  const netPaidPaise = payments.reduce(
+    (sum, p) => sum + Math.max(0, Number(p.amountPaise || 0) - Number(p.refundedPaise || 0)),
+    0
+  )
+
+  agr.amountPaidPaise = Math.min(agr.totalContractPaise, netPaidPaise)
+  agr.balancePaise = Math.max(0, agr.totalContractPaise - agr.amountPaidPaise)
+
+  if (Array.isArray(agr.installments) && agr.installments.length > 0) {
+    const netByInst = new Map()
+    for (const p of payments) {
+      if (p.installmentIndex !== null && p.installmentIndex !== undefined) {
+        const idx = Number(p.installmentIndex)
+        const net = Math.max(0, Number(p.amountPaise || 0) - Number(p.refundedPaise || 0))
+        netByInst.set(idx, (netByInst.get(idx) || 0) + net)
+      }
+    }
+    const now = new Date()
+    for (const inst of agr.installments) {
+      const instNet = Math.min(Number(inst.amountPaise || 0), netByInst.get(Number(inst.installmentNumber)) || 0)
+      inst.paidPaise = instNet
+      if (instNet >= Number(inst.amountPaise || 0)) {
+        inst.status = 'paid'
+        inst.paidAt = inst.paidAt || now
+      } else if (instNet > 0) {
+        inst.status = 'partial'
+        inst.paidAt = null
+      } else {
+        inst.status = inst.dueDate && new Date(inst.dueDate) < now ? 'overdue' : 'pending'
+        inst.paidAt = null
+      }
+    }
+  }
+
+  if (agr.status !== 'cancelled') {
+    agr.status = agr.balancePaise === 0 ? 'completed' : 'active'
+  }
+  await agr.save({ session })
+  return agr
+}
+
+async function applySaasRefundReconciliation(sp, refundAmountPaise, session = null) {
+  const amt = Math.max(0, Math.round(Number(refundAmountPaise || 0)))
+  if (!sp || amt <= 0) return null
+
+  sp.refundedPaise = Math.min(sp.amountPaise, Number(sp.refundedPaise || 0) + amt)
+  sp.status = sp.refundedPaise >= sp.amountPaise ? 'refunded' : 'partially_refunded'
+  await sp.save({ session })
+
+  if (sp.saasInvoice) {
+    const inv = await SaasInvoice.findById(sp.saasInvoice).session(session)
+    if (inv) {
+      inv.amountPaidPaise = Math.max(0, Number(inv.amountPaidPaise || 0) - amt)
+      inv.balancePaise = Math.max(0, inv.totalPaise - inv.amountPaidPaise)
+      inv.status = inv.balancePaise === 0 ? 'paid' : (inv.amountPaidPaise > 0 ? 'partially_paid' : 'issued')
+      if (inv.status !== 'paid') inv.paidAt = null
+      await inv.save({ session })
+    }
+  }
+
+  if (sp.agreement) {
+    await reconcileAgreementPayments(sp.agreement, session)
+  }
+  return sp
+}
+
+function computeHospitalOutstandingSummary({ invoices = [], agreements = [], serviceAgreements = [] } = {}) {
+  const now = new Date()
+  const openInvoices = (invoices || []).filter((i) => ['issued', 'partially_paid'].includes(i.status) && Number(i.balancePaise || 0) > 0)
+  // Prevent double-counting when an invoice is linked to a commercial agreement
+  const standaloneOpenInvoices = openInvoices.filter((i) => !i.agreement)
+  const linkedOpenInvoices = openInvoices.filter((i) => Boolean(i.agreement))
+
+  const outstandingInvoicesPaise = standaloneOpenInvoices.reduce((s, i) => s + Number(i.balancePaise || 0), 0)
+  const linkedInvoicesPaise = linkedOpenInvoices.reduce((s, i) => s + Number(i.balancePaise || 0), 0)
+
+  const payableAgreements = (agreements || []).filter((a) => !['draft', 'cancelled'].includes(a.status) && Number(a.balancePaise || 0) > 0)
+  const agreementReceivablePaise = payableAgreements.reduce((s, a) => s + Number(a.balancePaise || 0), 0)
+
+  let upcomingInstallmentsPaise = 0
+  let upcomingInstallmentsCount = 0
+  let overdueInstallmentsPaise = 0
+  let overdueInstallmentsCount = 0
+
+  for (const agr of payableAgreements) {
+    for (const inst of (agr.installments || [])) {
+      const rem = Math.max(0, Number(inst.amountPaise || 0) - Number(inst.paidPaise || 0))
+      if (inst.status === 'paid' || rem <= 0) continue
+      const isOverdue = Boolean(inst.dueDate && new Date(inst.dueDate) < now) || inst.status === 'overdue'
+      if (isOverdue) {
+        overdueInstallmentsPaise += rem
+        overdueInstallmentsCount += 1
+      } else {
+        upcomingInstallmentsPaise += rem
+        upcomingInstallmentsCount += 1
+      }
+    }
+  }
+
+  const unpaidServices = (serviceAgreements || []).filter(
+    (sa) => sa.status !== 'cancelled' && ['pending', 'overdue'].includes(sa.paymentStatus)
+  )
+  const amcHostingDuesPaise = unpaidServices.reduce(
+    (s, sa) => s + Number(sa.totalAmountPaise || sa.amountPaise || 0),
+    0
+  )
+
+  return {
+    outstandingInvoicesPaise,
+    linkedInvoicesPaise,
+    openInvoicesCount: openInvoices.length,
+    standaloneOpenInvoicesCount: standaloneOpenInvoices.length,
+    agreementReceivablePaise,
+    upcomingInstallmentsPaise,
+    upcomingInstallmentsCount,
+    overdueInstallmentsPaise,
+    overdueInstallmentsCount,
+    amcHostingDuesPaise,
+    amcHostingDuesCount: unpaidServices.length,
+    totalOutstandingPaise: outstandingInvoicesPaise + agreementReceivablePaise + amcHostingDuesPaise,
+  }
+}
+
+function createSaasAgreementPdf(agreement, hospital) {
+  const seller = getSellerIdentity()
+  const lines = [
+    `Agreement Number: ${agreement.agreementNumber}`,
+    `Status: ${String(agreement.status || '').toUpperCase()} | Licensing Model: ${String(agreement.licensingModel || '').replace(/_/g, ' ').toUpperCase()}`,
+    `Seller: ${seller.legalName || 'DIGISKY'} (${seller.tradeName || 'Careflow HMS'})`,
+    ...(seller.gstin ? [`Seller GSTIN: ${seller.gstin}`] : []),
+    `Hospital: ${hospital?.name || 'Hospital'} (${hospital?.code || ''})`,
+    `Effective Date: ${formatInDate(agreement.effectiveDate)} | Expiry: ${agreement.isPerpetual ? 'Perpetual (No Expiry)' : formatInDate(agreement.expiryDate)}`,
+    `Activation Policy: ${agreement.allowActivationBeforeFullPayment ? 'Advance-Based Activation Authorized' : 'Full Payment Required'}`,
+    '--- Financial Summary ---',
+    `Software Amount: ${formatInr(agreement.softwareAmountPaise)}`,
+    ...(agreement.setupFeePaise > 0 ? [`Setup Fee: ${formatInr(agreement.setupFeePaise)}`] : []),
+    ...(agreement.implementationFeePaise > 0 ? [`Implementation Fee: ${formatInr(agreement.implementationFeePaise)}`] : []),
+    ...(agreement.discountPaise > 0 ? [`Discount: -${formatInr(agreement.discountPaise)}`] : []),
+    `GST (${agreement.gstRatePercent || 0}%): ${formatInr(agreement.totalTaxPaise)}`,
+    `Total Contract Value: ${formatInr(agreement.totalContractPaise)}`,
+    `Required Advance: ${formatInr(agreement.advanceRequiredPaise)}`,
+    `Verified Paid Amount: ${formatInr(agreement.amountPaidPaise)}`,
+    `Outstanding Balance: ${formatInr(agreement.balancePaise)}`,
+    ...((agreement.installments || []).length > 0 ? ['--- Installment Schedule ---'] : []),
+    ...(agreement.installments || []).map(
+      (i) => `#${i.installmentNumber} ${i.label} | Due: ${formatInDate(i.dueDate)} | Total: ${formatInr(i.amountPaise)} | Paid: ${formatInr(i.paidPaise)} | Status: ${String(i.status || 'pending').toUpperCase()}`
+    ),
+  ]
+  return createTextPdf(`${seller.legalName || 'DIGISKY'} — Careflow HMS Commercial Agreement`, lines)
+}
+
+function createSaasPaymentReceiptPdf(payment, hospital, agreement = null) {
+  const seller = getSellerIdentity()
+  const netPaid = Math.max(0, Number(payment.amountPaise || 0) - Number(payment.refundedPaise || 0))
+  const lines = [
+    `Receipt / Payment ID: ${payment.saasPaymentId}`,
+    `Status: ${String(payment.status || '').toUpperCase()} | Mode: ${String(payment.gatewayMode || '').toUpperCase()}`,
+    `Seller: ${seller.legalName || 'DIGISKY'} (${seller.tradeName || 'Careflow HMS'})`,
+    ...(seller.gstin ? [`Seller GSTIN: ${seller.gstin}`] : []),
+    `Hospital: ${hospital?.name || 'Hospital'} (${hospital?.code || ''})`,
+    ...(agreement ? [`Agreement Reference: ${agreement.agreementNumber}`] : []),
+    ...(payment.installmentIndex ? [`Installment Number: #${payment.installmentIndex}`] : []),
+    `Payment Date: ${formatInDate(payment.capturedAt || payment.createdAt)}`,
+    `Payment Method: ${String(payment.paymentMethod || payment.gatewayMode || 'N/A').toUpperCase()}`,
+    ...(payment.gatewayPaymentId ? [`Gateway Payment ID: ${payment.gatewayPaymentId}`] : []),
+    ...(payment.offlineDetails?.referenceNumber ? [`Offline Reference: ${payment.offlineDetails.referenceNumber}`] : []),
+    `Gross Amount: ${formatInr(payment.amountPaise)}`,
+    ...(payment.refundedPaise > 0 ? [`Refunded Amount: ${formatInr(payment.refundedPaise)}`] : []),
+    `Net Verified Amount: ${formatInr(netPaid)}`,
+    `Description: ${payment.description || 'Careflow HMS Software Payment'}`,
+  ]
+  return createTextPdf(`${seller.legalName || 'DIGISKY'} — Careflow HMS Payment Receipt`, lines)
+}
+
 module.exports = {
   maskKey,
   isDigiskyLiveAllowed,
@@ -557,6 +749,11 @@ module.exports = {
   createDigiskyRazorpaySubscription,
   cancelDigiskyRazorpaySubscription,
   finalizeSaasPaymentCapture,
+  reconcileAgreementPayments,
+  applySaasRefundReconciliation,
+  computeHospitalOutstandingSummary,
   getHospitalEntitlement,
   createSaasInvoicePdf,
+  createSaasAgreementPdf,
+  createSaasPaymentReceiptPdf,
 }

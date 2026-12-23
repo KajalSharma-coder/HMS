@@ -42,8 +42,12 @@ const {
   createDigiskyRazorpaySubscription,
   cancelDigiskyRazorpaySubscription,
   finalizeSaasPaymentCapture,
+  applySaasRefundReconciliation,
+  computeHospitalOutstandingSummary,
   getHospitalEntitlement,
   createSaasInvoicePdf,
+  createSaasAgreementPdf,
+  createSaasPaymentReceiptPdf,
 } = require('../services/saasBilling')
 
 const router = Router()
@@ -316,9 +320,7 @@ router.post('/webhook', async (req, res) => {
           { returnDocument: 'after' }
         )
         if (finalized) {
-          sp.refundedPaise = Math.min(sp.amountPaise, Number(sp.refundedPaise || 0) + Number(refEntity.amount || 0))
-          sp.status = sp.refundedPaise >= sp.amountPaise ? 'refunded' : 'partially_refunded'
-          await sp.save()
+          await applySaasRefundReconciliation(sp, refEntity.amount)
         }
       }
     }
@@ -770,7 +772,19 @@ router.post('/refunds/:id/approve', requireRoles('super_admin'), async (req, res
       return res.status(409).json({ success: false, message: 'SaaS refund is not awaiting approval' })
     }
     const sp = await SaasPayment.findById(refund.saasPayment)
-    if (!sp?.gatewayPaymentId) return res.status(400).json({ success: false, message: 'Gateway payment reference missing' })
+    if (!sp) return res.status(404).json({ success: false, message: 'SaaS payment not found' })
+
+    if (sp.gatewayMode === 'offline') {
+      refund.approvedBy = req.user._id
+      refund.status = 'processed'
+      refund.processedAt = new Date()
+      refund.gatewayRefundId = refund.gatewayRefundId || `off_rfd_${refund.saasRefundId}`
+      await applySaasRefundReconciliation(sp, refund.amountPaise)
+      await refund.save()
+      return res.json({ success: true, data: { refund } })
+    }
+
+    if (!sp.gatewayPaymentId) return res.status(400).json({ success: false, message: 'Gateway payment reference missing' })
 
     const creds = resolveDigiskyCredentials(sp.gatewayMode)
     if (!creds.configured) return res.status(503).json({ success: false, message: creds.reason })
@@ -792,9 +806,7 @@ router.post('/refunds/:id/approve', requireRoles('super_admin'), async (req, res
     refund.status = gw.status === 'processed' ? 'processed' : 'processing'
     if (refund.status === 'processed') {
       refund.processedAt = new Date()
-      sp.refundedPaise = Math.min(sp.amountPaise, Number(sp.refundedPaise || 0) + refund.amountPaise)
-      sp.status = sp.refundedPaise >= sp.amountPaise ? 'refunded' : 'partially_refunded'
-      await sp.save()
+      await applySaasRefundReconciliation(sp, refund.amountPaise)
     }
     await refund.save()
     return res.json({ success: true, data: { refund } })
@@ -1801,6 +1813,7 @@ router.get('/my-subscription', requireRoles('hospital_admin'), async (req, res, 
       SaasServiceAgreement.find({ hospital: hospitalId }).sort({ endDate: -1 }).limit(20).lean(),
     ])
     const creds = resolveDigiskyCredentials()
+    const outstandingSummary = computeHospitalOutstandingSummary({ invoices, agreements, serviceAgreements })
     return res.json({
       success: true,
       data: {
@@ -1811,6 +1824,7 @@ router.get('/my-subscription', requireRoles('hospital_admin'), async (req, res, 
         events,
         agreements,
         serviceAgreements,
+        outstandingSummary,
         availablePlans: plans,
         gateway: { mode: creds.mode, configured: creds.configured },
       },
@@ -2030,17 +2044,26 @@ router.post('/my-subscription/verify', requireRoles('hospital_admin'), async (re
 router.post('/my-subscription/upgrade-request', requireRoles('hospital_admin'), async (req, res, next) => {
   try {
     const hospitalId = req.user.hospital
-    const { planId, billingCycle, note } = req.body || {}
-    if (!mongoose.isValidObjectId(planId)) return res.status(400).json({ success: false, message: 'Valid planId required' })
-    const [sub, plan] = await Promise.all([
-      HospitalSubscription.findOne({ hospital: hospitalId }),
-      SubscriptionPlan.findOne({ _id: planId, isActive: true }),
-    ])
-    if (!sub || !plan) return res.status(404).json({ success: false, message: 'Subscription or target plan not found' })
+    const { planId, billingCycle, note, requestedModules } = req.body || {}
+    const sub = await HospitalSubscription.findOne({ hospital: hospitalId })
+    if (!sub) return res.status(404).json({ success: false, message: 'Subscription not found' })
+
+    let plan = null
+    if (planId) {
+      if (!mongoose.isValidObjectId(planId)) return res.status(400).json({ success: false, message: 'Valid planId required' })
+      plan = await SubscriptionPlan.findOne({ _id: planId, isActive: true })
+      if (!plan) return res.status(404).json({ success: false, message: 'Target plan not found' })
+    } else if (!String(note || '').trim() && (!Array.isArray(requestedModules) || requestedModules.length === 0)) {
+      return res.status(400).json({ success: false, message: 'Specify a target plan, modules, or upgrade note' })
+    }
+
+    const moduleNote = Array.isArray(requestedModules) && requestedModules.length > 0
+      ? `Modules: ${requestedModules.join(', ')}. `
+      : ''
     sub.upgradeRequest = {
-      requestedPlan: plan._id,
-      requestedCycle: ['monthly', 'yearly'].includes(billingCycle) ? billingCycle : sub.billingCycle,
-      note: String(note || '').slice(0, 300),
+      requestedPlan: plan?._id || null,
+      requestedCycle: ['monthly', 'yearly', 'one_time'].includes(billingCycle) ? billingCycle : sub.billingCycle,
+      note: `${moduleNote}${String(note || '')}`.trim().slice(0, 300),
       requestedAt: new Date(),
     }
     await sub.save()
@@ -2051,7 +2074,7 @@ router.post('/my-subscription/upgrade-request', requireRoles('hospital_admin'), 
       actorRole: req.user.role,
       actor: req.user._id,
       source: 'hospital_admin_api',
-      summary: `Requested upgrade to ${plan.planCode}`,
+      summary: plan ? `Requested upgrade to ${plan.planCode}` : `Requested license upgrade / module addition`,
     })
     return res.json({ success: true, data: { subscription: sub } })
   } catch (err) { return next(err) }
@@ -2096,6 +2119,184 @@ router.get('/my-subscription/invoices/:id.pdf', requireRoles('hospital_admin'), 
     const pdf = createSaasInvoicePdf(inv)
     res.setHeader('Content-Type', 'application/pdf')
     res.setHeader('Content-Disposition', `attachment; filename="${inv.invoiceNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
+    return res.send(pdf)
+  } catch (err) { return next(err) }
+})
+
+router.post('/my-subscription/agreements/:agreementId/pay', requireRoles('hospital_admin'), async (req, res, next) => {
+  try {
+    const hospitalId = req.user.hospital
+    if (!mongoose.isValidObjectId(req.params.agreementId)) {
+      return res.status(400).json({ success: false, message: 'Invalid agreement ID' })
+    }
+    const agr = await SaasAgreement.findOne({ _id: req.params.agreementId, hospital: hospitalId })
+    if (!agr) return res.status(404).json({ success: false, message: 'Commercial agreement not found' })
+    if (['draft', 'cancelled'].includes(agr.status)) {
+      return res.status(409).json({ success: false, message: 'Agreement is not payable in its current status' })
+    }
+    if (Number(agr.balancePaise || 0) <= 0) {
+      return res.status(400).json({ success: false, message: 'This agreement has no outstanding balance' })
+    }
+
+    const sub = await HospitalSubscription.findOne({ hospital: hospitalId })
+    const instNum = req.body?.installmentNumber !== undefined && req.body?.installmentNumber !== null && req.body?.installmentNumber !== ''
+      ? Number(req.body.installmentNumber)
+      : null
+
+    let targetAmountPaise = Number(agr.balancePaise)
+    let linkedInvoiceId = null
+    if (instNum !== null) {
+      const inst = (agr.installments || []).find((i) => Number(i.installmentNumber) === instNum)
+      if (!inst) return res.status(404).json({ success: false, message: 'Installment not found on this agreement' })
+      const instRemaining = Math.max(0, Number(inst.amountPaise || 0) - Number(inst.paidPaise || 0))
+      if (inst.status === 'paid' || instRemaining <= 0) {
+        return res.status(409).json({ success: false, message: `Installment #${instNum} is already paid` })
+      }
+      const requested = req.body?.amountPaise ? Math.round(Number(req.body.amountPaise)) : instRemaining
+      if (!Number.isSafeInteger(requested) || requested <= 0 || requested > instRemaining) {
+        return res.status(400).json({ success: false, message: `Installment payment must be between 1 and ${instRemaining} paise` })
+      }
+      if (requested > Number(agr.balancePaise || 0)) {
+        return res.status(400).json({ success: false, message: 'Payment exceeds remaining agreement balance' })
+      }
+      targetAmountPaise = requested
+      linkedInvoiceId = inst.invoiceId || null
+    } else if (req.body?.amountPaise !== undefined && req.body?.amountPaise !== null && req.body?.amountPaise !== '') {
+      const requested = Math.round(Number(req.body.amountPaise))
+      if (!Number.isSafeInteger(requested) || requested <= 0 || requested > Number(agr.balancePaise || 0)) {
+        return res.status(400).json({ success: false, message: `Payment must be between 1 and ${agr.balancePaise} paise` })
+      }
+      targetAmountPaise = requested
+    }
+
+    const creds = resolveDigiskyCredentials(sub?.gatewayMode === 'live' ? 'live' : 'test')
+    const canSimulate = process.env.NODE_ENV !== 'production' && !creds.configured && creds.mode === 'test'
+    if (!creds.configured && !canSimulate) {
+      return res.status(503).json({ success: false, message: creds.reason || 'DIGISKY payment gateway is not configured' })
+    }
+
+    const existingPending = await SaasPayment.findOne({
+      hospital: hospitalId,
+      agreement: agr._id,
+      installmentIndex: instNum,
+      status: 'pending',
+      amountPaise: targetAmountPaise,
+      gatewayMode: creds.mode,
+      gatewayKeyId: creds.keyId || '',
+      gatewayOrderId: canSimulate ? /^order_saas_sim_/ : /^order_/,
+    })
+    if (existingPending) {
+      return res.status(200).json({
+        success: true,
+        reused: true,
+        data: {
+          simulated: canSimulate,
+          saasPaymentId: existingPending.saasPaymentId,
+          orderId: existingPending.gatewayOrderId,
+          keyId: canSimulate ? 'rzp_test_simulated' : creds.keyId,
+          amount: existingPending.amountPaise,
+          currency: 'INR',
+          agreementNumber: agr.agreementNumber,
+          installmentNumber: instNum,
+        },
+      })
+    }
+
+    const sp = await SaasPayment.create({
+      saasPaymentId: await nextIdentifier('SPAY'),
+      hospital: hospitalId,
+      subscription: sub?._id || null,
+      agreement: agr._id,
+      installmentIndex: instNum,
+      saasInvoice: linkedInvoiceId,
+      paymentKind: instNum ? 'installment_payment' : 'one_time_license',
+      revenueCategory: agr.isPerpetual || agr.licensingModel === 'lifetime_perpetual' ? 'one_time_license' : 'recurring_subscription',
+      amountPaise: targetAmountPaise,
+      currency: 'INR',
+      status: 'pending',
+      gatewayMode: creds.mode,
+      gatewayKeyId: creds.keyId || '',
+      description: instNum
+        ? `${agr.agreementNumber} — Installment #${instNum}`
+        : `${agr.agreementNumber} — Agreement Balance Payment`,
+      timeline: [{ status: 'pending', source: 'hospital_admin_agreement_checkout' }],
+    })
+
+    if (canSimulate) {
+      sp.gatewayOrderId = `order_saas_sim_${crypto.randomUUID()}`
+      await sp.save()
+      return res.status(201).json({
+        success: true,
+        data: {
+          simulated: true,
+          saasPaymentId: sp.saasPaymentId,
+          orderId: sp.gatewayOrderId,
+          keyId: 'rzp_test_simulated',
+          amount: sp.amountPaise,
+          currency: 'INR',
+          agreementNumber: agr.agreementNumber,
+          installmentNumber: instNum,
+        },
+      })
+    }
+
+    const linkedInv = linkedInvoiceId ? await SaasInvoice.findById(linkedInvoiceId).lean() : null
+    const { order, keyId } = await createDigiskyOrder(sp, linkedInv)
+    sp.gatewayOrderId = order.id
+    sp.gatewayKeyId = keyId
+    await sp.save()
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        simulated: false,
+        saasPaymentId: sp.saasPaymentId,
+        orderId: order.id,
+        keyId,
+        amount: sp.amountPaise,
+        currency: 'INR',
+        agreementNumber: agr.agreementNumber,
+        installmentNumber: instNum,
+      },
+    })
+  } catch (err) { return next(err) }
+})
+
+router.get('/my-subscription/agreements/:agreementId.pdf', requireRoles('hospital_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.agreementId)) {
+      return res.status(400).json({ success: false, message: 'Invalid agreement ID' })
+    }
+    const [agr, hospital] = await Promise.all([
+      SaasAgreement.findOne({ _id: req.params.agreementId, hospital: req.user.hospital }).lean(),
+      Hospital.findById(req.user.hospital).select('name code').lean(),
+    ])
+    if (!agr) return res.status(404).json({ success: false, message: 'Agreement not found' })
+    const pdf = createSaasAgreementPdf(agr, hospital)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${agr.agreementNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
+    return res.send(pdf)
+  } catch (err) { return next(err) }
+})
+
+router.get('/my-subscription/payments/:paymentId/receipt.pdf', requireRoles('hospital_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.paymentId)) {
+      return res.status(400).json({ success: false, message: 'Invalid payment ID' })
+    }
+    const [sp, hospital] = await Promise.all([
+      SaasPayment.findOne({
+        _id: req.params.paymentId,
+        hospital: req.user.hospital,
+        status: { $in: ['captured', 'partially_refunded', 'refunded'] },
+      }).lean(),
+      Hospital.findById(req.user.hospital).select('name code').lean(),
+    ])
+    if (!sp) return res.status(404).json({ success: false, message: 'Verified payment receipt not found' })
+    const agr = sp.agreement ? await SaasAgreement.findById(sp.agreement).select('agreementNumber').lean() : null
+    const pdf = createSaasPaymentReceiptPdf(sp, hospital, agr)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${sp.saasPaymentId.replace(/[^A-Za-z0-9-]/g, '_')}_receipt.pdf"`)
     return res.send(pdf)
   } catch (err) { return next(err) }
 })

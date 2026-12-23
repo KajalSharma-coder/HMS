@@ -769,6 +769,52 @@ export default function SaasBillingPage() {
     }
   }
 
+  const handlePayAgreement = async (agreementId, installmentNumber = null, amountPaise = null) => {
+    setSaving(true)
+    try {
+      const res = await api.post(`/saas/my-subscription/agreements/${agreementId}/pay`, {
+        ...(installmentNumber !== null && installmentNumber !== undefined ? { installmentNumber } : {}),
+        ...(amountPaise ? { amountPaise } : {}),
+      })
+      const order = res.data?.data
+      if (order?.simulated) {
+        await api.post('/saas/my-subscription/verify', { simulatedSaasPaymentId: order.saasPaymentId })
+        toast.success(`Payment completed for ${order.agreementNumber}`)
+        await loadAll()
+        return
+      }
+      if (!window.Razorpay) {
+        const script = document.createElement('script')
+        script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+        document.body.appendChild(script)
+        await new Promise((r, rej) => {
+          script.onload = r
+          script.onerror = rej
+        })
+      }
+      const rzp = new window.Razorpay({
+        key: order.keyId,
+        amount: order.amount,
+        currency: order.currency,
+        name: 'DIGISKY — Careflow HMS',
+        description: order.installmentNumber
+          ? `${order.agreementNumber} — Installment #${order.installmentNumber}`
+          : `${order.agreementNumber} — Agreement Balance`,
+        order_id: order.orderId,
+        handler: async (resp) => {
+          await api.post('/saas/my-subscription/verify', resp)
+          toast.success('DIGISKY SaaS payment verified')
+          await loadAll()
+        },
+      })
+      rzp.open()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Unable to start agreement payment')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleAuthorizeAutopay = async () => {
     setSaving(true)
     try {
@@ -839,6 +885,39 @@ export default function SaasBillingPage() {
     () => openInvoices.reduce((sum, i) => sum + Number(i.balancePaise || 0), 0),
     [openInvoices]
   )
+  const mySummary = useMemo(() => myData?.outstandingSummary || {
+    outstandingInvoicesPaise: outstandingPaise,
+    openInvoicesCount: openInvoices.length,
+    agreementReceivablePaise: 0,
+    upcomingInstallmentsPaise: 0,
+    upcomingInstallmentsCount: 0,
+    overdueInstallmentsPaise: 0,
+    overdueInstallmentsCount: 0,
+    amcHostingDuesPaise: 0,
+    amcHostingDuesCount: 0,
+    totalOutstandingPaise: outstandingPaise,
+  }, [myData, openInvoices.length, outstandingPaise])
+  const payableAgreements = useMemo(
+    () => (myData?.agreements || []).filter((a) => !['draft', 'cancelled'].includes(a.status) && Number(a.balancePaise || 0) > 0),
+    [myData]
+  )
+  const nextPayableInstallment = useMemo(() => {
+    for (const agr of payableAgreements) {
+      const inst = (agr.installments || []).find(
+        (i) => i.status !== 'paid' && Math.max(0, Number(i.amountPaise || 0) - Number(i.paidPaise || 0)) > 0
+      )
+      if (inst) return { agreement: agr, installment: inst }
+    }
+    return null
+  }, [payableAgreements])
+  const billingCycleLabel = useMemo(() => {
+    const cycle = myData?.subscription?.billingCycle
+    if (!cycle) return 'Standard access'
+    if (cycle === 'one_time' || myData?.entitlement?.isPerpetual) return 'One-Time Software Purchase'
+    if (cycle === 'fixed_term') return 'Fixed-Term License'
+    if (cycle === 'custom') return 'Custom Enterprise License'
+    return `${cycle} cycle`
+  }, [myData])
 
   return (
     <div className="saas-page">
@@ -1894,9 +1973,7 @@ export default function SaasBillingPage() {
             <div className="saas-kpi">
               <span className="saas-kpi-label">Current Plan</span>
               <strong className="saas-kpi-value">{myData.entitlement?.planName || 'Unassigned'}</strong>
-              <span className="saas-kpi-sub">
-                {myData.subscription?.billingCycle ? `${myData.subscription.billingCycle} cycle` : 'Standard access'}
-              </span>
+              <span className="saas-kpi-sub">{billingCycleLabel}</span>
             </div>
             <div className="saas-kpi">
               <span className="saas-kpi-label">License Status</span>
@@ -1919,21 +1996,79 @@ export default function SaasBillingPage() {
               </span>
             </div>
             <div className="saas-kpi">
-              <span className="saas-kpi-label">Outstanding Charges</span>
-              <strong className="saas-kpi-value">{formatInr(outstandingPaise)}</strong>
-              <span className="saas-kpi-sub">{openInvoices.length} open invoice(s)</span>
+              <span className="saas-kpi-label">Total Outstanding Payable</span>
+              <strong className="saas-kpi-value">{formatInr(mySummary.totalOutstandingPaise)}</strong>
+              <span className="saas-kpi-sub">
+                Invoices: {formatInr(mySummary.outstandingInvoicesPaise)} · Agreements: {formatInr(mySummary.agreementReceivablePaise)}
+                {mySummary.amcHostingDuesPaise > 0 ? ` · AMC/Hosting: ${formatInr(mySummary.amcHostingDuesPaise)}` : ''}
+              </span>
             </div>
           </div>
 
+          {(mySummary.agreementReceivablePaise > 0 || mySummary.upcomingInstallmentsPaise > 0 || mySummary.overdueInstallmentsPaise > 0 || mySummary.amcHostingDuesPaise > 0) && (
+            <div className="saas-card">
+              <div className="saas-card-header">
+                <h3>Outstanding Receivables Breakdown</h3>
+                <span className="saas-subtext">Server-authoritative balance (no double-counting)</span>
+              </div>
+              <div className="saas-kpi-grid">
+                <div className="saas-kpi">
+                  <span className="saas-kpi-label">Outstanding Software Invoices</span>
+                  <strong className="saas-kpi-value">{formatInr(mySummary.outstandingInvoicesPaise)}</strong>
+                  <span className="saas-kpi-sub">{mySummary.standaloneOpenInvoicesCount || 0} standalone open invoice(s)</span>
+                </div>
+                <div className="saas-kpi">
+                  <span className="saas-kpi-label">Agreement Receivables</span>
+                  <strong className="saas-kpi-value">{formatInr(mySummary.agreementReceivablePaise)}</strong>
+                  <span className="saas-kpi-sub">{payableAgreements.length} active agreement(s) with balance</span>
+                </div>
+                <div className="saas-kpi">
+                  <span className="saas-kpi-label">Upcoming Installments</span>
+                  <strong className="saas-kpi-value">{formatInr(mySummary.upcomingInstallmentsPaise)}</strong>
+                  <span className="saas-kpi-sub">{mySummary.upcomingInstallmentsCount || 0} scheduled installment(s)</span>
+                </div>
+                <div className="saas-kpi">
+                  <span className="saas-kpi-label">Overdue / AMC &amp; Hosting Dues</span>
+                  <strong className="saas-kpi-value">{formatInr((mySummary.overdueInstallmentsPaise || 0) + (mySummary.amcHostingDuesPaise || 0))}</strong>
+                  <span className="saas-kpi-sub">
+                    Overdue: {formatInr(mySummary.overdueInstallmentsPaise)} ({mySummary.overdueInstallmentsCount || 0}) · AMC/Hosting: {formatInr(mySummary.amcHostingDuesPaise)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="saas-card">
             <div className="saas-card-header">
-              <h2>License Actions &amp; AutoPay</h2>
+              <h2>{myData.entitlement?.isPerpetual ? 'License & Payment Management' : 'License Actions & AutoPay'}</h2>
               <span className="saas-subtext">DIGISKY software billing (separate from patient payments)</span>
             </div>
             <div className="saas-toolbar">
-              <button type="button" className="saas-btn saas-btn-primary" onClick={() => handleHospitalPayNow()} disabled={saving}>
-                <CreditCard size={15} /> {myData.entitlement?.isPerpetual ? 'Pay Open Invoice' : 'Pay Now / Renew'}
-              </button>
+              {(!myData.entitlement?.isPerpetual || openInvoices.length > 0) && (
+                <button type="button" className="saas-btn saas-btn-primary" onClick={() => handleHospitalPayNow()} disabled={saving}>
+                  <CreditCard size={15} /> {myData.entitlement?.isPerpetual ? 'Pay Open Invoice' : 'Pay Now / Renew'}
+                </button>
+              )}
+              {nextPayableInstallment && (
+                <button
+                  type="button"
+                  className="saas-btn saas-btn-primary"
+                  onClick={() => handlePayAgreement(nextPayableInstallment.agreement._id, nextPayableInstallment.installment.installmentNumber)}
+                  disabled={saving}
+                >
+                  <CreditCard size={15} /> Pay Installment #{nextPayableInstallment.installment.installmentNumber} ({formatInr(Math.max(0, nextPayableInstallment.installment.amountPaise - (nextPayableInstallment.installment.paidPaise || 0)))})
+                </button>
+              )}
+              {payableAgreements.length > 0 && (
+                <button
+                  type="button"
+                  className="saas-btn saas-btn-secondary"
+                  onClick={() => handlePayAgreement(payableAgreements[0]._id)}
+                  disabled={saving}
+                >
+                  <CreditCard size={15} /> Pay Outstanding Balance ({formatInr(payableAgreements[0].balancePaise)})
+                </button>
+              )}
               {!myData.entitlement?.isPerpetual && (
                 myData.subscription?.mandateStatus === 'authorized' ? (
                   <span className="saas-badge success" aria-label="AutoPay Authorized">
@@ -1950,23 +2085,23 @@ export default function SaasBillingPage() {
                   </button>
                 )
               )}
-              {(myData.availablePlans || []).length > 0 && myData.subscription && (
+              {myData.subscription && (
                 <button
                   type="button"
                   className="saas-btn saas-btn-secondary"
                   onClick={() => {
                     setUpgradeForm({
-                      planId: myData.availablePlans[0]?._id || '',
-                      billingCycle: myData.subscription?.billingCycle || 'monthly',
+                      planId: myData.availablePlans?.[0]?._id || '',
+                      billingCycle: myData.entitlement?.isPerpetual ? 'one_time' : (myData.subscription?.billingCycle || 'monthly'),
                       note: '',
                     })
                     setUpgradeModalOpen(true)
                   }}
                 >
-                  <ArrowUpRight size={15} /> Upgrade Plan
+                  <ArrowUpRight size={15} /> {myData.entitlement?.isPerpetual ? 'Request License Upgrade / Add Modules' : 'Upgrade Plan'}
                 </button>
               )}
-              {myData.subscription && myData.subscription.mandateStatus === 'authorized' && !myData.subscription.cancelAtPeriodEnd && (
+              {!myData.entitlement?.isPerpetual && myData.subscription && myData.subscription.mandateStatus === 'authorized' && !myData.subscription.cancelAtPeriodEnd && (
                 <button type="button" className="saas-btn saas-btn-danger" onClick={() => setConfirmCancel(true)} disabled={saving}>
                   Cancel Auto-Renewal
                 </button>
@@ -2005,33 +2140,161 @@ export default function SaasBillingPage() {
             </div>
           )}
 
-          {(myData.agreements?.length > 0 || myData.serviceAgreements?.length > 0) && (
+          {(myData.agreements?.length > 0) && (
             <div className="saas-card">
               <div className="saas-card-header">
-                <h3>Commercial Agreements, Installments &amp; AMC / Hosting</h3>
+                <h3>Commercial Agreements &amp; Installment Schedule</h3>
+                <span className="saas-subtext">Pay scheduled installments or remaining agreement balance</span>
+              </div>
+              {(myData.agreements || []).map((a) => {
+                const agrPayable = !['draft', 'cancelled'].includes(a.status) && Number(a.balancePaise || 0) > 0
+                return (
+                  <div key={a._id} style={{ marginBottom: 16 }}>
+                    <div className="saas-table-wrap">
+                      <table className="saas-table">
+                        <thead>
+                          <tr><th>Reference</th><th>Model &amp; Policy</th><th>Total / Paid / Balance</th><th>Status</th><th>Actions</th></tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td><strong>{a.agreementNumber}</strong></td>
+                            <td style={{ textTransform: 'capitalize' }}>
+                              {a.licensingModel.replace(/_/g, ' ')}
+                              <span className="saas-subtext">
+                                {a.allowActivationBeforeFullPayment ? 'Advance-based activation authorized' : 'Full payment policy'}
+                              </span>
+                            </td>
+                            <td>
+                              Total: {formatInr(a.totalContractPaise)} · Paid: {formatInr(a.amountPaidPaise)} · Balance: <strong>{formatInr(a.balancePaise)}</strong>
+                            </td>
+                            <td><StatusBadge value={a.status} /></td>
+                            <td style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                              <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/my-subscription/agreements/${a._id}.pdf`} target="_blank" rel="noreferrer">
+                                <Download size={13} /> Agreement PDF
+                              </a>
+                              {agrPayable && (
+                                <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handlePayAgreement(a._id)} disabled={saving}>
+                                  Pay Balance
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    {(a.installments || []).length > 0 && (
+                      <div className="saas-table-wrap" style={{ marginTop: 8 }}>
+                        <table className="saas-table">
+                          <thead>
+                            <tr><th>Installment</th><th>Due Date</th><th>Amount</th><th>Paid</th><th>Remaining</th><th>Status</th><th>Action</th></tr>
+                          </thead>
+                          <tbody>
+                            {a.installments.map((inst) => {
+                              const rem = Math.max(0, Number(inst.amountPaise || 0) - Number(inst.paidPaise || 0))
+                              const isOverdue = inst.status !== 'paid' && rem > 0 && inst.dueDate && new Date(inst.dueDate) < new Date()
+                              return (
+                                <tr key={inst.installmentNumber}>
+                                  <td><strong>#{inst.installmentNumber}</strong> {inst.label}</td>
+                                  <td>{formatDate(inst.dueDate)}</td>
+                                  <td>{formatInr(inst.amountPaise)}</td>
+                                  <td>{formatInr(inst.paidPaise)}</td>
+                                  <td><strong>{formatInr(rem)}</strong></td>
+                                  <td><StatusBadge value={isOverdue ? 'overdue' : inst.status} /></td>
+                                  <td>
+                                    {agrPayable && inst.status !== 'paid' && rem > 0 ? (
+                                      <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handlePayAgreement(a._id, inst.installmentNumber)} disabled={saving}>
+                                        Pay Installment
+                                      </button>
+                                    ) : (
+                                      <span className="saas-subtext">{inst.paidAt ? `Paid ${formatDate(inst.paidAt)}` : '—'}</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
+          {(myData.serviceAgreements?.length > 0) && (
+            <div className="saas-card">
+              <div className="saas-card-header">
+                <h3>AMC &amp; Hosting Agreements</h3>
+                <span className="saas-subtext">Tracked independently from your perpetual software license</span>
               </div>
               <div className="saas-table-wrap">
                 <table className="saas-table">
                   <thead>
-                    <tr><th>Reference</th><th>Type</th><th>Validity / Balance</th><th>Status</th></tr>
+                    <tr><th>Reference</th><th>Service Type</th><th>Validity Period</th><th>Total (incl. GST)</th><th>Payment</th><th>Status</th></tr>
                   </thead>
                   <tbody>
-                    {(myData.agreements || []).map((a) => (
-                      <tr key={a._id}>
-                        <td><strong>{a.agreementNumber}</strong></td>
-                        <td style={{ textTransform: 'capitalize' }}>{a.licensingModel.replace(/_/g, ' ')}</td>
-                        <td>Paid: {formatInr(a.amountPaidPaise)} · Balance: <strong>{formatInr(a.balancePaise)}</strong></td>
-                        <td><StatusBadge value={a.status} /></td>
-                      </tr>
-                    ))}
                     {(myData.serviceAgreements || []).map((sa) => (
                       <tr key={sa._id}>
                         <td><strong>{sa.serviceAgreementNumber}</strong><span className="saas-subtext">{sa.title}</span></td>
                         <td style={{ textTransform: 'uppercase' }}>{sa.serviceType.replace(/_/g, ' ')}</td>
                         <td>{formatDate(sa.startDate)} – {formatDate(sa.endDate)}</td>
+                        <td>{formatInr(sa.totalAmountPaise || sa.amountPaise)}</td>
+                        <td><StatusBadge value={sa.paymentStatus || 'pending'} /></td>
                         <td><StatusBadge value={sa.status} /></td>
                       </tr>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {(myData.payments?.length > 0) && (
+            <div className="saas-card">
+              <div className="saas-card-header">
+                <h3>Payment History &amp; Receipts</h3>
+                <span className="saas-subtext">Online &amp; verified offline payments</span>
+              </div>
+              <div className="saas-table-wrap">
+                <table className="saas-table">
+                  <thead>
+                    <tr><th>Payment ID</th><th>Date</th><th>Description</th><th>Amount</th><th>Verification</th><th>Receipt</th></tr>
+                  </thead>
+                  <tbody>
+                    {myData.payments.map((p) => {
+                      const isCaptured = ['captured', 'partially_refunded', 'refunded'].includes(p.status)
+                      return (
+                        <tr key={p._id}>
+                          <td><strong>{p.saasPaymentId}</strong></td>
+                          <td>{formatDate(p.capturedAt || p.createdAt)}</td>
+                          <td>
+                            {p.description || p.paymentKind.replace(/_/g, ' ')}
+                            {p.offlineDetails?.referenceNumber && (
+                              <span className="saas-subtext">Ref: {p.offlineDetails.referenceNumber}</span>
+                            )}
+                          </td>
+                          <td>
+                            {formatInr(p.amountPaise)}
+                            {Number(p.refundedPaise || 0) > 0 && (
+                              <span className="saas-subtext">Refunded: {formatInr(p.refundedPaise)}</span>
+                            )}
+                          </td>
+                          <td>
+                            <StatusBadge value={p.offlineDetails?.verificationStatus && p.offlineDetails.verificationStatus !== 'not_applicable' ? p.offlineDetails.verificationStatus : p.status} />
+                          </td>
+                          <td>
+                            {isCaptured ? (
+                              <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/my-subscription/payments/${p._id}/receipt.pdf`} target="_blank" rel="noreferrer">
+                                <Download size={13} /> Receipt PDF
+                              </a>
+                            ) : (
+                              <span className="saas-subtext">Pending verification</span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2529,35 +2792,46 @@ export default function SaasBillingPage() {
 
       {/* Hospital Admin: Upgrade Request Modal */}
       {upgradeModalOpen && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Request Plan Upgrade">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Request License Upgrade">
           <form className="saas-modal" onSubmit={handleRequestUpgrade}>
             <div className="saas-card-header">
-              <h3>Request Plan Upgrade</h3>
+              <h3>{myData?.entitlement?.isPerpetual ? 'Request License Upgrade / Add Modules' : 'Request Plan Upgrade'}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setUpgradeModalOpen(false)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
+              {!myData?.entitlement?.isPerpetual && (myData?.availablePlans || []).length > 0 && (
+                <>
+                  <div className="saas-field full">
+                    <label>Target Plan</label>
+                    <select className="saas-select" required value={upgradeForm.planId} onChange={(e) => setUpgradeForm({ ...upgradeForm, planId: e.target.value })}>
+                      {(myData?.availablePlans || []).map((p) => (
+                        <option key={p._id} value={p._id}>{p.name} ({formatInr(p.billingCycles?.monthlyPaise)}/mo)</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="saas-field full">
+                    <label>Preferred Cycle</label>
+                    <select className="saas-select" value={upgradeForm.billingCycle} onChange={(e) => setUpgradeForm({ ...upgradeForm, billingCycle: e.target.value })}>
+                      <option value="monthly">Monthly</option>
+                      <option value="yearly">Yearly</option>
+                    </select>
+                  </div>
+                </>
+              )}
               <div className="saas-field full">
-                <label>Target Plan</label>
-                <select className="saas-select" required value={upgradeForm.planId} onChange={(e) => setUpgradeForm({ ...upgradeForm, planId: e.target.value })}>
-                  {(myData?.availablePlans || []).map((p) => (
-                    <option key={p._id} value={p._id}>{p.name} ({formatInr(p.billingCycles?.monthlyPaise)}/mo)</option>
-                  ))}
-                </select>
-              </div>
-              <div className="saas-field full">
-                <label>Preferred Cycle</label>
-                <select className="saas-select" value={upgradeForm.billingCycle} onChange={(e) => setUpgradeForm({ ...upgradeForm, billingCycle: e.target.value })}>
-                  <option value="monthly">Monthly</option>
-                  <option value="yearly">Yearly</option>
-                </select>
-              </div>
-              <div className="saas-field full">
-                <label>Notes for DIGISKY</label>
-                <textarea rows={3} className="saas-textarea" value={upgradeForm.note} onChange={(e) => setUpgradeForm({ ...upgradeForm, note: e.target.value })} placeholder="Optional expansion requirements..." />
+                <label>{myData?.entitlement?.isPerpetual ? 'Requested Modules / Limit Expansion *' : 'Notes for DIGISKY'}</label>
+                <textarea
+                  rows={3}
+                  className="saas-textarea"
+                  required={Boolean(myData?.entitlement?.isPerpetual)}
+                  value={upgradeForm.note}
+                  onChange={(e) => setUpgradeForm({ ...upgradeForm, note: e.target.value })}
+                  placeholder={myData?.entitlement?.isPerpetual ? 'Specify additional modules, doctor/bed/storage expansion...' : 'Optional expansion requirements...'}
+                />
               </div>
               <div className="saas-form-actions">
                 <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setUpgradeModalOpen(false)}>Cancel</button>
-                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Submitting...' : 'Submit Upgrade Request'}</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Submitting...' : 'Submit Request'}</button>
               </div>
             </div>
           </form>
