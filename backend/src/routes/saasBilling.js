@@ -45,11 +45,14 @@ const {
   cancelDigiskyRazorpaySubscription,
   finalizeSaasPaymentCapture,
   reconcileAgreementPayments,
+  reconcileServiceAgreementPayments,
   applySaasRefundReconciliation,
   computeHospitalOutstandingSummary,
   getHospitalEntitlement,
+  getSellerIdentity,
   createSaasInvoicePdf,
   createSaasAgreementPdf,
+  createSaasServiceAgreementPdf,
   createSaasPaymentReceiptPdf,
 } = require('../services/saasBilling')
 
@@ -1719,41 +1722,395 @@ router.post('/service-agreements', requireRoles('super_admin'), async (req, res,
   try {
     const b = req.body || {}
     if (!mongoose.isValidObjectId(b.hospitalId)) return res.status(400).json({ success: false, message: 'Valid hospitalId is required' })
+    const startDate = b.startDate ? new Date(b.startDate) : new Date()
+    const endDate = b.endDate ? new Date(b.endDate) : new Date(startDate.getTime() + 365 * 86400_000)
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate < startDate) {
+      return res.status(400).json({ success: false, message: 'Valid startDate and endDate (endDate >= startDate) are required' })
+    }
+    const amountPaise = Math.max(0, Math.round(Number(b.amountPaise || 0)))
+    const gstRatePercent = Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18)))
+    const gstAmountPaise = Math.round(amountPaise * (gstRatePercent / 100))
+    const totalAmountPaise = amountPaise + gstAmountPaise
+    const serviceType = b.serviceType || 'amc'
+    const renewalFrequency = ['monthly', 'yearly', 'one_time'].includes(b.renewalFrequency) ? b.renewalFrequency : 'yearly'
+    const paymentStatus = ['pending', 'paid', 'overdue'].includes(b.paymentStatus) ? b.paymentStatus : 'pending'
+
+    // Prevent accidental duplicate submissions for the same hospital, service type, period & amount
+    const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
+    const dayEnd = (d) => { const x = new Date(d); x.setHours(23, 59, 59, 999); return x }
+    const dup = await SaasServiceAgreement.findOne({
+      hospital: b.hospitalId,
+      serviceType,
+      amountPaise,
+      status: { $ne: 'cancelled' },
+      startDate: { $gte: dayStart(startDate), $lte: dayEnd(startDate) },
+      endDate: { $gte: dayStart(endDate), $lte: dayEnd(endDate) },
+    }).lean()
+    if (dup) {
+      return res.status(409).json({
+        success: false,
+        message: `Duplicate service agreement already exists (${dup.serviceAgreementNumber}) for this hospital, service type, and period.`,
+      })
+    }
+
     const sa = await SaasServiceAgreement.create({
       serviceAgreementNumber: await nextIdentifier('AMC'),
       hospital: b.hospitalId,
       parentAgreement: b.parentAgreementId && mongoose.isValidObjectId(b.parentAgreementId) ? b.parentAgreementId : null,
-      serviceType: b.serviceType || 'amc',
+      serviceType,
       title: String(b.title || 'Annual Maintenance & Support Agreement').trim(),
-      startDate: b.startDate ? new Date(b.startDate) : new Date(),
-      endDate: b.endDate ? new Date(b.endDate) : new Date(Date.now() + 365 * 86400_000),
-      renewalFrequency: ['monthly', 'yearly', 'one_time'].includes(b.renewalFrequency) ? b.renewalFrequency : 'yearly',
-      amountPaise: Math.max(0, Math.round(Number(b.amountPaise || 0))),
-      gstRatePercent: Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18))),
-      gstAmountPaise: Math.round(Math.max(0, Math.round(Number(b.amountPaise || 0))) * (Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18))) / 100)),
-      totalAmountPaise: Math.max(0, Math.round(Number(b.amountPaise || 0))) + Math.round(Math.max(0, Math.round(Number(b.amountPaise || 0))) * (Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18))) / 100)),
+      startDate,
+      endDate,
+      nextRenewalDate: renewalFrequency === 'one_time' ? null : (b.nextRenewalDate ? new Date(b.nextRenewalDate) : endDate),
+      renewalFrequency,
+      amountPaise,
+      gstRatePercent,
+      gstAmountPaise,
+      totalAmountPaise,
+      amountPaidPaise: paymentStatus === 'paid' ? totalAmountPaise : 0,
+      balancePaise: paymentStatus === 'paid' ? 0 : totalAmountPaise,
       renewalTerms: String(b.renewalTerms || '').trim().slice(0, 400),
-      paymentStatus: ['pending', 'paid', 'overdue'].includes(b.paymentStatus) ? b.paymentStatus : 'pending',
+      paymentStatus,
       status: ['active', 'expiring_soon', 'expired', 'cancelled'].includes(b.status) ? b.status : 'active',
       includedServices: Array.isArray(b.includedServices) ? b.includedServices.map(String) : [],
       contractReference: String(b.contractReference || '').trim(),
       createdBy: req.user._id,
     })
-    return res.status(201).json({ success: true, data: { serviceAgreement: sa } })
+
+    await SaasLifecycleEvent.create({
+      hospital: b.hospitalId,
+      eventType: 'saas.service_agreement.created',
+      actorRole: req.user.role,
+      actor: req.user._id,
+      source: 'super_admin_api',
+      summary: `Created ${sa.serviceAgreementNumber} (${serviceType}, INR ${(totalAmountPaise / 100).toFixed(2)})`,
+    })
+    await recordAudit(req, { action: 'saas.service_agreement.create', hospital: b.hospitalId, resource: 'SaasServiceAgreement', resourceId: String(sa._id) })
+
+    const populated = await SaasServiceAgreement.findById(sa._id).populate('hospital', 'name code').lean()
+    return res.status(201).json({ success: true, data: { serviceAgreement: populated } })
   } catch (err) { return next(err) }
 })
 
 router.patch('/service-agreements/:id', requireRoles('super_admin'), async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
+    const existing = await SaasServiceAgreement.findById(req.params.id)
+    if (!existing) return res.status(404).json({ success: false, message: 'Service agreement not found' })
     const b = req.body || {}
-    const update = {}
-    if (['active', 'expiring_soon', 'expired', 'cancelled'].includes(b.status)) update.status = b.status
-    if (['pending', 'paid', 'overdue'].includes(b.paymentStatus)) update.paymentStatus = b.paymentStatus
-    if (b.endDate) update.endDate = new Date(b.endDate)
-    const sa = await SaasServiceAgreement.findByIdAndUpdate(req.params.id, { $set: update }, { returnDocument: 'after' })
+    if (['active', 'expiring_soon', 'expired'].includes(b.status) && existing.status !== 'cancelled') existing.status = b.status
+    if (['pending', 'paid', 'overdue'].includes(b.paymentStatus)) existing.paymentStatus = b.paymentStatus
+    if (b.title) existing.title = String(b.title).trim().slice(0, 140)
+    if (b.endDate) existing.endDate = new Date(b.endDate)
+    if (b.nextRenewalDate !== undefined) existing.nextRenewalDate = b.nextRenewalDate ? new Date(b.nextRenewalDate) : null
+    if (b.renewalTerms !== undefined) existing.renewalTerms = String(b.renewalTerms).trim().slice(0, 400)
+    if (b.contractReference !== undefined) existing.contractReference = String(b.contractReference).trim().slice(0, 100)
+    if (Array.isArray(b.includedServices)) existing.includedServices = b.includedServices.map(String)
+
+    if ((b.amountPaise !== undefined || b.gstRatePercent !== undefined) && Number(existing.amountPaidPaise || 0) === 0 && !existing.invoiceId) {
+      const amt = b.amountPaise !== undefined ? Math.max(0, Math.round(Number(b.amountPaise))) : existing.amountPaise
+      const gst = b.gstRatePercent !== undefined ? Math.max(0, Math.min(28, Number(b.gstRatePercent))) : existing.gstRatePercent
+      existing.amountPaise = amt
+      existing.gstRatePercent = gst
+      existing.gstAmountPaise = Math.round(amt * (gst / 100))
+      existing.totalAmountPaise = amt + existing.gstAmountPaise
+      existing.balancePaise = existing.paymentStatus === 'paid' ? 0 : existing.totalAmountPaise
+    }
+
+    await existing.save()
+    const populated = await SaasServiceAgreement.findById(existing._id).populate('hospital', 'name code').lean()
+    return res.json({ success: true, data: { serviceAgreement: populated } })
+  } catch (err) { return next(err) }
+})
+
+router.get('/service-agreements/:id.pdf', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
+    const sa = await SaasServiceAgreement.findById(req.params.id).lean()
     if (!sa) return res.status(404).json({ success: false, message: 'Service agreement not found' })
-    return res.json({ success: true, data: { serviceAgreement: sa } })
+    const hospital = await Hospital.findById(sa.hospital).select('name code').lean()
+    const pdf = createSaasServiceAgreementPdf(sa, hospital)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${sa.serviceAgreementNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
+    return res.send(pdf)
+  } catch (err) { return next(err) }
+})
+
+router.post('/service-agreements/:id/generate-invoice', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
+    const sa = await SaasServiceAgreement.findById(req.params.id)
+    if (!sa) return res.status(404).json({ success: false, message: 'Service agreement not found' })
+    if (sa.status === 'cancelled') return res.status(409).json({ success: false, message: 'Cannot invoice a cancelled service agreement' })
+
+    if (sa.invoiceId) {
+      const existingInv = await SaasInvoice.findById(sa.invoiceId).lean()
+      if (existingInv && existingInv.status !== 'void') {
+        return res.json({ success: true, reused: true, data: { invoice: existingInv } })
+      }
+    }
+
+    const [hospital, sub] = await Promise.all([
+      Hospital.findById(sa.hospital).lean(),
+      HospitalSubscription.findOne({ hospital: sa.hospital }).lean(),
+    ])
+    const now = new Date()
+    const fy = (now.getMonth() + 1) >= 4 ? `${now.getFullYear()}-${now.getFullYear() + 1}` : `${now.getFullYear() - 1}-${now.getFullYear()}`
+    const seq = await nextCounter(`digisky-inv-${fy}`)
+    const invoiceNumber = `DIGI/${fy}/${String(seq).padStart(5, '0')}`
+    const totalPaise = Number(sa.totalAmountPaise || sa.amountPaise || 0)
+    const paidPaise = Math.min(totalPaise, Number(sa.amountPaidPaise || 0))
+    const balancePaise = Math.max(0, totalPaise - paidPaise)
+
+    const inv = await SaasInvoice.create({
+      invoiceNumber,
+      hospital: sa.hospital,
+      subscription: sub?._id || null,
+      serviceAgreement: sa._id,
+      revenueCategory: 'amc_service',
+      financialYear: fy,
+      periodStart: sa.startDate,
+      periodEnd: sa.endDate,
+      lineItems: [{
+        description: `${sa.title} (${sa.serviceAgreementNumber})`,
+        hsnSac: '998314',
+        quantity: 1,
+        unitPaise: sa.amountPaise,
+        amountPaise: sa.amountPaise,
+      }],
+      subtotalPaise: sa.amountPaise,
+      discountPaise: 0,
+      taxablePaise: sa.amountPaise,
+      gstRatePercent: sa.gstRatePercent || 0,
+      totalTaxPaise: sa.gstAmountPaise || 0,
+      totalPaise,
+      amountPaidPaise: paidPaise,
+      balancePaise,
+      status: balancePaise === 0 ? 'paid' : (paidPaise > 0 ? 'partially_paid' : 'issued'),
+      paidAt: balancePaise === 0 ? now : null,
+      dueDate: sa.endDate,
+      sellerSnapshot: getSellerIdentity(),
+      buyerSnapshot: {
+        hospitalName: hospital?.name || '',
+        hospitalCode: hospital?.code || '',
+        address: hospital?.address || '',
+        email: hospital?.email || '',
+        phone: hospital?.phone || '',
+      },
+    })
+    sa.invoiceId = inv._id
+    await sa.save()
+    return res.status(201).json({ success: true, data: { invoice: inv } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/service-agreements/:id/record-payment', requireRoles('super_admin'), async (req, res, next) => {
+  const session = await mongoose.startSession()
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
+    const b = req.body || {}
+    const amountPaise = Math.round(Number(b.amountPaise || 0))
+    const paymentMethod = String(b.paymentMethod || 'neft').toLowerCase()
+    const referenceNumber = String(b.referenceNumber || '').trim()
+    if (amountPaise <= 0) return res.status(400).json({ success: false, message: 'Positive amountPaise is required' })
+    if (!['cash', 'bank_transfer', 'neft', 'rtgs', 'imps', 'upi', 'cheque'].includes(paymentMethod)) {
+      return res.status(400).json({ success: false, message: 'Invalid offline payment method' })
+    }
+    if (!referenceNumber) return res.status(400).json({ success: false, message: 'Payment referenceNumber is required' })
+
+    let resultPayment = null
+    let resultSa = null
+    await session.withTransaction(async () => {
+      const sa = await SaasServiceAgreement.findById(req.params.id).session(session)
+      if (!sa) throw Object.assign(new Error('Service agreement not found'), { status: 404 })
+      if (sa.status === 'cancelled') throw Object.assign(new Error('Cannot record payment for a cancelled service agreement'), { status: 409 })
+      const totalPaise = Number(sa.totalAmountPaise || sa.amountPaise || 0)
+      const currentBal = sa.balancePaise !== null && sa.balancePaise !== undefined
+        ? Number(sa.balancePaise)
+        : (sa.paymentStatus === 'paid' ? 0 : Math.max(0, totalPaise - Number(sa.amountPaidPaise || 0)))
+      if (amountPaise > currentBal) {
+        throw Object.assign(new Error(`Payment exceeds remaining service balance (${currentBal} paise)`), { status: 400 })
+      }
+      const verifyNow = b.verifyImmediately === true
+      const sub = await HospitalSubscription.findOne({ hospital: sa.hospital }).session(session)
+      const created = await SaasPayment.create([{
+        saasPaymentId: await nextIdentifier('SPAY'),
+        hospital: sa.hospital,
+        subscription: sub?._id || null,
+        serviceAgreement: sa._id,
+        saasInvoice: sa.invoiceId || null,
+        paymentKind: 'amc_service',
+        revenueCategory: 'amc_service',
+        amountPaise,
+        currency: 'INR',
+        status: verifyNow ? 'captured' : 'pending',
+        gatewayMode: 'offline',
+        paymentMethod,
+        description: `${sa.serviceAgreementNumber} (${paymentMethod.toUpperCase()})`,
+        capturedAt: verifyNow ? new Date() : null,
+        offlineDetails: {
+          referenceNumber,
+          paymentDate: b.paymentDate ? new Date(b.paymentDate) : new Date(),
+          evidenceNote: String(b.evidenceNote || '').slice(0, 500),
+          recordedBy: req.user._id,
+          verifiedBy: verifyNow ? req.user._id : null,
+          verifiedAt: verifyNow ? new Date() : null,
+          verificationStatus: verifyNow ? 'verified' : 'pending',
+        },
+        timeline: [{ status: verifyNow ? 'captured' : 'pending', source: 'super_admin_service_offline', note: referenceNumber }],
+      }], { session })
+      resultPayment = created[0]
+      if (verifyNow) {
+        await reconcileServiceAgreementPayments(sa, session)
+      }
+      resultSa = sa
+    })
+    return res.status(201).json({ success: true, data: { payment: resultPayment, serviceAgreement: resultSa } })
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate offline payment referenceNumber' })
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  } finally {
+    await session.endSession()
+  }
+})
+
+router.post('/service-agreements/:id/payments/:paymentId/verify', requireRoles('super_admin'), async (req, res, next) => {
+  const session = await mongoose.startSession()
+  try {
+    const action = req.body?.action === 'reject' ? 'reject' : 'verify'
+    let updatedPayment = null
+    let updatedSa = null
+    await session.withTransaction(async () => {
+      const sa = await SaasServiceAgreement.findById(req.params.id).session(session)
+      const sp = await SaasPayment.findOne({ _id: req.params.paymentId, serviceAgreement: req.params.id }).session(session)
+      if (!sa || !sp) throw Object.assign(new Error('Service agreement or payment not found'), { status: 404 })
+      if (sp.offlineDetails?.verificationStatus !== 'pending') {
+        throw Object.assign(new Error('Payment is not pending verification'), { status: 409 })
+      }
+      if (action === 'reject') {
+        sp.status = 'failed'
+        sp.offlineDetails.verificationStatus = 'rejected'
+        sp.offlineDetails.rejectionReason = String(req.body?.reason || 'Rejected by verifier').slice(0, 300)
+        sp.offlineDetails.verifiedBy = req.user._id
+        sp.offlineDetails.verifiedAt = new Date()
+        await sp.save({ session })
+      } else {
+        const totalPaise = Number(sa.totalAmountPaise || sa.amountPaise || 0)
+        const currentBal = sa.balancePaise !== null && sa.balancePaise !== undefined
+          ? Number(sa.balancePaise)
+          : (sa.paymentStatus === 'paid' ? 0 : Math.max(0, totalPaise - Number(sa.amountPaidPaise || 0)))
+        if (sp.amountPaise > currentBal) {
+          throw Object.assign(new Error('Payment exceeds remaining service agreement balance'), { status: 400 })
+        }
+        sp.status = 'captured'
+        sp.capturedAt = new Date()
+        sp.offlineDetails.verificationStatus = 'verified'
+        sp.offlineDetails.verifiedBy = req.user._id
+        sp.offlineDetails.verifiedAt = new Date()
+        await sp.save({ session })
+        await reconcileServiceAgreementPayments(sa, session)
+      }
+      updatedPayment = sp
+      updatedSa = sa
+    })
+    return res.json({ success: true, data: { payment: updatedPayment, serviceAgreement: updatedSa } })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  } finally {
+    await session.endSession()
+  }
+})
+
+router.post('/service-agreements/:id/renew', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
+    const oldSa = await SaasServiceAgreement.findById(req.params.id)
+    if (!oldSa) return res.status(404).json({ success: false, message: 'Service agreement not found' })
+    if (oldSa.status === 'cancelled') return res.status(409).json({ success: false, message: 'Cancelled service agreement cannot be renewed' })
+
+    const b = req.body || {}
+    const startDate = b.startDate ? new Date(b.startDate) : new Date(oldSa.endDate)
+    const defaultEnd = new Date(startDate)
+    if (oldSa.renewalFrequency === 'monthly') defaultEnd.setMonth(defaultEnd.getMonth() + 1)
+    else defaultEnd.setFullYear(defaultEnd.getFullYear() + 1)
+    const endDate = b.endDate ? new Date(b.endDate) : defaultEnd
+
+    const existingRenewal = await SaasServiceAgreement.findOne({ renewedFrom: oldSa._id, status: { $ne: 'cancelled' } }).lean()
+    if (existingRenewal) {
+      return res.status(409).json({ success: false, message: `A renewal (${existingRenewal.serviceAgreementNumber}) already exists for this agreement.` })
+    }
+
+    const amountPaise = b.amountPaise !== undefined ? Math.max(0, Math.round(Number(b.amountPaise))) : oldSa.amountPaise
+    const gstRatePercent = b.gstRatePercent !== undefined ? Math.max(0, Math.min(28, Number(b.gstRatePercent))) : oldSa.gstRatePercent
+    const gstAmountPaise = Math.round(amountPaise * (gstRatePercent / 100))
+    const totalAmountPaise = amountPaise + gstAmountPaise
+
+    const renewed = await SaasServiceAgreement.create({
+      serviceAgreementNumber: await nextIdentifier('AMC'),
+      hospital: oldSa.hospital,
+      parentAgreement: oldSa.parentAgreement || null,
+      renewedFrom: oldSa._id,
+      serviceType: oldSa.serviceType,
+      title: String(b.title || `${oldSa.title} (Renewal)`).trim().slice(0, 140),
+      startDate,
+      endDate,
+      nextRenewalDate: oldSa.renewalFrequency === 'one_time' ? null : endDate,
+      renewalFrequency: oldSa.renewalFrequency,
+      amountPaise,
+      gstRatePercent,
+      gstAmountPaise,
+      totalAmountPaise,
+      amountPaidPaise: 0,
+      balancePaise: totalAmountPaise,
+      renewalTerms: oldSa.renewalTerms || '',
+      paymentStatus: 'pending',
+      status: 'active',
+      includedServices: oldSa.includedServices || [],
+      contractReference: oldSa.contractReference || '',
+      createdBy: req.user._id,
+    })
+
+    await SaasLifecycleEvent.create({
+      hospital: oldSa.hospital,
+      eventType: 'saas.service_agreement.renewed',
+      actorRole: req.user.role,
+      actor: req.user._id,
+      source: 'super_admin_api',
+      summary: `Renewed ${oldSa.serviceAgreementNumber} as ${renewed.serviceAgreementNumber}`,
+    })
+    const populated = await SaasServiceAgreement.findById(renewed._id).populate('hospital', 'name code').lean()
+    return res.status(201).json({ success: true, data: { serviceAgreement: populated } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/service-agreements/:id/cancel', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
+    const reason = String(req.body?.reason || '').trim()
+    if (reason.length < 5) return res.status(400).json({ success: false, message: 'Cancellation reason (min 5 characters) is required' })
+    const sa = await SaasServiceAgreement.findById(req.params.id)
+    if (!sa) return res.status(404).json({ success: false, message: 'Service agreement not found' })
+    if (sa.status === 'cancelled') return res.status(409).json({ success: false, message: 'Service agreement is already cancelled' })
+
+    sa.status = 'cancelled'
+    sa.cancelledAt = new Date()
+    sa.cancelledBy = req.user._id
+    sa.cancellationReason = reason.slice(0, 400)
+    await sa.save()
+
+    await SaasLifecycleEvent.create({
+      hospital: sa.hospital,
+      eventType: 'saas.service_agreement.cancelled',
+      actorRole: req.user.role,
+      actor: req.user._id,
+      source: 'super_admin_api',
+      summary: `Cancelled ${sa.serviceAgreementNumber}: ${sa.cancellationReason}`,
+    })
+    await recordAudit(req, { action: 'saas.service_agreement.cancel', hospital: sa.hospital, resource: 'SaasServiceAgreement', resourceId: String(sa._id) })
+    const populated = await SaasServiceAgreement.findById(sa._id).populate('hospital', 'name code').lean()
+    return res.json({ success: true, data: { serviceAgreement: populated } })
   } catch (err) { return next(err) }
 })
 
@@ -2290,6 +2647,149 @@ router.get('/my-subscription/payments/:paymentId/receipt.pdf', requireRoles('hos
     const pdf = createSaasPaymentReceiptPdf(sp, hospital, agr)
     res.setHeader('Content-Type', 'application/pdf')
     res.setHeader('Content-Disposition', `attachment; filename="${sp.saasPaymentId.replace(/[^A-Za-z0-9-]/g, '_')}_receipt.pdf"`)
+    return res.send(pdf)
+  } catch (err) { return next(err) }
+})
+
+router.post('/my-subscription/service-agreements/:id/pay', requireRoles('hospital_admin'), async (req, res, next) => {
+  try {
+    const hospitalId = req.user.hospital
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
+    }
+    const sa = await SaasServiceAgreement.findOne({ _id: req.params.id, hospital: hospitalId })
+    if (!sa) return res.status(404).json({ success: false, message: 'Service agreement not found' })
+    if (sa.status === 'cancelled') {
+      return res.status(409).json({ success: false, message: 'Cancelled service agreement is not payable' })
+    }
+    const totalPaise = Number(sa.totalAmountPaise || sa.amountPaise || 0)
+    const balancePaise = sa.balancePaise !== null && sa.balancePaise !== undefined
+      ? Number(sa.balancePaise)
+      : (sa.paymentStatus === 'paid' ? 0 : Math.max(0, totalPaise - Number(sa.amountPaidPaise || 0)))
+    if (balancePaise <= 0) {
+      return res.status(400).json({ success: false, message: 'Service agreement has no outstanding balance' })
+    }
+    const requested = req.body?.amountPaise ? Math.round(Number(req.body.amountPaise)) : balancePaise
+    if (!Number.isSafeInteger(requested) || requested <= 0 || requested > balancePaise) {
+      return res.status(400).json({ success: false, message: `Payment must be between 1 and ${balancePaise} paise` })
+    }
+
+    const sub = await HospitalSubscription.findOne({ hospital: hospitalId })
+    const creds = resolveDigiskyCredentials(sub?.gatewayMode === 'live' ? 'live' : 'test')
+    const canSimulate = !creds.configured && creds.mode === 'test' && isSaasSimulationAllowed()
+    if (!creds.configured && !canSimulate) {
+      return res.status(503).json({ success: false, message: `${creds.reason || 'DIGISKY payment gateway is not configured'} (simulated checkout is disabled in deployed environments)` })
+    }
+
+    const existingPending = await SaasPayment.findOne({
+      hospital: hospitalId,
+      serviceAgreement: sa._id,
+      status: 'pending',
+      amountPaise: requested,
+      gatewayMode: creds.mode,
+      gatewayKeyId: creds.keyId || '',
+      gatewayOrderId: canSimulate ? /^order_saas_sim_/ : /^order_/,
+    })
+    if (existingPending) {
+      return res.status(200).json({
+        success: true,
+        reused: true,
+        data: {
+          simulated: canSimulate,
+          saasPaymentId: existingPending.saasPaymentId,
+          orderId: existingPending.gatewayOrderId,
+          keyId: canSimulate ? 'rzp_test_simulated' : creds.keyId,
+          amount: existingPending.amountPaise,
+          currency: 'INR',
+          serviceAgreementNumber: sa.serviceAgreementNumber,
+        },
+      })
+    }
+
+    const sp = await SaasPayment.create({
+      saasPaymentId: await nextIdentifier('SPAY'),
+      hospital: hospitalId,
+      subscription: sub?._id || null,
+      serviceAgreement: sa._id,
+      saasInvoice: sa.invoiceId || null,
+      paymentKind: 'amc_service',
+      revenueCategory: 'amc_service',
+      amountPaise: requested,
+      currency: 'INR',
+      status: 'pending',
+      gatewayMode: creds.mode,
+      gatewayKeyId: creds.keyId || '',
+      description: `${sa.serviceAgreementNumber} — ${sa.title}`,
+      timeline: [{ status: 'pending', source: 'hospital_admin_service_checkout' }],
+    })
+
+    if (canSimulate) {
+      sp.gatewayOrderId = `order_saas_sim_${crypto.randomUUID()}`
+      await sp.save()
+      return res.status(201).json({
+        success: true,
+        data: {
+          simulated: true,
+          saasPaymentId: sp.saasPaymentId,
+          orderId: sp.gatewayOrderId,
+          keyId: 'rzp_test_simulated',
+          amount: sp.amountPaise,
+          currency: 'INR',
+          serviceAgreementNumber: sa.serviceAgreementNumber,
+        },
+      })
+    }
+
+    const linkedInv = sa.invoiceId ? await SaasInvoice.findById(sa.invoiceId).lean() : null
+    const { order, keyId } = await createDigiskyOrder(sp, linkedInv)
+    sp.gatewayOrderId = order.id
+    sp.gatewayKeyId = keyId
+    await sp.save()
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        simulated: false,
+        saasPaymentId: sp.saasPaymentId,
+        orderId: order.id,
+        keyId,
+        amount: sp.amountPaise,
+        currency: 'INR',
+        serviceAgreementNumber: sa.serviceAgreementNumber,
+      },
+    })
+  } catch (err) { return next(err) }
+})
+
+router.post('/my-subscription/service-agreements/:id/renew-request', requireRoles('hospital_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
+    const sa = await SaasServiceAgreement.findOne({ _id: req.params.id, hospital: req.user.hospital })
+    if (!sa) return res.status(404).json({ success: false, message: 'Service agreement not found' })
+    await SaasLifecycleEvent.create({
+      hospital: req.user.hospital,
+      eventType: 'saas.service_agreement.renewal_requested',
+      actorRole: req.user.role,
+      actor: req.user._id,
+      source: 'hospital_admin_api',
+      summary: `Hospital requested renewal of ${sa.serviceAgreementNumber} (${sa.title})`,
+      metadata: { serviceAgreementId: String(sa._id), note: String(req.body?.note || '').slice(0, 300) },
+    })
+    return res.json({ success: true, data: { requested: true, serviceAgreementNumber: sa.serviceAgreementNumber } })
+  } catch (err) { return next(err) }
+})
+
+router.get('/my-subscription/service-agreements/:id.pdf', requireRoles('hospital_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
+    const [sa, hospital] = await Promise.all([
+      SaasServiceAgreement.findOne({ _id: req.params.id, hospital: req.user.hospital }).lean(),
+      Hospital.findById(req.user.hospital).select('name code').lean(),
+    ])
+    if (!sa) return res.status(404).json({ success: false, message: 'Service agreement not found' })
+    const pdf = createSaasServiceAgreementPdf(sa, hospital)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${sa.serviceAgreementNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
     return res.send(pdf)
   } catch (err) { return next(err) }
 })

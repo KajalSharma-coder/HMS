@@ -420,9 +420,12 @@ async function finalizeSaasPaymentCapture(saasPayment, gatewayPaymentId, method 
         }
       }
 
-      const sub = await HospitalSubscription.findById(updated.subscription).session(session)
+      const sub = updated.subscription ? await HospitalSubscription.findById(updated.subscription).session(session) : null
       if (sub) {
-        if (sub.isPerpetual || sub.licenseType === 'lifetime_perpetual') {
+        if (updated.paymentKind === 'amc_service' || updated.serviceAgreement) {
+          // AMC / hosting service payments are tracked independently and never alter software license validity
+          sub.lastPaymentAt = now
+        } else if (sub.isPerpetual || sub.licenseType === 'lifetime_perpetual') {
           sub.status = 'active'
           sub.isPerpetual = true
           sub.licenseEffectiveAt = sub.licenseEffectiveAt || now
@@ -471,6 +474,10 @@ async function finalizeSaasPaymentCapture(saasPayment, gatewayPaymentId, method 
           }
           await reconcileAgreementPayments(agr, session)
         }
+      }
+
+      if (updated.serviceAgreement) {
+        await reconcileServiceAgreementPayments(updated.serviceAgreement, session)
       }
 
       await SaasLifecycleEvent.create([{
@@ -707,15 +714,56 @@ async function applySaasRefundReconciliation(sp, refundAmountPaise, session = nu
   if (sp.agreement) {
     await reconcileAgreementPayments(sp.agreement, session)
   }
+  if (sp.serviceAgreement) {
+    await reconcileServiceAgreementPayments(sp.serviceAgreement, session)
+  }
   return sp
+}
+
+async function reconcileServiceAgreementPayments(serviceAgreementOrId, session = null) {
+  const sa = typeof serviceAgreementOrId?.save === 'function'
+    ? serviceAgreementOrId
+    : await SaasServiceAgreement.findById(serviceAgreementOrId).session(session)
+  if (!sa) return null
+
+  const totalPaise = Number(sa.totalAmountPaise || sa.amountPaise || 0)
+  const payments = await SaasPayment.find({
+    serviceAgreement: sa._id,
+    status: { $in: ['captured', 'partially_refunded'] },
+  }).session(session).lean()
+
+  const netPaidPaise = payments.reduce(
+    (sum, p) => sum + Math.max(0, Number(p.amountPaise || 0) - Number(p.refundedPaise || 0)),
+    0
+  )
+  sa.amountPaidPaise = Math.min(totalPaise, netPaidPaise)
+  sa.balancePaise = Math.max(0, totalPaise - sa.amountPaidPaise)
+  if (sa.balancePaise === 0) {
+    sa.paymentStatus = 'paid'
+  } else {
+    sa.paymentStatus = sa.endDate && new Date(sa.endDate) < new Date() ? 'overdue' : 'pending'
+  }
+  await sa.save({ session })
+
+  if (sa.invoiceId) {
+    const inv = await SaasInvoice.findById(sa.invoiceId).session(session)
+    if (inv && inv.status !== 'void') {
+      inv.amountPaidPaise = Math.min(inv.totalPaise, sa.amountPaidPaise)
+      inv.balancePaise = Math.max(0, inv.totalPaise - inv.amountPaidPaise)
+      inv.status = inv.balancePaise === 0 ? 'paid' : (inv.amountPaidPaise > 0 ? 'partially_paid' : 'issued')
+      inv.paidAt = inv.status === 'paid' ? (inv.paidAt || new Date()) : null
+      await inv.save({ session })
+    }
+  }
+  return sa
 }
 
 function computeHospitalOutstandingSummary({ invoices = [], agreements = [], serviceAgreements = [] } = {}) {
   const now = new Date()
   const openInvoices = (invoices || []).filter((i) => ['issued', 'partially_paid'].includes(i.status) && Number(i.balancePaise || 0) > 0)
-  // Prevent double-counting when an invoice is linked to a commercial agreement
-  const standaloneOpenInvoices = openInvoices.filter((i) => !i.agreement)
-  const linkedOpenInvoices = openInvoices.filter((i) => Boolean(i.agreement))
+  // Prevent double-counting when an invoice is linked to a commercial or service agreement
+  const standaloneOpenInvoices = openInvoices.filter((i) => !i.agreement && !i.serviceAgreement)
+  const linkedOpenInvoices = openInvoices.filter((i) => Boolean(i.agreement || i.serviceAgreement))
 
   const outstandingInvoicesPaise = standaloneOpenInvoices.reduce((s, i) => s + Number(i.balancePaise || 0), 0)
   const linkedInvoicesPaise = linkedOpenInvoices.reduce((s, i) => s + Number(i.balancePaise || 0), 0)
@@ -743,13 +791,19 @@ function computeHospitalOutstandingSummary({ invoices = [], agreements = [], ser
     }
   }
 
-  const unpaidServices = (serviceAgreements || []).filter(
-    (sa) => sa.status !== 'cancelled' && ['pending', 'overdue'].includes(sa.paymentStatus)
-  )
-  const amcHostingDuesPaise = unpaidServices.reduce(
-    (s, sa) => s + Number(sa.totalAmountPaise || sa.amountPaise || 0),
-    0
-  )
+  const unpaidServices = (serviceAgreements || []).filter((sa) => {
+    if (sa.status === 'cancelled') return false
+    const bal = sa.balancePaise !== null && sa.balancePaise !== undefined
+      ? Number(sa.balancePaise)
+      : (sa.paymentStatus === 'paid' ? 0 : Number(sa.totalAmountPaise || sa.amountPaise || 0))
+    return bal > 0
+  })
+  const amcHostingDuesPaise = unpaidServices.reduce((s, sa) => {
+    const bal = sa.balancePaise !== null && sa.balancePaise !== undefined
+      ? Number(sa.balancePaise)
+      : Number(sa.totalAmountPaise || sa.amountPaise || 0)
+    return s + Math.max(0, bal)
+  }, 0)
 
   const scheduledInstallmentsRemainingPaise = upcomingInstallmentsPaise + overdueInstallmentsPaise
   const unscheduledReceivablePaise = Math.max(0, agreementReceivablePaise - scheduledInstallmentsRemainingPaise)
@@ -823,6 +877,36 @@ function createSaasPaymentReceiptPdf(payment, hospital, agreement = null) {
   return createTextPdf(`${seller.legalName || 'DIGISKY'} — Careflow HMS Payment Receipt`, lines)
 }
 
+function createSaasServiceAgreementPdf(sa, hospital) {
+  const seller = getSellerIdentity()
+  const totalPaise = Number(sa.totalAmountPaise || sa.amountPaise || 0)
+  const paidPaise = Number(sa.amountPaidPaise || 0)
+  const balancePaise = sa.balancePaise !== null && sa.balancePaise !== undefined
+    ? Number(sa.balancePaise)
+    : (sa.paymentStatus === 'paid' ? 0 : Math.max(0, totalPaise - paidPaise))
+  const lines = [
+    `Service Agreement Number: ${sa.serviceAgreementNumber}`,
+    `Title: ${sa.title}`,
+    `Service Type: ${String(sa.serviceType || '').replace(/_/g, ' ').toUpperCase()} | Frequency: ${String(sa.renewalFrequency || '').toUpperCase()}`,
+    `Status: ${String(sa.status || '').toUpperCase()} | Payment Status: ${String(sa.paymentStatus || '').toUpperCase()}`,
+    `Seller: ${seller.legalName || 'DIGISKY'} (${seller.tradeName || 'Careflow HMS'})`,
+    ...(seller.gstin ? [`Seller GSTIN: ${seller.gstin}`] : []),
+    `Hospital: ${hospital?.name || 'Hospital'} (${hospital?.code || ''})`,
+    `Validity Period: ${formatInDate(sa.startDate)} to ${formatInDate(sa.endDate)}`,
+    ...(sa.nextRenewalDate ? [`Next Renewal Date: ${formatInDate(sa.nextRenewalDate)}`] : []),
+    '--- Financial Summary ---',
+    `Base Service Amount: ${formatInr(sa.amountPaise)}`,
+    `GST (${sa.gstRatePercent || 0}%): ${formatInr(sa.gstAmountPaise)}`,
+    `Total Payable: ${formatInr(totalPaise)}`,
+    `Verified Paid Amount: ${formatInr(paidPaise)}`,
+    `Outstanding Balance: ${formatInr(balancePaise)}`,
+    ...(sa.renewalTerms ? [`Renewal Terms: ${sa.renewalTerms}`] : []),
+    ...(sa.cancellationReason ? [`Cancellation Reason: ${sa.cancellationReason}`] : []),
+    'Note: AMC and hosting agreements are billed and tracked independently from software usage licenses.',
+  ]
+  return createTextPdf(`${seller.legalName || 'DIGISKY'} — Careflow HMS Service Agreement`, lines)
+}
+
 module.exports = {
   maskKey,
   isDigiskyLiveAllowed,
@@ -839,10 +923,12 @@ module.exports = {
   cancelDigiskyRazorpaySubscription,
   finalizeSaasPaymentCapture,
   reconcileAgreementPayments,
+  reconcileServiceAgreementPayments,
   applySaasRefundReconciliation,
   computeHospitalOutstandingSummary,
   getHospitalEntitlement,
   createSaasInvoicePdf,
   createSaasAgreementPdf,
+  createSaasServiceAgreementPdf,
   createSaasPaymentReceiptPdf,
 }

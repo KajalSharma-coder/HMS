@@ -1257,3 +1257,168 @@ test('9. Phase 43D.7: simulation disabled on deployed staging/prod, authoritativ
     else process.env.DIGISKY_RAZORPAY_TEST_KEY_SECRET = prevSecret
   }
 })
+
+test('10. Phase 43D.8: AMC & Hosting full lifecycle, duplicate prevention, invoice/revenue isolation, renewal, cancel & tenant isolation', async () => {
+  const suffix = `${Date.now().toString().slice(-6)}43d8`
+  const qRes = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: {
+      hospitalName: `AMC Lifecycle Hospital ${suffix}`,
+      contactName: 'AMC Director',
+      email: `amc.${suffix}@43d.test`,
+      phone: '+919876508888',
+      licensingModel: 'lifetime_perpetual',
+      softwareAmountPaise: 3000000,
+      gstRatePercent: 18,
+      advanceRequiredPaise: 3540000,
+    },
+  })
+  const quoId = qRes.body.data.quotation._id
+  await apiReq('POST', `/api/v1/saas/quotations/${quoId}/send`, { token: superToken, body: {} })
+  await apiReq('POST', `/api/v1/saas/quotations/${quoId}/accept`, { token: superToken, body: {} })
+  const conv = await apiReq('POST', `/api/v1/saas/quotations/${quoId}/convert`, {
+    token: superToken,
+    body: {
+      mode: 'create_new',
+      hospitalName: `AMC Lifecycle Hospital ${suffix}`,
+      hospitalEmail: `amc.${suffix}@43d.test`,
+      adminName: 'AMC Director',
+      adminEmail: `adm.amc.${suffix}@43d.test`,
+      adminPassword: 'StrongPassword#123',
+    },
+  })
+  const hospId = conv.body.data.hospital._id
+  const agrId = conv.body.data.agreement._id
+  createdHospitalIds.push(hospId)
+  await apiReq('POST', `/api/v1/saas/agreements/${agrId}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 3540000, paymentMethod: 'neft', referenceNumber: `AMC-LIC-${suffix}`, verifyImmediately: true },
+  })
+  await apiReq('POST', `/api/v1/saas/agreements/${agrId}/activate-license`, { token: superToken, body: {} })
+
+  const startDate = '2026-12-23'
+  const endDate = '2027-12-23'
+  const createAmc = await apiReq('POST', '/api/v1/saas/service-agreements', {
+    token: superToken,
+    body: {
+      hospitalId: hospId,
+      serviceType: 'amc',
+      title: 'Annual Maintenance & Support',
+      startDate,
+      endDate,
+      renewalFrequency: 'yearly',
+      amountPaise: 2400000,
+      gstRatePercent: 18,
+    },
+  })
+  assert.equal(createAmc.status, 201)
+  const sa = createAmc.body.data.serviceAgreement
+  assert.equal(sa.totalAmountPaise, 2832000)
+  assert.equal(sa.balancePaise, 2832000)
+
+  // Duplicate submission must be rejected (409)
+  const dupAmc = await apiReq('POST', '/api/v1/saas/service-agreements', {
+    token: superToken,
+    body: { hospitalId: hospId, serviceType: 'amc', startDate, endDate, amountPaise: 2400000, gstRatePercent: 18 },
+  })
+  assert.equal(dupAmc.status, 409)
+
+  // Visible in Super Admin overview
+  const ovRes = await apiReq('GET', '/api/v1/saas/overview', { token: superToken })
+  assert.ok(ovRes.body.data.serviceAgreements.some((row) => String(row._id) === String(sa._id)))
+
+  // Edit & PDF download
+  const editAmc = await apiReq('PATCH', `/api/v1/saas/service-agreements/${sa._id}`, {
+    token: superToken,
+    body: { renewalTerms: 'Includes 24x7 priority support' },
+  })
+  assert.equal(editAmc.status, 200)
+  const pdfSuper = await apiReq('GET', `/api/v1/saas/service-agreements/${sa._id}.pdf`, { token: superToken })
+  assert.equal(pdfSuper.status, 200)
+  assert.match(pdfSuper.headers.get('content-type') || '', /application\/pdf/)
+
+  // Idempotent invoice generation
+  const inv1 = await apiReq('POST', `/api/v1/saas/service-agreements/${sa._id}/generate-invoice`, { token: superToken, body: {} })
+  assert.equal(inv1.status, 201)
+  assert.equal(inv1.body.data.invoice.revenueCategory, 'amc_service')
+  const inv2 = await apiReq('POST', `/api/v1/saas/service-agreements/${sa._id}/generate-invoice`, { token: superToken, body: {} })
+  assert.equal(inv2.status, 200)
+  assert.equal(inv2.body.reused, true)
+
+  // Hospital Admin view: no double-counting between linked invoice & AMC dues
+  const hospAdmin = await User.findOne({ hospital: hospId, role: 'hospital_admin' })
+  const hospToken = signToken(hospAdmin)
+  const myBefore = await apiReq('GET', '/api/v1/saas/my-subscription', { token: hospToken })
+  assert.equal(myBefore.body.data.outstandingSummary.amcHostingDuesPaise, 2832000)
+  assert.equal(myBefore.body.data.outstandingSummary.outstandingInvoicesPaise, 0)
+  assert.equal(myBefore.body.data.outstandingSummary.totalOutstandingPaise, 2832000)
+
+  // Partial offline payment (₹10,000) pending -> verify -> balance drops to ₹18,320
+  const offPay = await apiReq('POST', `/api/v1/saas/service-agreements/${sa._id}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 1000000, paymentMethod: 'neft', referenceNumber: `AMC-OFF-${suffix}`, verifyImmediately: false },
+  })
+  assert.equal(offPay.status, 201)
+  const verOff = await apiReq('POST', `/api/v1/saas/service-agreements/${sa._id}/payments/${offPay.body.data.payment._id}/verify`, {
+    token: superToken,
+    body: { action: 'verify' },
+  })
+  assert.equal(verOff.status, 200)
+  assert.equal(verOff.body.data.serviceAgreement.balancePaise, 1832000)
+
+  // Hospital Admin pays remaining ₹18,320 online (simulated in test env)
+  const payRem = await apiReq('POST', `/api/v1/saas/my-subscription/service-agreements/${sa._id}/pay`, {
+    token: hospToken,
+    body: {},
+  })
+  assert.equal(payRem.status, 201)
+  assert.equal(payRem.body.data.amount, 1832000)
+  await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+    token: hospToken,
+    body: { simulatedSaasPaymentId: payRem.body.data.saasPaymentId },
+  })
+
+  const myAfter = await apiReq('GET', '/api/v1/saas/my-subscription', { token: hospToken })
+  assert.equal(myAfter.body.data.outstandingSummary.totalOutstandingPaise, 0)
+  assert.equal(myAfter.body.data.serviceAgreements[0].paymentStatus, 'paid')
+
+  // Hospital Admin PDF & renewal request
+  const pdfHosp = await apiReq('GET', `/api/v1/saas/my-subscription/service-agreements/${sa._id}.pdf`, { token: hospToken })
+  assert.equal(pdfHosp.status, 200)
+  const reqRen = await apiReq('POST', `/api/v1/saas/my-subscription/service-agreements/${sa._id}/renew-request`, {
+    token: hospToken,
+    body: { note: 'Please renew for 2027-2028' },
+  })
+  assert.equal(reqRen.status, 200)
+
+  // Super Admin renew & duplicate renewal guard
+  const ren1 = await apiReq('POST', `/api/v1/saas/service-agreements/${sa._id}/renew`, { token: superToken, body: {} })
+  assert.equal(ren1.status, 201)
+  const ren2 = await apiReq('POST', `/api/v1/saas/service-agreements/${sa._id}/renew`, { token: superToken, body: {} })
+  assert.equal(ren2.status, 409)
+
+  // Cancel renewed AMC -> perpetual software license remains active
+  const badCancel = await apiReq('POST', `/api/v1/saas/service-agreements/${ren1.body.data.serviceAgreement._id}/cancel`, {
+    token: superToken,
+    body: { reason: 'no' },
+  })
+  assert.equal(badCancel.status, 400)
+  const okCancel = await apiReq('POST', `/api/v1/saas/service-agreements/${ren1.body.data.serviceAgreement._id}/cancel`, {
+    token: superToken,
+    body: { reason: 'Hospital opted for self-managed support' },
+  })
+  assert.equal(okCancel.status, 200)
+  const ent = await getHospitalEntitlement(hospId)
+  assert.equal(ent.isPerpetual, true)
+  assert.equal(ent.status, 'active')
+
+  // Cross-tenant isolation
+  const otherAdmin = await User.findOne({ hospital: createdHospitalIds[0], role: 'hospital_admin' })
+  if (otherAdmin && String(otherAdmin.hospital) !== String(hospId)) {
+    const otherToken = signToken(otherAdmin)
+    const crossPay = await apiReq('POST', `/api/v1/saas/my-subscription/service-agreements/${sa._id}/pay`, { token: otherToken, body: {} })
+    assert.equal(crossPay.status, 404)
+    const crossPdf = await apiReq('GET', `/api/v1/saas/my-subscription/service-agreements/${sa._id}.pdf`, { token: otherToken })
+    assert.equal(crossPdf.status, 404)
+  }
+})

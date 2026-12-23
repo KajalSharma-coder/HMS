@@ -179,6 +179,17 @@ export default function SaasBillingPage() {
   const [cancelQuotationReason, setCancelQuotationReason] = useState('')
   const [policyTarget, setPolicyTarget] = useState(null)
   const [policyForm, setPolicyForm] = useState({ allowActivationBeforeFullPayment: true, justification: '', confirmed: false })
+  const [amcSearch, setAmcSearch] = useState('')
+  const [amcHospitalFilter, setAmcHospitalFilter] = useState('all')
+  const [amcServiceTypeFilter, setAmcServiceTypeFilter] = useState('all')
+  const [amcStatusFilter, setAmcStatusFilter] = useState('all')
+  const [amcViewTarget, setAmcViewTarget] = useState(null)
+  const [amcEditTarget, setAmcEditTarget] = useState(null)
+  const [amcEditForm, setAmcEditForm] = useState({ title: '', endDate: '', nextRenewalDate: '', renewalTerms: '', status: 'active', paymentStatus: 'pending' })
+  const [amcPayTarget, setAmcPayTarget] = useState(null)
+  const [amcPayForm, setAmcPayForm] = useState({ amountRupees: '', paymentMethod: 'neft', referenceNumber: '', evidenceNote: '', verifyImmediately: true })
+  const [amcCancelTarget, setAmcCancelTarget] = useState(null)
+  const [amcCancelReason, setAmcCancelReason] = useState('')
   const [convertQuotationTarget, setConvertQuotationTarget] = useState(null)
   const [convertStep, setConvertStep] = useState(1)
   const [convertForm, setConvertForm] = useState({
@@ -309,6 +320,23 @@ export default function SaasBillingPage() {
         String(i.hospital?.name || '').toLowerCase().includes(q)
     )
   }, [overview, searchQuery])
+
+  const filteredServiceAgreements = useMemo(() => {
+    const rows = overview?.serviceAgreements || []
+    const q = amcSearch.trim().toLowerCase()
+    return rows.filter((sa) => {
+      if (amcHospitalFilter !== 'all' && String(sa.hospital?._id || sa.hospital) !== amcHospitalFilter) return false
+      if (amcServiceTypeFilter !== 'all' && sa.serviceType !== amcServiceTypeFilter) return false
+      if (amcStatusFilter !== 'all' && sa.status !== amcStatusFilter) return false
+      if (!q) return true
+      return (
+        String(sa.serviceAgreementNumber || '').toLowerCase().includes(q) ||
+        String(sa.title || '').toLowerCase().includes(q) ||
+        String(sa.hospital?.name || '').toLowerCase().includes(q) ||
+        String(sa.hospital?.code || '').toLowerCase().includes(q)
+      )
+    })
+  }, [overview, amcSearch, amcHospitalFilter, amcServiceTypeFilter, amcStatusFilter])
 
   const handleCreatePlan = async (e) => {
     e.preventDefault()
@@ -706,9 +734,106 @@ export default function SaasBillingPage() {
         amountPaise: Math.round(Number(serviceAgrForm.amountRupees || 0) * 100),
       })
       toast.success('AMC / Service agreement created')
+      setTab('amc')
       await loadAll()
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to create service agreement')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleEditServiceAgreement = async (e) => {
+    e.preventDefault()
+    if (!amcEditTarget) return
+    setSaving(true)
+    try {
+      await api.patch(`/saas/service-agreements/${amcEditTarget._id}`, amcEditForm)
+      toast.success('Service agreement updated')
+      setAmcEditTarget(null)
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update service agreement')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleGenerateServiceInvoice = async (saId) => {
+    setSaving(true)
+    try {
+      const res = await api.post(`/saas/service-agreements/${saId}/generate-invoice`, {})
+      toast.success(res.data?.reused ? `Existing invoice ${res.data?.data?.invoice?.invoiceNumber} linked` : `Invoice ${res.data?.data?.invoice?.invoiceNumber} generated`)
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to generate service invoice')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleRecordServicePayment = async (e) => {
+    e.preventDefault()
+    if (!amcPayTarget) return
+    setSaving(true)
+    try {
+      await api.post(`/saas/service-agreements/${amcPayTarget._id}/record-payment`, {
+        amountPaise: Math.round(Number(amcPayForm.amountRupees || 0) * 100),
+        paymentMethod: amcPayForm.paymentMethod,
+        referenceNumber: amcPayForm.referenceNumber,
+        evidenceNote: amcPayForm.evidenceNote,
+        verifyImmediately: amcPayForm.verifyImmediately,
+      })
+      toast.success('Service agreement payment recorded')
+      setAmcPayTarget(null)
+      setAmcPayForm({ amountRupees: '', paymentMethod: 'neft', referenceNumber: '', evidenceNote: '', verifyImmediately: true })
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to record service payment')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleVerifyServicePayment = async (saId, paymentId, action = 'verify') => {
+    setSaving(true)
+    try {
+      await api.post(`/saas/service-agreements/${saId}/payments/${paymentId}/verify`, { action })
+      toast.success(action === 'reject' ? 'Payment rejected' : 'Service payment verified')
+      setAmcViewTarget(null)
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Verification failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleRenewServiceAgreement = async (saId) => {
+    setSaving(true)
+    try {
+      const res = await api.post(`/saas/service-agreements/${saId}/renew`, {})
+      toast.success(`Renewed as ${res.data?.data?.serviceAgreement?.serviceAgreementNumber || 'new AMC'}`)
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to renew service agreement')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleCancelServiceAgreement = async (e) => {
+    e.preventDefault()
+    if (!amcCancelTarget) return
+    setSaving(true)
+    try {
+      await api.post(`/saas/service-agreements/${amcCancelTarget._id}/cancel`, { reason: amcCancelReason })
+      toast.success('Service agreement cancelled')
+      setAmcCancelTarget(null)
+      setAmcCancelReason('')
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to cancel service agreement')
     } finally {
       setSaving(false)
     }
@@ -810,6 +935,62 @@ export default function SaasBillingPage() {
       rzp.open()
     } catch (err) {
       toast.error(err.response?.data?.message || 'Unable to start agreement payment')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handlePayServiceAgreement = async (serviceAgreementId, amountPaise = null) => {
+    setSaving(true)
+    try {
+      const res = await api.post(`/saas/my-subscription/service-agreements/${serviceAgreementId}/pay`, {
+        ...(amountPaise ? { amountPaise } : {}),
+      })
+      const order = res.data?.data
+      if (order?.simulated) {
+        await api.post('/saas/my-subscription/verify', { simulatedSaasPaymentId: order.saasPaymentId })
+        toast.success(`Payment completed for ${order.serviceAgreementNumber}`)
+        await loadAll()
+        return
+      }
+      if (!window.Razorpay) {
+        const script = document.createElement('script')
+        script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+        document.body.appendChild(script)
+        await new Promise((r, rej) => {
+          script.onload = r
+          script.onerror = rej
+        })
+      }
+      const rzp = new window.Razorpay({
+        key: order.keyId,
+        amount: order.amount,
+        currency: order.currency,
+        name: 'DIGISKY — Careflow HMS',
+        description: `${order.serviceAgreementNumber} — AMC / Hosting`,
+        order_id: order.orderId,
+        handler: async (resp) => {
+          await api.post('/saas/my-subscription/verify', resp)
+          toast.success('DIGISKY service payment verified')
+          await loadAll()
+        },
+      })
+      rzp.open()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Unable to start service payment')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleRequestServiceRenewal = async (serviceAgreementId) => {
+    setSaving(true)
+    try {
+      await api.post(`/saas/my-subscription/service-agreements/${serviceAgreementId}/renew-request`, {})
+      toast.success('Renewal request sent to DIGISKY')
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Unable to submit renewal request')
     } finally {
       setSaving(false)
     }
@@ -1004,6 +1185,9 @@ export default function SaasBillingPage() {
             </button>
             <button type="button" role="tab" aria-selected={tab === 'deals'} className={`saas-tab ${tab === 'deals' ? 'active' : ''}`} onClick={() => setTab('deals')}>
               Deals &amp; Agreements
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'amc'} className={`saas-tab ${tab === 'amc' ? 'active' : ''}`} onClick={() => setTab('amc')}>
+              AMC &amp; Hosting ({overview?.serviceAgreements?.length || 0})
             </button>
             <button type="button" role="tab" aria-selected={tab === 'onboarding'} className={`saas-tab ${tab === 'onboarding' ? 'active' : ''}`} onClick={() => setTab('onboarding')}>
               Onboarding ({overview?.onboardingSessions?.length || 0})
@@ -1789,6 +1973,133 @@ export default function SaasBillingPage() {
             </div>
           )}
 
+          {tab === 'amc' && overview && (
+            <div className="saas-card">
+              <div className="saas-card-header">
+                <div>
+                  <h2>AMC &amp; Hosting Agreements ({filteredServiceAgreements.length})</h2>
+                  <span className="saas-subtext">Annual maintenance, cloud hosting, and support contracts billed separately from software licenses</span>
+                </div>
+                <div className="saas-toolbar">
+                  <div className="saas-search-wrap">
+                    <Search size={14} />
+                    <input
+                      type="search"
+                      className="saas-input saas-search-input"
+                      placeholder="Search AMC ID, hospital, or title..."
+                      value={amcSearch}
+                      onChange={(e) => setAmcSearch(e.target.value)}
+                    />
+                  </div>
+                  <select className="saas-select" style={{ width: 'auto' }} aria-label="Filter AMC by hospital" value={amcHospitalFilter} onChange={(e) => setAmcHospitalFilter(e.target.value)}>
+                    <option value="all">All Hospitals</option>
+                    {hospitals.map((h) => <option key={h._id} value={h._id}>{h.name} ({h.code})</option>)}
+                  </select>
+                  <select className="saas-select" style={{ width: 'auto' }} aria-label="Filter AMC by service type" value={amcServiceTypeFilter} onChange={(e) => setAmcServiceTypeFilter(e.target.value)}>
+                    <option value="all">All Service Types</option>
+                    <option value="amc">Annual Maintenance (AMC)</option>
+                    <option value="cloud_hosting">Cloud Hosting</option>
+                    <option value="database_hosting">Database Hosting</option>
+                    <option value="cloud_storage">Cloud Storage</option>
+                    <option value="backup_service">Backup Service</option>
+                    <option value="technical_support">Technical Support</option>
+                    <option value="software_updates">Software Updates</option>
+                  </select>
+                  <select className="saas-select" style={{ width: 'auto' }} aria-label="Filter AMC by status" value={amcStatusFilter} onChange={(e) => setAmcStatusFilter(e.target.value)}>
+                    <option value="all">All Statuses</option>
+                    <option value="active">Active</option>
+                    <option value="expiring_soon">Expiring Soon</option>
+                    <option value="expired">Expired</option>
+                    <option value="cancelled">Cancelled</option>
+                  </select>
+                </div>
+              </div>
+              <div className="saas-table-wrap">
+                <table className="saas-table">
+                  <thead>
+                    <tr>
+                      <th>Agreement ID</th>
+                      <th>Hospital</th>
+                      <th>Service Type</th>
+                      <th>Frequency</th>
+                      <th>Validity</th>
+                      <th>Base / GST / Total</th>
+                      <th>Paid / Balance</th>
+                      <th>Payment / Status</th>
+                      <th>Next Renewal</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredServiceAgreements.length === 0 ? (
+                      <tr><td colSpan={10} className="saas-empty">No AMC or hosting agreements match your filters.</td></tr>
+                    ) : (
+                      filteredServiceAgreements.map((sa) => {
+                        const totalPaise = Number(sa.totalAmountPaise || sa.amountPaise || 0)
+                        const paidPaise = Number(sa.amountPaidPaise || 0)
+                        const balPaise = sa.balancePaise !== null && sa.balancePaise !== undefined
+                          ? Number(sa.balancePaise)
+                          : (sa.paymentStatus === 'paid' ? 0 : Math.max(0, totalPaise - paidPaise))
+                        return (
+                          <tr key={sa._id}>
+                            <td><strong>{sa.serviceAgreementNumber}</strong><span className="saas-subtext">{sa.title}</span></td>
+                            <td>{sa.hospital?.name || 'Hospital'}<span className="saas-subtext">{sa.hospital?.code}</span></td>
+                            <td style={{ textTransform: 'uppercase' }}>{String(sa.serviceType || '').replace(/_/g, ' ')}</td>
+                            <td style={{ textTransform: 'capitalize' }}>{sa.renewalFrequency}</td>
+                            <td>{formatDate(sa.startDate)} – {formatDate(sa.endDate)}</td>
+                            <td>
+                              {formatInr(sa.amountPaise)} + {formatInr(sa.gstAmountPaise)} ({sa.gstRatePercent || 0}%)
+                              <span className="saas-subtext"><strong>Total: {formatInr(totalPaise)}</strong></span>
+                            </td>
+                            <td>
+                              Paid: {formatInr(paidPaise)}
+                              <span className="saas-subtext"><strong>Bal: {formatInr(balPaise)}</strong></span>
+                            </td>
+                            <td style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              <StatusBadge value={sa.paymentStatus || 'pending'} />
+                              <StatusBadge value={sa.status} />
+                            </td>
+                            <td>{sa.nextRenewalDate ? formatDate(sa.nextRenewalDate) : 'One-Time'}</td>
+                            <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcViewTarget(sa)}>View</button>
+                              <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/service-agreements/${sa._id}.pdf`} target="_blank" rel="noreferrer">PDF</a>
+                              {sa.status !== 'cancelled' && (
+                                <>
+                                  <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => {
+                                    setAmcEditTarget(sa)
+                                    setAmcEditForm({
+                                      title: sa.title || '',
+                                      endDate: sa.endDate ? new Date(sa.endDate).toISOString().slice(0, 10) : '',
+                                      nextRenewalDate: sa.nextRenewalDate ? new Date(sa.nextRenewalDate).toISOString().slice(0, 10) : '',
+                                      renewalTerms: sa.renewalTerms || '',
+                                      status: sa.status || 'active',
+                                      paymentStatus: sa.paymentStatus || 'pending',
+                                    })
+                                  }}>Edit</button>
+                                  {!sa.invoiceId && (
+                                    <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleGenerateServiceInvoice(sa._id)} disabled={saving}>Invoice</button>
+                                  )}
+                                  {balPaise > 0 && (
+                                    <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => {
+                                      setAmcPayTarget(sa)
+                                      setAmcPayForm({ amountRupees: String(Math.round(balPaise / 100)), paymentMethod: 'neft', referenceNumber: '', evidenceNote: '', verifyImmediately: true })
+                                    }}>Record Payment</button>
+                                  )}
+                                  <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleRenewServiceAgreement(sa._id)} disabled={saving}>Renew</button>
+                                  <button type="button" className="saas-btn saas-btn-danger saas-btn-sm" onClick={() => { setAmcCancelTarget(sa); setAmcCancelReason('') }}>Cancel</button>
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {tab === 'onboarding' && overview && (
             <div className="saas-card">
               <div className="saas-card-header">
@@ -2247,19 +2558,47 @@ export default function SaasBillingPage() {
               <div className="saas-table-wrap">
                 <table className="saas-table">
                   <thead>
-                    <tr><th>Reference</th><th>Service Type</th><th>Validity Period</th><th>Total (incl. GST)</th><th>Payment</th><th>Status</th></tr>
+                    <tr><th>Reference</th><th>Service Type</th><th>Validity &amp; Renewal</th><th>Total / Paid / Balance</th><th>Payment</th><th>Status</th><th>Actions</th></tr>
                   </thead>
                   <tbody>
-                    {(myData.serviceAgreements || []).map((sa) => (
-                      <tr key={sa._id}>
-                        <td><strong>{sa.serviceAgreementNumber}</strong><span className="saas-subtext">{sa.title}</span></td>
-                        <td style={{ textTransform: 'uppercase' }}>{sa.serviceType.replace(/_/g, ' ')}</td>
-                        <td>{formatDate(sa.startDate)} – {formatDate(sa.endDate)}</td>
-                        <td>{formatInr(sa.totalAmountPaise || sa.amountPaise)}</td>
-                        <td><StatusBadge value={sa.paymentStatus || 'pending'} /></td>
-                        <td><StatusBadge value={sa.status} /></td>
-                      </tr>
-                    ))}
+                    {(myData.serviceAgreements || []).map((sa) => {
+                      const totalPaise = Number(sa.totalAmountPaise || sa.amountPaise || 0)
+                      const paidPaise = Number(sa.amountPaidPaise || 0)
+                      const balPaise = sa.balancePaise !== null && sa.balancePaise !== undefined
+                        ? Number(sa.balancePaise)
+                        : (sa.paymentStatus === 'paid' ? 0 : Math.max(0, totalPaise - paidPaise))
+                      return (
+                        <tr key={sa._id}>
+                          <td><strong>{sa.serviceAgreementNumber}</strong><span className="saas-subtext">{sa.title}</span></td>
+                          <td style={{ textTransform: 'uppercase' }}>{sa.serviceType.replace(/_/g, ' ')}</td>
+                          <td>
+                            {formatDate(sa.startDate)} – {formatDate(sa.endDate)}
+                            {sa.nextRenewalDate && <span className="saas-subtext">Next Renewal: {formatDate(sa.nextRenewalDate)}</span>}
+                          </td>
+                          <td>
+                            Total: {formatInr(totalPaise)} · Paid: {formatInr(paidPaise)}
+                            <span className="saas-subtext"><strong>Balance: {formatInr(balPaise)}</strong></span>
+                          </td>
+                          <td><StatusBadge value={sa.paymentStatus || 'pending'} /></td>
+                          <td><StatusBadge value={sa.status} /></td>
+                          <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/my-subscription/service-agreements/${sa._id}.pdf`} target="_blank" rel="noreferrer">
+                              <Download size={13} /> PDF
+                            </a>
+                            {sa.status !== 'cancelled' && balPaise > 0 && (
+                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handlePayServiceAgreement(sa._id, balPaise)} disabled={saving}>
+                                Pay {formatInr(balPaise)}
+                              </button>
+                            )}
+                            {sa.status !== 'cancelled' && sa.renewalFrequency !== 'one_time' && (
+                              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleRequestServiceRenewal(sa._id)} disabled={saving}>
+                                Request Renewal
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2848,6 +3187,152 @@ export default function SaasBillingPage() {
               <div className="saas-form-actions">
                 <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setUpgradeModalOpen(false)}>Cancel</button>
                 <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Submitting...' : 'Submit Request'}</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Super Admin: AMC Details & Payment History Modal */}
+      {amcViewTarget && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Service Agreement Details">
+          <div className="saas-modal" style={{ maxWidth: 640 }}>
+            <div className="saas-card-header">
+              <h3>{amcViewTarget.serviceAgreementNumber} — {amcViewTarget.title}</h3>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcViewTarget(null)}><X size={14} /></button>
+            </div>
+            <div className="saas-summary-panel" style={{ marginBottom: 14 }}>
+              <div className="saas-summary-row"><span>Hospital</span><strong>{amcViewTarget.hospital?.name} ({amcViewTarget.hospital?.code})</strong></div>
+              <div className="saas-summary-row"><span>Validity</span><strong>{formatDate(amcViewTarget.startDate)} – {formatDate(amcViewTarget.endDate)}</strong></div>
+              <div className="saas-summary-row"><span>Base / GST ({amcViewTarget.gstRatePercent || 0}%)</span><strong>{formatInr(amcViewTarget.amountPaise)} + {formatInr(amcViewTarget.gstAmountPaise)}</strong></div>
+              <div className="saas-summary-row total"><span>Total / Paid</span><span>{formatInr(amcViewTarget.totalAmountPaise)} / {formatInr(amcViewTarget.amountPaidPaise)}</span></div>
+              {amcViewTarget.renewalTerms && <div className="saas-summary-row"><span>Terms</span><span>{amcViewTarget.renewalTerms}</span></div>}
+              {amcViewTarget.cancellationReason && <div className="saas-summary-row"><span>Cancellation Reason</span><span>{amcViewTarget.cancellationReason}</span></div>}
+            </div>
+            <h4 style={{ marginBottom: 8 }}>Payment History</h4>
+            <div className="saas-table-wrap">
+              <table className="saas-table">
+                <thead><tr><th>ID</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>
+                  {(overview?.payments || []).filter((p) => String(p.serviceAgreement) === String(amcViewTarget._id)).length === 0 ? (
+                    <tr><td colSpan={4} className="saas-empty">No payments recorded yet.</td></tr>
+                  ) : (
+                    (overview?.payments || []).filter((p) => String(p.serviceAgreement) === String(amcViewTarget._id)).map((p) => (
+                      <tr key={p._id}>
+                        <td><strong>{p.saasPaymentId}</strong><span className="saas-subtext">{p.offlineDetails?.referenceNumber || p.gatewayPaymentId || p.gatewayMode}</span></td>
+                        <td>{formatInr(p.amountPaise)}</td>
+                        <td><StatusBadge value={p.offlineDetails?.verificationStatus && p.offlineDetails.verificationStatus !== 'not_applicable' ? p.offlineDetails.verificationStatus : p.status} /></td>
+                        <td>
+                          {p.offlineDetails?.verificationStatus === 'pending' && (
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleVerifyServicePayment(amcViewTarget._id, p._id, 'verify')} disabled={saving}>Verify</button>
+                              <button type="button" className="saas-btn saas-btn-danger saas-btn-sm" onClick={() => handleVerifyServicePayment(amcViewTarget._id, p._id, 'reject')} disabled={saving}>Reject</button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Super Admin: Edit Service Agreement Modal */}
+      {amcEditTarget && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Edit Service Agreement">
+          <form className="saas-modal" onSubmit={handleEditServiceAgreement}>
+            <div className="saas-card-header">
+              <h3>Edit {amcEditTarget.serviceAgreementNumber}</h3>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcEditTarget(null)}><X size={14} /></button>
+            </div>
+            <div className="saas-form-grid">
+              <div className="saas-field full"><label>Title</label><input className="saas-input" required value={amcEditForm.title} onChange={(e) => setAmcEditForm({ ...amcEditForm, title: e.target.value })} /></div>
+              <div className="saas-field"><label>End Date</label><input type="date" className="saas-input" value={amcEditForm.endDate} onChange={(e) => setAmcEditForm({ ...amcEditForm, endDate: e.target.value })} /></div>
+              <div className="saas-field"><label>Next Renewal Date</label><input type="date" className="saas-input" value={amcEditForm.nextRenewalDate} onChange={(e) => setAmcEditForm({ ...amcEditForm, nextRenewalDate: e.target.value })} /></div>
+              <div className="saas-field">
+                <label>Agreement Status</label>
+                <select className="saas-select" value={amcEditForm.status} onChange={(e) => setAmcEditForm({ ...amcEditForm, status: e.target.value })}>
+                  <option value="active">Active</option>
+                  <option value="expiring_soon">Expiring Soon</option>
+                  <option value="expired">Expired</option>
+                </select>
+              </div>
+              <div className="saas-field">
+                <label>Payment Status</label>
+                <select className="saas-select" value={amcEditForm.paymentStatus} onChange={(e) => setAmcEditForm({ ...amcEditForm, paymentStatus: e.target.value })}>
+                  <option value="pending">Pending</option>
+                  <option value="paid">Paid</option>
+                  <option value="overdue">Overdue</option>
+                </select>
+              </div>
+              <div className="saas-field full"><label>Renewal Terms</label><textarea rows={2} className="saas-textarea" value={amcEditForm.renewalTerms} onChange={(e) => setAmcEditForm({ ...amcEditForm, renewalTerms: e.target.value })} /></div>
+              <div className="saas-form-actions">
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setAmcEditTarget(null)}>Cancel</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Changes'}</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Super Admin: Record Service Agreement Offline Payment Modal */}
+      {amcPayTarget && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Record Service Payment">
+          <form className="saas-modal" onSubmit={handleRecordServicePayment}>
+            <div className="saas-card-header">
+              <h3>Record Payment — {amcPayTarget.serviceAgreementNumber}</h3>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcPayTarget(null)}><X size={14} /></button>
+            </div>
+            <div className="saas-form-grid">
+              <div className="saas-field"><label>Amount (INR) *</label><input type="number" min={1} required className="saas-input" value={amcPayForm.amountRupees} onChange={(e) => setAmcPayForm({ ...amcPayForm, amountRupees: e.target.value })} /></div>
+              <div className="saas-field">
+                <label>Payment Mode</label>
+                <select className="saas-select" value={amcPayForm.paymentMethod} onChange={(e) => setAmcPayForm({ ...amcPayForm, paymentMethod: e.target.value })}>
+                  <option value="neft">NEFT</option>
+                  <option value="rtgs">RTGS</option>
+                  <option value="imps">IMPS</option>
+                  <option value="upi">UPI</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                  <option value="cheque">Cheque</option>
+                  <option value="cash">Cash</option>
+                </select>
+              </div>
+              <div className="saas-field full"><label>UTR / Reference Number *</label><input className="saas-input" required value={amcPayForm.referenceNumber} onChange={(e) => setAmcPayForm({ ...amcPayForm, referenceNumber: e.target.value })} /></div>
+              <div className="saas-field full"><label>Note</label><input className="saas-input" value={amcPayForm.evidenceNote} onChange={(e) => setAmcPayForm({ ...amcPayForm, evidenceNote: e.target.value })} /></div>
+              <div className="saas-checkbox-row">
+                <label className="saas-checkbox-label">
+                  <input type="checkbox" checked={amcPayForm.verifyImmediately} onChange={(e) => setAmcPayForm({ ...amcPayForm, verifyImmediately: e.target.checked })} />
+                  <span>Mark Verified Immediately</span>
+                </label>
+              </div>
+              <div className="saas-form-actions">
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setAmcPayTarget(null)}>Cancel</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Recording...' : 'Record Payment'}</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Super Admin: Cancel Service Agreement Modal */}
+      {amcCancelTarget && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Cancel Service Agreement">
+          <form className="saas-modal" onSubmit={handleCancelServiceAgreement}>
+            <div className="saas-card-header">
+              <h3>Cancel {amcCancelTarget.serviceAgreementNumber}</h3>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcCancelTarget(null)}><X size={14} /></button>
+            </div>
+            <div className="saas-form-grid">
+              <div className="saas-field full">
+                <label>Cancellation Reason (min 5 chars) *</label>
+                <textarea rows={3} minLength={5} required className="saas-textarea" value={amcCancelReason} onChange={(e) => setAmcCancelReason(e.target.value)} placeholder="e.g., Duplicate submission or replaced by updated AMC" />
+              </div>
+              <div className="saas-form-actions">
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setAmcCancelTarget(null)}>Keep Agreement</button>
+                <button type="submit" className="saas-btn saas-btn-danger" disabled={saving}>{saving ? 'Cancelling...' : 'Confirm Cancellation'}</button>
               </div>
             </div>
           </form>

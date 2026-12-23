@@ -131,7 +131,7 @@ const hospitalSubscriptionSchema = new Schema({
 const saasInvoiceSchema = new Schema({
   invoiceNumber: { type: String, required: true, unique: true, immutable: true },
   hospital: { type: Schema.Types.ObjectId, ref: 'Hospital', required: true, index: true },
-  subscription: { type: Schema.Types.ObjectId, ref: 'HospitalSubscription', required: true, index: true },
+  subscription: { type: Schema.Types.ObjectId, ref: 'HospitalSubscription', default: null, index: true },
   financialYear: { type: String, required: true },
   currency: { type: String, default: 'INR', immutable: true },
   periodStart: { type: Date, default: null },
@@ -174,6 +174,7 @@ const saasInvoiceSchema = new Schema({
   revenueCategory: { type: String, enum: ['recurring_subscription', 'one_time_license', 'amc_service', 'setup_implementation', 'mixed'], default: 'recurring_subscription', index: true },
   quotation: { type: Schema.Types.ObjectId, ref: 'SaasQuotation', default: null },
   agreement: { type: Schema.Types.ObjectId, ref: 'SaasAgreement', default: null },
+  serviceAgreement: { type: Schema.Types.ObjectId, ref: 'SaasServiceAgreement', default: null, index: true },
   installmentNumber: { type: Number, default: null },
 }, { timestamps: true })
 saasInvoiceSchema.index({ hospital: 1, status: 1, createdAt: -1 })
@@ -202,6 +203,7 @@ const saasPaymentSchema = new Schema({
   },
   quotation: { type: Schema.Types.ObjectId, ref: 'SaasQuotation', default: null },
   agreement: { type: Schema.Types.ObjectId, ref: 'SaasAgreement', default: null },
+  serviceAgreement: { type: Schema.Types.ObjectId, ref: 'SaasServiceAgreement', default: null, index: true },
   installmentIndex: { type: Number, default: null },
   amountPaise: { type: Number, required: true, min: 1 },
   refundedPaise: { type: Number, default: 0, min: 0 },
