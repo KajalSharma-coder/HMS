@@ -72,6 +72,78 @@ function verifyDigiskySubscriptionSignature(subscriptionId, paymentId, signature
   return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied)
 }
 
+function isSaasSimulationAllowed() {
+  if (process.env.NODE_ENV === 'production') return false
+  if (String(process.env.RENDER || '').trim().toLowerCase() === 'true') return false
+  const deployEnv = String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase()
+  if (['staging', 'production', 'prod'].includes(deployEnv)) return false
+  const dbName = String(mongoose.connection?.name || '').trim().toLowerCase()
+  if (['careflow_hms_staging', 'careflow_hms_prod'].includes(dbName) || dbName.startsWith('careflow_hms_restorecheck_')) {
+    return false
+  }
+  const envMode = String(process.env.DIGISKY_RAZORPAY_MODE || 'test').trim().toLowerCase()
+  if (envMode === 'live') return false
+  if (process.env.NODE_ENV === 'test') return true
+  return String(process.env.HMS_ALLOW_TEST_SIMULATION || '').trim().toLowerCase() === 'true'
+}
+
+async function verifyAndFetchDigiskyPayment({
+  orderId,
+  paymentId,
+  signature,
+  mode = 'test',
+  expectedAmountPaise,
+  expectedCurrency = 'INR',
+  expectedKeyId = '',
+}) {
+  const creds = resolveDigiskyCredentials(mode)
+  if (!creds.configured) {
+    return { ok: false, status: 503, message: creds.reason || 'DIGISKY Razorpay credentials not configured' }
+  }
+  if (expectedKeyId && expectedKeyId !== creds.keyId) {
+    return { ok: false, status: 400, message: 'Gateway key mismatch for this payment order' }
+  }
+  if (!verifyDigiskyCheckoutSignature(orderId, paymentId, signature, creds.mode)) {
+    return { ok: false, status: 400, message: 'Invalid SaaS payment signature' }
+  }
+
+  let gwPayment = null
+  try {
+    const resp = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}`,
+      },
+      signal: AbortSignal.timeout(12_000),
+    })
+    gwPayment = await resp.json().catch(() => null)
+    if (!resp.ok || !gwPayment?.id) {
+      return {
+        ok: false,
+        status: 502,
+        message: gwPayment?.error?.description || 'Unable to verify payment with DIGISKY Razorpay gateway',
+      }
+    }
+  } catch {
+    return { ok: false, status: 502, message: 'Unable to reach DIGISKY Razorpay gateway for verification' }
+  }
+
+  if (gwPayment.id !== paymentId || gwPayment.order_id !== orderId) {
+    return { ok: false, status: 400, message: 'Razorpay payment does not match this order' }
+  }
+  if (Number(gwPayment.amount) !== Number(expectedAmountPaise)) {
+    return { ok: false, status: 400, message: 'Razorpay payment amount mismatch' }
+  }
+  if (String(gwPayment.currency || '').toUpperCase() !== String(expectedCurrency || 'INR').toUpperCase()) {
+    return { ok: false, status: 400, message: 'Razorpay payment currency mismatch' }
+  }
+  if (gwPayment.status !== 'captured') {
+    return { ok: false, status: 409, message: `Razorpay payment is not captured (status: ${gwPayment.status})` }
+  }
+
+  return { ok: true, gwPayment }
+}
+
 function calculateInvoiceBreakdown(plan, subscription, { includeSetupFee = false, includeImplementationFee = false, billingCycle = null } = {}) {
   const cycle = billingCycle || subscription?.billingCycle || 'monthly'
   const custom = subscription?.customPricing?.enabled ? subscription.customPricing : null
@@ -754,9 +826,11 @@ function createSaasPaymentReceiptPdf(payment, hospital, agreement = null) {
 module.exports = {
   maskKey,
   isDigiskyLiveAllowed,
+  isSaasSimulationAllowed,
   resolveDigiskyCredentials,
   verifyDigiskyCheckoutSignature,
   verifyDigiskySubscriptionSignature,
+  verifyAndFetchDigiskyPayment,
   calculateInvoiceBreakdown,
   getSellerIdentity,
   createSaasInvoice,

@@ -7,8 +7,9 @@ const Hospital = require('../models/Hospital')
 const User = require('../models/User')
 const { nextIdentifier } = require('../services/sequence')
 const {
+  isSaasSimulationAllowed,
   resolveDigiskyCredentials,
-  verifyDigiskyCheckoutSignature,
+  verifyAndFetchDigiskyPayment,
   createDigiskyOrder,
 } = require('../services/saasBilling')
 const {
@@ -430,9 +431,9 @@ router.post('/onboarding/:sessionId/checkout', publicWriteLimiter, async (req, r
     }
 
     const creds = resolveDigiskyCredentials()
-    const canSimulate = process.env.NODE_ENV !== 'production' && !creds.configured && creds.mode === 'test'
+    const canSimulate = !creds.configured && creds.mode === 'test' && isSaasSimulationAllowed()
     if (!creds.configured && !canSimulate) {
-      return res.status(503).json({ success: false, message: creds.reason || 'DIGISKY payment gateway is not configured' })
+      return res.status(503).json({ success: false, message: `${creds.reason || 'DIGISKY payment gateway is not configured'} (simulated checkout is disabled in deployed environments)` })
     }
 
     // Idempotent reuse of existing pending order for this onboarding session
@@ -536,23 +537,38 @@ router.post('/onboarding/:sessionId/verify-payment', publicWriteLimiter, async (
     let sp = null
     let gwPayId = razorpay_payment_id
 
-    if (simulatedSaasPaymentId && process.env.NODE_ENV !== 'production') {
+    let verifiedMethod = 'razorpay_checkout'
+    if (simulatedSaasPaymentId) {
+      if (!isSaasSimulationAllowed()) {
+        return res.status(403).json({ success: false, message: 'Simulated onboarding checkout is disabled in this environment' })
+      }
       sp = await SaasPayment.findOne({ saasPaymentId: simulatedSaasPaymentId, onboardingSession: session._id })
       if (!sp || !sp.gatewayOrderId?.startsWith('order_onb_sim_')) {
         return res.status(404).json({ success: false, message: 'Simulated onboarding payment not found' })
       }
       gwPayId = `pay_onb_sim_${crypto.randomUUID()}`
+      verifiedMethod = 'simulated_test'
     } else {
       if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
         return res.status(400).json({ success: false, message: 'Missing Razorpay payment verification fields' })
       }
       sp = await SaasPayment.findOne({ gatewayOrderId: razorpay_order_id, onboardingSession: session._id })
       if (!sp) return res.status(404).json({ success: false, message: 'Onboarding payment order not found' })
-      if (!verifyDigiskyCheckoutSignature(sp.gatewayOrderId, razorpay_payment_id, razorpay_signature, sp.gatewayMode)) {
+      const verified = await verifyAndFetchDigiskyPayment({
+        orderId: sp.gatewayOrderId,
+        paymentId: razorpay_payment_id,
+        signature: razorpay_signature,
+        mode: sp.gatewayMode,
+        expectedAmountPaise: sp.amountPaise,
+        expectedCurrency: sp.currency,
+        expectedKeyId: sp.gatewayKeyId,
+      })
+      if (!verified.ok) {
         session.status = 'payment_failed'
         await session.save()
-        return res.status(400).json({ success: false, message: 'Invalid payment signature' })
+        return res.status(verified.status).json({ success: false, message: verified.message })
       }
+      verifiedMethod = verified.gwPayment?.method || 'razorpay_checkout'
     }
 
     // Atomic capture claim
@@ -562,7 +578,7 @@ router.post('/onboarding/:sessionId/verify-payment', publicWriteLimiter, async (
         $set: {
           status: 'captured',
           gatewayPaymentId: gwPayId,
-          paymentMethod: simulatedSaasPaymentId ? 'simulated_test' : 'razorpay_checkout',
+          paymentMethod: verifiedMethod,
           capturedAt: new Date(),
         },
         $push: { timeline: { status: 'captured', source: 'public_onboarding_verify' } },

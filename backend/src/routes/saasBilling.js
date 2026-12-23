@@ -34,9 +34,11 @@ const {
 const {
   maskKey,
   isDigiskyLiveAllowed,
+  isSaasSimulationAllowed,
   resolveDigiskyCredentials,
   verifyDigiskyCheckoutSignature,
   verifyDigiskySubscriptionSignature,
+  verifyAndFetchDigiskyPayment,
   createSaasInvoice,
   createDigiskyOrder,
   createDigiskyRazorpaySubscription,
@@ -1835,9 +1837,9 @@ router.post('/my-subscription/pay', requireRoles('hospital_admin'), async (req, 
     }
 
     const creds = resolveDigiskyCredentials(sub.gatewayMode)
-    const canSimulate = process.env.NODE_ENV !== 'production' && !creds.configured && creds.mode === 'test'
+    const canSimulate = !creds.configured && creds.mode === 'test' && isSaasSimulationAllowed()
     if (!creds.configured && !canSimulate) {
-      return res.status(503).json({ success: false, message: creds.reason || 'DIGISKY payment gateway is not configured' })
+      return res.status(503).json({ success: false, message: `${creds.reason || 'DIGISKY payment gateway is not configured'} (simulated checkout is disabled in deployed environments)` })
     }
 
     // Idempotent reuse of an existing pending order for this invoice & active key (prevents duplicate concurrent renewal orders)
@@ -1986,7 +1988,10 @@ router.post('/my-subscription/verify', requireRoles('hospital_admin'), async (re
     const hospitalId = req.user.hospital
     const { razorpay_order_id, razorpay_subscription_id, razorpay_payment_id, razorpay_signature, simulatedSaasPaymentId } = req.body || {}
 
-    if (simulatedSaasPaymentId && process.env.NODE_ENV !== 'production') {
+    if (simulatedSaasPaymentId) {
+      if (!isSaasSimulationAllowed()) {
+        return res.status(403).json({ success: false, message: 'Simulated SaaS checkout is disabled in this environment' })
+      }
       const sp = await SaasPayment.findOne({ saasPaymentId: simulatedSaasPaymentId, hospital: hospitalId })
       if (!sp || !sp.gatewayOrderId?.startsWith('order_saas_sim_')) return res.status(404).json({ success: false, message: 'Simulated SaaS payment not found' })
       const done = await finalizeSaasPaymentCapture(sp, `pay_saas_sim_${crypto.randomUUID()}`, 'simulated_test', 'simulated_checkout')
@@ -2012,10 +2017,19 @@ router.post('/my-subscription/verify', requireRoles('hospital_admin'), async (re
 
     const sp = await SaasPayment.findOne({ gatewayOrderId: razorpay_order_id, hospital: hospitalId })
     if (!sp) return res.status(404).json({ success: false, message: 'SaaS payment order not found' })
-    if (!verifyDigiskyCheckoutSignature(sp.gatewayOrderId, razorpay_payment_id, razorpay_signature, sp.gatewayMode)) {
-      return res.status(400).json({ success: false, message: 'Invalid SaaS payment signature' })
+    const verified = await verifyAndFetchDigiskyPayment({
+      orderId: sp.gatewayOrderId,
+      paymentId: razorpay_payment_id,
+      signature: razorpay_signature,
+      mode: sp.gatewayMode,
+      expectedAmountPaise: sp.amountPaise,
+      expectedCurrency: sp.currency,
+      expectedKeyId: sp.gatewayKeyId,
+    })
+    if (!verified.ok) {
+      return res.status(verified.status).json({ success: false, message: verified.message })
     }
-    const done = await finalizeSaasPaymentCapture(sp, razorpay_payment_id, 'razorpay_checkout', 'hospital_admin_verify')
+    const done = await finalizeSaasPaymentCapture(sp, razorpay_payment_id, verified.gwPayment?.method || 'razorpay_checkout', 'hospital_admin_verify')
     return res.json({ success: true, data: { payment: done } })
   } catch (err) { return next(err) }
 })
@@ -2149,9 +2163,9 @@ router.post('/my-subscription/agreements/:agreementId/pay', requireRoles('hospit
     }
 
     const creds = resolveDigiskyCredentials(sub?.gatewayMode === 'live' ? 'live' : 'test')
-    const canSimulate = process.env.NODE_ENV !== 'production' && !creds.configured && creds.mode === 'test'
+    const canSimulate = !creds.configured && creds.mode === 'test' && isSaasSimulationAllowed()
     if (!creds.configured && !canSimulate) {
-      return res.status(503).json({ success: false, message: creds.reason || 'DIGISKY payment gateway is not configured' })
+      return res.status(503).json({ success: false, message: `${creds.reason || 'DIGISKY payment gateway is not configured'} (simulated checkout is disabled in deployed environments)` })
     }
 
     const existingPending = await SaasPayment.findOne({

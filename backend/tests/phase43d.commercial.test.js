@@ -1097,3 +1097,163 @@ test('8. Phase 43D.6: advance waterfall allocation on fallback & multi-installme
   assert.equal(finalAgrB.amountPaidPaise, 3540000)
   assert.equal(finalAgrB.status, 'completed')
 })
+
+test('9. Phase 43D.7: simulation disabled on deployed staging/prod, authoritative Razorpay verification, signature/amount/key/status guards', async () => {
+  const crypto = require('node:crypto')
+  const suffix = `${Date.now().toString().slice(-6)}43d7`
+
+  const qRes = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: {
+      hospitalName: `Security Audit Hospital ${suffix}`,
+      contactName: 'Security Admin',
+      email: `sec.${suffix}@43d.test`,
+      phone: '+919876509999',
+      licensingModel: 'lifetime_perpetual',
+      softwareAmountPaise: 3000000,
+      gstRatePercent: 18,
+      advanceRequiredPaise: 500000,
+    },
+  })
+  const quoId = qRes.body.data.quotation._id
+  await apiReq('POST', `/api/v1/saas/quotations/${quoId}/send`, { token: superToken, body: {} })
+  await apiReq('POST', `/api/v1/saas/quotations/${quoId}/accept`, { token: superToken, body: {} })
+  const conv = await apiReq('POST', `/api/v1/saas/quotations/${quoId}/convert`, {
+    token: superToken,
+    body: {
+      mode: 'create_new',
+      hospitalName: `Security Audit Hospital ${suffix}`,
+      hospitalEmail: `sec.${suffix}@43d.test`,
+      adminName: 'Security Admin',
+      adminEmail: `adm.sec.${suffix}@43d.test`,
+      adminPassword: 'StrongPassword#123',
+      allowActivationBeforeFullPayment: true,
+    },
+  })
+  const agrId = conv.body.data.agreement._id
+  const hospId = conv.body.data.hospital._id
+  createdHospitalIds.push(hospId)
+  await apiReq('POST', `/api/v1/saas/agreements/${agrId}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 500000, paymentMethod: 'neft', referenceNumber: `SEC-ADV-${suffix}`, verifyImmediately: true },
+  })
+  await apiReq('POST', `/api/v1/saas/agreements/${agrId}/activate-license`, { token: superToken, body: {} })
+  const hospAdmin = await User.findOne({ hospital: hospId, role: 'hospital_admin' })
+  const hospToken = signToken(hospAdmin)
+
+  // 1. Simulation MUST be blocked when RENDER=true or HMS_DEPLOY_ENV=staging
+  const prevRender = process.env.RENDER
+  const prevDeployEnv = process.env.HMS_DEPLOY_ENV
+  try {
+    process.env.RENDER = 'true'
+    process.env.HMS_DEPLOY_ENV = 'staging'
+    const blockedSim = await apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrId}/pay`, {
+      token: hospToken,
+      body: { installmentNumber: 1 },
+    })
+    assert.equal(blockedSim.status, 503)
+
+    const blockedVerifySim = await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+      token: hospToken,
+      body: { simulatedSaasPaymentId: 'SPAY-FAKE-SIM' },
+    })
+    assert.equal(blockedVerifySim.status, 403)
+  } finally {
+    if (prevRender === undefined) delete process.env.RENDER
+    else process.env.RENDER = prevRender
+    if (prevDeployEnv === undefined) delete process.env.HMS_DEPLOY_ENV
+    else process.env.HMS_DEPLOY_ENV = prevDeployEnv
+  }
+
+  // 2. Authoritative Razorpay verification (mocked Razorpay API + test credentials)
+  const prevKeyId = process.env.DIGISKY_RAZORPAY_TEST_KEY_ID
+  const prevSecret = process.env.DIGISKY_RAZORPAY_TEST_KEY_SECRET
+  const origFetch = global.fetch
+  const testKeyId = 'rzp_test_43d7audit'
+  const testSecret = 'secret_43d7audit'
+  let mockGatewayPayment = { id: 'pay_real_43d7', order_id: 'order_real_43d7', amount: 3040000, currency: 'INR', status: 'captured', method: 'upi' }
+  let mockGatewayStatus = 200
+
+  try {
+    process.env.DIGISKY_RAZORPAY_TEST_KEY_ID = testKeyId
+    process.env.DIGISKY_RAZORPAY_TEST_KEY_SECRET = testSecret
+    global.fetch = async (url, opts) => {
+      if (String(url).startsWith('https://api.razorpay.com/v1/orders')) {
+        return new Response(JSON.stringify({ id: 'order_real_43d7', amount: 3040000, currency: 'INR' }), { status: 200 })
+      }
+      if (String(url).startsWith('https://api.razorpay.com/v1/payments/')) {
+        return new Response(JSON.stringify(mockGatewayPayment), { status: mockGatewayStatus })
+      }
+      return origFetch(url, opts)
+    }
+
+    const orderRes = await apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrId}/pay`, {
+      token: hospToken,
+      body: { installmentNumber: 1 },
+    })
+    assert.equal(orderRes.status, 201)
+    assert.equal(orderRes.body.data.simulated, false)
+    assert.equal(orderRes.body.data.orderId, 'order_real_43d7')
+
+    const validSig = crypto.createHmac('sha256', testSecret).update('order_real_43d7|pay_real_43d7').digest('hex')
+
+    // Invalid signature -> 400
+    const badSig = await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+      token: hospToken,
+      body: { razorpay_order_id: 'order_real_43d7', razorpay_payment_id: 'pay_real_43d7', razorpay_signature: '0'.repeat(64) },
+    })
+    assert.equal(badSig.status, 400)
+
+    // Fake payment ID (Razorpay 404) -> 502
+    mockGatewayStatus = 404
+    mockGatewayPayment = { error: { description: 'Payment not found' } }
+    const fakePay = await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+      token: hospToken,
+      body: { razorpay_order_id: 'order_real_43d7', razorpay_payment_id: 'pay_real_43d7', razorpay_signature: validSig },
+    })
+    assert.equal(fakePay.status, 502)
+
+    // Gateway authorized but NOT captured -> 409
+    mockGatewayStatus = 200
+    mockGatewayPayment = { id: 'pay_real_43d7', order_id: 'order_real_43d7', amount: 3040000, currency: 'INR', status: 'authorized' }
+    const uncaptured = await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+      token: hospToken,
+      body: { razorpay_order_id: 'order_real_43d7', razorpay_payment_id: 'pay_real_43d7', razorpay_signature: validSig },
+    })
+    assert.equal(uncaptured.status, 409)
+
+    // Amount mismatch -> 400
+    mockGatewayPayment = { id: 'pay_real_43d7', order_id: 'order_real_43d7', amount: 1000, currency: 'INR', status: 'captured' }
+    const amtMismatch = await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+      token: hospToken,
+      body: { razorpay_order_id: 'order_real_43d7', razorpay_payment_id: 'pay_real_43d7', razorpay_signature: validSig },
+    })
+    assert.equal(amtMismatch.status, 400)
+
+    // Valid captured Razorpay payment -> 200 & agreement completed
+    mockGatewayPayment = { id: 'pay_real_43d7', order_id: 'order_real_43d7', amount: 3040000, currency: 'INR', status: 'captured', method: 'upi' }
+    const okVerify = await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+      token: hospToken,
+      body: { razorpay_order_id: 'order_real_43d7', razorpay_payment_id: 'pay_real_43d7', razorpay_signature: validSig },
+    })
+    assert.equal(okVerify.status, 200)
+    assert.equal(okVerify.body.data.payment.status, 'captured')
+
+    // Duplicate verification -> idempotent 200 without double-counting
+    const dupVerify = await apiReq('POST', '/api/v1/saas/my-subscription/verify', {
+      token: hospToken,
+      body: { razorpay_order_id: 'order_real_43d7', razorpay_payment_id: 'pay_real_43d7', razorpay_signature: validSig },
+    })
+    assert.equal(dupVerify.status, 200)
+
+    const myFinal = await apiReq('GET', '/api/v1/saas/my-subscription', { token: hospToken })
+    assert.equal(myFinal.body.data.outstandingSummary.totalOutstandingPaise, 0)
+    assert.equal(myFinal.body.data.agreements[0].status, 'completed')
+  } finally {
+    global.fetch = origFetch
+    if (prevKeyId === undefined) delete process.env.DIGISKY_RAZORPAY_TEST_KEY_ID
+    else process.env.DIGISKY_RAZORPAY_TEST_KEY_ID = prevKeyId
+    if (prevSecret === undefined) delete process.env.DIGISKY_RAZORPAY_TEST_KEY_SECRET
+    else process.env.DIGISKY_RAZORPAY_TEST_KEY_SECRET = prevSecret
+  }
+})
