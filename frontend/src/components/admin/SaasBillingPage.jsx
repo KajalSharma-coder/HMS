@@ -903,10 +903,15 @@ export default function SaasBillingPage() {
   )
   const nextPayableInstallment = useMemo(() => {
     for (const agr of payableAgreements) {
-      const inst = (agr.installments || []).find(
-        (i) => i.status !== 'paid' && Math.max(0, Number(i.amountPaise || 0) - Number(i.paidPaise || 0)) > 0
-      )
-      if (inst) return { agreement: agr, installment: inst }
+      for (const inst of (agr.installments || [])) {
+        const remainingPaise = Math.min(
+          Number(agr.balancePaise || 0),
+          Math.max(0, Number(inst.amountPaise || 0) - Number(inst.paidPaise || 0))
+        )
+        if (inst.status !== 'paid' && remainingPaise > 0) {
+          return { agreement: agr, installment: inst, remainingPaise }
+        }
+      }
     }
     return null
   }, [payableAgreements])
@@ -2020,7 +2025,12 @@ export default function SaasBillingPage() {
                 <div className="saas-kpi">
                   <span className="saas-kpi-label">Agreement Receivables</span>
                   <strong className="saas-kpi-value">{formatInr(mySummary.agreementReceivablePaise)}</strong>
-                  <span className="saas-kpi-sub">{payableAgreements.length} active agreement(s) with balance</span>
+                  <span className="saas-kpi-sub">
+                    {payableAgreements.length} active agreement(s)
+                    {mySummary.unscheduledReceivablePaise > 0
+                      ? ` · Unscheduled: ${formatInr(mySummary.unscheduledReceivablePaise)}`
+                      : ''}
+                  </span>
                 </div>
                 <div className="saas-kpi">
                   <span className="saas-kpi-label">Upcoming Installments</span>
@@ -2053,10 +2063,10 @@ export default function SaasBillingPage() {
                 <button
                   type="button"
                   className="saas-btn saas-btn-primary"
-                  onClick={() => handlePayAgreement(nextPayableInstallment.agreement._id, nextPayableInstallment.installment.installmentNumber)}
+                  onClick={() => handlePayAgreement(nextPayableInstallment.agreement._id, nextPayableInstallment.installment.installmentNumber, nextPayableInstallment.remainingPaise)}
                   disabled={saving}
                 >
-                  <CreditCard size={15} /> Pay Installment #{nextPayableInstallment.installment.installmentNumber} ({formatInr(Math.max(0, nextPayableInstallment.installment.amountPaise - (nextPayableInstallment.installment.paidPaise || 0)))})
+                  <CreditCard size={15} /> Pay Installment #{nextPayableInstallment.installment.installmentNumber} ({formatInr(nextPayableInstallment.remainingPaise)})
                 </button>
               )}
               {payableAgreements.length > 0 && (
@@ -2186,12 +2196,16 @@ export default function SaasBillingPage() {
                       <div className="saas-table-wrap" style={{ marginTop: 8 }}>
                         <table className="saas-table">
                           <thead>
-                            <tr><th>Installment</th><th>Due Date</th><th>Amount</th><th>Paid</th><th>Remaining</th><th>Status</th><th>Action</th></tr>
+                            <tr><th>Installment</th><th>Due Date</th><th>Original Amount</th><th>Amount Paid</th><th>Remaining Payable</th><th>Status</th><th>Action</th></tr>
                           </thead>
                           <tbody>
                             {a.installments.map((inst) => {
-                              const rem = Math.max(0, Number(inst.amountPaise || 0) - Number(inst.paidPaise || 0))
-                              const isOverdue = inst.status !== 'paid' && rem > 0 && inst.dueDate && new Date(inst.dueDate) < new Date()
+                              const rem = Math.min(
+                                Number(a.balancePaise || 0),
+                                Math.max(0, Number(inst.amountPaise || 0) - Number(inst.paidPaise || 0))
+                              )
+                              const isPaid = inst.status === 'paid' || rem <= 0
+                              const isOverdue = !isPaid && inst.dueDate && new Date(inst.dueDate) < new Date()
                               return (
                                 <tr key={inst.installmentNumber}>
                                   <td><strong>#{inst.installmentNumber}</strong> {inst.label}</td>
@@ -2199,14 +2213,16 @@ export default function SaasBillingPage() {
                                   <td>{formatInr(inst.amountPaise)}</td>
                                   <td>{formatInr(inst.paidPaise)}</td>
                                   <td><strong>{formatInr(rem)}</strong></td>
-                                  <td><StatusBadge value={isOverdue ? 'overdue' : inst.status} /></td>
+                                  <td><StatusBadge value={isOverdue ? 'overdue' : (isPaid ? 'paid' : inst.status)} /></td>
                                   <td>
-                                    {agrPayable && inst.status !== 'paid' && rem > 0 ? (
-                                      <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handlePayAgreement(a._id, inst.installmentNumber)} disabled={saving}>
-                                        Pay Installment
+                                    {agrPayable && !isPaid ? (
+                                      <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handlePayAgreement(a._id, inst.installmentNumber, rem)} disabled={saving}>
+                                        Pay Installment ({formatInr(rem)})
                                       </button>
                                     ) : (
-                                      <span className="saas-subtext">{inst.paidAt ? `Paid ${formatDate(inst.paidAt)}` : '—'}</span>
+                                      <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" disabled>
+                                        {inst.paidAt ? `Paid ${formatDate(inst.paidAt)}` : 'Paid'}
+                                      </button>
                                     )}
                                   </td>
                                 </tr>

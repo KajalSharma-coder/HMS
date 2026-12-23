@@ -42,6 +42,7 @@ const {
   createDigiskyRazorpaySubscription,
   cancelDigiskyRazorpaySubscription,
   finalizeSaasPaymentCapture,
+  reconcileAgreementPayments,
   applySaasRefundReconciliation,
   computeHospitalOutstandingSummary,
   getHospitalEntitlement,
@@ -1650,18 +1651,7 @@ router.post('/agreements/:id/record-payment', requireRoles('super_admin'), async
 
       resultPayment = payment[0]
       if (verifyNow) {
-        agr.amountPaidPaise += amountPaise
-        agr.balancePaise = Math.max(0, agr.totalContractPaise - agr.amountPaidPaise)
-        if (b.installmentNumber) {
-          const inst = agr.installments.find((i) => i.installmentNumber === Number(b.installmentNumber))
-          if (inst) {
-            inst.paidPaise = Math.min(inst.amountPaise, Number(inst.paidPaise || 0) + amountPaise)
-            inst.status = inst.paidPaise >= inst.amountPaise ? 'paid' : 'partial'
-            if (inst.status === 'paid') inst.paidAt = new Date()
-          }
-        }
-        agr.status = agr.balancePaise === 0 ? 'completed' : 'active'
-        await agr.save({ session })
+        await reconcileAgreementPayments(agr, session)
       }
       resultAgreement = agr
     })
@@ -1709,18 +1699,7 @@ router.post('/agreements/:id/payments/:paymentId/verify', requireRoles('super_ad
         sp.offlineDetails.verifiedAt = new Date()
         await sp.save({ session })
 
-        agr.amountPaidPaise += sp.amountPaise
-        agr.balancePaise = Math.max(0, agr.totalContractPaise - agr.amountPaidPaise)
-        if (sp.installmentIndex) {
-          const inst = agr.installments.find((i) => i.installmentNumber === Number(sp.installmentIndex))
-          if (inst) {
-            inst.paidPaise = Math.min(inst.amountPaise, Number(inst.paidPaise || 0) + sp.amountPaise)
-            inst.status = inst.paidPaise >= inst.amountPaise ? 'paid' : 'partial'
-            if (inst.status === 'paid') inst.paidAt = new Date()
-          }
-        }
-        agr.status = agr.balancePaise === 0 ? 'completed' : 'active'
-        await agr.save({ session })
+        await reconcileAgreementPayments(agr, session)
       }
       updatedPayment = sp
       updatedAgreement = agr
@@ -2148,16 +2127,16 @@ router.post('/my-subscription/agreements/:agreementId/pay', requireRoles('hospit
     if (instNum !== null) {
       const inst = (agr.installments || []).find((i) => Number(i.installmentNumber) === instNum)
       if (!inst) return res.status(404).json({ success: false, message: 'Installment not found on this agreement' })
-      const instRemaining = Math.max(0, Number(inst.amountPaise || 0) - Number(inst.paidPaise || 0))
+      const instRemaining = Math.min(
+        Number(agr.balancePaise || 0),
+        Math.max(0, Number(inst.amountPaise || 0) - Number(inst.paidPaise || 0))
+      )
       if (inst.status === 'paid' || instRemaining <= 0) {
         return res.status(409).json({ success: false, message: `Installment #${instNum} is already paid` })
       }
       const requested = req.body?.amountPaise ? Math.round(Number(req.body.amountPaise)) : instRemaining
       if (!Number.isSafeInteger(requested) || requested <= 0 || requested > instRemaining) {
         return res.status(400).json({ success: false, message: `Installment payment must be between 1 and ${instRemaining} paise` })
-      }
-      if (requested > Number(agr.balancePaise || 0)) {
-        return res.status(400).json({ success: false, message: 'Payment exceeds remaining agreement balance' })
       }
       targetAmountPaise = requested
       linkedInvoiceId = inst.invoiceId || null

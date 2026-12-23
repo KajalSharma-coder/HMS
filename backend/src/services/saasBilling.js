@@ -385,25 +385,19 @@ async function finalizeSaasPaymentCapture(saasPayment, gatewayPaymentId, method 
       if (updated.agreement) {
         const agr = await SaasAgreement.findById(updated.agreement).session(session)
         if (agr) {
-          if (updated.amountPaise > Number(agr.balancePaise || 0)) {
-            throw Object.assign(new Error('Payment exceeds remaining commercial agreement balance'), { status: 409 })
+          const priorBalance = Number(agr.balancePaise || 0)
+          if (updated.amountPaise > priorBalance) {
+            await SaasLifecycleEvent.create([{
+              hospital: updated.hospital,
+              subscription: updated.subscription,
+              eventType: 'saas.payment.overpayment_detected',
+              actorRole: 'system',
+              source,
+              summary: `Captured gateway payment ${updated.saasPaymentId} (${updated.amountPaise} paise) exceeded remaining balance (${priorBalance} paise); flagged for refund reconciliation.`,
+              metadata: { saasPaymentId: updated.saasPaymentId, gatewayPaymentId, excessPaise: updated.amountPaise - priorBalance },
+            }], { session })
           }
-          if (updated.installmentIndex !== null && updated.installmentIndex !== undefined) {
-            const inst = agr.installments.find((i) => i.installmentNumber === Number(updated.installmentIndex))
-            if (inst) {
-              const instRemaining = Math.max(0, Number(inst.amountPaise || 0) - Number(inst.paidPaise || 0))
-              if (updated.amountPaise > instRemaining) {
-                throw Object.assign(new Error(`Payment exceeds remaining balance for installment #${inst.installmentNumber}`), { status: 409 })
-              }
-              inst.paidPaise = Math.min(inst.amountPaise, Number(inst.paidPaise || 0) + updated.amountPaise)
-              inst.status = inst.paidPaise >= inst.amountPaise ? 'paid' : 'partial'
-              if (inst.status === 'paid') inst.paidAt = now
-            }
-          }
-          agr.amountPaidPaise = Math.min(agr.totalContractPaise, Number(agr.amountPaidPaise || 0) + updated.amountPaise)
-          agr.balancePaise = Math.max(0, agr.totalContractPaise - agr.amountPaidPaise)
-          agr.status = agr.balancePaise === 0 ? 'completed' : 'active'
-          await agr.save({ session })
+          await reconcileAgreementPayments(agr, session)
         }
       }
 
@@ -560,7 +554,7 @@ async function reconcileAgreementPayments(agreementOrId, session = null) {
   const payments = await SaasPayment.find({
     agreement: agr._id,
     status: { $in: ['captured', 'partially_refunded'] },
-  }).session(session).lean()
+  }).sort({ capturedAt: 1, createdAt: 1 }).session(session).lean()
 
   const netPaidPaise = payments.reduce(
     (sum, p) => sum + Math.max(0, Number(p.amountPaise || 0) - Number(p.refundedPaise || 0)),
@@ -572,16 +566,32 @@ async function reconcileAgreementPayments(agreementOrId, session = null) {
 
   if (Array.isArray(agr.installments) && agr.installments.length > 0) {
     const netByInst = new Map()
+    let unallocatedNetPaise = 0
     for (const p of payments) {
+      const net = Math.max(0, Number(p.amountPaise || 0) - Number(p.refundedPaise || 0))
+      if (net <= 0) continue
       if (p.installmentIndex !== null && p.installmentIndex !== undefined) {
         const idx = Number(p.installmentIndex)
-        const net = Math.max(0, Number(p.amountPaise || 0) - Number(p.refundedPaise || 0))
         netByInst.set(idx, (netByInst.get(idx) || 0) + net)
+      } else {
+        unallocatedNetPaise += net
       }
     }
+
+    const sortedInstallments = [...agr.installments].sort((a, b) => Number(a.installmentNumber) - Number(b.installmentNumber))
+    const totalInstallmentsPaise = sortedInstallments.reduce((s, i) => s + Number(i.amountPaise || 0), 0)
+    const unscheduledPortionPaise = Math.max(0, Number(agr.totalContractPaise || 0) - totalInstallmentsPaise)
+    const usedForUnscheduled = Math.min(unscheduledPortionPaise, unallocatedNetPaise)
+    let excessUnallocated = unallocatedNetPaise - usedForUnscheduled
+
     const now = new Date()
-    for (const inst of agr.installments) {
-      const instNet = Math.min(Number(inst.amountPaise || 0), netByInst.get(Number(inst.installmentNumber)) || 0)
+    for (const inst of sortedInstallments) {
+      const explicitNet = Math.min(Number(inst.amountPaise || 0), netByInst.get(Number(inst.installmentNumber)) || 0)
+      const remainingBeforeCascade = Math.max(0, Number(inst.amountPaise || 0) - explicitNet)
+      const cascaded = Math.min(remainingBeforeCascade, excessUnallocated)
+      excessUnallocated -= cascaded
+
+      const instNet = Math.min(Number(inst.amountPaise || 0), explicitNet + cascaded)
       inst.paidPaise = instNet
       if (instNet >= Number(inst.amountPaise || 0)) {
         inst.status = 'paid'
@@ -669,12 +679,17 @@ function computeHospitalOutstandingSummary({ invoices = [], agreements = [], ser
     0
   )
 
+  const scheduledInstallmentsRemainingPaise = upcomingInstallmentsPaise + overdueInstallmentsPaise
+  const unscheduledReceivablePaise = Math.max(0, agreementReceivablePaise - scheduledInstallmentsRemainingPaise)
+
   return {
     outstandingInvoicesPaise,
     linkedInvoicesPaise,
     openInvoicesCount: openInvoices.length,
     standaloneOpenInvoicesCount: standaloneOpenInvoices.length,
     agreementReceivablePaise,
+    scheduledInstallmentsRemainingPaise,
+    unscheduledReceivablePaise,
     upcomingInstallmentsPaise,
     upcomingInstallmentsCount,
     overdueInstallmentsPaise,

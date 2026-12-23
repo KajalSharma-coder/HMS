@@ -937,3 +937,163 @@ test('7. Phase 43D.5: outstanding receivables, installment settlement, refund-ad
   })
   assert.equal(upgRes.status, 200)
 })
+
+test('8. Phase 43D.6: advance waterfall allocation on fallback & multi-installment schedules, refunds, concurrent capture, and idempotent reconciliation', async () => {
+  const suffix = `${Date.now().toString().slice(-6)}43d6`
+
+  // Case A: Exact AGR/2026-2027/00001 scenario (total 35,400, advance 5,000, NO custom installmentPlan -> fallback single installment 35,400)
+  const qA = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: {
+      hospitalName: `AGR001 Repro Hospital ${suffix}`,
+      contactName: 'Director',
+      email: `agr001.${suffix}@43d.test`,
+      phone: '+919876501111',
+      licensingModel: 'lifetime_perpetual',
+      softwareAmountPaise: 3000000,
+      gstRatePercent: 18,
+      advanceRequiredPaise: 500000,
+      selectedModules: ['patients', 'appointments'],
+    },
+  })
+  assert.equal(qA.status, 201)
+  const qAId = qA.body.data.quotation._id
+  await apiReq('POST', `/api/v1/saas/quotations/${qAId}/send`, { token: superToken, body: {} })
+  await apiReq('POST', `/api/v1/saas/quotations/${qAId}/accept`, { token: superToken, body: {} })
+
+  const convA = await apiReq('POST', `/api/v1/saas/quotations/${qAId}/convert`, {
+    token: superToken,
+    body: {
+      mode: 'create_new',
+      hospitalName: `AGR001 Repro Hospital ${suffix}`,
+      hospitalEmail: `agr001.${suffix}@43d.test`,
+      adminName: 'Director',
+      adminEmail: `adm.agr001.${suffix}@43d.test`,
+      adminPassword: 'StrongPassword#123',
+      allowActivationBeforeFullPayment: true,
+    },
+  })
+  assert.equal(convA.status, 201)
+  const agrAId = convA.body.data.agreement._id
+  const hospAId = convA.body.data.hospital._id
+  createdHospitalIds.push(hospAId)
+
+  // Record ₹5,000 advance WITHOUT installmentNumber
+  const advA = await apiReq('POST', `/api/v1/saas/agreements/${agrAId}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 500000, paymentMethod: 'neft', referenceNumber: `ADV-A-${suffix}`, verifyImmediately: true },
+  })
+  assert.equal(advA.status, 201)
+  assert.equal(advA.body.data.agreement.amountPaidPaise, 500000)
+  assert.equal(advA.body.data.agreement.balancePaise, 3040000)
+  assert.equal(advA.body.data.agreement.installments[0].amountPaise, 3540000)
+  assert.equal(advA.body.data.agreement.installments[0].paidPaise, 500000)
+  assert.equal(advA.body.data.agreement.installments[0].status, 'partial')
+
+  await apiReq('POST', `/api/v1/saas/agreements/${agrAId}/activate-license`, { token: superToken, body: {} })
+
+  const hospAAdmin = await User.findOne({ hospital: hospAId, role: 'hospital_admin' })
+  const hospAToken = signToken(hospAAdmin)
+  const myA = await apiReq('GET', '/api/v1/saas/my-subscription', { token: hospAToken })
+  assert.equal(myA.status, 200)
+  assert.equal(myA.body.data.outstandingSummary.totalOutstandingPaise, 3040000)
+  assert.equal(myA.body.data.outstandingSummary.agreementReceivablePaise, 3040000)
+  assert.equal(myA.body.data.outstandingSummary.upcomingInstallmentsPaise, 3040000)
+  assert.equal(myA.body.data.outstandingSummary.unscheduledReceivablePaise, 0)
+
+  // Paying Installment #1 without specifying amount must charge 30,400 (NOT 35,400!)
+  const payA1 = await apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrAId}/pay`, {
+    token: hospAToken,
+    body: { installmentNumber: 1 },
+  })
+  assert.equal(payA1.status, 201)
+  assert.equal(payA1.body.data.amount, 3040000)
+
+  // Case B: Multi-installment waterfall + refund reversal + concurrent capture
+  const futureDue = new Date(Date.now() + 15 * 86400_000).toISOString()
+  const qB = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: {
+      hospitalName: `Multi Waterfall Hospital ${suffix}`,
+      contactName: 'CFO',
+      email: `multi.${suffix}@43d.test`,
+      phone: '+919876502222',
+      licensingModel: 'lifetime_perpetual',
+      softwareAmountPaise: 3000000,
+      gstRatePercent: 18,
+      advanceRequiredPaise: 500000,
+      installmentPlan: [
+        { label: 'Advance', dueDate: futureDue, amountPaise: 500000 },
+        { label: 'Milestone 1', dueDate: futureDue, amountPaise: 1500000 },
+        { label: 'Final', dueDate: futureDue, amountPaise: 1540000 },
+      ],
+    },
+  })
+  assert.equal(qB.status, 201)
+  const qBId = qB.body.data.quotation._id
+  await apiReq('POST', `/api/v1/saas/quotations/${qBId}/send`, { token: superToken, body: {} })
+  await apiReq('POST', `/api/v1/saas/quotations/${qBId}/accept`, { token: superToken, body: {} })
+  const convB = await apiReq('POST', `/api/v1/saas/quotations/${qBId}/convert`, {
+    token: superToken,
+    body: {
+      mode: 'create_new',
+      hospitalName: `Multi Waterfall Hospital ${suffix}`,
+      hospitalEmail: `multi.${suffix}@43d.test`,
+      adminName: 'CFO',
+      adminEmail: `adm.multi.${suffix}@43d.test`,
+      adminPassword: 'StrongPassword#123',
+      allowActivationBeforeFullPayment: true,
+    },
+  })
+  const agrBId = convB.body.data.agreement._id
+  createdHospitalIds.push(convB.body.data.hospital._id)
+
+  // Unallocated ₹5,000 -> Inst #1 paid, Inst #2 & #3 pending
+  await apiReq('POST', `/api/v1/saas/agreements/${agrBId}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 500000, paymentMethod: 'neft', referenceNumber: `MB-1-${suffix}`, verifyImmediately: true },
+  })
+  // Unallocated ₹10,000 -> Inst #2 partial (10,000 paid, 5,000 remaining)
+  const p2Res = await apiReq('POST', `/api/v1/saas/agreements/${agrBId}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 1000000, paymentMethod: 'upi', referenceNumber: `MB-2-${suffix}`, verifyImmediately: true },
+  })
+  assert.equal(p2Res.body.data.agreement.installments[0].status, 'paid')
+  assert.equal(p2Res.body.data.agreement.installments[1].paidPaise, 1000000)
+  assert.equal(p2Res.body.data.agreement.installments[1].status, 'partial')
+  assert.equal(p2Res.body.data.agreement.balancePaise, 2040000)
+
+  // Refund ₹3,000 on p2 -> Inst #2 paidPaise drops to 7,000, balance rises to 23,400
+  const rfdB = await apiReq('POST', '/api/v1/saas/refunds', {
+    token: superToken,
+    body: { saasPaymentId: p2Res.body.data.payment._id, amountPaise: 300000, reason: 'Partial reversal' },
+  })
+  await apiReq('POST', `/api/v1/saas/refunds/${rfdB.body.data.refund._id}/approve`, { token: superToken, body: {} })
+
+  const { reconcileAgreementPayments } = require('../src/services/saasBilling')
+  const { SaasAgreement } = require('../src/models/SaasCommercial')
+  // Duplicate reconciliation is strictly idempotent
+  await reconcileAgreementPayments(agrBId)
+  const agrBAfter = await reconcileAgreementPayments(agrBId)
+  assert.equal(agrBAfter.amountPaidPaise, 1200000)
+  assert.equal(agrBAfter.balancePaise, 2340000)
+  assert.equal(agrBAfter.installments[1].paidPaise, 700000)
+  assert.equal(agrBAfter.installments[1].status, 'partial')
+
+  // Concurrent capture simulation: two payments captured simultaneously on remaining balance
+  await apiReq('POST', `/api/v1/saas/agreements/${agrBId}/activate-license`, { token: superToken, body: {} })
+  const hospBAdmin = await User.findOne({ hospital: convB.body.data.hospital._id, role: 'hospital_admin' })
+  const hospBToken = signToken(hospBAdmin)
+  const [c1, c2] = await Promise.all([
+    apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrBId}/pay`, { token: hospBToken, body: { installmentNumber: 2 } }),
+    apiReq('POST', `/api/v1/saas/my-subscription/agreements/${agrBId}/pay`, { token: hospBToken, body: { installmentNumber: 3 } }),
+  ])
+  await Promise.all([
+    apiReq('POST', '/api/v1/saas/my-subscription/verify', { token: hospBToken, body: { simulatedSaasPaymentId: c1.body.data.saasPaymentId } }),
+    apiReq('POST', '/api/v1/saas/my-subscription/verify', { token: hospBToken, body: { simulatedSaasPaymentId: c2.body.data.saasPaymentId } }),
+  ])
+  const finalAgrB = await SaasAgreement.findById(agrBId).lean()
+  assert.equal(finalAgrB.balancePaise, 0)
+  assert.equal(finalAgrB.amountPaidPaise, 3540000)
+  assert.equal(finalAgrB.status, 'completed')
+})
