@@ -11,9 +11,24 @@ const {
   SaasWebhookEvent,
 } = require('../models/SaasBilling')
 const Hospital = require('../models/Hospital')
+const User = require('../models/User')
+const {
+  SaasOnboardingSession,
+  EnterpriseInquiry,
+  SaasQuotation,
+  SaasAgreement,
+  SaasServiceAgreement,
+} = require('../models/SaasCommercial')
 const { protect, requireRoles } = require('../middleware/auth')
-const { nextIdentifier } = require('../services/sequence')
+const { nextIdentifier, nextCounter } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
+const {
+  buildPlanSnapshot,
+  createQuotationPdf,
+  provisionHospitalFromOnboarding,
+  buildModuleMap,
+  generateUniqueHospitalCode,
+} = require('../services/saasCommercial')
 const {
   maskKey,
   isDigiskyLiveAllowed,
@@ -333,30 +348,46 @@ router.use(protect)
 // ── Super Admin: Subscription Plans, Overview, Assignments, Invoices, Refunds ─
 router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => {
   try {
-    const [plans, subs, invoices, payments, events] = await Promise.all([
-      SubscriptionPlan.find({}).sort({ createdAt: -1 }).lean(),
-      HospitalSubscription.find({}).populate('hospital', 'name code email publicSlug').populate('plan', 'name planCode billingCycles').sort({ createdAt: -1 }).lean(),
+    const [plans, subs, invoices, payments, events, inquiries, quotations, agreements, serviceAgreements, onboardingSessions] = await Promise.all([
+      SubscriptionPlan.find({}).sort({ displayOrder: 1, createdAt: -1 }).lean(),
+      HospitalSubscription.find({}).populate('hospital', 'name code email publicSlug').populate('plan', 'name planCode billingCycles oneTimePaise licensingModel').sort({ createdAt: -1 }).lean(),
       SaasInvoice.find({}).populate('hospital', 'name code').sort({ createdAt: -1 }).limit(100).lean(),
       SaasPayment.find({}).populate('hospital', 'name code').sort({ createdAt: -1 }).limit(100).lean(),
       SaasLifecycleEvent.find({}).populate('hospital', 'name code').sort({ createdAt: -1 }).limit(100).lean(),
+      EnterpriseInquiry.find({}).sort({ createdAt: -1 }).limit(100).lean(),
+      SaasQuotation.find({}).populate('hospital', 'name code').sort({ createdAt: -1 }).limit(100).lean(),
+      SaasAgreement.find({}).populate('hospital', 'name code').sort({ createdAt: -1 }).limit(100).lean(),
+      SaasServiceAgreement.find({}).populate('hospital', 'name code').sort({ createdAt: -1 }).limit(100).lean(),
+      SaasOnboardingSession.find({}).populate('plan', 'name planCode').populate('provisionedHospital', 'name code').sort({ createdAt: -1 }).limit(100).lean(),
     ])
 
     let mrrPaise = 0
-    const counts = { active: 0, trialing: 0, past_due: 0, grace_period: 0, expired: 0, cancelled: 0 }
+    const counts = { active: 0, trialing: 0, past_due: 0, grace_period: 0, expired: 0, cancelled: 0, perpetual: 0, fixed_term: 0 }
     for (const s of subs) {
       if (counts[s.status] !== undefined) counts[s.status] += 1
-      if (['active', 'trialing', 'past_due', 'grace_period'].includes(s.status)) {
+      const isPerpetual = Boolean(s.isPerpetual || s.licenseType === 'lifetime_perpetual')
+      if (isPerpetual) counts.perpetual += 1
+      if (s.licenseType === 'fixed_term') counts.fixed_term += 1
+
+      // Strictly exclude lifetime/perpetual, one-time, and fixed-term sales from recurring MRR & ARR
+      if (!isPerpetual && s.licenseType !== 'fixed_term' && s.billingCycle !== 'one_time' && ['active', 'trialing', 'past_due', 'grace_period'].includes(s.status)) {
         const monthly = s.customPricing?.enabled
           ? Number(s.customPricing.recurringPaise || 0)
           : s.billingCycle === 'yearly'
-            ? Math.round(Number(s.plan?.billingCycles?.yearlyPaise || 0) / 12)
-            : Number(s.plan?.billingCycles?.monthlyPaise || 0)
+            ? Math.round(Number(s.planSnapshot?.yearlyPaise ?? s.plan?.billingCycles?.yearlyPaise ?? 0) / 12)
+            : Number(s.planSnapshot?.monthlyPaise ?? s.plan?.billingCycles?.monthlyPaise ?? 0)
         mrrPaise += monthly
       }
     }
     const arrPaise = mrrPaise * 12
     const outstandingInvoices = invoices.filter((i) => ['issued', 'partially_paid'].includes(i.status))
-    const totalCollectedPaise = payments.filter((p) => ['captured', 'partially_refunded'].includes(p.status)).reduce((sum, p) => sum + Number(p.amountPaise || 0) - Number(p.refundedPaise || 0), 0)
+    const capturedPayments = payments.filter((p) => ['captured', 'partially_refunded'].includes(p.status) && p.revenueCategory !== 'mandate_auth' && p.paymentKind !== 'mandate_authorization')
+    const netAmount = (p) => Math.max(0, Number(p.amountPaise || 0) - Number(p.refundedPaise || 0))
+    const totalCollectedPaise = capturedPayments.reduce((sum, p) => sum + netAmount(p), 0)
+    const recurringCollectedPaise = capturedPayments.filter((p) => p.revenueCategory === 'recurring_subscription').reduce((s, p) => s + netAmount(p), 0)
+    const oneTimeCollectedPaise = capturedPayments.filter((p) => p.revenueCategory === 'one_time_license').reduce((s, p) => s + netAmount(p), 0)
+    const amcCollectedPaise = capturedPayments.filter((p) => p.revenueCategory === 'amc_service').reduce((s, p) => s + netAmount(p), 0)
+    const installmentReceivablePaise = agreements.filter((a) => ['approved', 'active'].includes(a.status)).reduce((s, a) => s + Number(a.balancePaise || 0), 0)
     const creds = resolveDigiskyCredentials()
 
     return res.json({
@@ -366,6 +397,10 @@ router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => 
           mrrPaise,
           arrPaise,
           totalCollectedPaise,
+          recurringCollectedPaise,
+          oneTimeCollectedPaise,
+          amcCollectedPaise,
+          installmentReceivablePaise,
           outstandingInvoicesCount: outstandingInvoices.length,
           outstandingBalancePaise: outstandingInvoices.reduce((s, i) => s + Number(i.balancePaise || 0), 0),
           counts,
@@ -381,6 +416,11 @@ router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => 
         invoices,
         payments,
         events,
+        inquiries,
+        quotations,
+        agreements,
+        serviceAgreements,
+        onboardingSessions,
       },
     })
   } catch (err) { return next(err) }
@@ -400,17 +440,35 @@ router.post('/plans', requireRoles('super_admin'), async (req, res, next) => {
     const name = String(b.name || '').trim()
     if (!planCode || !name) return res.status(400).json({ success: false, message: 'planCode and name are required' })
 
+    const pubStatus = ['draft', 'published', 'archived'].includes(b.publicationStatus) ? b.publicationStatus : 'draft'
+    const isPublic = pubStatus === 'published' && b.isPublic !== false
     const plan = await SubscriptionPlan.create({
       planCode,
       name,
+      publicTitle: String(b.publicTitle || name).trim().slice(0, 140),
       description: String(b.description || '').slice(0, 500),
+      detailedDescription: String(b.detailedDescription || '').slice(0, 2000),
+      targetCategory: String(b.targetCategory || '').trim().slice(0, 100),
+      licensingModel: ['monthly_subscription', 'yearly_subscription', 'subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'].includes(b.licensingModel) ? b.licensingModel : 'subscription',
       isCustomEnterprise: Boolean(b.isCustomEnterprise),
       isActive: b.isActive !== false,
+      isTestPlan: Boolean(b.isTestPlan),
+      publicationStatus: pubStatus,
+      isPublic,
+      displayOrder: Math.max(0, Number(b.displayOrder ?? 100)),
+      isRecommended: Boolean(b.isRecommended),
+      allowDirectPurchase: Boolean(b.allowDirectPurchase),
+      allowContactSales: b.allowContactSales !== false,
+      publishedAt: isPublic ? new Date() : null,
       billingCycles: {
         monthlyPaise: Math.max(0, Math.round(Number(b.monthlyPaise || 0))),
         yearlyPaise: Math.max(0, Math.round(Number(b.yearlyPaise || 0))),
       },
+      oneTimePaise: Math.max(0, Math.round(Number(b.oneTimePaise || 0))),
       setupFeePaise: Math.max(0, Math.round(Number(b.setupFeePaise || 0))),
+      implementationFeePaise: Math.max(0, Math.round(Number(b.implementationFeePaise || 0))),
+      annualAmcPaise: Math.max(0, Math.round(Number(b.annualAmcPaise || 0))),
+      supportedBillingCycles: Array.isArray(b.supportedBillingCycles) ? b.supportedBillingCycles : undefined,
       trialDays: Math.max(0, Math.min(365, Number(b.trialDays ?? 14))),
       graceDays: Math.max(0, Math.min(90, Number(b.graceDays ?? 7))),
       gstRatePercent: Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18))),
@@ -423,6 +481,10 @@ router.post('/plans', requireRoles('super_admin'), async (req, res, next) => {
         maxStorageBytes: Math.max(0, Number(b.maxStorageBytes ?? 5 * 1024 * 1024 * 1024)),
       },
       enabledModules: Array.isArray(b.enabledModules) ? b.enabledModules.map(String) : [],
+      publicFeatures: Array.isArray(b.publicFeatures) ? b.publicFeatures.map(String) : [],
+      includedServices: Array.isArray(b.includedServices) ? b.includedServices.map(String) : [],
+      supportLevel: String(b.supportLevel || 'Standard Business Support').trim().slice(0, 80),
+      updatePolicy: String(b.updatePolicy || '').trim().slice(0, 300),
       createdBy: req.user._id,
     })
     await recordAudit(req, { action: 'saas.plan.create', resource: 'SubscriptionPlan', resourceId: String(plan._id), details: { planCode, name } })
@@ -439,16 +501,47 @@ router.patch('/plans/:id', requireRoles('super_admin'), async (req, res, next) =
     const plan = await SubscriptionPlan.findById(req.params.id)
     if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' })
     const b = req.body || {}
+    let pricingChanged = false
     if (b.name !== undefined) plan.name = String(b.name).trim()
+    if (b.publicTitle !== undefined) plan.publicTitle = String(b.publicTitle).trim().slice(0, 140)
     if (b.description !== undefined) plan.description = String(b.description).slice(0, 500)
+    if (b.detailedDescription !== undefined) plan.detailedDescription = String(b.detailedDescription).slice(0, 2000)
+    if (b.targetCategory !== undefined) plan.targetCategory = String(b.targetCategory).trim().slice(0, 100)
+    if (b.licensingModel && ['monthly_subscription', 'yearly_subscription', 'subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'].includes(b.licensingModel)) {
+      plan.licensingModel = b.licensingModel
+    }
     if (b.isActive !== undefined) plan.isActive = Boolean(b.isActive)
-    if (b.monthlyPaise !== undefined) plan.billingCycles.monthlyPaise = Math.max(0, Math.round(Number(b.monthlyPaise)))
-    if (b.yearlyPaise !== undefined) plan.billingCycles.yearlyPaise = Math.max(0, Math.round(Number(b.yearlyPaise)))
-    if (b.setupFeePaise !== undefined) plan.setupFeePaise = Math.max(0, Math.round(Number(b.setupFeePaise)))
+    if (b.isTestPlan !== undefined) plan.isTestPlan = Boolean(b.isTestPlan)
+    if (b.publicationStatus && ['draft', 'published', 'archived'].includes(b.publicationStatus)) {
+      plan.publicationStatus = b.publicationStatus
+      if (b.publicationStatus === 'published') {
+        plan.isPublic = b.isPublic !== false
+        plan.publishedAt = plan.publishedAt || new Date()
+      } else {
+        plan.isPublic = false
+      }
+    } else if (b.isPublic !== undefined) {
+      plan.isPublic = Boolean(b.isPublic) && plan.publicationStatus === 'published'
+    }
+    if (b.displayOrder !== undefined) plan.displayOrder = Math.max(0, Number(b.displayOrder))
+    if (b.isRecommended !== undefined) plan.isRecommended = Boolean(b.isRecommended)
+    if (b.allowDirectPurchase !== undefined) plan.allowDirectPurchase = Boolean(b.allowDirectPurchase)
+    if (b.allowContactSales !== undefined) plan.allowContactSales = Boolean(b.allowContactSales)
+    if (b.monthlyPaise !== undefined) { plan.billingCycles.monthlyPaise = Math.max(0, Math.round(Number(b.monthlyPaise))); pricingChanged = true }
+    if (b.yearlyPaise !== undefined) { plan.billingCycles.yearlyPaise = Math.max(0, Math.round(Number(b.yearlyPaise))); pricingChanged = true }
+    if (b.oneTimePaise !== undefined) { plan.oneTimePaise = Math.max(0, Math.round(Number(b.oneTimePaise))); pricingChanged = true }
+    if (b.setupFeePaise !== undefined) { plan.setupFeePaise = Math.max(0, Math.round(Number(b.setupFeePaise))); pricingChanged = true }
+    if (b.implementationFeePaise !== undefined) { plan.implementationFeePaise = Math.max(0, Math.round(Number(b.implementationFeePaise))); pricingChanged = true }
+    if (b.annualAmcPaise !== undefined) plan.annualAmcPaise = Math.max(0, Math.round(Number(b.annualAmcPaise)))
     if (b.trialDays !== undefined) plan.trialDays = Math.max(0, Math.min(365, Number(b.trialDays)))
     if (b.graceDays !== undefined) plan.graceDays = Math.max(0, Math.min(90, Number(b.graceDays)))
-    if (b.gstRatePercent !== undefined) plan.gstRatePercent = Math.max(0, Math.min(28, Number(b.gstRatePercent)))
+    if (b.gstRatePercent !== undefined) { plan.gstRatePercent = Math.max(0, Math.min(28, Number(b.gstRatePercent))); pricingChanged = true }
     if (Array.isArray(b.enabledModules)) plan.enabledModules = b.enabledModules.map(String)
+    if (Array.isArray(b.publicFeatures)) plan.publicFeatures = b.publicFeatures.map(String)
+    if (Array.isArray(b.includedServices)) plan.includedServices = b.includedServices.map(String)
+    if (b.supportLevel !== undefined) plan.supportLevel = String(b.supportLevel).trim().slice(0, 80)
+    if (b.updatePolicy !== undefined) plan.updatePolicy = String(b.updatePolicy).trim().slice(0, 300)
+    if (pricingChanged) plan.planVersion = Number(plan.planVersion || 1) + 1
     await plan.save()
     await recordAudit(req, { action: 'saas.plan.update', resource: 'SubscriptionPlan', resourceId: String(plan._id) })
     return res.json({ success: true, data: { plan } })
@@ -467,11 +560,20 @@ router.post('/subscriptions/assign', requireRoles('super_admin'), async (req, re
     ])
     if (!hospital || !plan) return res.status(404).json({ success: false, message: 'Hospital or plan not found' })
 
-    const billingCycle = ['monthly', 'yearly', 'custom'].includes(b.billingCycle) ? b.billingCycle : 'monthly'
-    const now = new Date()
-    const trialDays = b.startWithTrial !== false ? Number(b.trialDays ?? plan.trialDays ?? 14) : 0
+    const billingCycle = ['monthly', 'yearly', 'one_time', 'fixed_term', 'custom'].includes(b.billingCycle) ? b.billingCycle : 'monthly'
+    const licenseType = ['subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'].includes(b.licenseType)
+      ? b.licenseType
+      : (billingCycle === 'one_time' ? 'lifetime_perpetual' : 'subscription')
+    const isPerpetual = licenseType === 'lifetime_perpetual'
+    const now = b.effectiveDate ? new Date(b.effectiveDate) : new Date()
+    const trialDays = !isPerpetual && b.startWithTrial !== false ? Number(b.trialDays ?? plan.trialDays ?? 14) : 0
     const trialEndAt = trialDays > 0 ? new Date(now.getTime() + trialDays * 86400_000) : null
+    const fixedExpiry = licenseType === 'fixed_term' && b.expiryDate ? new Date(b.expiryDate) : null
+    const periodEnd = isPerpetual
+      ? null
+      : (fixedExpiry || trialEndAt || new Date(now.getTime() + (billingCycle === 'yearly' ? 365 : 30) * 86400_000))
     const creds = resolveDigiskyCredentials()
+    const snapshot = buildPlanSnapshot(plan)
 
     let sub = await HospitalSubscription.findOne({ hospital: hospital._id })
     if (!sub) {
@@ -480,13 +582,18 @@ router.post('/subscriptions/assign', requireRoles('super_admin'), async (req, re
         hospital: hospital._id,
         plan: plan._id,
         billingCycle,
+        licenseType,
+        isPerpetual,
+        licenseEffectiveAt: now,
+        licenseExpiresAt: fixedExpiry,
+        planSnapshot: snapshot,
         status: trialDays > 0 ? 'trialing' : 'active',
         gatewayMode: creds.mode,
         trialStartAt: trialDays > 0 ? now : null,
         trialEndAt,
         currentPeriodStart: now,
-        currentPeriodEnd: trialEndAt || new Date(now.getTime() + (billingCycle === 'yearly' ? 365 : 30) * 86400_000),
-        nextRenewalAt: trialEndAt || new Date(now.getTime() + (billingCycle === 'yearly' ? 365 : 30) * 86400_000),
+        currentPeriodEnd: periodEnd,
+        nextRenewalAt: isPerpetual || fixedExpiry ? null : periodEnd,
         customPricing: {
           enabled: Boolean(b.customPricingEnabled),
           recurringPaise: Math.max(0, Math.round(Number(b.customRecurringPaise || 0))),
@@ -495,11 +602,30 @@ router.post('/subscriptions/assign', requireRoles('super_admin'), async (req, re
           discountPaise: Math.max(0, Math.round(Number(b.discountPaise || 0))),
           notes: String(b.notes || '').slice(0, 500),
         },
+        contractDetails: b.contractDetails ? {
+          ...b.contractDetails,
+          approvedBy: req.user._id,
+          approvedAt: now,
+          activatedBy: req.user._id,
+          activatedAt: now,
+        } : undefined,
         updatedBy: req.user._id,
       })
     } else {
       sub.plan = plan._id
       sub.billingCycle = billingCycle
+      sub.licenseType = licenseType
+      sub.isPerpetual = isPerpetual
+      sub.planSnapshot = snapshot
+      if (isPerpetual) {
+        sub.licenseExpiresAt = null
+        sub.currentPeriodEnd = null
+        sub.nextRenewalAt = null
+      } else if (fixedExpiry) {
+        sub.licenseExpiresAt = fixedExpiry
+        sub.currentPeriodEnd = fixedExpiry
+        sub.nextRenewalAt = null
+      }
       if (b.status && ['trialing', 'active', 'past_due', 'grace_period', 'cancelled', 'expired'].includes(b.status)) {
         sub.status = b.status
       }
@@ -655,17 +781,476 @@ router.post('/refunds/:id/approve', requireRoles('super_admin'), async (req, res
   } catch (err) { return next(err) }
 })
 
+// ── Super Admin: Manual Hospital + Admin + License Onboarding ────────────────
+router.post('/manual-hospital', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const b = req.body || {}
+    const { hospitalName, hospitalCode, hospitalEmail, hospitalPhone, hospitalAddress, adminName, adminEmail, adminPhone, adminPassword, planId, billingCycle = 'monthly', licenseType = 'subscription', discountPercent = 0, effectiveDate, expiryDate, notes = '' } = b
+    if (!hospitalName || !hospitalEmail || !adminName || !adminEmail || !adminPassword || String(adminPassword).length < 8) {
+      return res.status(400).json({ success: false, message: 'Hospital details, admin details, and password (min 8 chars) are required' })
+    }
+    const [dupHosp, dupUser] = await Promise.all([
+      Hospital.findOne({ email: String(hospitalEmail).trim().toLowerCase() }).lean(),
+      User.findOne({ email: String(adminEmail).trim().toLowerCase() }).lean(),
+    ])
+    if (dupHosp || dupUser) {
+      return res.status(409).json({ success: false, message: 'Hospital or administrator email already exists' })
+    }
+    const plan = planId ? await SubscriptionPlan.findById(planId) : null
+    if (planId && !plan) return res.status(404).json({ success: false, message: 'Selected plan not found' })
+
+    const code = hospitalCode ? String(hospitalCode).trim().toUpperCase() : await generateUniqueHospitalCode(hospitalName)
+    const hospital = await Hospital.create({
+      name: String(hospitalName).trim(),
+      code,
+      email: String(hospitalEmail).trim().toLowerCase(),
+      phone: String(hospitalPhone || '').trim(),
+      address: String(hospitalAddress || '').trim(),
+      isActive: true,
+      settings: { modules: buildModuleMap(plan?.enabledModules || ['patients', 'appointments', 'doctors', 'staff']) },
+    })
+
+    const adminUser = await User.create({
+      name: String(adminName).trim(),
+      email: String(adminEmail).trim().toLowerCase(),
+      phone: String(adminPhone || '').trim(),
+      password: String(adminPassword),
+      role: 'hospital_admin',
+      hospital: hospital._id,
+      isActive: true,
+    })
+
+    let subscription = null
+    if (plan) {
+      const isPerpetual = licenseType === 'lifetime_perpetual' || billingCycle === 'one_time'
+      const now = effectiveDate ? new Date(effectiveDate) : new Date()
+      const fixedExp = licenseType === 'fixed_term' && expiryDate ? new Date(expiryDate) : null
+      const periodEnd = isPerpetual ? null : (fixedExp || new Date(now.getTime() + (billingCycle === 'yearly' ? 365 : 30) * 86400_000))
+      subscription = await HospitalSubscription.create({
+        subscriptionId: await nextIdentifier('SUB'),
+        hospital: hospital._id,
+        plan: plan._id,
+        billingCycle,
+        licenseType,
+        isPerpetual,
+        licenseEffectiveAt: now,
+        licenseExpiresAt: fixedExp,
+        planSnapshot: buildPlanSnapshot(plan),
+        status: 'active',
+        gatewayMode: resolveDigiskyCredentials().mode,
+        currentPeriodStart: now,
+        currentPeriodEnd: periodEnd,
+        nextRenewalAt: isPerpetual || fixedExp ? null : periodEnd,
+        customPricing: { enabled: Number(discountPercent) > 0, discountPercent: Math.max(0, Math.min(100, Number(discountPercent || 0))), notes: String(notes).slice(0, 500) },
+        contractDetails: { approvedBy: req.user._id, approvedAt: now, activatedBy: req.user._id, activatedAt: now, specialTerms: String(notes).slice(0, 1000) },
+        updatedBy: req.user._id,
+      })
+    }
+
+    await recordAudit(req, { action: 'saas.manual_hospital.onboard', hospital: hospital._id, resource: 'Hospital', resourceId: String(hospital._id), details: { code, adminEmail: adminUser.email, licenseType } })
+    return res.status(201).json({ success: true, data: { hospital, adminUser: { _id: adminUser._id, name: adminUser.name, email: adminUser.email }, subscription } })
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate hospital code or email' })
+    return next(err)
+  }
+})
+
+// ── Super Admin: Enterprise Inquiries, Quotations, Agreements, AMC & Onboarding ─
+router.patch('/inquiries/:id', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid inquiry ID' })
+    const status = req.body?.status
+    if (!['new', 'contacted', 'quoted', 'converted', 'closed'].includes(status)) return res.status(400).json({ success: false, message: 'Invalid inquiry status' })
+    const inquiry = await EnterpriseInquiry.findByIdAndUpdate(req.params.id, { $set: { status } }, { returnDocument: 'after' })
+    if (!inquiry) return res.status(404).json({ success: false, message: 'Inquiry not found' })
+    return res.json({ success: true, data: { inquiry } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/quotations', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const b = req.body || {}
+    const hospital = b.hospitalId && mongoose.isValidObjectId(b.hospitalId) ? await Hospital.findById(b.hospitalId).lean() : null
+    const hospitalName = String(b.hospitalName || hospital?.name || '').trim()
+    if (!hospitalName) return res.status(400).json({ success: false, message: 'hospitalName or valid hospitalId is required' })
+
+    const softwareAmountPaise = Math.max(0, Math.round(Number(b.softwareAmountPaise || 0)))
+    const setupFeePaise = Math.max(0, Math.round(Number(b.setupFeePaise || 0)))
+    const implementationFeePaise = Math.max(0, Math.round(Number(b.implementationFeePaise || 0)))
+    const discountPaise = Math.max(0, Math.round(Number(b.discountPaise || 0)))
+    const subtotal = softwareAmountPaise + setupFeePaise + implementationFeePaise
+    const taxablePaise = Math.max(0, subtotal - Math.min(subtotal, discountPaise))
+    const gstRatePercent = Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18)))
+    const totalTaxPaise = Math.round(taxablePaise * (gstRatePercent / 100))
+    const totalPaise = taxablePaise + totalTaxPaise
+
+    const now = new Date()
+    const fy = (now.getMonth() + 1) >= 4 ? `${now.getFullYear()}-${now.getFullYear() + 1}` : `${now.getFullYear() - 1}-${now.getFullYear()}`
+    const qSeq = await nextCounter(`digisky-quo-${fy}`)
+    const quotationNumber = `QUO/${fy}/${String(qSeq).padStart(5, '0')}`
+
+    const quotation = await SaasQuotation.create({
+      quotationNumber,
+      inquiry: b.inquiryId && mongoose.isValidObjectId(b.inquiryId) ? b.inquiryId : null,
+      hospital: hospital?._id || null,
+      customerSnapshot: {
+        hospitalName,
+        contactName: String(b.contactName || '').trim(),
+        email: String(b.email || hospital?.email || '').trim().toLowerCase(),
+        phone: String(b.phone || hospital?.phone || '').trim(),
+        address: String(b.address || hospital?.address || '').trim(),
+        gstin: String(b.gstin || '').trim().toUpperCase(),
+      },
+      licensingModel: ['monthly_subscription', 'yearly_subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'].includes(b.licensingModel) ? b.licensingModel : 'lifetime_perpetual',
+      termMonths: b.termMonths ? Number(b.termMonths) : null,
+      selectedModules: Array.isArray(b.selectedModules) ? b.selectedModules.map(String) : ['patients', 'appointments', 'doctors', 'staff', 'tests', 'admissions', 'pharmacy'],
+      limits: {
+        maxUsers: Math.max(1, Number(b.maxUsers ?? 50)),
+        maxDoctors: Math.max(1, Number(b.maxDoctors ?? 20)),
+        maxBeds: Math.max(0, Number(b.maxBeds ?? 100)),
+        maxStorageBytes: Math.max(0, Number(b.maxStorageBytes ?? 10 * 1024 * 1024 * 1024)),
+      },
+      softwareAmountPaise,
+      setupFeePaise,
+      implementationFeePaise,
+      discountPaise,
+      taxablePaise,
+      gstRatePercent,
+      totalTaxPaise,
+      totalPaise,
+      advanceRequiredPaise: Math.max(0, Math.min(totalPaise, Math.round(Number(b.advanceRequiredPaise || 0)))),
+      installmentPlan: Array.isArray(b.installmentPlan) ? b.installmentPlan : [],
+      hostingTerms: b.hostingTerms,
+      supportTerms: b.supportTerms,
+      amcTerms: b.amcTerms,
+      specialConditions: b.specialConditions,
+      validUntil: b.validUntil ? new Date(b.validUntil) : new Date(Date.now() + 30 * 86400_000),
+      status: b.sendImmediately ? 'sent' : 'draft',
+      createdBy: req.user._id,
+    })
+
+    if (quotation.inquiry) {
+      await EnterpriseInquiry.updateOne({ _id: quotation.inquiry }, { $set: { status: 'quoted', linkedQuotation: quotation._id } })
+    }
+    return res.status(201).json({ success: true, data: { quotation } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/quotations/:id/accept', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })
+    const quotation = await SaasQuotation.findById(req.params.id)
+    if (!quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
+    quotation.status = 'accepted'
+    quotation.acceptedAt = new Date()
+    quotation.acceptedByNote = String(req.body?.note || 'Customer acceptance recorded by Super Admin').slice(0, 300)
+    await quotation.save()
+    return res.json({ success: true, data: { quotation } })
+  } catch (err) { return next(err) }
+})
+
+router.get('/quotations/:id.pdf', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })
+    const quotation = await SaasQuotation.findById(req.params.id).lean()
+    if (!quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
+    const pdf = createQuotationPdf(quotation)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${quotation.quotationNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
+    return res.send(pdf)
+  } catch (err) { return next(err) }
+})
+
+router.post('/agreements', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const b = req.body || {}
+    if (!mongoose.isValidObjectId(b.hospitalId)) return res.status(400).json({ success: false, message: 'Valid hospitalId is required' })
+    const hospital = await Hospital.findById(b.hospitalId)
+    if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
+
+    const quotation = b.quotationId && mongoose.isValidObjectId(b.quotationId) ? await SaasQuotation.findById(b.quotationId) : null
+    const licensingModel = b.licensingModel || quotation?.licensingModel || 'lifetime_perpetual'
+    const isPerpetual = licensingModel === 'lifetime_perpetual'
+    const totalContractPaise = Math.max(0, Math.round(Number(b.totalContractPaise ?? quotation?.totalPaise ?? 0)))
+    const advanceRequiredPaise = Math.max(0, Math.min(totalContractPaise, Math.round(Number(b.advanceRequiredPaise ?? quotation?.advanceRequiredPaise ?? 0))))
+
+    const rawInstallments = Array.isArray(b.installments) && b.installments.length
+      ? b.installments
+      : (quotation?.installmentPlan?.length ? quotation.installmentPlan : [{ label: 'Full / Initial Settlement', amountPaise: Math.max(1, totalContractPaise) }])
+
+    const installments = rawInstallments.map((inst, idx) => ({
+      installmentNumber: idx + 1,
+      label: String(inst.label || `Installment ${idx + 1}`).trim(),
+      dueDate: inst.dueDate ? new Date(inst.dueDate) : null,
+      amountPaise: Math.max(1, Math.round(Number(inst.amountPaise || 0))),
+      paidPaise: 0,
+      status: 'pending',
+    }))
+
+    const now = new Date()
+    const fy = (now.getMonth() + 1) >= 4 ? `${now.getFullYear()}-${now.getFullYear() + 1}` : `${now.getFullYear() - 1}-${now.getFullYear()}`
+    const aSeq = await nextCounter(`digisky-agr-${fy}`)
+    const agreementNumber = `AGR/${fy}/${String(aSeq).padStart(5, '0')}`
+
+    const agreement = await SaasAgreement.create({
+      agreementNumber,
+      hospital: hospital._id,
+      quotation: quotation?._id || null,
+      licensingModel,
+      isPerpetual,
+      effectiveDate: b.effectiveDate ? new Date(b.effectiveDate) : now,
+      expiryDate: isPerpetual ? null : (b.expiryDate ? new Date(b.expiryDate) : null),
+      totalContractPaise,
+      advanceRequiredPaise,
+      amountPaidPaise: 0,
+      balancePaise: totalContractPaise,
+      allowActivationBeforeFullPayment: Boolean(b.allowActivationBeforeFullPayment),
+      installments,
+      hostingResponsibility: ['digisky_managed', 'hospital_self_hosted', 'hybrid'].includes(b.hostingResponsibility) ? b.hostingResponsibility : 'digisky_managed',
+      supportTerms: String(b.supportTerms || quotation?.supportTerms || ''),
+      amcTerms: String(b.amcTerms || quotation?.amcTerms || ''),
+      sourceCodeTransferred: false,
+      specialTerms: String(b.specialTerms || quotation?.specialConditions || ''),
+      status: b.approveNow ? 'approved' : 'pending_approval',
+      createdBy: req.user._id,
+      ...(b.approveNow ? { approvedBy: req.user._id, approvedAt: now } : {}),
+    })
+
+    if (quotation) {
+      quotation.status = 'converted'
+      await quotation.save()
+      if (quotation.inquiry) await EnterpriseInquiry.updateOne({ _id: quotation.inquiry }, { $set: { status: 'converted' } })
+    }
+    return res.status(201).json({ success: true, data: { agreement } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/agreements/:id/approve', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid agreement ID' })
+    const agreement = await SaasAgreement.findById(req.params.id)
+    if (!agreement) return res.status(404).json({ success: false, message: 'Agreement not found' })
+    agreement.status = 'approved'
+    agreement.approvedBy = req.user._id
+    agreement.approvedAt = new Date()
+    if (req.body?.allowActivationBeforeFullPayment !== undefined) {
+      agreement.allowActivationBeforeFullPayment = Boolean(req.body.allowActivationBeforeFullPayment)
+    }
+    await agreement.save()
+    return res.json({ success: true, data: { agreement } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/agreements/:id/record-payment', requireRoles('super_admin'), async (req, res, next) => {
+  const session = await mongoose.startSession()
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid agreement ID' })
+    const b = req.body || {}
+    const amountPaise = Math.round(Number(b.amountPaise || 0))
+    const paymentMethod = String(b.paymentMethod || 'neft').toLowerCase()
+    const referenceNumber = String(b.referenceNumber || '').trim()
+    if (amountPaise <= 0) return res.status(400).json({ success: false, message: 'Positive amountPaise is required' })
+    if (!['cash', 'bank_transfer', 'neft', 'rtgs', 'imps', 'upi', 'cheque'].includes(paymentMethod)) {
+      return res.status(400).json({ success: false, message: 'Invalid offline payment method' })
+    }
+    if (!referenceNumber) return res.status(400).json({ success: false, message: 'Payment referenceNumber is required for offline payments' })
+
+    let resultPayment = null
+    let resultAgreement = null
+    await session.withTransaction(async () => {
+      const agr = await SaasAgreement.findById(req.params.id).session(session)
+      if (!agr) throw Object.assign(new Error('Agreement not found'), { status: 404 })
+      if (amountPaise > agr.balancePaise) {
+        throw Object.assign(new Error(`Payment exceeds remaining agreement balance (${agr.balancePaise} paise)`), { status: 400 })
+      }
+
+      const verifyNow = b.verifyImmediately === true
+      const payment = await SaasPayment.create([{
+        saasPaymentId: await nextIdentifier('SPAY'),
+        hospital: agr.hospital,
+        agreement: agr._id,
+        installmentIndex: b.installmentNumber ? Number(b.installmentNumber) : null,
+        paymentKind: b.installmentNumber ? 'installment_payment' : (agr.amountPaidPaise === 0 && amountPaise < agr.totalContractPaise ? 'advance_payment' : 'one_time_license'),
+        revenueCategory: agr.isPerpetual || agr.licensingModel === 'lifetime_perpetual' ? 'one_time_license' : 'recurring_subscription',
+        amountPaise,
+        currency: 'INR',
+        status: verifyNow ? 'captured' : 'pending',
+        gatewayMode: 'offline',
+        paymentMethod,
+        description: `Agreement ${agr.agreementNumber} (${paymentMethod.toUpperCase()})`,
+        capturedAt: verifyNow ? new Date() : null,
+        offlineDetails: {
+          referenceNumber,
+          paymentDate: b.paymentDate ? new Date(b.paymentDate) : new Date(),
+          evidenceNote: String(b.evidenceNote || '').slice(0, 500),
+          recordedBy: req.user._id,
+          verifiedBy: verifyNow ? req.user._id : null,
+          verifiedAt: verifyNow ? new Date() : null,
+          verificationStatus: verifyNow ? 'verified' : 'pending',
+        },
+        timeline: [{ status: verifyNow ? 'captured' : 'pending', source: 'super_admin_offline', note: referenceNumber }],
+      }], { session })
+
+      resultPayment = payment[0]
+      if (verifyNow) {
+        agr.amountPaidPaise += amountPaise
+        agr.balancePaise = Math.max(0, agr.totalContractPaise - agr.amountPaidPaise)
+        if (b.installmentNumber) {
+          const inst = agr.installments.find((i) => i.installmentNumber === Number(b.installmentNumber))
+          if (inst) {
+            inst.paidPaise = Math.min(inst.amountPaise, Number(inst.paidPaise || 0) + amountPaise)
+            inst.status = inst.paidPaise >= inst.amountPaise ? 'paid' : 'partial'
+            if (inst.status === 'paid') inst.paidAt = new Date()
+          }
+        }
+        agr.status = agr.balancePaise === 0 ? 'completed' : 'active'
+        await agr.save({ session })
+      }
+      resultAgreement = agr
+    })
+
+    return res.status(201).json({ success: true, data: { payment: resultPayment, agreement: resultAgreement } })
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate offline payment referenceNumber' })
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  } finally {
+    await session.endSession()
+  }
+})
+
+router.post('/agreements/:id/payments/:paymentId/verify', requireRoles('super_admin'), async (req, res, next) => {
+  const session = await mongoose.startSession()
+  try {
+    const action = req.body?.action === 'reject' ? 'reject' : 'verify'
+    let updatedPayment = null
+    let updatedAgreement = null
+    await session.withTransaction(async () => {
+      const [agr, sp] = await Promise.all([
+        SaasAgreement.findById(req.params.id).session(session),
+        SaasPayment.findOne({ _id: req.params.paymentId, agreement: req.params.id }).session(session),
+      ])
+      if (!agr || !sp) throw Object.assign(new Error('Agreement or payment not found'), { status: 404 })
+      if (sp.offlineDetails?.verificationStatus !== 'pending') {
+        throw Object.assign(new Error('Payment is not pending verification'), { status: 409 })
+      }
+      if (action === 'reject') {
+        sp.status = 'failed'
+        sp.offlineDetails.verificationStatus = 'rejected'
+        sp.offlineDetails.rejectionReason = String(req.body?.reason || 'Rejected by verifier').slice(0, 300)
+        sp.offlineDetails.verifiedBy = req.user._id
+        sp.offlineDetails.verifiedAt = new Date()
+        await sp.save({ session })
+      } else {
+        if (sp.amountPaise > agr.balancePaise) {
+          throw Object.assign(new Error('Payment exceeds remaining agreement balance'), { status: 400 })
+        }
+        sp.status = 'captured'
+        sp.capturedAt = new Date()
+        sp.offlineDetails.verificationStatus = 'verified'
+        sp.offlineDetails.verifiedBy = req.user._id
+        sp.offlineDetails.verifiedAt = new Date()
+        await sp.save({ session })
+
+        agr.amountPaidPaise += sp.amountPaise
+        agr.balancePaise = Math.max(0, agr.totalContractPaise - agr.amountPaidPaise)
+        if (sp.installmentIndex) {
+          const inst = agr.installments.find((i) => i.installmentNumber === Number(sp.installmentIndex))
+          if (inst) {
+            inst.paidPaise = Math.min(inst.amountPaise, Number(inst.paidPaise || 0) + sp.amountPaise)
+            inst.status = inst.paidPaise >= inst.amountPaise ? 'paid' : 'partial'
+            if (inst.status === 'paid') inst.paidAt = new Date()
+          }
+        }
+        agr.status = agr.balancePaise === 0 ? 'completed' : 'active'
+        await agr.save({ session })
+      }
+      updatedPayment = sp
+      updatedAgreement = agr
+    })
+    return res.json({ success: true, data: { payment: updatedPayment, agreement: updatedAgreement } })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  } finally {
+    await session.endSession()
+  }
+})
+
+router.post('/service-agreements', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const b = req.body || {}
+    if (!mongoose.isValidObjectId(b.hospitalId)) return res.status(400).json({ success: false, message: 'Valid hospitalId is required' })
+    const sa = await SaasServiceAgreement.create({
+      serviceAgreementNumber: await nextIdentifier('AMC'),
+      hospital: b.hospitalId,
+      parentAgreement: b.parentAgreementId && mongoose.isValidObjectId(b.parentAgreementId) ? b.parentAgreementId : null,
+      serviceType: b.serviceType || 'amc',
+      title: String(b.title || 'Annual Maintenance & Support Agreement').trim(),
+      startDate: b.startDate ? new Date(b.startDate) : new Date(),
+      endDate: b.endDate ? new Date(b.endDate) : new Date(Date.now() + 365 * 86400_000),
+      renewalFrequency: ['monthly', 'yearly', 'one_time'].includes(b.renewalFrequency) ? b.renewalFrequency : 'yearly',
+      amountPaise: Math.max(0, Math.round(Number(b.amountPaise || 0))),
+      gstRatePercent: Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18))),
+      paymentStatus: ['pending', 'paid', 'overdue'].includes(b.paymentStatus) ? b.paymentStatus : 'pending',
+      status: ['active', 'expiring_soon', 'expired', 'cancelled'].includes(b.status) ? b.status : 'active',
+      includedServices: Array.isArray(b.includedServices) ? b.includedServices.map(String) : [],
+      contractReference: String(b.contractReference || '').trim(),
+      createdBy: req.user._id,
+    })
+    return res.status(201).json({ success: true, data: { serviceAgreement: sa } })
+  } catch (err) { return next(err) }
+})
+
+router.patch('/service-agreements/:id', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
+    const b = req.body || {}
+    const update = {}
+    if (['active', 'expiring_soon', 'expired', 'cancelled'].includes(b.status)) update.status = b.status
+    if (['pending', 'paid', 'overdue'].includes(b.paymentStatus)) update.paymentStatus = b.paymentStatus
+    if (b.endDate) update.endDate = new Date(b.endDate)
+    const sa = await SaasServiceAgreement.findByIdAndUpdate(req.params.id, { $set: update }, { returnDocument: 'after' })
+    if (!sa) return res.status(404).json({ success: false, message: 'Service agreement not found' })
+    return res.json({ success: true, data: { serviceAgreement: sa } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/onboarding-sessions/:sessionId/retry-provisioning', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const sess = await SaasOnboardingSession.findOne({ sessionId: req.params.sessionId })
+    if (!sess) return res.status(404).json({ success: false, message: 'Onboarding session not found' })
+    const paymentDoc = sess.provisionedPayment ? await SaasPayment.findById(sess.provisionedPayment) : await SaasPayment.findOne({ onboardingSession: sess._id, status: 'captured' })
+    const result = await provisionHospitalFromOnboarding(sess.sessionId, { paymentDoc, source: 'super_admin_retry' })
+    return res.json({ success: true, data: result })
+  } catch (err) { return next(err) }
+})
+
+router.post('/onboarding-sessions/:sessionId/cancel', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const sess = await SaasOnboardingSession.findOneAndUpdate(
+      { sessionId: req.params.sessionId, status: { $ne: 'active' } },
+      { $set: { status: 'cancelled' } },
+      { returnDocument: 'after' }
+    )
+    if (!sess) return res.status(404).json({ success: false, message: 'Active onboarding session cannot be cancelled or not found' })
+    return res.json({ success: true, data: { session: sess } })
+  } catch (err) { return next(err) }
+})
+
 // ── Hospital Admin: My Subscription (strictly tenant-scoped) ─────────────────
 router.get('/my-subscription', requireRoles('hospital_admin'), async (req, res, next) => {
   try {
     const hospitalId = req.user.hospital
-    const [entitlement, subscription, invoices, payments, events, plans] = await Promise.all([
+    const [entitlement, subscription, invoices, payments, events, plans, agreements, serviceAgreements] = await Promise.all([
       getHospitalEntitlement(hospitalId),
       HospitalSubscription.findOne({ hospital: hospitalId }).populate('plan').lean(),
       SaasInvoice.find({ hospital: hospitalId }).sort({ createdAt: -1 }).limit(50).lean(),
       SaasPayment.find({ hospital: hospitalId }).sort({ createdAt: -1 }).limit(50).lean(),
       SaasLifecycleEvent.find({ hospital: hospitalId }).sort({ createdAt: -1 }).limit(50).lean(),
       SubscriptionPlan.find({ isActive: true, isCustomEnterprise: false }).sort({ 'billingCycles.monthlyPaise': 1 }).lean(),
+      SaasAgreement.find({ hospital: hospitalId }).sort({ createdAt: -1 }).limit(20).lean(),
+      SaasServiceAgreement.find({ hospital: hospitalId }).sort({ endDate: -1 }).limit(20).lean(),
     ])
     const creds = resolveDigiskyCredentials()
     return res.json({
@@ -676,6 +1261,8 @@ router.get('/my-subscription', requireRoles('hospital_admin'), async (req, res, 
         invoices,
         payments,
         events,
+        agreements,
+        serviceAgreements,
         availablePlans: plans,
         gateway: { mode: creds.mode, configured: creds.configured },
       },
@@ -795,6 +1382,9 @@ router.post('/my-subscription/authorize-autopay', requireRoles('hospital_admin')
     const hospitalId = req.user.hospital
     const existing = await HospitalSubscription.findOne({ hospital: hospitalId }).populate('plan')
     if (!existing) return res.status(404).json({ success: false, message: 'No subscription assigned to this hospital' })
+    if (existing.isPerpetual || existing.licenseType === 'lifetime_perpetual') {
+      return res.status(400).json({ success: false, message: 'Recurring AutoPay is not applicable to perpetual software licenses.' })
+    }
     if (existing.mandateStatus === 'authorized' && existing.razorpaySubscriptionId) {
       return res.status(409).json({ success: false, code: 'MANDATE_ALREADY_AUTHORIZED', message: 'AutoPay mandate is already authorized for this subscription.' })
     }

@@ -1,0 +1,200 @@
+.onb-wrap {
+  padding: 56px 0 80px;
+  background: var(--pub-ivory, #f8faf9);
+  min-height: 75vh;
+}
+
+.onb-shell {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.onb-stepper {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.onb-step {
+  background: #ffffff;
+  border: 1px solid rgba(11, 21, 37, 0.1);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.onb-step strong {
+  font-size: 12.5px;
+  color: #0b1525;
+}
+
+.onb-step.active {
+  border-color: #087f8c;
+  background: #f0fdfa;
+}
+
+.onb-step.done {
+  border-color: #10b981;
+  background: #ecfdf5;
+}
+
+.onb-card {
+  background: #ffffff;
+  border: 1px solid rgba(11, 21, 37, 0.1);
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow: 0 12px 32px -18px rgba(11, 21, 37, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.onb-card-head h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  color: #0b1525;
+}
+
+.onb-card-head p {
+  margin: 0;
+  font-size: 14px;
+  color: #475569;
+}
+
+.onb-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.onb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.onb-field.full {
+  grid-column: 1 / -1;
+}
+
+.onb-field > label {
+  display: block;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.onb-input,
+.onb-select {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  height: 44px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  font-family: inherit;
+  font-size: 14px;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.onb-input:focus,
+.onb-select:focus {
+  outline: none;
+  border-color: #087f8c;
+  box-shadow: 0 0 0 3px rgba(8, 127, 140, 0.14);
+}
+
+.onb-summary-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onb-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  color: #334155;
+}
+
+.onb-summary-row.total {
+  border-top: 1px solid #cbd5e1;
+  padding-top: 10px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #0b1525;
+}
+
+.onb-error {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 13.5px;
+}
+
+.onb-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+}
+
+.onb-checkbox-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13.5px;
+  color: #1e293b;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.onb-checkbox-label input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  margin-top: 2px;
+  accent-color: #087f8c;
+}
+
+@media (max-width: 820px) {
+  .onb-stepper {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .onb-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .onb-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .onb-card {
+    padding: 18px;
+  }
+}
+

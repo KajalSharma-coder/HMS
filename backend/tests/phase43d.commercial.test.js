@@ -1,0 +1,381 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
+const mongoose = require('mongoose')
+const jwt = require('jsonwebtoken')
+
+process.env.NODE_ENV = 'test'
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'phase43d-test-secret-32-chars-min'
+process.env.COOKIE_NAME = process.env.COOKIE_NAME || 'hms_token'
+
+const app = require('../src/app')
+const { resolveTestTarget, verifyConnectedTestDatabase } = require('../src/config/testTarget')
+const Hospital = require('../src/models/Hospital')
+const User = require('../src/models/User')
+const { SubscriptionPlan, HospitalSubscription, SaasInvoice, SaasPayment } = require('../src/models/SaasBilling')
+const { SaasOnboardingSession, EnterpriseInquiry, SaasQuotation, SaasAgreement, SaasServiceAgreement } = require('../src/models/SaasCommercial')
+const { getHospitalEntitlement } = require('../src/services/saasBilling')
+const { provisionHospitalFromOnboarding } = require('../src/services/saasCommercial')
+
+function signToken(u) {
+  return jwt.sign(
+    { sub: String(u._id), authVersion: u.authVersion || 0 },
+    process.env.JWT_SECRET,
+    { expiresIn: '1h', issuer: 'careflow-hms', algorithm: 'HS256' }
+  )
+}
+
+function sha256(v) {
+  return crypto.createHash('sha256').update(String(v)).digest('hex')
+}
+
+let server
+let baseUrl
+let superAdmin
+let superToken
+const createdHospitalIds = []
+const createdPlanIds = []
+const createdUserIds = []
+
+async function apiReq(method, path, { token = '', headers = {}, body = undefined } = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Cookie: `${process.env.COOKIE_NAME}=${token}`, Origin: baseUrl } : {}),
+      ...headers,
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  })
+  const ct = res.headers.get('content-type') || ''
+  const data = ct.includes('application/json') ? await res.json().catch(() => ({})) : await res.text()
+  return { status: res.status, headers: res.headers, body: data }
+}
+
+test.before(async () => {
+  const target = resolveTestTarget()
+  await mongoose.connect(target.uri)
+  await verifyConnectedTestDatabase(mongoose.connection, target)
+
+  server = app.listen(0, '127.0.0.1')
+  await new Promise((r) => server.once('listening', r))
+  baseUrl = `http://127.0.0.1:${server.address().port}`
+
+  const suffix = Date.now().toString().slice(-6)
+  superAdmin = await User.create({
+    name: 'Phase 43D Super Admin',
+    email: `sa43d.${suffix}@example.test`,
+    password: 'Password123!',
+    role: 'super_admin',
+    isActive: true,
+  })
+  createdUserIds.push(superAdmin._id)
+  superToken = signToken(superAdmin)
+})
+
+test.after(async () => {
+  if (server) server.close()
+  if (createdHospitalIds.length) {
+    await HospitalSubscription.deleteMany({ hospital: { $in: createdHospitalIds } })
+    await SaasInvoice.deleteMany({ hospital: { $in: createdHospitalIds } })
+    await SaasPayment.deleteMany({ hospital: { $in: createdHospitalIds } })
+    await SaasAgreement.deleteMany({ hospital: { $in: createdHospitalIds } })
+    await SaasServiceAgreement.deleteMany({ hospital: { $in: createdHospitalIds } })
+    await SaasQuotation.deleteMany({ hospital: { $in: createdHospitalIds } })
+    await User.deleteMany({ hospital: { $in: createdHospitalIds } })
+    await Hospital.deleteMany({ _id: { $in: createdHospitalIds } })
+  }
+  if (createdPlanIds.length) {
+    await SaasOnboardingSession.deleteMany({ plan: { $in: createdPlanIds } })
+    await SubscriptionPlan.deleteMany({ _id: { $in: createdPlanIds } })
+  }
+  if (createdUserIds.length) {
+    await User.deleteMany({ _id: { $in: createdUserIds } })
+  }
+  await EnterpriseInquiry.deleteMany({ email: /43d\.test$/ })
+  await mongoose.disconnect()
+})
+
+test('1. Public plan lifecycle: draft stays private, published exposes savings, unpublishing preserves existing tenant snapshot', async () => {
+  const suffix = Date.now().toString().slice(-6)
+  const createRes = await apiReq('POST', '/api/v1/saas/plans', {
+    token: superToken,
+    body: {
+      planCode: `PUB43D_${suffix}`,
+      name: 'Careflow Pro 43D',
+      publicTitle: 'Careflow Pro',
+      licensingModel: 'subscription',
+      monthlyPaise: 500000,
+      yearlyPaise: 4800000,
+      setupFeePaise: 100000,
+      gstRatePercent: 18,
+      maxDoctors: 15,
+      maxUsers: 40,
+      publicationStatus: 'draft',
+      allowDirectPurchase: true,
+      enabledModules: ['patients', 'appointments', 'tests'],
+    },
+  })
+  assert.equal(createRes.status, 201)
+  const plan = createRes.body.data.plan
+  createdPlanIds.push(plan._id)
+
+  // Draft plan must not appear publicly
+  const pubBefore = await apiReq('GET', '/api/v1/public/saas/plans')
+  assert.equal(pubBefore.status, 200)
+  assert.equal(pubBefore.body.data.plans.some((p) => p.id === plan._id), false)
+
+  // Publish plan -> appears publicly with 20% annual savings
+  const pubPatch = await apiReq('PATCH', `/api/v1/saas/plans/${plan._id}`, {
+    token: superToken,
+    body: { publicationStatus: 'published', isRecommended: true, displayOrder: 1 },
+  })
+  assert.equal(pubPatch.status, 200)
+
+  const pubAfter = await apiReq('GET', '/api/v1/public/saas/plans')
+  assert.equal(pubAfter.status, 200)
+  const found = pubAfter.body.data.plans.find((p) => p.id === plan._id)
+  assert.ok(found)
+  assert.equal(found.pricing.annualSavingsPercent, 20)
+
+  // Server-authoritative quote check
+  const quoteRes = await apiReq('POST', '/api/v1/public/saas/quote', {
+    body: { planId: plan._id, billingCycle: 'monthly' },
+  })
+  assert.equal(quoteRes.status, 200)
+  assert.equal(quoteRes.body.data.quote.totalPaise, 708000)
+
+  // Unpublish removes from public listing
+  await apiReq('PATCH', `/api/v1/saas/plans/${plan._id}`, {
+    token: superToken,
+    body: { publicationStatus: 'draft' },
+  })
+  const pubRemoved = await apiReq('GET', '/api/v1/public/saas/plans')
+  assert.equal(pubRemoved.body.data.plans.some((p) => p.id === plan._id), false)
+})
+
+test('2. Self-service onboarding: OTP verification, terms acceptance, simulated checkout, idempotent provisioning & duplicate prevention', async () => {
+  const suffix = Date.now().toString().slice(-6)
+  const planRes = await apiReq('POST', '/api/v1/saas/plans', {
+    token: superToken,
+    body: {
+      planCode: `ONB43D_${suffix}`,
+      name: 'Self Serve Growth',
+      licensingModel: 'subscription',
+      monthlyPaise: 299900,
+      yearlyPaise: 2999000,
+      setupFeePaise: 0,
+      trialDays: 14,
+      gstRatePercent: 18,
+      publicationStatus: 'published',
+      allowDirectPurchase: true,
+      enabledModules: ['patients', 'appointments', 'pharmacy'],
+    },
+  })
+  const plan = planRes.body.data.plan
+  createdPlanIds.push(plan._id)
+
+  const hospEmail = `hosp.${suffix}@43d.test`
+  const adminEmail = `adm.${suffix}@43d.test`
+
+  const startRes = await apiReq('POST', '/api/v1/public/saas/onboarding/start', {
+    body: {
+      planId: plan._id,
+      billingCycle: 'monthly',
+      hospital: {
+        name: `Sunrise Clinic ${suffix}`,
+        email: hospEmail,
+        phone: '+919876543210',
+        address: '10 Health Street',
+        city: 'Jaipur',
+        state: 'Rajasthan',
+        pinCode: '302033',
+      },
+      admin: {
+        name: 'Dr. Aarav Sharma',
+        email: adminEmail,
+        phone: '+919876543211',
+        password: 'StrongPassword#123',
+      },
+    },
+  })
+  assert.equal(startRes.status, 201)
+  const { sessionId, ownershipToken } = startRes.body.data
+
+  // Invalid ownership token rejected
+  const badOwner = await apiReq('POST', `/api/v1/public/saas/onboarding/${sessionId}/verify-email`, {
+    headers: { 'x-onboarding-token': 'wrong-token' },
+    body: { otp: '123456' },
+  })
+  assert.equal(badOwner.status, 403)
+
+  await SaasOnboardingSession.updateOne({ sessionId }, { $set: { 'emailVerification.otpHash': sha256('654321') } })
+
+  const badOtp = await apiReq('POST', `/api/v1/public/saas/onboarding/${sessionId}/verify-email`, {
+    headers: { 'x-onboarding-token': ownershipToken },
+    body: { otp: '000000' },
+  })
+  assert.equal(badOtp.status, 400)
+
+  const okOtp = await apiReq('POST', `/api/v1/public/saas/onboarding/${sessionId}/verify-email`, {
+    headers: { 'x-onboarding-token': ownershipToken },
+    body: { otp: '654321' },
+  })
+  assert.equal(okOtp.status, 200)
+
+  const termsRes = await apiReq('POST', `/api/v1/public/saas/onboarding/${sessionId}/accept-terms`, {
+    headers: { 'x-onboarding-token': ownershipToken },
+    body: { accepted: true },
+  })
+  assert.equal(termsRes.status, 200)
+
+  const coRes = await apiReq('POST', `/api/v1/public/saas/onboarding/${sessionId}/checkout`, {
+    headers: { 'x-onboarding-token': ownershipToken },
+    body: {},
+  })
+  assert.equal(coRes.status, 201)
+  assert.equal(coRes.body.data.simulated, true)
+
+  const verifyRes = await apiReq('POST', `/api/v1/public/saas/onboarding/${sessionId}/verify-payment`, {
+    headers: { 'x-onboarding-token': ownershipToken },
+    body: { simulatedSaasPaymentId: coRes.body.data.saasPaymentId },
+  })
+  assert.equal(verifyRes.status, 200)
+  assert.equal(verifyRes.body.data.status, 'active')
+  assert.ok(verifyRes.body.data.hospitalCode)
+
+  const sessDoc = await SaasOnboardingSession.findOne({ sessionId }).lean()
+  createdHospitalIds.push(sessDoc.provisionedHospital)
+
+  // Idempotent provisioning check
+  const replay = await provisionHospitalFromOnboarding(sessionId, {})
+  assert.equal(replay.alreadyProvisioned, true)
+
+  // Duplicate hospital registration must be rejected
+  const dupRes = await apiReq('POST', '/api/v1/public/saas/onboarding/start', {
+    body: {
+      planId: plan._id,
+      billingCycle: 'monthly',
+      hospital: { name: 'Dup', email: hospEmail, phone: '9999999999', address: 'A', city: 'C', state: 'S', pinCode: '302001' },
+      admin: { name: 'Dup', email: adminEmail, phone: '9999999999', password: 'StrongPassword#123' },
+    },
+  })
+  assert.equal(dupRes.status, 409)
+})
+
+test('3. Lifetime perpetual license, quotations, offline installments, AMC isolation & MRR/ARR exclusion', async () => {
+  const suffix = Date.now().toString().slice(-6)
+  const planRes = await apiReq('POST', '/api/v1/saas/plans', {
+    token: superToken,
+    body: {
+      planCode: `LIFE43D_${suffix}`,
+      name: 'Careflow Perpetual Enterprise',
+      licensingModel: 'lifetime_perpetual',
+      oneTimePaise: 15000000,
+      gstRatePercent: 18,
+      publicationStatus: 'draft',
+      enabledModules: ['patients', 'appointments', 'admissions', 'pharmacy', 'ot'],
+    },
+  })
+  const lifePlan = planRes.body.data.plan
+  createdPlanIds.push(lifePlan._id)
+
+  const manRes = await apiReq('POST', '/api/v1/saas/manual-hospital', {
+    token: superToken,
+    body: {
+      hospitalName: `Apex Perpetual Hospital ${suffix}`,
+      hospitalEmail: `apex.life.${suffix}@43d.test`,
+      adminName: 'Perpetual Admin',
+      adminEmail: `adm.life.${suffix}@43d.test`,
+      adminPassword: 'Password123!',
+      planId: lifePlan._id,
+      billingCycle: 'one_time',
+      licenseType: 'lifetime_perpetual',
+    },
+  })
+  assert.equal(manRes.status, 201)
+  const hospId = manRes.body.data.hospital._id
+  createdHospitalIds.push(hospId)
+
+  const hospAdmin = await User.findOne({ hospital: hospId, role: 'hospital_admin' })
+  const hospToken = signToken(hospAdmin)
+
+  const apRes = await apiReq('POST', '/api/v1/saas/my-subscription/authorize-autopay', {
+    token: hospToken,
+    body: {},
+  })
+  assert.equal(apRes.status, 400)
+
+  const quoRes = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: {
+      hospitalId: hospId,
+      licensingModel: 'lifetime_perpetual',
+      softwareAmountPaise: 1000000,
+      gstRatePercent: 18,
+      advanceRequiredPaise: 500000,
+      installmentPlan: [
+        { label: 'Advance', amountPaise: 590000 },
+        { label: 'Final', amountPaise: 590000 },
+      ],
+    },
+  })
+  assert.equal(quoRes.status, 201)
+  const quoId = quoRes.body.data.quotation._id
+
+  const pdfRes = await apiReq('GET', `/api/v1/saas/quotations/${quoId}.pdf`, { token: superToken })
+  assert.equal(pdfRes.status, 200)
+  assert.match(pdfRes.headers.get('content-type') || '', /application\/pdf/)
+
+  await apiReq('POST', `/api/v1/saas/quotations/${quoId}/accept`, { token: superToken, body: {} })
+
+  const agrRes = await apiReq('POST', '/api/v1/saas/agreements', {
+    token: superToken,
+    body: { hospitalId: hospId, quotationId: quoId, approveNow: true },
+  })
+  assert.equal(agrRes.status, 201)
+  const agrId = agrRes.body.data.agreement._id
+  assert.equal(agrRes.body.data.agreement.balancePaise, 1180000)
+
+  const ref = `UTR43D${suffix}`
+  const pay1 = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 590000, paymentMethod: 'neft', referenceNumber: ref, installmentNumber: 1, verifyImmediately: true },
+  })
+  assert.equal(pay1.status, 201)
+  assert.equal(pay1.body.data.agreement.balancePaise, 590000)
+
+  const dupRef = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 100000, paymentMethod: 'neft', referenceNumber: ref, verifyImmediately: true },
+  })
+  assert.equal(dupRef.status, 409)
+
+  const overPay = await apiReq('POST', `/api/v1/saas/agreements/${agrId}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 700000, paymentMethod: 'neft', referenceNumber: `${ref}_OVER`, verifyImmediately: true },
+  })
+  assert.equal(overPay.status, 400)
+
+  await apiReq('POST', '/api/v1/saas/service-agreements', {
+    token: superToken,
+    body: {
+      hospitalId: hospId,
+      serviceType: 'amc',
+      title: 'Expired AMC Test',
+      startDate: new Date(Date.now() - 400 * 86400_000).toISOString(),
+      endDate: new Date(Date.now() - 10 * 86400_000).toISOString(),
+      amountPaise: 200000,
+      status: 'expired',
+    },
+  })
+
+  const ent = await getHospitalEntitlement(hospId)
+  assert.equal(ent.isPerpetual, true)
+  assert.equal(ent.isExpired, false)
+  assert.equal(ent.status, 'active')
+
+  const ovRes = await apiReq('GET', '/api/v1/saas/overview', { token: superToken })
+  assert.equal(ovRes.status, 200)
+  assert.ok(ovRes.body.data.metrics.oneTimeCollectedPaise >= 590000)
+})

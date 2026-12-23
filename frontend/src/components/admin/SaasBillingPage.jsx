@@ -100,26 +100,87 @@ export default function SaasBillingPage() {
   const [planForm, setPlanForm] = useState({
     planCode: '',
     name: '',
+    publicTitle: '',
+    targetCategory: '',
+    licensingModel: 'subscription',
     description: '',
     monthlyRupees: 4999,
     yearlyRupees: 49990,
+    oneTimeRupees: 0,
     setupFeeRupees: 5000,
+    implementationFeeRupees: 0,
+    annualAmcRupees: 0,
     trialDays: 14,
     graceDays: 7,
     gstRatePercent: 18,
     maxUsers: 25,
     maxDoctors: 10,
     maxBeds: 50,
+    publicationStatus: 'draft',
+    displayOrder: 10,
+    isRecommended: false,
+    allowDirectPurchase: false,
+    allowContactSales: true,
     enabledModules: 'patients,appointments,doctors,staff,departments,tests,admissions,discharges,pharmacy,inventory,emergency,radiology,ot,bloodbank,insurance',
+    publicFeatures: 'OPD & IPD Management, Lab & Radiology, Pharmacy & Inventory, GST Billing',
   })
 
   const [assignForm, setAssignForm] = useState({
     hospitalId: '',
     planId: '',
     billingCycle: 'monthly',
+    licenseType: 'subscription',
     discountPercent: 0,
     startWithTrial: true,
     includeSetupFee: true,
+    expiryDate: '',
+  })
+
+  const [manualModalOpen, setManualModalOpen] = useState(false)
+  const [manualForm, setManualForm] = useState({
+    hospitalName: '',
+    hospitalEmail: '',
+    hospitalPhone: '',
+    hospitalAddress: '',
+    adminName: '',
+    adminEmail: '',
+    adminPhone: '',
+    adminPassword: '',
+    planId: '',
+    billingCycle: 'monthly',
+    licenseType: 'subscription',
+    discountPercent: 0,
+    notes: '',
+  })
+  const [quotationForm, setQuotationForm] = useState({
+    hospitalId: '',
+    hospitalName: '',
+    contactName: '',
+    email: '',
+    phone: '',
+    licensingModel: 'lifetime_perpetual',
+    softwareRupees: 150000,
+    setupFeeRupees: 15000,
+    implementationFeeRupees: 10000,
+    discountRupees: 0,
+    gstRatePercent: 18,
+    advanceRequiredRupees: 50000,
+  })
+  const [offlineTarget, setOfflineTarget] = useState(null)
+  const [offlineForm, setOfflineForm] = useState({
+    amountRupees: '',
+    paymentMethod: 'neft',
+    referenceNumber: '',
+    evidenceNote: '',
+    verifyImmediately: true,
+  })
+  const [serviceAgrForm, setServiceAgrForm] = useState({
+    hospitalId: '',
+    serviceType: 'amc',
+    title: 'Annual Maintenance & Support Contract',
+    renewalFrequency: 'yearly',
+    amountRupees: 24000,
+    paymentStatus: 'paid',
   })
 
   // Hospital Admin state
@@ -184,17 +245,30 @@ export default function SaasBillingPage() {
       await api.post('/saas/plans', {
         planCode: planForm.planCode,
         name: planForm.name,
+        publicTitle: planForm.publicTitle || planForm.name,
+        targetCategory: planForm.targetCategory,
+        licensingModel: planForm.licensingModel,
         description: planForm.description,
         monthlyPaise: Math.round(Number(planForm.monthlyRupees || 0) * 100),
         yearlyPaise: Math.round(Number(planForm.yearlyRupees || 0) * 100),
+        oneTimePaise: Math.round(Number(planForm.oneTimeRupees || 0) * 100),
         setupFeePaise: Math.round(Number(planForm.setupFeeRupees || 0) * 100),
+        implementationFeePaise: Math.round(Number(planForm.implementationFeeRupees || 0) * 100),
+        annualAmcPaise: Math.round(Number(planForm.annualAmcRupees || 0) * 100),
         trialDays: Number(planForm.trialDays || 14),
         graceDays: Number(planForm.graceDays || 7),
         gstRatePercent: Number(planForm.gstRatePercent || 18),
         maxUsers: Number(planForm.maxUsers || 25),
         maxDoctors: Number(planForm.maxDoctors || 10),
         maxBeds: Number(planForm.maxBeds || 50),
+        publicationStatus: planForm.publicationStatus,
+        isPublic: planForm.publicationStatus === 'published',
+        displayOrder: Number(planForm.displayOrder || 10),
+        isRecommended: Boolean(planForm.isRecommended),
+        allowDirectPurchase: Boolean(planForm.allowDirectPurchase),
+        allowContactSales: Boolean(planForm.allowContactSales),
         enabledModules: planForm.enabledModules.split(',').map((s) => s.trim()).filter(Boolean),
+        publicFeatures: planForm.publicFeatures.split(',').map((s) => s.trim()).filter(Boolean),
       })
       toast.success('Subscription plan created')
       setPlanForm((p) => ({ ...p, planCode: '', name: '', description: '' }))
@@ -213,10 +287,17 @@ export default function SaasBillingPage() {
     try {
       await api.patch(`/saas/plans/${editingPlan._id}`, {
         name: editingPlan.name,
+        publicTitle: editingPlan.publicTitle,
         description: editingPlan.description,
         isActive: editingPlan.isActive,
+        publicationStatus: editingPlan.publicationStatus,
+        isPublic: editingPlan.publicationStatus === 'published',
+        allowDirectPurchase: Boolean(editingPlan.allowDirectPurchase),
+        isRecommended: Boolean(editingPlan.isRecommended),
+        displayOrder: Number(editingPlan.displayOrder ?? 100),
         monthlyPaise: Math.round(Number(editingPlan.monthlyRupees || 0) * 100),
         yearlyPaise: Math.round(Number(editingPlan.yearlyRupees || 0) * 100),
+        oneTimePaise: Math.round(Number(editingPlan.oneTimeRupees || 0) * 100),
         setupFeePaise: Math.round(Number(editingPlan.setupFeeRupees || 0) * 100),
         trialDays: Number(editingPlan.trialDays ?? 14),
         graceDays: Number(editingPlan.graceDays ?? 7),
@@ -240,6 +321,8 @@ export default function SaasBillingPage() {
         hospitalId: assignForm.hospitalId,
         planId: assignForm.planId,
         billingCycle: assignForm.billingCycle,
+        licenseType: assignForm.licenseType,
+        expiryDate: assignForm.expiryDate || undefined,
         customPricingEnabled: Number(assignForm.discountPercent) > 0,
         discountPercent: Number(assignForm.discountPercent || 0),
         startWithTrial: assignForm.startWithTrial,
@@ -296,6 +379,120 @@ export default function SaasBillingPage() {
       await loadAll()
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to process SaaS refund')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleManualHospitalOnboard = async (e) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      await api.post('/saas/manual-hospital', manualForm)
+      toast.success('Hospital, admin account, and license onboarded')
+      setManualModalOpen(false)
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Manual onboarding failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleCreateQuotation = async (e) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      await api.post('/saas/quotations', {
+        ...quotationForm,
+        softwareAmountPaise: Math.round(Number(quotationForm.softwareRupees || 0) * 100),
+        setupFeePaise: Math.round(Number(quotationForm.setupFeeRupees || 0) * 100),
+        implementationFeePaise: Math.round(Number(quotationForm.implementationFeeRupees || 0) * 100),
+        discountPaise: Math.round(Number(quotationForm.discountRupees || 0) * 100),
+        advanceRequiredPaise: Math.round(Number(quotationForm.advanceRequiredRupees || 0) * 100),
+        sendImmediately: true,
+      })
+      toast.success('Commercial quotation created')
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to create quotation')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleConvertQuotationToAgreement = async (q) => {
+    if (!q.hospital?._id && !q.hospital) {
+      toast.error('Link or create the hospital before converting a quotation into an agreement')
+      return
+    }
+    setSaving(true)
+    try {
+      await api.post('/saas/agreements', {
+        hospitalId: q.hospital._id || q.hospital,
+        quotationId: q._id,
+        licensingModel: q.licensingModel,
+        totalContractPaise: q.totalPaise,
+        advanceRequiredPaise: q.advanceRequiredPaise,
+        approveNow: true,
+      })
+      toast.success('Agreement created and approved')
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to create agreement')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleRecordOfflinePayment = async (e) => {
+    e.preventDefault()
+    if (!offlineTarget) return
+    setSaving(true)
+    try {
+      await api.post(`/saas/agreements/${offlineTarget._id}/record-payment`, {
+        amountPaise: Math.round(Number(offlineForm.amountRupees || 0) * 100),
+        paymentMethod: offlineForm.paymentMethod,
+        referenceNumber: offlineForm.referenceNumber,
+        evidenceNote: offlineForm.evidenceNote,
+        verifyImmediately: offlineForm.verifyImmediately,
+      })
+      toast.success('Offline payment recorded')
+      setOfflineTarget(null)
+      setOfflineForm({ amountRupees: '', paymentMethod: 'neft', referenceNumber: '', evidenceNote: '', verifyImmediately: true })
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to record offline payment')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleCreateServiceAgreement = async (e) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      await api.post('/saas/service-agreements', {
+        ...serviceAgrForm,
+        amountPaise: Math.round(Number(serviceAgrForm.amountRupees || 0) * 100),
+      })
+      toast.success('AMC / Service agreement created')
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to create service agreement')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleRetryProvisioning = async (sessionId) => {
+    setSaving(true)
+    try {
+      await api.post(`/saas/onboarding-sessions/${sessionId}/retry-provisioning`)
+      toast.success('Hospital provisioning completed')
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Provisioning retry failed')
     } finally {
       setSaving(false)
     }
@@ -471,12 +668,16 @@ export default function SaasBillingPage() {
               <div className="saas-kpi">
                 <span className="saas-kpi-label">Collected Software Revenue</span>
                 <strong className="saas-kpi-value">{formatInr(overview.metrics?.totalCollectedPaise)}</strong>
-                <span className="saas-kpi-sub">Net of SaaS refunds</span>
+                <span className="saas-kpi-sub">
+                  Recurring: {formatInr(overview.metrics?.recurringCollectedPaise)} · One-Time: {formatInr(overview.metrics?.oneTimeCollectedPaise)}
+                </span>
               </div>
               <div className="saas-kpi">
-                <span className="saas-kpi-label">Outstanding Invoices</span>
-                <strong className="saas-kpi-value">{formatInr(overview.metrics?.outstandingBalancePaise)}</strong>
-                <span className="saas-kpi-sub">{overview.metrics?.outstandingInvoicesCount || 0} unpaid invoice(s)</span>
+                <span className="saas-kpi-label">Outstanding &amp; Receivables</span>
+                <strong className="saas-kpi-value">{formatInr((overview.metrics?.outstandingBalancePaise || 0) + (overview.metrics?.installmentReceivablePaise || 0))}</strong>
+                <span className="saas-kpi-sub">
+                  Invoices: {overview.metrics?.outstandingInvoicesCount || 0} · AMC: {formatInr(overview.metrics?.amcCollectedPaise)}
+                </span>
               </div>
             </div>
           )}
@@ -487,6 +688,12 @@ export default function SaasBillingPage() {
             </button>
             <button type="button" role="tab" aria-selected={tab === 'plans'} className={`saas-tab ${tab === 'plans' ? 'active' : ''}`} onClick={() => setTab('plans')}>
               Plans &amp; Assignment
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'deals'} className={`saas-tab ${tab === 'deals' ? 'active' : ''}`} onClick={() => setTab('deals')}>
+              Deals &amp; Agreements
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'onboarding'} className={`saas-tab ${tab === 'onboarding' ? 'active' : ''}`} onClick={() => setTab('onboarding')}>
+              Onboarding ({overview?.onboardingSessions?.length || 0})
             </button>
             <button type="button" role="tab" aria-selected={tab === 'invoices'} className={`saas-tab ${tab === 'invoices' ? 'active' : ''}`} onClick={() => setTab('invoices')}>
               Invoices &amp; Refunds
@@ -591,7 +798,10 @@ export default function SaasBillingPage() {
             <div className="saas-grid-2">
               <div className="saas-card">
                 <div className="saas-card-header">
-                  <h3><Plus size={15} /> Create Subscription Plan</h3>
+                  <h3><Plus size={15} /> Create Subscription / License Plan</h3>
+                  <a href="/services#pricing" target="_blank" rel="noreferrer" className="saas-btn saas-btn-secondary saas-btn-sm">
+                    Preview Public Pricing
+                  </a>
                 </div>
                 <form onSubmit={handleCreatePlan} className="saas-form-grid">
                   <div className="saas-field">
@@ -603,6 +813,23 @@ export default function SaasBillingPage() {
                     <input id="plan-name" className="saas-input" required placeholder="Careflow Growth" value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} />
                   </div>
                   <div className="saas-field">
+                    <label htmlFor="plan-model">Licensing Model</label>
+                    <select id="plan-model" className="saas-select" value={planForm.licensingModel} onChange={(e) => setPlanForm({ ...planForm, licensingModel: e.target.value })}>
+                      <option value="subscription">Monthly / Yearly Subscription</option>
+                      <option value="lifetime_perpetual">Lifetime / Perpetual License</option>
+                      <option value="fixed_term">Fixed-Term License</option>
+                      <option value="custom_enterprise">Custom Enterprise</option>
+                    </select>
+                  </div>
+                  <div className="saas-field">
+                    <label htmlFor="plan-pub-status">Public Visibility</label>
+                    <select id="plan-pub-status" className="saas-select" value={planForm.publicationStatus} onChange={(e) => setPlanForm({ ...planForm, publicationStatus: e.target.value })}>
+                      <option value="draft">Draft (Private)</option>
+                      <option value="published">Published (Live on Homepage)</option>
+                      <option value="archived">Archived</option>
+                    </select>
+                  </div>
+                  <div className="saas-field">
                     <label htmlFor="plan-monthly">Monthly Fee (INR)</label>
                     <input id="plan-monthly" type="number" min={0} className="saas-input" value={planForm.monthlyRupees} onChange={(e) => setPlanForm({ ...planForm, monthlyRupees: e.target.value })} />
                   </div>
@@ -611,12 +838,20 @@ export default function SaasBillingPage() {
                     <input id="plan-yearly" type="number" min={0} className="saas-input" value={planForm.yearlyRupees} onChange={(e) => setPlanForm({ ...planForm, yearlyRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
+                    <label htmlFor="plan-onetime">One-Time License Fee (INR)</label>
+                    <input id="plan-onetime" type="number" min={0} className="saas-input" value={planForm.oneTimeRupees} onChange={(e) => setPlanForm({ ...planForm, oneTimeRupees: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
                     <label htmlFor="plan-setup">Setup Fee (INR)</label>
                     <input id="plan-setup" type="number" min={0} className="saas-input" value={planForm.setupFeeRupees} onChange={(e) => setPlanForm({ ...planForm, setupFeeRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
                     <label htmlFor="plan-gst">GST (%)</label>
                     <input id="plan-gst" type="number" min={0} max={28} className="saas-input" value={planForm.gstRatePercent} onChange={(e) => setPlanForm({ ...planForm, gstRatePercent: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
+                    <label htmlFor="plan-amc">Optional Annual AMC (INR)</label>
+                    <input id="plan-amc" type="number" min={0} className="saas-input" value={planForm.annualAmcRupees} onChange={(e) => setPlanForm({ ...planForm, annualAmcRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
                     <label htmlFor="plan-doctors">Max Doctors</label>
@@ -634,17 +869,19 @@ export default function SaasBillingPage() {
                     <label htmlFor="plan-trial">Free Trial (Days)</label>
                     <input id="plan-trial" type="number" min={0} className="saas-input" value={planForm.trialDays} onChange={(e) => setPlanForm({ ...planForm, trialDays: e.target.value })} />
                   </div>
-                  <div className="saas-field">
-                    <label htmlFor="plan-grace">Grace Period (Days)</label>
-                    <input id="plan-grace" type="number" min={0} className="saas-input" value={planForm.graceDays} onChange={(e) => setPlanForm({ ...planForm, graceDays: e.target.value })} />
-                  </div>
-                  <div className="saas-field">
-                    <label htmlFor="plan-desc">Description</label>
-                    <input id="plan-desc" className="saas-input" placeholder="Hospital tier summary" value={planForm.description} onChange={(e) => setPlanForm({ ...planForm, description: e.target.value })} />
-                  </div>
                   <div className="saas-field full">
                     <label htmlFor="plan-modules">Enabled Modules (comma-separated)</label>
                     <input id="plan-modules" className="saas-input" value={planForm.enabledModules} onChange={(e) => setPlanForm({ ...planForm, enabledModules: e.target.value })} />
+                  </div>
+                  <div className="saas-checkbox-row">
+                    <label className="saas-checkbox-label">
+                      <input type="checkbox" checked={planForm.allowDirectPurchase} onChange={(e) => setPlanForm({ ...planForm, allowDirectPurchase: e.target.checked })} />
+                      <span>Allow Self-Service Purchase</span>
+                    </label>
+                    <label className="saas-checkbox-label">
+                      <input type="checkbox" checked={planForm.isRecommended} onChange={(e) => setPlanForm({ ...planForm, isRecommended: e.target.checked })} />
+                      <span>Recommended / Featured</span>
+                    </label>
                   </div>
                   <div className="saas-form-actions">
                     <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>
@@ -656,7 +893,10 @@ export default function SaasBillingPage() {
 
               <div className="saas-card">
                 <div className="saas-card-header">
-                  <h3>Assign Plan to Hospital</h3>
+                  <h3>Assign Plan / License to Hospital</h3>
+                  <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setManualModalOpen(true)}>
+                    <Plus size={13} /> Manual Hospital Onboard
+                  </button>
                 </div>
                 <form onSubmit={handleAssignSubscription} className="saas-form-grid">
                   <div className="saas-field full">
@@ -678,16 +918,33 @@ export default function SaasBillingPage() {
                     </select>
                   </div>
                   <div className="saas-field">
+                    <label htmlFor="assign-license-type">License Type</label>
+                    <select id="assign-license-type" className="saas-select" value={assignForm.licenseType} onChange={(e) => setAssignForm({ ...assignForm, licenseType: e.target.value })}>
+                      <option value="subscription">Recurring Subscription</option>
+                      <option value="lifetime_perpetual">Lifetime / Perpetual License</option>
+                      <option value="fixed_term">Fixed-Term Custom License</option>
+                      <option value="custom_enterprise">Custom Enterprise Agreement</option>
+                    </select>
+                  </div>
+                  <div className="saas-field">
                     <label htmlFor="assign-cycle">Billing Cycle</label>
                     <select id="assign-cycle" className="saas-select" value={assignForm.billingCycle} onChange={(e) => setAssignForm({ ...assignForm, billingCycle: e.target.value })}>
                       <option value="monthly">Monthly</option>
                       <option value="yearly">Yearly</option>
+                      <option value="one_time">One-Time Purchase</option>
+                      <option value="fixed_term">Fixed Term</option>
                     </select>
                   </div>
                   <div className="saas-field">
                     <label htmlFor="assign-disc">Hospital Discount (%)</label>
                     <input id="assign-disc" type="number" min={0} max={100} className="saas-input" value={assignForm.discountPercent} onChange={(e) => setAssignForm({ ...assignForm, discountPercent: e.target.value })} />
                   </div>
+                  {assignForm.licenseType === 'fixed_term' && (
+                    <div className="saas-field">
+                      <label htmlFor="assign-exp">Fixed-Term Expiry Date</label>
+                      <input id="assign-exp" type="date" className="saas-input" value={assignForm.expiryDate} onChange={(e) => setAssignForm({ ...assignForm, expiryDate: e.target.value })} />
+                    </div>
+                  )}
                   <div className="saas-checkbox-row">
                     <label className="saas-checkbox-label">
                       <input type="checkbox" checked={assignForm.startWithTrial} onChange={(e) => setAssignForm({ ...assignForm, startWithTrial: e.target.checked })} />
@@ -739,6 +996,167 @@ export default function SaasBillingPage() {
                     </tbody>
                   </table>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'deals' && overview && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <div className="saas-grid-2">
+                <div className="saas-card">
+                  <div className="saas-card-header">
+                    <h3>Create Custom Quotation</h3>
+                  </div>
+                  <form onSubmit={handleCreateQuotation} className="saas-form-grid">
+                    <div className="saas-field full">
+                      <label htmlFor="quo-hosp">Existing Hospital (Optional)</label>
+                      <select id="quo-hosp" className="saas-select" value={quotationForm.hospitalId} onChange={(e) => setQuotationForm({ ...quotationForm, hospitalId: e.target.value })}>
+                        <option value="">Prospect / New Hospital</option>
+                        {hospitals.map((h) => <option key={h._id} value={h._id}>{h.name} ({h.code})</option>)}
+                      </select>
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-name">Hospital Name *</label>
+                      <input id="quo-name" className="saas-input" required value={quotationForm.hospitalName} onChange={(e) => setQuotationForm({ ...quotationForm, hospitalName: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-model">Licensing Model</label>
+                      <select id="quo-model" className="saas-select" value={quotationForm.licensingModel} onChange={(e) => setQuotationForm({ ...quotationForm, licensingModel: e.target.value })}>
+                        <option value="lifetime_perpetual">Lifetime / Perpetual License</option>
+                        <option value="custom_enterprise">Custom Enterprise</option>
+                        <option value="fixed_term">Fixed-Term License</option>
+                        <option value="yearly_subscription">Yearly Subscription</option>
+                      </select>
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-sw">Software Amount (INR)</label>
+                      <input id="quo-sw" type="number" min={0} className="saas-input" value={quotationForm.softwareRupees} onChange={(e) => setQuotationForm({ ...quotationForm, softwareRupees: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-adv">Advance Required (INR)</label>
+                      <input id="quo-adv" type="number" min={0} className="saas-input" value={quotationForm.advanceRequiredRupees} onChange={(e) => setQuotationForm({ ...quotationForm, advanceRequiredRupees: e.target.value })} />
+                    </div>
+                    <div className="saas-form-actions">
+                      <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Creating...' : 'Create Quotation'}</button>
+                    </div>
+                  </form>
+                </div>
+
+                <div className="saas-card">
+                  <div className="saas-card-header">
+                    <h3>Add AMC / Hosting Service Agreement</h3>
+                  </div>
+                  <form onSubmit={handleCreateServiceAgreement} className="saas-form-grid">
+                    <div className="saas-field full">
+                      <label htmlFor="sa-hosp">Hospital *</label>
+                      <select id="sa-hosp" required className="saas-select" value={serviceAgrForm.hospitalId} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, hospitalId: e.target.value })}>
+                        <option value="">Select hospital</option>
+                        {hospitals.map((h) => <option key={h._id} value={h._id}>{h.name} ({h.code})</option>)}
+                      </select>
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="sa-type">Service Type</label>
+                      <select id="sa-type" className="saas-select" value={serviceAgrForm.serviceType} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, serviceType: e.target.value })}>
+                        <option value="amc">Annual Maintenance (AMC)</option>
+                        <option value="cloud_hosting">Cloud Hosting</option>
+                        <option value="technical_support">Technical Support</option>
+                        <option value="cloud_storage">Cloud Storage</option>
+                      </select>
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="sa-amt">Amount (INR)</label>
+                      <input id="sa-amt" type="number" min={0} className="saas-input" value={serviceAgrForm.amountRupees} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, amountRupees: e.target.value })} />
+                    </div>
+                    <div className="saas-form-actions">
+                      <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Create Service Agreement'}</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+
+              <div className="saas-card">
+                <div className="saas-card-header">
+                  <h3>Quotations ({overview.quotations?.length || 0}) &amp; Commercial Agreements ({overview.agreements?.length || 0})</h3>
+                </div>
+                <div className="saas-table-wrap">
+                  <table className="saas-table">
+                    <thead>
+                      <tr><th>Reference</th><th>Hospital</th><th>Model</th><th>Total / Paid / Balance</th><th>Status</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody>
+                      {(overview.agreements || []).map((a) => (
+                        <tr key={a._id}>
+                          <td><strong>{a.agreementNumber}</strong><span className="saas-subtext">Agreement</span></td>
+                          <td>{a.hospital?.name}</td>
+                          <td style={{ textTransform: 'capitalize' }}>{a.licensingModel.replace(/_/g, ' ')}</td>
+                          <td>{formatInr(a.totalContractPaise)} / {formatInr(a.amountPaidPaise)} / <strong>{formatInr(a.balancePaise)}</strong></td>
+                          <td><StatusBadge value={a.status} /></td>
+                          <td>
+                            {a.balancePaise > 0 && (
+                              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setOfflineTarget(a)}>
+                                Record Offline Payment
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                      {(overview.quotations || []).map((q) => (
+                        <tr key={q._id}>
+                          <td><strong>{q.quotationNumber}</strong><span className="saas-subtext">Quotation</span></td>
+                          <td>{q.customerSnapshot?.hospitalName}</td>
+                          <td style={{ textTransform: 'capitalize' }}>{q.licensingModel.replace(/_/g, ' ')}</td>
+                          <td>{formatInr(q.totalPaise)}</td>
+                          <td><StatusBadge value={q.status} /></td>
+                          <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/quotations/${q._id}.pdf`} target="_blank" rel="noreferrer">PDF</a>
+                            {q.status !== 'converted' && (
+                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleConvertQuotationToAgreement(q)}>
+                                Convert to Agreement
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'onboarding' && overview && (
+            <div className="saas-card">
+              <div className="saas-card-header">
+                <h3>Self-Service Customer Onboarding ({overview.onboardingSessions?.length || 0})</h3>
+              </div>
+              <div className="saas-table-wrap">
+                <table className="saas-table">
+                  <thead>
+                    <tr><th>Session</th><th>Hospital</th><th>Plan / Cycle</th><th>Amount</th><th>Status</th><th>Actions</th></tr>
+                  </thead>
+                  <tbody>
+                    {(!overview.onboardingSessions || overview.onboardingSessions.length === 0) ? (
+                      <tr><td colSpan={6} className="saas-empty">No self-service onboarding sessions recorded yet.</td></tr>
+                    ) : (
+                      overview.onboardingSessions.map((s) => (
+                        <tr key={s._id}>
+                          <td><strong>{s.sessionId}</strong><span className="saas-subtext">{formatDate(s.createdAt)}</span></td>
+                          <td><strong>{s.hospitalInfo?.name}</strong><span className="saas-subtext">{s.hospitalInfo?.email}</span></td>
+                          <td>{s.plan?.name} · {s.billingCycle}</td>
+                          <td>{formatInr(s.quoteSnapshot?.totalPaise)}</td>
+                          <td><StatusBadge value={s.status} /></td>
+                          <td>
+                            {['payment_verified', 'failed_provisioning'].includes(s.status) && (
+                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleRetryProvisioning(s.sessionId)}>
+                                Retry Provisioning
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
@@ -902,13 +1320,21 @@ export default function SaasBillingPage() {
             <div className="saas-kpi">
               <span className="saas-kpi-label">License Status</span>
               <div><StatusBadge value={myData.entitlement?.status} /></div>
-              <span className="saas-kpi-sub">Valid through {formatDate(myData.entitlement?.currentPeriodEnd || myData.entitlement?.trialEndAt)}</span>
+              <span className="saas-kpi-sub">
+                {myData.entitlement?.isPerpetual
+                  ? 'Perpetual software license (no recurring expiry)'
+                  : `Valid through ${formatDate(myData.entitlement?.licenseExpiresAt || myData.entitlement?.currentPeriodEnd || myData.entitlement?.trialEndAt)}`}
+              </span>
             </div>
             <div className="saas-kpi">
-              <span className="saas-kpi-label">Next Renewal Date</span>
-              <strong className="saas-kpi-value">{formatDate(myData.entitlement?.nextRenewalAt)}</strong>
+              <span className="saas-kpi-label">{myData.entitlement?.isPerpetual ? 'License Effective Date' : 'Next Renewal Date'}</span>
+              <strong className="saas-kpi-value">
+                {myData.entitlement?.isPerpetual ? formatDate(myData.entitlement?.licenseEffectiveAt) : formatDate(myData.entitlement?.nextRenewalAt)}
+              </strong>
               <span className="saas-kpi-sub">
-                AutoPay: <strong>{myData.subscription?.mandateStatus || 'none'}</strong>
+                {myData.entitlement?.isPerpetual
+                  ? 'Lifetime usage rights (AMC billed separately)'
+                  : <>AutoPay: <strong>{myData.subscription?.mandateStatus || 'none'}</strong></>}
               </span>
             </div>
             <div className="saas-kpi">
@@ -925,21 +1351,23 @@ export default function SaasBillingPage() {
             </div>
             <div className="saas-toolbar">
               <button type="button" className="saas-btn saas-btn-primary" onClick={() => handleHospitalPayNow()} disabled={saving}>
-                <CreditCard size={15} /> Pay Now / Renew
+                <CreditCard size={15} /> {myData.entitlement?.isPerpetual ? 'Pay Open Invoice' : 'Pay Now / Renew'}
               </button>
-              {myData.subscription?.mandateStatus === 'authorized' ? (
-                <span className="saas-badge success" aria-label="AutoPay Authorized">
-                  <ShieldCheck size={14} /> AutoPay Authorized
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="saas-btn saas-btn-secondary"
-                  onClick={handleAuthorizeAutopay}
-                  disabled={saving || myData.subscription?.mandateStatus === 'pending' || !myData.subscription}
-                >
-                  {myData.subscription?.mandateStatus === 'pending' ? 'AutoPay Pending...' : 'Authorize AutoPay'}
-                </button>
+              {!myData.entitlement?.isPerpetual && (
+                myData.subscription?.mandateStatus === 'authorized' ? (
+                  <span className="saas-badge success" aria-label="AutoPay Authorized">
+                    <ShieldCheck size={14} /> AutoPay Authorized
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="saas-btn saas-btn-secondary"
+                    onClick={handleAuthorizeAutopay}
+                    disabled={saving || myData.subscription?.mandateStatus === 'pending' || !myData.subscription}
+                  >
+                    {myData.subscription?.mandateStatus === 'pending' ? 'AutoPay Pending...' : 'Authorize AutoPay'}
+                  </button>
+                )
               )}
               {(myData.availablePlans || []).length > 0 && myData.subscription && (
                 <button
@@ -996,6 +1424,39 @@ export default function SaasBillingPage() {
             </div>
           )}
 
+          {(myData.agreements?.length > 0 || myData.serviceAgreements?.length > 0) && (
+            <div className="saas-card">
+              <div className="saas-card-header">
+                <h3>Commercial Agreements, Installments &amp; AMC / Hosting</h3>
+              </div>
+              <div className="saas-table-wrap">
+                <table className="saas-table">
+                  <thead>
+                    <tr><th>Reference</th><th>Type</th><th>Validity / Balance</th><th>Status</th></tr>
+                  </thead>
+                  <tbody>
+                    {(myData.agreements || []).map((a) => (
+                      <tr key={a._id}>
+                        <td><strong>{a.agreementNumber}</strong></td>
+                        <td style={{ textTransform: 'capitalize' }}>{a.licensingModel.replace(/_/g, ' ')}</td>
+                        <td>Paid: {formatInr(a.amountPaidPaise)} · Balance: <strong>{formatInr(a.balancePaise)}</strong></td>
+                        <td><StatusBadge value={a.status} /></td>
+                      </tr>
+                    ))}
+                    {(myData.serviceAgreements || []).map((sa) => (
+                      <tr key={sa._id}>
+                        <td><strong>{sa.serviceAgreementNumber}</strong><span className="saas-subtext">{sa.title}</span></td>
+                        <td style={{ textTransform: 'uppercase' }}>{sa.serviceType.replace(/_/g, ' ')}</td>
+                        <td>{formatDate(sa.startDate)} – {formatDate(sa.endDate)}</td>
+                        <td><StatusBadge value={sa.status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           <div className="saas-card">
             <div className="saas-card-header">
               <h3><FileText size={15} style={{ verticalAlign: 'text-bottom' }} /> DIGISKY Software Invoices &amp; Receipts</h3>
@@ -1038,6 +1499,76 @@ export default function SaasBillingPage() {
         <div className="saas-card saas-empty">No subscription data available.</div>
       )}
 
+      {/* Super Admin: Manual Hospital Onboarding Modal */}
+      {manualModalOpen && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Manual Hospital Onboarding">
+          <form className="saas-modal" onSubmit={handleManualHospitalOnboard}>
+            <div className="saas-card-header">
+              <h3>Manual Hospital Onboarding</h3>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setManualModalOpen(false)}><X size={14} /></button>
+            </div>
+            <div className="saas-form-grid">
+              <div className="saas-field"><label>Hospital Name *</label><input className="saas-input" required value={manualForm.hospitalName} onChange={(e) => setManualForm({ ...manualForm, hospitalName: e.target.value })} /></div>
+              <div className="saas-field"><label>Hospital Email *</label><input type="email" className="saas-input" required value={manualForm.hospitalEmail} onChange={(e) => setManualForm({ ...manualForm, hospitalEmail: e.target.value })} /></div>
+              <div className="saas-field"><label>Admin Full Name *</label><input className="saas-input" required value={manualForm.adminName} onChange={(e) => setManualForm({ ...manualForm, adminName: e.target.value })} /></div>
+              <div className="saas-field"><label>Admin Email *</label><input type="email" className="saas-input" required value={manualForm.adminEmail} onChange={(e) => setManualForm({ ...manualForm, adminEmail: e.target.value })} /></div>
+              <div className="saas-field"><label>Admin Password (min 8) *</label><input type="password" minLength={8} className="saas-input" required value={manualForm.adminPassword} onChange={(e) => setManualForm({ ...manualForm, adminPassword: e.target.value })} /></div>
+              <div className="saas-field">
+                <label>License Type</label>
+                <select className="saas-select" value={manualForm.licenseType} onChange={(e) => setManualForm({ ...manualForm, licenseType: e.target.value })}>
+                  <option value="subscription">Subscription</option>
+                  <option value="lifetime_perpetual">Lifetime / Perpetual</option>
+                  <option value="fixed_term">Fixed Term</option>
+                </select>
+              </div>
+              <div className="saas-field full">
+                <label>Plan (Optional)</label>
+                <select className="saas-select" value={manualForm.planId} onChange={(e) => setManualForm({ ...manualForm, planId: e.target.value })}>
+                  <option value="">Assign later</option>
+                  {(overview?.plans || []).map((p) => <option key={p._id} value={p._id}>{p.name} ({p.planCode})</option>)}
+                </select>
+              </div>
+              <div className="saas-form-actions">
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setManualModalOpen(false)}>Cancel</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Onboarding...' : 'Onboard Hospital'}</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Super Admin: Record Offline Payment Modal */}
+      {offlineTarget && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Record Offline Payment">
+          <form className="saas-modal" onSubmit={handleRecordOfflinePayment}>
+            <div className="saas-card-header">
+              <h3>Record Payment — {offlineTarget.agreementNumber}</h3>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setOfflineTarget(null)}><X size={14} /></button>
+            </div>
+            <div className="saas-form-grid">
+              <div className="saas-field"><label>Amount (INR) *</label><input type="number" min={1} required className="saas-input" value={offlineForm.amountRupees} onChange={(e) => setOfflineForm({ ...offlineForm, amountRupees: e.target.value })} /></div>
+              <div className="saas-field">
+                <label>Payment Mode</label>
+                <select className="saas-select" value={offlineForm.paymentMethod} onChange={(e) => setOfflineForm({ ...offlineForm, paymentMethod: e.target.value })}>
+                  <option value="neft">NEFT</option>
+                  <option value="rtgs">RTGS</option>
+                  <option value="imps">IMPS</option>
+                  <option value="upi">UPI</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                  <option value="cheque">Cheque</option>
+                  <option value="cash">Cash</option>
+                </select>
+              </div>
+              <div className="saas-field full"><label>Bank / Transaction Reference *</label><input required className="saas-input" value={offlineForm.referenceNumber} onChange={(e) => setOfflineForm({ ...offlineForm, referenceNumber: e.target.value })} placeholder="UTR / Cheque / Receipt reference" /></div>
+              <div className="saas-form-actions">
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setOfflineTarget(null)}>Cancel</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Recording...' : 'Record Verified Payment'}</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Super Admin: Edit Plan Modal */}
       {editingPlan && (
         <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Edit Subscription Plan">
@@ -1066,6 +1597,24 @@ export default function SaasBillingPage() {
               <div className="saas-field">
                 <label>GST (%)</label>
                 <input type="number" min={0} max={28} className="saas-input" value={editingPlan.gstRatePercent} onChange={(e) => setEditingPlan({ ...editingPlan, gstRatePercent: e.target.value })} />
+              </div>
+              <div className="saas-field">
+                <label>Public Visibility</label>
+                <select className="saas-select" value={editingPlan.publicationStatus || 'draft'} onChange={(e) => setEditingPlan({ ...editingPlan, publicationStatus: e.target.value })}>
+                  <option value="draft">Draft (Private)</option>
+                  <option value="published">Published (Live)</option>
+                  <option value="archived">Archived</option>
+                </select>
+              </div>
+              <div className="saas-checkbox-row">
+                <label className="saas-checkbox-label">
+                  <input type="checkbox" checked={Boolean(editingPlan.allowDirectPurchase)} onChange={(e) => setEditingPlan({ ...editingPlan, allowDirectPurchase: e.target.checked })} />
+                  <span>Allow Self-Service Purchase</span>
+                </label>
+                <label className="saas-checkbox-label">
+                  <input type="checkbox" checked={Boolean(editingPlan.isRecommended)} onChange={(e) => setEditingPlan({ ...editingPlan, isRecommended: e.target.checked })} />
+                  <span>Recommended</span>
+                </label>
               </div>
               <div className="saas-form-actions">
                 <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setEditingPlan(null)}>Cancel</button>

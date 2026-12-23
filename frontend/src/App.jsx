@@ -1063,6 +1063,8 @@ function AppRoutes() {
         <Route path="/contact" element={<PublicWebsite page="contact" />} />
         <Route path="/about" element={<PublicWebsite page="about" />} />
         <Route path="/services" element={<PublicWebsite page="services" />} />
+        <Route path="/pricing" element={<PublicWebsite page="services" />} />
+        <Route path="/get-started" element={<PublicWebsite page="onboarding" />} />
         <Route path="/portal/:slug" element={<PatientPortal />} />
         <Route path="/login" element={<Login />} />
         <Route path="/dashboard" element={<DashboardGuard />} />

@@ -4,14 +4,35 @@ const { Schema } = mongoose
 const subscriptionPlanSchema = new Schema({
   planCode: { type: String, required: true, unique: true, uppercase: true, trim: true },
   name: { type: String, required: true, trim: true, maxlength: 120 },
+  publicTitle: { type: String, trim: true, maxlength: 140, default: '' },
   description: { type: String, trim: true, maxlength: 500, default: '' },
+  detailedDescription: { type: String, trim: true, maxlength: 2000, default: '' },
+  targetCategory: { type: String, trim: true, maxlength: 100, default: '' },
+  licensingModel: {
+    type: String,
+    enum: ['monthly_subscription', 'yearly_subscription', 'subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'],
+    default: 'subscription',
+  },
   isCustomEnterprise: { type: Boolean, default: false },
   isActive: { type: Boolean, default: true, index: true },
+  isTestPlan: { type: Boolean, default: false },
+  publicationStatus: { type: String, enum: ['draft', 'published', 'archived'], default: 'draft', index: true },
+  isPublic: { type: Boolean, default: false, index: true },
+  displayOrder: { type: Number, default: 100, index: true },
+  isRecommended: { type: Boolean, default: false },
+  allowDirectPurchase: { type: Boolean, default: false },
+  allowContactSales: { type: Boolean, default: true },
+  publishedAt: { type: Date, default: null },
+  planVersion: { type: Number, default: 1, min: 1 },
   billingCycles: {
     monthlyPaise: { type: Number, default: 0, min: 0 },
     yearlyPaise: { type: Number, default: 0, min: 0 },
   },
+  oneTimePaise: { type: Number, default: 0, min: 0 },
   setupFeePaise: { type: Number, default: 0, min: 0 },
+  implementationFeePaise: { type: Number, default: 0, min: 0 },
+  annualAmcPaise: { type: Number, default: 0, min: 0 },
+  supportedBillingCycles: [{ type: String, enum: ['monthly', 'yearly', 'one_time', 'fixed_term', 'custom'] }],
   trialDays: { type: Number, default: 14, min: 0, max: 365 },
   graceDays: { type: Number, default: 7, min: 0, max: 90 },
   gstRatePercent: { type: Number, default: 18, min: 0, max: 28 },
@@ -24,18 +45,43 @@ const subscriptionPlanSchema = new Schema({
     maxStorageBytes: { type: Number, default: 5 * 1024 * 1024 * 1024, min: 0 },
   },
   enabledModules: [{ type: String, trim: true }],
+  publicFeatures: [{ type: String, trim: true, maxlength: 160 }],
+  includedServices: [{ type: String, trim: true, maxlength: 160 }],
+  supportLevel: { type: String, trim: true, maxlength: 80, default: 'Standard Business Support' },
+  updatePolicy: { type: String, trim: true, maxlength: 300, default: '' },
   razorpayPlanIds: {
     monthly: { type: String, default: '', trim: true },
     yearly: { type: String, default: '', trim: true },
   },
   createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true })
+subscriptionPlanSchema.index({ publicationStatus: 1, isPublic: 1, isActive: 1, displayOrder: 1 })
 
 const hospitalSubscriptionSchema = new Schema({
   subscriptionId: { type: String, required: true, unique: true, immutable: true },
   hospital: { type: Schema.Types.ObjectId, ref: 'Hospital', required: true, unique: true, index: true },
   plan: { type: Schema.Types.ObjectId, ref: 'SubscriptionPlan', required: true },
-  billingCycle: { type: String, enum: ['monthly', 'yearly', 'custom'], default: 'monthly' },
+  billingCycle: { type: String, enum: ['monthly', 'yearly', 'one_time', 'fixed_term', 'custom'], default: 'monthly' },
+  licenseType: { type: String, enum: ['subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'], default: 'subscription', index: true },
+  isPerpetual: { type: Boolean, default: false, index: true },
+  licenseEffectiveAt: { type: Date, default: null },
+  licenseExpiresAt: { type: Date, default: null },
+  planSnapshot: { type: Schema.Types.Mixed, default: null },
+  contractDetails: {
+    agreementNumber: { type: String, default: '', trim: true },
+    quotationNumber: { type: String, default: '', trim: true },
+    oneTimePurchasePaise: { type: Number, default: 0, min: 0 },
+    implementationFeePaise: { type: Number, default: 0, min: 0 },
+    hostingResponsibility: { type: String, enum: ['digisky_managed', 'hospital_self_hosted', 'hybrid'], default: 'digisky_managed' },
+    supportDurationMonths: { type: Number, default: 12, min: 0 },
+    updateEligibility: { type: String, trim: true, maxlength: 300, default: 'Minor & security updates during active support/AMC' },
+    sourceCodeTransferred: { type: Boolean, default: false },
+    specialTerms: { type: String, trim: true, maxlength: 2000, default: '' },
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    approvedAt: { type: Date, default: null },
+    activatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    activatedAt: { type: Date, default: null },
+  },
   status: {
     type: String,
     enum: ['trialing', 'pending_authorization', 'active', 'past_due', 'grace_period', 'cancelled', 'expired'],
@@ -125,15 +171,38 @@ const saasInvoiceSchema = new Schema({
   dueDate: { type: Date, default: null },
   paidAt: { type: Date, default: null },
   saasPayment: { type: Schema.Types.ObjectId, ref: 'SaasPayment', default: null },
+  revenueCategory: { type: String, enum: ['recurring_subscription', 'one_time_license', 'amc_service', 'setup_implementation', 'mixed'], default: 'recurring_subscription', index: true },
+  quotation: { type: Schema.Types.ObjectId, ref: 'SaasQuotation', default: null },
+  agreement: { type: Schema.Types.ObjectId, ref: 'SaasAgreement', default: null },
+  installmentNumber: { type: Number, default: null },
 }, { timestamps: true })
 saasInvoiceSchema.index({ hospital: 1, status: 1, createdAt: -1 })
 
 const saasPaymentSchema = new Schema({
   saasPaymentId: { type: String, required: true, unique: true, immutable: true },
-  hospital: { type: Schema.Types.ObjectId, ref: 'Hospital', required: true, index: true },
-  subscription: { type: Schema.Types.ObjectId, ref: 'HospitalSubscription', required: true, index: true },
+  hospital: { type: Schema.Types.ObjectId, ref: 'Hospital', default: null, index: true },
+  subscription: { type: Schema.Types.ObjectId, ref: 'HospitalSubscription', default: null, index: true },
+  onboardingSession: { type: Schema.Types.ObjectId, ref: 'SaasOnboardingSession', default: null, index: true },
   saasInvoice: { type: Schema.Types.ObjectId, ref: 'SaasInvoice', default: null },
-  paymentKind: { type: String, enum: ['one_time_order', 'subscription_charge', 'setup_and_first_cycle', 'manual_offline'], default: 'one_time_order' },
+  paymentKind: {
+    type: String,
+    enum: ['one_time_order', 'subscription_charge', 'setup_and_first_cycle', 'manual_offline', 'one_time_license', 'advance_payment', 'installment_payment', 'amc_service', 'mandate_authorization'],
+    default: 'one_time_order',
+  },
+  revenueCategory: { type: String, enum: ['recurring_subscription', 'one_time_license', 'amc_service', 'mandate_auth'], default: 'recurring_subscription', index: true },
+  offlineDetails: {
+    referenceNumber: { type: String, default: '', trim: true, maxlength: 100 },
+    paymentDate: { type: Date, default: null },
+    evidenceNote: { type: String, default: '', trim: true, maxlength: 500 },
+    recordedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    verifiedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    verifiedAt: { type: Date, default: null },
+    verificationStatus: { type: String, enum: ['not_applicable', 'pending', 'verified', 'rejected'], default: 'not_applicable' },
+    rejectionReason: { type: String, default: '', maxlength: 300 },
+  },
+  quotation: { type: Schema.Types.ObjectId, ref: 'SaasQuotation', default: null },
+  agreement: { type: Schema.Types.ObjectId, ref: 'SaasAgreement', default: null },
+  installmentIndex: { type: Number, default: null },
   amountPaise: { type: Number, required: true, min: 1 },
   refundedPaise: { type: Number, default: 0, min: 0 },
   currency: { type: String, default: 'INR', immutable: true },
@@ -150,6 +219,16 @@ const saasPaymentSchema = new Schema({
 }, { timestamps: true })
 saasPaymentSchema.index({ gatewayOrderId: 1 }, { unique: true, partialFilterExpression: { gatewayOrderId: { $type: 'string', $gt: '' } } })
 saasPaymentSchema.index({ gatewayPaymentId: 1 }, { unique: true, partialFilterExpression: { gatewayPaymentId: { $type: 'string', $gt: '' } } })
+saasPaymentSchema.index(
+  { 'offlineDetails.referenceNumber': 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      'offlineDetails.referenceNumber': { $type: 'string', $gt: '' },
+      'offlineDetails.verificationStatus': { $in: ['pending', 'verified'] },
+    },
+  }
+)
 
 const saasRefundSchema = new Schema({
   saasRefundId: { type: String, required: true, unique: true, immutable: true },

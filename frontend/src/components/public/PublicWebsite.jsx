@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Activity,
@@ -7,6 +7,7 @@ import {
   Briefcase,
   Building2,
   CalendarDays,
+  Check,
   ChevronRight,
   ClipboardList,
   CreditCard,
@@ -18,14 +19,18 @@ import {
   Package,
   Pill,
   QrCode,
+  ShieldCheck,
   Stethoscope,
   UserCheck,
   Users,
   X,
 } from 'lucide-react'
+import api from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
 import { useCustomization } from '../../customization/useCustomization'
 import './PublicWebsite.css'
+
+const HospitalOnboardingWizard = lazy(() => import('./HospitalOnboardingWizard'))
 
 const YEAR = new Date().getFullYear()
 
@@ -111,6 +116,11 @@ export default function PublicWebsite({ page = 'home' }) {
         {page === 'contact' && <ContactPage lang={lang} />}
         {page === 'about' && <AboutPage lang={lang} />}
         {page === 'services' && <ServicesPage lang={lang} />}
+        {page === 'onboarding' && (
+          <Suspense fallback={<div className="pub-container" style={{ padding: '48px 20px' }}>Loading registration wizard...</div>}>
+            <HospitalOnboardingWizard />
+          </Suspense>
+        )}
       </main>
 
       <footer className="pub-footer">
@@ -723,53 +733,303 @@ function AboutPage({ lang }) {
   )
 }
 
+function formatPublicInr(paise) {
+  return `₹${(Number(paise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+}
+
+const CORE_CAPABILITIES = [
+  'Patient Management',
+  'OPD & Appointments',
+  'IPD & Admission Management',
+  'Laboratory Management',
+  'Radiology & Imaging',
+  'Emergency & Casualty',
+  'Operation Theatre',
+  'Blood Bank',
+  'Pharmacy',
+  'Billing & Accounts',
+  'Insurance & TPA',
+  'HR & Duty Management',
+  'Patient Portal',
+  'Reports & Analytics',
+  'Backup & Data Management',
+]
+
+const OPTIONAL_INTEGRATIONS = [
+  'WhatsApp Business Cloud API (requires hospital WABA credentials)',
+  'Transactional Email via Resend (requires verified domain)',
+  'Private S3 / R2 Cloud Storage (requires bucket configuration)',
+  'Razorpay Patient & SaaS Checkout (requires authorized merchant keys)',
+]
+
 function ServicesPage({ lang }) {
   const cards = HOME_MODULES[lang]
+  const [plans, setPlans] = useState([])
+  const [plansLoading, setPlansLoading] = useState(true)
+  const [plansError, setPlansError] = useState('')
+  const [cycle, setCycle] = useState('monthly')
+  const [inquiryOpen, setInquiryOpen] = useState(false)
+  const [inquirySent, setInquirySent] = useState('')
+  const [inquiryBusy, setInquiryBusy] = useState(false)
+  const [inquiryForm, setInquiryForm] = useState({
+    hospitalName: '',
+    contactName: '',
+    email: '',
+    phone: '',
+    city: '',
+    estimatedDoctors: 15,
+    estimatedBeds: 50,
+    preferredLicensingModel: 'lifetime_perpetual',
+    requirements: '',
+  })
+
+  const loadPlans = () => {
+    setPlansLoading(true)
+    setPlansError('')
+    api.get('/public/saas/plans')
+      .then((res) => setPlans(res.data?.data?.plans || []))
+      .catch(() => setPlansError('Unable to load live pricing plans right now.'))
+      .finally(() => setPlansLoading(false))
+  }
+
+  useEffect(() => {
+    loadPlans()
+  }, [])
+
+  const submitInquiry = async (e) => {
+    e.preventDefault()
+    setInquiryBusy(true)
+    try {
+      const res = await api.post('/public/saas/inquiries', inquiryForm)
+      setInquirySent(res.data?.data?.inquiryNumber || 'Submitted')
+    } catch {
+      setInquirySent('ERROR')
+    } finally {
+      setInquiryBusy(false)
+    }
+  }
+
   return (
-    <section className="pub-section pub-section-ivory">
-      <div className="pub-container">
-        <div className="pub-section-head">
-          <span className="pub-kicker">{lang === 'hi' ? 'प्लेटफॉर्म मॉड्यूल और मूल्य' : 'Modules & Pricing'}</span>
-          <h1>{lang === 'hi' ? 'उपलब्ध सेवाएं और मूल्य निर्धारण' : 'Available Services and Applicable Pricing'}</h1>
-          <p>
-            {lang === 'hi'
-              ? 'Careflow HMS के सभी मुख्य अस्पताल मॉड्यूल और रोगी/अस्पताल बिलिंग संरचना का पारदर्शी विवरण।'
-              : 'Overview of Careflow HMS software modules and how hospital patient charges and platform pricing apply.'}
-          </p>
-        </div>
+    <>
+      <section className="pub-pricing-section" id="pricing">
+        <div className="pub-container">
+          <div className="pub-section-head">
+            <span className="pub-kicker dark">Commercial Licensing &amp; Subscriptions</span>
+            <h1>Transparent Software Pricing for Modern Hospitals</h1>
+            <p>
+              Choose a monthly or yearly subscription, or request a custom quotation for a lifetime perpetual license or enterprise deployment.
+            </p>
+          </div>
 
-        <div className="pub-grid-2" style={{ marginBottom: 40 }}>
-          {cards.map(({ icon: Icon, title, desc, blue }) => (
-            <article className="pub-card" key={title}>
-              <div className={`pub-card-icon ${blue ? 'blue' : ''}`}><Icon size={20} /></div>
-              <h3>{title}</h3>
-              <p>{desc}</p>
+          <div className="pub-cycle-toggle" role="group" aria-label="Billing cycle toggle">
+            <button type="button" className={`pub-cycle-btn ${cycle === 'monthly' ? 'active' : ''}`} onClick={() => setCycle('monthly')}>
+              Monthly Billing
+            </button>
+            <button type="button" className={`pub-cycle-btn ${cycle === 'yearly' ? 'active' : ''}`} onClick={() => setCycle('yearly')}>
+              Yearly Billing (Save on Annual)
+            </button>
+          </div>
+
+          {plansLoading ? (
+            <div className="pub-pricing-grid">
+              {[1, 2, 3].map((k) => (
+                <div key={k} className="pub-price-card" style={{ minHeight: 280, opacity: 0.65 }}>
+                  <strong>Loading plan...</strong>
+                </div>
+              ))}
+            </div>
+          ) : plansError ? (
+            <div className="pub-price-card">
+              <p className="pub-price-desc">{plansError}</p>
+              <button type="button" className="pub-btn-primary" onClick={loadPlans}>Retry Loading Plans</button>
+            </div>
+          ) : plans.length === 0 ? (
+            <div className="pub-enterprise-banner" style={{ marginTop: 0 }}>
+              <div>
+                <h3>Custom Hospital Licensing &amp; Quotations</h3>
+                <p>
+                  Self-service public plans are not currently listed on this deployment. Contact DIGISKY at info@digiskyit.com or +91 9119115813 for tailored SaaS subscriptions, lifetime licenses, or enterprise onboarding.
+                </p>
+              </div>
+              <button type="button" className="pub-btn-primary" onClick={() => { setInquirySent(''); setInquiryOpen(true) }}>
+                Request Quotation
+              </button>
+            </div>
+          ) : (
+            <div className="pub-pricing-grid">
+              {plans.map((p) => {
+                const isOneTime = p.licensingModel === 'lifetime_perpetual' || (!p.pricing?.monthlyPaise && !p.pricing?.yearlyPaise && p.pricing?.oneTimePaise > 0)
+                const activePaise = isOneTime
+                  ? p.pricing?.oneTimePaise
+                  : (cycle === 'yearly' ? p.pricing?.yearlyPaise : p.pricing?.monthlyPaise)
+                const activeCycle = isOneTime ? 'one_time' : cycle
+                return (
+                  <article key={p.id} className={`pub-price-card ${p.isRecommended ? 'recommended' : ''}`}>
+                    {p.isRecommended && <span className="pub-price-badge">Recommended</span>}
+                    {!p.isRecommended && p.targetCategory && <span className="pub-price-badge">{p.targetCategory}</span>}
+                    <h3>{p.name}</h3>
+                    <p className="pub-price-desc">{p.shortDescription || 'Complete multi-department hospital management suite.'}</p>
+                    <div className="pub-price-amount">
+                      <strong>{formatPublicInr(activePaise)}</strong>
+                      <span>
+                        {isOneTime ? 'one-time license' : cycle === 'yearly' ? '/ year' : '/ month'}
+                        {!isOneTime && cycle === 'yearly' && p.pricing?.annualSavingsPercent > 0 ? ` · Save ${p.pricing.annualSavingsPercent}%` : ''}
+                      </span>
+                    </div>
+                    <div className="pub-price-meta">
+                      <span>+{p.pricing?.gstRatePercent ?? 18}% GST applicable {p.pricing?.setupFeePaise > 0 ? `· Setup: ${formatPublicInr(p.pricing.setupFeePaise)}` : ''}</span>
+                      <span>Limits: {p.limits?.maxDoctors} Doctors · {p.limits?.maxUsers} Staff · {p.limits?.maxBeds} Beds</span>
+                      {!isOneTime && p.trialDays > 0 && <span>Includes {p.trialDays}-day free trial</span>}
+                    </div>
+                    <ul className="pub-price-features">
+                      {(p.publicFeatures?.length ? p.publicFeatures : p.enabledModules?.slice(0, 6) || []).map((feat) => (
+                        <li key={feat}><Check size={15} color="#14b8a6" /> <span style={{ textTransform: 'capitalize' }}>{String(feat).replace(/_/g, ' ')}</span></li>
+                      ))}
+                    </ul>
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 8 }}>
+                      {p.allowDirectPurchase && (
+                        <Link to={`/get-started?planId=${p.id}&cycle=${activeCycle}`} className="pub-btn-primary" style={{ flex: 1, justifyContent: 'center' }}>
+                          {isOneTime ? 'Purchase License' : 'Subscribe Now'}
+                        </Link>
+                      )}
+                      {p.allowContactSales && (
+                        <button type="button" className="pub-btn-secondary" onClick={() => { setInquirySent(''); setInquiryOpen(true) }}>
+                          Contact Sales
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          )}
+
+          <div className="pub-enterprise-banner">
+            <div>
+              <h3>Lifetime Software License &amp; Custom Enterprise Agreements</h3>
+              <p>
+                Need a perpetual hospital license, fixed-term agreement, custom module bundle, installment schedule, or optional Annual Maintenance Contract (AMC) &amp; managed cloud hosting? Request a formal commercial quotation.
+              </p>
+            </div>
+            <button type="button" className="pub-btn-primary" onClick={() => { setInquirySent(''); setInquiryOpen(true) }}>
+              Request Quotation / Contact Sales
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="pub-section pub-section-ivory">
+        <div className="pub-container">
+          <div className="pub-section-head">
+            <span className="pub-kicker">{lang === 'hi' ? 'प्लेटफॉर्म मॉड्यूल और सेवाएं' : 'Complete Hospital Capabilities'}</span>
+            <h2>{lang === 'hi' ? 'उपलब्ध सेवाएं और मॉड्यूल' : 'Core HMS Modules & Optional Integrations'}</h2>
+            <p>
+              Core clinical and administrative modules are built directly into Careflow HMS. External messaging, email, and cloud storage integrations require hospital or deployment credentials.
+            </p>
+          </div>
+
+          <div className="pub-grid-2" style={{ marginBottom: 32 }}>
+            {cards.map(({ icon: Icon, title, desc, blue }) => (
+              <article className="pub-card" key={title}>
+                <div className={`pub-card-icon ${blue ? 'blue' : ''}`}><Icon size={20} /></div>
+                <h3>{title}</h3>
+                <p>{desc}</p>
+              </article>
+            ))}
+          </div>
+
+          <div className="pub-grid-2" style={{ marginBottom: 32 }}>
+            <article className="pub-card">
+              <div className="pub-card-icon"><ShieldCheck size={20} /></div>
+              <h3>All 15 Core Platform Capabilities</h3>
+              <p>{CORE_CAPABILITIES.join(' · ')}</p>
             </article>
-          ))}
-        </div>
+            <article className="pub-card">
+              <div className="pub-card-icon blue"><FileText size={20} /></div>
+              <h3>Optional Externally-Dependent Integrations</h3>
+              <p>{OPTIONAL_INTEGRATIONS.join(' · ')}</p>
+            </article>
+          </div>
 
-        <div className="pub-grid-2">
-          <article className="pub-card">
-            <div className="pub-card-icon"><FileText size={20} /></div>
-            <h3>{lang === 'hi' ? 'अस्पताल रोगी सेवा शुल्क' : 'Hospital Patient Service Charges'}</h3>
-            <p>
-              {lang === 'hi'
-                ? 'डॉक्टर परामर्श शुल्क, लैब टेस्ट शुल्क, फार्मेसी मूल्य, वार्ड/बेड दैनिक शुल्क और रीविज़िट शुल्क प्रत्येक अस्पताल द्वारा स्वतंत्र रूप से निर्धारित किए जाते हैं और भुगतान से पहले INR में स्पष्ट रूप से दिखाए जाते हैं।'
-                : 'Consultation fees, diagnostic test prices, pharmacy bills, ward/bed daily charges, and revisit fees are set independently by each participating hospital and displayed transparently in INR before payment.'}
-            </p>
-          </article>
-          <article className="pub-card">
-            <div className="pub-card-icon blue"><Building2 size={20} /></div>
-            <h3>{lang === 'hi' ? 'Careflow HMS सॉफ्टवेयर प्लान' : 'Careflow HMS Platform Licensing'}</h3>
-            <p>
-              {lang === 'hi'
-                ? 'अस्पताल ऑनबोर्डिंग और सॉफ्टवेयर लाइसेंसिंग शर्तें वर्तमान में प्रकाशित नहीं की गई हैं। व्यावसायिक पूछताछ के लिए info@digiskyit.com या +91 9119115813 पर संपर्क करें।'
-                : 'Commercial hospital onboarding and software licensing plans are not published on this staging deployment. For licensing inquiries, contact info@digiskyit.com or +91 9119115813.'}
-            </p>
-          </article>
+          {plans.length > 0 && (
+            <div className="pub-compare-wrap">
+              <table className="pub-compare-table">
+                <thead>
+                  <tr>
+                    <th>Plan Comparison</th>
+                    {plans.map((p) => <th key={p.id}>{p.name}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Licensing Model</strong></td>
+                    {plans.map((p) => <td key={p.id} style={{ textTransform: 'capitalize' }}>{p.licensingModel.replace(/_/g, ' ')}</td>)}
+                  </tr>
+                  <tr>
+                    <td><strong>Doctor / Staff / Bed Limits</strong></td>
+                    {plans.map((p) => <td key={p.id}>{p.limits?.maxDoctors} Docs · {p.limits?.maxUsers} Staff · {p.limits?.maxBeds} Beds</td>)}
+                  </tr>
+                  <tr>
+                    <td><strong>Support Level</strong></td>
+                    {plans.map((p) => <td key={p.id}>{p.supportLevel}</td>)}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-      </div>
-    </section>
+      </section>
+
+      {inquiryOpen && (
+        <div className="pub-inquiry-backdrop" role="dialog" aria-modal="true" aria-label="Request Enterprise Quotation">
+          <div className="pub-inquiry-modal">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h3 style={{ margin: 0 }}>Request Quotation / Enterprise Sales</h3>
+              <button type="button" className="pub-btn-secondary" style={{ padding: '6px 10px' }} onClick={() => setInquiryOpen(false)}><X size={16} /></button>
+            </div>
+            {inquirySent && inquirySent !== 'ERROR' ? (
+              <div style={{ padding: '16px 0' }}>
+                <p><strong>Quotation Inquiry Received ({inquirySent})</strong></p>
+                <p>Our commercial team at DIGISKY will review your hospital requirements and share a formal quotation.</p>
+                <button type="button" className="pub-btn-primary" onClick={() => setInquiryOpen(false)}>Done</button>
+              </div>
+            ) : (
+              <form onSubmit={submitInquiry} style={{ display: 'grid', gap: 12 }}>
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Hospital / Group Name *
+                  <input className="onb-input" required value={inquiryForm.hospitalName} onChange={(e) => setInquiryForm({ ...inquiryForm, hospitalName: e.target.value })} />
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Contact Person *
+                  <input className="onb-input" required value={inquiryForm.contactName} onChange={(e) => setInquiryForm({ ...inquiryForm, contactName: e.target.value })} />
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Email *
+                  <input className="onb-input" type="email" required value={inquiryForm.email} onChange={(e) => setInquiryForm({ ...inquiryForm, email: e.target.value })} />
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Phone *
+                  <input className="onb-input" required value={inquiryForm.phone} onChange={(e) => setInquiryForm({ ...inquiryForm, phone: e.target.value })} />
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Preferred Licensing Model
+                  <select className="onb-select" value={inquiryForm.preferredLicensingModel} onChange={(e) => setInquiryForm({ ...inquiryForm, preferredLicensingModel: e.target.value })}>
+                    <option value="lifetime_perpetual">Lifetime / Perpetual Software License</option>
+                    <option value="custom_enterprise">Custom Enterprise Agreement</option>
+                    <option value="fixed_term">Fixed-Term Custom License</option>
+                    <option value="yearly_subscription">Yearly Subscription</option>
+                    <option value="monthly_subscription">Monthly Subscription</option>
+                  </select>
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Requirements / Notes
+                  <input className="onb-input" value={inquiryForm.requirements} onChange={(e) => setInquiryForm({ ...inquiryForm, requirements: e.target.value })} placeholder="Doctors, beds, modules, hosting or AMC preference..." />
+                </label>
+                {inquirySent === 'ERROR' && <p style={{ color: '#b91c1c', margin: 0, fontSize: 13 }}>Could not submit inquiry. Please check all required fields.</p>}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+                  <button type="button" className="pub-btn-secondary" onClick={() => setInquiryOpen(false)}>Cancel</button>
+                  <button type="submit" className="pub-btn-primary" disabled={inquiryBusy}>{inquiryBusy ? 'Submitting...' : 'Submit Inquiry'}</button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 

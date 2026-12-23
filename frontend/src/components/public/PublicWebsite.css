@@ -897,3 +897,238 @@
     animation-duration: 0.01ms !important;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Phase 43D: Dynamic Public Pricing, Enterprise & Services Sections
+   -------------------------------------------------------------------------- */
+.pub-pricing-section {
+  background: #0b1525;
+  color: #f8fafc;
+  padding: 80px 0;
+}
+
+.pub-pricing-section .pub-section-head h1,
+.pub-pricing-section .pub-section-head h2 {
+  color: #ffffff;
+}
+
+.pub-pricing-section .pub-section-head p {
+  color: #94a3b8;
+}
+
+.pub-cycle-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  margin-bottom: 32px;
+}
+
+.pub-cycle-btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 9px 18px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  background: transparent;
+  color: #cbd5e1;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.pub-cycle-btn.active {
+  background: #087f8c;
+  color: #ffffff;
+}
+
+.pub-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  align-items: stretch;
+}
+
+.pub-price-card {
+  background: #111f35;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  position: relative;
+}
+
+.pub-price-card.recommended {
+  border-color: #14b8a6;
+  box-shadow: 0 20px 44px -20px rgba(20, 184, 166, 0.45);
+}
+
+.pub-price-badge {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(20, 184, 166, 0.18);
+  color: #5eead4;
+  border: 1px solid rgba(94, 234, 212, 0.35);
+}
+
+.pub-price-card h3 {
+  margin: 0;
+  font-size: 20px;
+  color: #ffffff;
+}
+
+.pub-price-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+.pub-price-amount {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pub-price-amount strong {
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.pub-price-amount span {
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.pub-price-meta {
+  font-size: 12.5px;
+  color: #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.pub-price-features {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13.5px;
+  color: #e2e8f0;
+  flex: 1;
+}
+
+.pub-price-features li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pub-enterprise-banner {
+  margin-top: 32px;
+  background: linear-gradient(135deg, #13253f 0%, #0f2d38 100%);
+  border: 1px solid rgba(94, 234, 212, 0.25);
+  border-radius: 16px;
+  padding: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.pub-enterprise-banner h3 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  color: #ffffff;
+}
+
+.pub-enterprise-banner p {
+  margin: 0;
+  font-size: 14px;
+  color: #cbd5e1;
+  max-width: 660px;
+  line-height: 1.55;
+}
+
+.pub-compare-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--pub-border);
+  border-radius: 12px;
+  background: #ffffff;
+  margin-top: 24px;
+}
+
+.pub-compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.pub-compare-table th {
+  background: #f8fafc;
+  padding: 12px 16px;
+  font-weight: 700;
+  color: #0b1525;
+  border-bottom: 1px solid var(--pub-border);
+}
+
+.pub-compare-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid #f1f5f9;
+  color: #334155;
+}
+
+.pub-inquiry-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(11, 21, 37, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 1200;
+}
+
+.pub-inquiry-modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: 0 24px 48px rgba(11, 21, 37, 0.28);
+}
+
+@media (max-width: 1024px) {
+  .pub-pricing-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .pub-pricing-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -7,6 +7,7 @@ const {
   SaasPayment,
   SaasLifecycleEvent,
 } = require('../models/SaasBilling')
+const { SaasAgreement, SaasServiceAgreement } = require('../models/SaasCommercial')
 const Hospital = require('../models/Hospital')
 const User = require('../models/User')
 const Doctor = require('../models/Doctor')
@@ -71,24 +72,33 @@ function verifyDigiskySubscriptionSignature(subscriptionId, paymentId, signature
   return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied)
 }
 
-function calculateInvoiceBreakdown(plan, subscription, { includeSetupFee = false, billingCycle = null } = {}) {
+function calculateInvoiceBreakdown(plan, subscription, { includeSetupFee = false, includeImplementationFee = false, billingCycle = null } = {}) {
   const cycle = billingCycle || subscription?.billingCycle || 'monthly'
   const custom = subscription?.customPricing?.enabled ? subscription.customPricing : null
+  const snap = subscription?.planSnapshot || null
 
   const baseRecurring = custom
     ? Number(custom.recurringPaise || 0)
-    : cycle === 'yearly'
-      ? Number(plan?.billingCycles?.yearlyPaise || 0)
-      : Number(plan?.billingCycles?.monthlyPaise || 0)
+    : cycle === 'one_time'
+      ? Number(snap?.oneTimePaise ?? plan?.oneTimePaise ?? 0)
+      : cycle === 'yearly'
+        ? Number(snap?.yearlyPaise ?? plan?.billingCycles?.yearlyPaise ?? 0)
+        : Number(snap?.monthlyPaise ?? plan?.billingCycles?.monthlyPaise ?? 0)
 
   const setupFeePaise = includeSetupFee
-    ? (custom ? Number(custom.setupFeePaise || 0) : Number(plan?.setupFeePaise || 0))
+    ? (custom ? Number(custom.setupFeePaise || 0) : Number(snap?.setupFeePaise ?? plan?.setupFeePaise ?? 0))
+    : 0
+  const implementationFeePaise = includeImplementationFee
+    ? Number(subscription?.contractDetails?.implementationFeePaise ?? snap?.implementationFeePaise ?? plan?.implementationFeePaise ?? 0)
     : 0
 
   const lineItems = []
   if (baseRecurring > 0) {
+    const label = cycle === 'one_time'
+      ? `${plan?.name || 'Careflow HMS'} (Perpetual Software License)`
+      : `${plan?.name || 'Careflow HMS'} (${cycle} subscription)`
     lineItems.push({
-      description: `${plan?.name || 'Careflow HMS'} (${cycle} subscription)`,
+      description: label,
       hsnSac: plan?.hsnSacCode || '998314',
       quantity: 1,
       unitPaise: baseRecurring,
@@ -102,6 +112,15 @@ function calculateInvoiceBreakdown(plan, subscription, { includeSetupFee = false
       quantity: 1,
       unitPaise: setupFeePaise,
       amountPaise: setupFeePaise,
+    })
+  }
+  if (implementationFeePaise > 0) {
+    lineItems.push({
+      description: 'Custom implementation & deployment charge',
+      hsnSac: plan?.hsnSacCode || '998314',
+      quantity: 1,
+      unitPaise: implementationFeePaise,
+      amountPaise: implementationFeePaise,
     })
   }
 
@@ -325,16 +344,54 @@ async function finalizeSaasPaymentCapture(saasPayment, gatewayPaymentId, method 
 
       const sub = await HospitalSubscription.findById(updated.subscription).session(session)
       if (sub) {
-        const baseStart = sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > now ? new Date(sub.currentPeriodEnd) : now
-        const nextEnd = addBillingPeriod(baseStart, sub.billingCycle)
-        sub.status = 'active'
-        sub.currentPeriodStart = sub.currentPeriodStart || now
-        sub.currentPeriodEnd = nextEnd
-        sub.nextRenewalAt = nextEnd
-        sub.graceEndsAt = null
-        sub.lastPaymentAt = now
+        if (sub.isPerpetual || sub.licenseType === 'lifetime_perpetual') {
+          sub.status = 'active'
+          sub.isPerpetual = true
+          sub.licenseEffectiveAt = sub.licenseEffectiveAt || now
+          sub.licenseExpiresAt = null
+          sub.currentPeriodStart = sub.currentPeriodStart || now
+          sub.currentPeriodEnd = null
+          sub.nextRenewalAt = null
+          sub.graceEndsAt = null
+          sub.lastPaymentAt = now
+        } else if (sub.licenseType === 'fixed_term' && sub.licenseExpiresAt) {
+          sub.status = 'active'
+          sub.licenseEffectiveAt = sub.licenseEffectiveAt || now
+          sub.currentPeriodStart = sub.currentPeriodStart || now
+          sub.currentPeriodEnd = sub.licenseExpiresAt
+          sub.nextRenewalAt = null
+          sub.graceEndsAt = null
+          sub.lastPaymentAt = now
+        } else {
+          const baseStart = sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > now ? new Date(sub.currentPeriodEnd) : now
+          const nextEnd = addBillingPeriod(baseStart, sub.billingCycle)
+          sub.status = 'active'
+          sub.currentPeriodStart = sub.currentPeriodStart || now
+          sub.currentPeriodEnd = nextEnd
+          sub.nextRenewalAt = nextEnd
+          sub.graceEndsAt = null
+          sub.lastPaymentAt = now
+        }
         if (updated.paymentKind === 'setup_and_first_cycle') sub.setupFeePaid = true
         await sub.save({ session })
+      }
+
+      if (updated.agreement) {
+        const agr = await SaasAgreement.findById(updated.agreement).session(session)
+        if (agr) {
+          agr.amountPaidPaise = Math.min(agr.totalContractPaise, Number(agr.amountPaidPaise || 0) + updated.amountPaise)
+          agr.balancePaise = Math.max(0, agr.totalContractPaise - agr.amountPaidPaise)
+          if (updated.installmentIndex !== null && updated.installmentIndex !== undefined) {
+            const inst = agr.installments.find((i) => i.installmentNumber === Number(updated.installmentIndex))
+            if (inst) {
+              inst.paidPaise = Math.min(inst.amountPaise, Number(inst.paidPaise || 0) + updated.amountPaise)
+              inst.status = inst.paidPaise >= inst.amountPaise ? 'paid' : 'partial'
+              if (inst.status === 'paid') inst.paidAt = now
+            }
+          }
+          agr.status = agr.balancePaise === 0 ? 'completed' : 'active'
+          await agr.save({ session })
+        }
       }
 
       await SaasLifecycleEvent.create([{
@@ -374,25 +431,34 @@ async function getHospitalEntitlement(hospitalId) {
 
   const now = new Date()
   let effectiveStatus = sub.status
-  if (effectiveStatus === 'cancelled' && sub.currentPeriodEnd && now <= new Date(sub.currentPeriodEnd)) {
+  const isPerpetual = Boolean(sub.isPerpetual || sub.licenseType === 'lifetime_perpetual')
+  if (isPerpetual) {
+    // Perpetual software licenses do not expire due to recurring subscription periods or AMC expiry
+    if (effectiveStatus === 'expired' || effectiveStatus === 'cancelled') effectiveStatus = 'active'
+  } else if (sub.licenseType === 'fixed_term' && sub.licenseExpiresAt && now > new Date(sub.licenseExpiresAt)) {
+    const graceDays = Number(sub.planSnapshot?.graceDays ?? sub.plan?.graceDays ?? 7)
+    const graceEnd = sub.graceEndsAt ? new Date(sub.graceEndsAt) : new Date(new Date(sub.licenseExpiresAt).getTime() + graceDays * 86400_000)
+    effectiveStatus = now <= graceEnd ? 'grace_period' : 'expired'
+  } else if (effectiveStatus === 'cancelled' && sub.currentPeriodEnd && now <= new Date(sub.currentPeriodEnd)) {
     // Cancelling AutoPay does not revoke already-paid active license validity
     effectiveStatus = 'active'
   } else if (effectiveStatus === 'trialing' && sub.trialEndAt && now > new Date(sub.trialEndAt)) {
     effectiveStatus = sub.graceEndsAt && now <= new Date(sub.graceEndsAt) ? 'grace_period' : 'expired'
   } else if (['active', 'past_due'].includes(effectiveStatus) && sub.currentPeriodEnd && now > new Date(sub.currentPeriodEnd)) {
-    const graceDays = Number(sub.plan?.graceDays ?? 7)
+    const graceDays = Number(sub.planSnapshot?.graceDays ?? sub.plan?.graceDays ?? 7)
     const graceEnd = sub.graceEndsAt ? new Date(sub.graceEndsAt) : new Date(new Date(sub.currentPeriodEnd).getTime() + graceDays * 86400_000)
     effectiveStatus = now <= graceEnd ? 'grace_period' : 'expired'
   }
 
-  const [usersCount, doctorsCount, bedsCount, storageAgg] = await Promise.all([
+  const [usersCount, doctorsCount, bedsCount, storageAgg, serviceAgreements] = await Promise.all([
     User.countDocuments({ hospital: hospitalId, isActive: true }),
     Doctor.countDocuments({ hospital: hospitalId, isActive: true }),
     Bed.countDocuments({ hospital: hospitalId, isActive: true }),
     StoredFile.aggregate([{ $match: { hospital: new mongoose.Types.ObjectId(hospitalId), status: 'active' } }, { $group: { _id: null, bytes: { $sum: '$sizeBytes' } } }]),
+    SaasServiceAgreement.find({ hospital: hospitalId }).sort({ endDate: -1 }).lean(),
   ])
 
-  const planLimits = sub.plan?.limits || {}
+  const planLimits = sub.planSnapshot?.limits || sub.plan?.limits || {}
   const limits = {
     maxUsers: sub.limitsOverride?.maxUsers ?? planLimits.maxUsers ?? 25,
     maxDoctors: sub.limitsOverride?.maxDoctors ?? planLimits.maxDoctors ?? 10,
@@ -402,22 +468,28 @@ async function getHospitalEntitlement(hospitalId) {
 
   const enabledModules = sub.enabledModulesOverride?.length
     ? sub.enabledModulesOverride
-    : (sub.plan?.enabledModules || [])
+    : (sub.planSnapshot?.enabledModules?.length ? sub.planSnapshot.enabledModules : (sub.plan?.enabledModules || []))
 
   return {
     hasSubscription: true,
     subscriptionId: sub.subscriptionId,
     status: effectiveStatus,
-    planCode: sub.plan?.planCode || '',
-    planName: sub.plan?.name || '',
+    licenseType: sub.licenseType || 'subscription',
+    isPerpetual,
+    licenseEffectiveAt: sub.licenseEffectiveAt || sub.currentPeriodStart || sub.createdAt,
+    licenseExpiresAt: isPerpetual ? null : (sub.licenseExpiresAt || sub.currentPeriodEnd),
+    contractDetails: sub.contractDetails || null,
+    planCode: sub.planSnapshot?.planCode || sub.plan?.planCode || '',
+    planName: sub.planSnapshot?.name || sub.plan?.name || '',
     billingCycle: sub.billingCycle,
     inTrial: effectiveStatus === 'trialing',
     inGrace: effectiveStatus === 'grace_period' || effectiveStatus === 'past_due',
-    isExpired: effectiveStatus === 'expired' || effectiveStatus === 'cancelled',
+    isExpired: !isPerpetual && (effectiveStatus === 'expired' || effectiveStatus === 'cancelled'),
     clinicalReadAccessPreserved: true,
     emergencyBypass: true,
     limits,
     enabledModules,
+    serviceAgreements,
     usage: {
       users: usersCount,
       doctors: doctorsCount,
