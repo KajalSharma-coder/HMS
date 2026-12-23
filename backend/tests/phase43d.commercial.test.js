@@ -327,6 +327,7 @@ test('3. Lifetime perpetual license, quotations, offline installments, AMC isola
   assert.equal(pdfRes.status, 200)
   assert.match(pdfRes.headers.get('content-type') || '', /application\/pdf/)
 
+  await apiReq('POST', `/api/v1/saas/quotations/${quoId}/send`, { token: superToken, body: {} })
   await apiReq('POST', `/api/v1/saas/quotations/${quoId}/accept`, { token: superToken, body: {} })
 
   const agrRes = await apiReq('POST', '/api/v1/saas/agreements', {
@@ -430,18 +431,47 @@ test('4. Phase 43D.1 Quotation validation, lifecycle (draft/edit/send/revise/can
   // subtotal 1200000 - 10% (120000) = 1080000 + 18% (194400) = 1274400
   assert.equal(editRes.body.data.quotation.totalPaise, 1274400)
 
-  // PDFKit output check (no '?' between DIGISKY and Careflow)
-  const pdfRes = await apiReq('GET', `/api/v1/saas/quotations/${q1._id}.pdf`, { token: superToken })
-  assert.equal(pdfRes.status, 200)
-  assert.match(pdfRes.headers.get('content-type') || '', /application\/pdf/)
+  // Invalid transition: cannot accept a draft quotation directly (must mark sent first)
+  const badAccept = await apiReq('POST', `/api/v1/saas/quotations/${q1._id}/accept`, { token: superToken, body: {} })
+  assert.equal(badAccept.status, 409)
 
-  // Mark sent -> editing sent must fail (409) -> revise creates Rev 2 draft -> cancel Rev 2
+  // PDFKit output check: standard quotation MUST be exactly 1 A4 page and have no-store cache headers
+  const pdfRawRes = await fetch(`${baseUrl}/api/v1/saas/quotations/${q1._id}.pdf`, {
+    headers: { Cookie: `${process.env.COOKIE_NAME}=${superToken}`, Origin: baseUrl },
+  })
+  assert.equal(pdfRawRes.status, 200)
+  assert.match(pdfRawRes.headers.get('content-type') || '', /application\/pdf/)
+  assert.match(pdfRawRes.headers.get('cache-control') || '', /no-store/)
+  const pdfBuf = Buffer.from(await pdfRawRes.arrayBuffer())
+  const pageCount = (pdfBuf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length
+  assert.equal(pageCount, 1, `Expected standard quotation PDF to be 1 page, got ${pageCount}`)
+
+  // Mark sent -> editing sent must fail (409) -> cannot convert sent before accept (409) -> revise creates Rev 2 draft -> cancel Rev 2
   const sendRes = await apiReq('POST', `/api/v1/saas/quotations/${q1._id}/send`, { token: superToken, body: {} })
   assert.equal(sendRes.status, 200)
   assert.equal(sendRes.body.data.quotation.status, 'sent')
 
   const editSent = await apiReq('PATCH', `/api/v1/saas/quotations/${q1._id}`, { token: superToken, body: { softwareAmountPaise: 500000 } })
   assert.equal(editSent.status, 409)
+
+  // Long quotation with 22 additional charges must paginate cleanly (> 1 page)
+  const longCharges = Array.from({ length: 22 }, (_, i) => ({ description: `Custom Module Integration #${i + 1}`, amountPaise: 10000 }))
+  const longRes = await apiReq('POST', '/api/v1/saas/quotations', {
+    token: superToken,
+    body: {
+      hospitalName: `Long Quote Hospital ${suffix}`,
+      softwareAmountPaise: 500000,
+      additionalCharges: longCharges,
+      gstRatePercent: 18,
+    },
+  })
+  assert.equal(longRes.status, 201)
+  const longPdfRes = await fetch(`${baseUrl}/api/v1/saas/quotations/${longRes.body.data.quotation._id}.pdf`, {
+    headers: { Cookie: `${process.env.COOKIE_NAME}=${superToken}`, Origin: baseUrl },
+  })
+  const longBuf = Buffer.from(await longPdfRes.arrayBuffer())
+  const longPages = (longBuf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length
+  assert.ok(longPages >= 2, `Expected long quotation PDF to paginate (>=2 pages), got ${longPages}`)
 
   const revRes = await apiReq('POST', `/api/v1/saas/quotations/${q1._id}/duplicate`, { token: superToken, body: {} })
   assert.equal(revRes.status, 201)
@@ -455,5 +485,5 @@ test('4. Phase 43D.1 Quotation validation, lifecycle (draft/edit/send/revise/can
   assert.equal(cancelRes.status, 200)
   assert.equal(cancelRes.body.data.quotation.status, 'cancelled')
 
-  await SaasQuotation.deleteMany({ _id: { $in: [q1._id, revRes.body.data.quotation._id] } })
+  await SaasQuotation.deleteMany({ _id: { $in: [q1._id, revRes.body.data.quotation._id, longRes.body.data.quotation._id] } })
 })

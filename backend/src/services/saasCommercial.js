@@ -221,7 +221,7 @@ function calculateQuotationBreakdown(input = {}) {
 
 function createQuotationPdf(quotation) {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 42 })
+    const doc = new PDFDocument({ size: 'A4', margins: { top: 36, bottom: 18, left: 40, right: 40 }, bufferPages: true })
     const chunks = []
     doc.on('data', (c) => chunks.push(c))
     doc.on('end', () => resolve(Buffer.concat(chunks)))
@@ -229,56 +229,73 @@ function createQuotationPdf(quotation) {
 
     const seller = getSellerIdentity()
     const cust = quotation.customerSnapshot || {}
+    const PAGE_W = doc.page.width
+    const CONTENT_W = PAGE_W - 80
+    const BOTTOM_LIMIT = doc.page.height - 54
     const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : 'N/A')
 
-    // Top Header Banner
-    doc.rect(0, 0, doc.page.width, 86).fill('#0b1525')
-    // Careflow Pulse Mark
-    doc.roundedRect(42, 22, 34, 34, 8).fill('#087f8c')
-    doc.lineWidth(2).strokeColor('#ffffff')
-      .moveTo(49, 39).lineTo(54, 39).lineTo(57, 30).lineTo(61, 47).lineTo(64, 39).lineTo(69, 39).stroke()
+    const drawHeader = (isCont = false) => {
+      doc.rect(0, 0, PAGE_W, isCont ? 52 : 82).fill('#0b1525')
+      if (!isCont) {
+        doc.roundedRect(40, 20, 32, 32, 7).fill('#087f8c')
+        doc.lineWidth(2).strokeColor('#ffffff')
+          .moveTo(46, 36).lineTo(51, 36).lineTo(54, 28).lineTo(58, 44).lineTo(61, 36).lineTo(66, 36).stroke()
+        doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(16)
+          .text(`${seller.tradeName} - Commercial Quotation`, 82, 22, { lineBreak: false })
+        doc.fillColor('#94a3b8').font('Helvetica').fontSize(9)
+          .text(`Issued by ${seller.legalName} | ${seller.email} | ${seller.phone}`, 82, 43, { lineBreak: false })
+        doc.fillColor('#5eead4').font('Helvetica-Bold').fontSize(10)
+          .text(String(quotation.quotationNumber || ''), 380, 23, { width: 175, align: 'right', lineBreak: false })
+        doc.fillColor('#cbd5e1').font('Helvetica').fontSize(8.5)
+          .text(`Status: ${String(quotation.status || 'draft').toUpperCase()} | Rev ${quotation.revisionNumber || 1}`, 380, 39, { width: 175, align: 'right', lineBreak: false })
+          .text(`Date: ${fmtDate(quotation.createdAt)} | Valid: ${fmtDate(quotation.validUntil)}`, 340, 52, { width: 215, align: 'right', lineBreak: false })
+        return 96
+      }
+      doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(11)
+        .text(`${seller.tradeName} - ${quotation.quotationNumber} (Continued)`, 40, 19, { lineBreak: false })
+      return 66
+    }
 
-    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(17)
-      .text(`${seller.tradeName} - Commercial Quotation`, 88, 24)
-    doc.fillColor('#94a3b8').font('Helvetica').fontSize(9.5)
-      .text(`Issued by ${seller.legalName} | ${seller.email} | ${seller.phone}`, 88, 46)
+    const drawTableHeader = (yPos) => {
+      doc.rect(40, yPos, CONTENT_W, 20).fill('#0f172a')
+      doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8.5)
+        .text('LINE ITEM DESCRIPTION', 48, yPos + 6, { lineBreak: false })
+        .text('SAC', 370, yPos + 6, { lineBreak: false })
+        .text('AMOUNT (INR)', 435, yPos + 6, { width: 108, align: 'right', lineBreak: false })
+      return yPos + 20
+    }
 
-    doc.fillColor('#5eead4').font('Helvetica-Bold').fontSize(10)
-      .text(String(quotation.quotationNumber || ''), 400, 26, { width: 153, align: 'right' })
-    doc.fillColor('#cbd5e1').font('Helvetica').fontSize(8.5)
-      .text(`Status: ${String(quotation.status || 'draft').toUpperCase()}  |  Rev ${quotation.revisionNumber || 1}`, 400, 42, { width: 153, align: 'right' })
-      .text(`Date: ${fmtDate(quotation.createdAt)}  |  Valid: ${fmtDate(quotation.validUntil)}`, 360, 55, { width: 193, align: 'right' })
-
-    let y = 104
+    let y = drawHeader(false)
+    const ensureSpace = (needed, onNewPage = null) => {
+      if (y + needed <= BOTTOM_LIMIT) return
+      doc.addPage()
+      y = drawHeader(true)
+      if (onNewPage) y = onNewPage(y)
+    }
 
     // Seller & Customer Two-Column Cards
-    doc.roundedRect(42, y, 248, 86, 6).fillAndStroke('#f8fafc', '#e2e8f0')
-    doc.roundedRect(305, y, 248, 86, 6).fillAndStroke('#f8fafc', '#e2e8f0')
+    doc.roundedRect(40, y, 249, 80, 6).fillAndStroke('#f8fafc', '#e2e8f0')
+    doc.roundedRect(306, y, 249, 80, 6).fillAndStroke('#f8fafc', '#e2e8f0')
 
-    doc.fillColor('#0f766e').font('Helvetica-Bold').fontSize(8.5).text('PREPARED BY (SELLER)', 52, y + 10)
-    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10).text(`${seller.legalName} (${seller.tradeName})`, 52, y + 23, { width: 228 })
-    doc.fillColor('#475569').font('Helvetica').fontSize(8.5)
-      .text(`GSTIN: ${seller.gstin || 'Pending GST Certificate Confirmation'}`, 52, y + 37, { width: 228 })
-      .text(seller.address, 52, y + 49, { width: 228 })
+    doc.fillColor('#0f766e').font('Helvetica-Bold').fontSize(8).text('PREPARED BY (SELLER)', 50, y + 9)
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(9.5).text(`${seller.legalName} (${seller.tradeName})`, 50, y + 21, { width: 229 })
+    doc.fillColor('#475569').font('Helvetica').fontSize(8)
+      .text(`GSTIN: ${seller.gstin || 'Pending GST Certificate Confirmation'}`, 50, y + 34, { width: 229 })
+      .text(seller.address, 50, y + 46, { width: 229 })
 
-    doc.fillColor('#0f766e').font('Helvetica-Bold').fontSize(8.5).text('QUOTATION FOR (CUSTOMER)', 315, y + 10)
-    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10).text(cust.hospitalName || 'Hospital', 315, y + 23, { width: 228 })
-    doc.fillColor('#475569').font('Helvetica').fontSize(8.5)
-      .text(`${cust.contactName ? `Attn: ${cust.contactName} | ` : ''}${cust.phone || ''}`, 315, y + 37, { width: 228 })
-      .text(`${cust.email || ''}${cust.gstin ? ` | GSTIN: ${cust.gstin}` : ''}`, 315, y + 49, { width: 228 })
-      .text(cust.address || '', 315, y + 61, { width: 228 })
+    doc.fillColor('#0f766e').font('Helvetica-Bold').fontSize(8).text('QUOTATION FOR (CUSTOMER)', 316, y + 9)
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(9.5).text(cust.hospitalName || 'Hospital', 316, y + 21, { width: 229 })
+    doc.fillColor('#475569').font('Helvetica').fontSize(8)
+      .text(`${cust.contactName ? `Attn: ${cust.contactName} | ` : ''}${cust.phone || ''}`, 316, y + 34, { width: 229 })
+      .text(`${cust.email || ''}${cust.gstin ? ` | GSTIN: ${cust.gstin}` : ''}`, 316, y + 46, { width: 229 })
+      .text(cust.address || '', 316, y + 58, { width: 229 })
 
-    y += 102
+    y += 92
 
     // Itemized Commercial Table
-    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(11).text('Commercial Breakdown', 42, y)
-    y += 16
-    doc.rect(42, y, 511, 22).fill('#0f172a')
-    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8.5)
-      .text('LINE ITEM DESCRIPTION', 52, y + 7)
-      .text('SAC', 370, y + 7)
-      .text('AMOUNT (INR)', 440, y + 7, { width: 103, align: 'right' })
-    y += 22
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10.5).text('Commercial Breakdown', 40, y)
+    y += 15
+    y = drawTableHeader(y)
 
     const items = [
       { desc: `${String(quotation.licensingModel || '').replace(/_/g, ' ').toUpperCase()} - Careflow HMS Software License`, amt: quotation.softwareAmountPaise },
@@ -288,14 +305,16 @@ function createQuotationPdf(quotation) {
     ]
 
     items.forEach((it, idx) => {
-      doc.rect(42, y, 511, 22).fillAndStroke(idx % 2 === 0 ? '#ffffff' : '#f8fafc', '#e2e8f0')
-      doc.fillColor('#0f172a').font('Helvetica').fontSize(9).text(it.desc, 52, y + 7, { width: 310 })
-      doc.fillColor('#64748b').text('998314', 370, y + 7)
-      doc.fillColor('#0f172a').font('Helvetica-Bold').text(formatInr(it.amt), 440, y + 7, { width: 103, align: 'right' })
-      y += 22
+      ensureSpace(22, drawTableHeader)
+      doc.rect(40, y, CONTENT_W, 20).fillAndStroke(idx % 2 === 0 ? '#ffffff' : '#f8fafc', '#e2e8f0')
+      doc.fillColor('#0f172a').font('Helvetica').fontSize(8.5).text(it.desc, 48, y + 6, { width: 315, lineBreak: false })
+      doc.fillColor('#64748b').text('998314', 370, y + 6, { lineBreak: false })
+      doc.fillColor('#0f172a').font('Helvetica-Bold').text(formatInr(it.amt), 435, y + 6, { width: 108, align: 'right', lineBreak: false })
+      y += 20
     })
 
     // Totals Block
+    ensureSpace(95)
     y += 8
     const totRows = [
       ['Subtotal', formatInr(quotation.subtotalPaise ?? (Number(quotation.taxablePaise || 0) + Number(quotation.discountPaise || 0)))],
@@ -304,62 +323,75 @@ function createQuotationPdf(quotation) {
       [`GST (${quotation.gstRatePercent || 0}%)`, formatInr(quotation.totalTaxPaise)],
     ]
     totRows.forEach(([lbl, val]) => {
-      doc.fillColor('#475569').font('Helvetica').fontSize(9).text(lbl, 340, y, { width: 100 })
-      doc.fillColor('#0f172a').font('Helvetica-Bold').text(val, 440, y, { width: 103, align: 'right' })
-      y += 15
+      doc.fillColor('#475569').font('Helvetica').fontSize(8.5).text(lbl, 340, y, { width: 95, lineBreak: false })
+      doc.fillColor('#0f172a').font('Helvetica-Bold').text(val, 435, y, { width: 108, align: 'right', lineBreak: false })
+      y += 14
     })
 
-    doc.roundedRect(332, y + 2, 221, 26, 4).fill('#ecfdf5')
-    doc.fillColor('#047857').font('Helvetica-Bold').fontSize(10.5)
-      .text('GRAND TOTAL', 342, y + 9)
-      .text(formatInr(quotation.totalPaise), 440, y + 9, { width: 103, align: 'right' })
-    y += 34
+    doc.roundedRect(332, y + 2, 223, 24, 4).fill('#ecfdf5')
+    doc.fillColor('#047857').font('Helvetica-Bold').fontSize(10)
+      .text('GRAND TOTAL', 342, y + 8, { lineBreak: false })
+      .text(formatInr(quotation.totalPaise), 435, y + 8, { width: 108, align: 'right', lineBreak: false })
+    y += 30
 
     if (quotation.advanceRequiredPaise > 0) {
-      doc.fillColor('#334155').font('Helvetica').fontSize(9)
-        .text(`Advance Payable: ${formatInr(quotation.advanceRequiredPaise)}   |   Remaining Balance: ${formatInr(quotation.remainingPayablePaise ?? Math.max(0, Number(quotation.totalPaise || 0) - Number(quotation.advanceRequiredPaise || 0)))}`, 42, y)
-      y += 16
+      doc.fillColor('#334155').font('Helvetica').fontSize(8.5)
+        .text(`Advance Payable: ${formatInr(quotation.advanceRequiredPaise)}   |   Remaining Balance: ${formatInr(quotation.remainingPayablePaise ?? Math.max(0, Number(quotation.totalPaise || 0) - Number(quotation.advanceRequiredPaise || 0)))}`, 40, y)
+      y += 14
     }
 
     // Installments if present
     if (quotation.installmentPlan?.length > 0) {
-      doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10).text('Installment Schedule', 42, y)
-      y += 14
+      ensureSpace(24)
+      doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(9.5).text('Installment Schedule', 40, y)
+      y += 13
       quotation.installmentPlan.forEach((inst, i) => {
-        doc.fillColor('#334155').font('Helvetica').fontSize(8.5)
-          .text(`${i + 1}. ${inst.label} - ${formatInr(inst.amountPaise)}${inst.dueDate ? ` (Due: ${fmtDate(inst.dueDate)})` : ''}`, 50, y)
-        y += 13
+        ensureSpace(14)
+        doc.fillColor('#334155').font('Helvetica').fontSize(8.2)
+          .text(`${i + 1}. ${inst.label} - ${formatInr(inst.amountPaise)}${inst.dueDate ? ` (Due: ${fmtDate(inst.dueDate)})` : ''}`, 48, y)
+        y += 12
       })
-      y += 6
+      y += 4
     }
 
-    // License Limits & Modules
-    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10).text('License Scope, Resource Limits & Terms', 42, y)
-    y += 14
+    // License Limits, Modules & Terms
     const storageGb = ((quotation.limits?.maxStorageBytes || 0) / (1024 * 1024 * 1024)).toFixed(1)
-    doc.fillColor('#334155').font('Helvetica').fontSize(8.5)
-      .text(`Limits: ${quotation.limits?.maxDoctors ?? 10} Doctors | ${quotation.limits?.maxUsers ?? 25} Staff | ${quotation.limits?.maxBeds ?? 50} Beds | ${storageGb} GB Cloud Storage`, 42, y, { width: 511 })
+    const detailLines = [
+      `Limits: ${quotation.limits?.maxDoctors ?? 10} Doctors | ${quotation.limits?.maxUsers ?? 25} Staff | ${quotation.limits?.maxBeds ?? 50} Beds | ${storageGb} GB Cloud Storage`,
+      ...(quotation.licenseConfig?.startDate ? [`License Effective: ${fmtDate(quotation.licenseConfig.startDate)}${quotation.licenseConfig?.expiryDate ? ` | Expiry: ${fmtDate(quotation.licenseConfig.expiryDate)}` : ' | Perpetual / Ongoing'}`] : []),
+      `Included Modules: ${(quotation.selectedModules || []).join(', ') || 'Standard HMS Modules'}`,
+      `Hosting: ${quotation.hostingTerms || 'As agreed'}`,
+      `Support & Updates: ${quotation.supportTerms || 'As agreed'}${quotation.serviceConfig?.updateEligibility ? ` (${quotation.serviceConfig.updateEligibility})` : ''}`,
+      `AMC: ${quotation.serviceConfig?.amcApplicable ? `Applicable (${formatInr(quotation.serviceConfig.amcAmountPaise)}/yr) - ` : ''}${quotation.amcTerms || 'Optional separate agreement'}`,
+      `Conditions: ${quotation.specialConditions || 'Software usage license only; IP and source code remain with DIGISKY.'}`,
+    ]
+    ensureSpace(24)
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(9.5).text('License Scope, Resource Limits & Terms', 40, y)
     y += 13
-    doc.text(`Modules: ${(quotation.selectedModules || []).join(', ') || 'Standard HMS Modules'}`, 42, y, { width: 511 })
-    y += 16
-    doc.text(`Hosting: ${quotation.hostingTerms || 'As agreed'}`, 42, y, { width: 511 })
-    y += 13
-    doc.text(`Support & Updates: ${quotation.supportTerms || 'As agreed'}`, 42, y, { width: 511 })
-    y += 13
-    doc.text(`AMC: ${quotation.amcTerms || 'Optional separate agreement'}`, 42, y, { width: 511 })
-    y += 13
-    doc.text(`Contractual Conditions: ${quotation.specialConditions || 'Software usage license only; IP and source code remain with DIGISKY.'}`, 42, y, { width: 511 })
+    detailLines.forEach((line) => {
+      const h = doc.heightOfString(line, { width: CONTENT_W }) + 3
+      ensureSpace(h)
+      doc.fillColor('#334155').font('Helvetica').fontSize(8.2).text(line, 40, y, { width: CONTENT_W })
+      y += h
+    })
 
-    // Acceptance & Footer
-    const signY = Math.max(y + 28, 710)
-    doc.moveTo(42, signY).lineTo(220, signY).strokeColor('#cbd5e1').stroke()
-    doc.moveTo(370, signY).lineTo(553, signY).strokeColor('#cbd5e1').stroke()
+    // Natural Signature Block (no excessive gap, stays within page bounds)
+    ensureSpace(58)
+    y += 22
+    doc.moveTo(40, y).lineTo(220, y).strokeColor('#cbd5e1').stroke()
+    doc.moveTo(375, y).lineTo(555, y).strokeColor('#cbd5e1').stroke()
     doc.fillColor('#475569').font('Helvetica').fontSize(8)
-      .text(`Authorized Signatory (${seller.legalName})`, 42, signY + 5)
-      .text(`Customer Acceptance (${cust.hospitalName || 'Hospital'})`, 370, signY + 5)
+      .text(`Authorized Signatory (${seller.legalName})`, 40, y + 5, { lineBreak: false })
+      .text(`Customer Acceptance (${cust.hospitalName || 'Hospital'})`, 375, y + 5, { lineBreak: false })
 
-    doc.fillColor('#64748b').fontSize(8)
-      .text(`Support: ${seller.supportEmail || 'support@digiskyit.com'} | Phone: ${seller.phone} | ${seller.address}`, 42, 795, { width: 511, align: 'center' })
+    // Draw consistent footer across every buffered page inside printable boundary (prevents extra blank page)
+    const range = doc.bufferedPageRange()
+    for (let p = 0; p < range.count; p += 1) {
+      doc.switchToPage(range.start + p)
+      const fy = doc.page.height - 32
+      doc.fillColor('#64748b').font('Helvetica').fontSize(7.5)
+        .text(`Support: ${seller.supportEmail || 'support@digiskyit.com'} | Phone: ${seller.phone} | Page ${p + 1} of ${range.count}`, 40, fy, { width: CONTENT_W, align: 'center', lineBreak: false })
+    }
 
     doc.end()
   })

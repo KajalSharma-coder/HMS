@@ -21,6 +21,27 @@ import { useAuth } from '../../hooks/useAuth'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import './SaasBillingPage.css'
 
+const ALL_HMS_MODULES = [
+  'patients',
+  'appointments',
+  'doctors',
+  'staff',
+  'departments',
+  'tests',
+  'admissions',
+  'discharges',
+  'pharmacy',
+  'inventory',
+  'emergency',
+  'radiology',
+  'ot',
+  'bloodbank',
+  'insurance',
+  'accounts',
+  'hr',
+  'exports',
+]
+
 function formatInr(paise) {
   return `₹${(Number(paise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
@@ -179,7 +200,8 @@ export default function SaasBillingPage() {
     maxDoctors: 20,
     maxUsers: 50,
     maxBeds: 100,
-    selectedModules: 'patients,appointments,doctors,staff,tests,admissions,pharmacy,accounts',
+    maxStorageGb: 10,
+    selectedModules: ['patients', 'appointments', 'doctors', 'staff', 'tests', 'admissions', 'pharmacy', 'accounts'],
     additionalModules: '',
     licenseStartDate: new Date().toISOString().slice(0, 10),
     licenseExpiryDate: '',
@@ -187,6 +209,8 @@ export default function SaasBillingPage() {
     supportDurationMonths: 12,
     amcApplicable: true,
     amcAmountRupees: 24000,
+    hostingTerms: 'Managed cloud hosting under separate hosting agreement or hospital self-hosted infrastructure.',
+    supportTerms: '12 months standard technical support; optional AMC thereafter.',
     updateEligibility: 'Security and minor updates during active support/AMC.',
     implementationScope: 'Initial tenant setup, master configuration, and admin training.',
     specialConditions: 'Software license grants usage rights only; source code and intellectual property remain with DIGISKY.',
@@ -475,7 +499,8 @@ export default function SaasBillingPage() {
         maxDoctors: Number(quotationForm.maxDoctors || 20),
         maxUsers: Number(quotationForm.maxUsers || 50),
         maxBeds: Number(quotationForm.maxBeds || 100),
-        selectedModules: String(quotationForm.selectedModules || '').split(',').map((s) => s.trim()).filter(Boolean),
+        maxStorageBytes: Math.max(0, Math.round(Number(quotationForm.maxStorageGb || 0) * 1024 * 1024 * 1024)),
+        selectedModules: Array.isArray(quotationForm.selectedModules) ? quotationForm.selectedModules : String(quotationForm.selectedModules || '').split(',').map((s) => s.trim()).filter(Boolean),
         additionalModules: String(quotationForm.additionalModules || '').split(',').map((s) => s.trim()).filter(Boolean),
         licenseStartDate: quotationForm.licenseStartDate || undefined,
         licenseExpiryDate: quotationForm.licenseExpiryDate || undefined,
@@ -483,6 +508,8 @@ export default function SaasBillingPage() {
         supportDurationMonths: Number(quotationForm.supportDurationMonths ?? 12),
         amcApplicable: quotationForm.amcApplicable,
         amcAmountPaise: Math.round(Number(quotationForm.amcAmountRupees || 0) * 100),
+        hostingTerms: quotationForm.hostingTerms,
+        supportTerms: quotationForm.supportTerms,
         updateEligibility: quotationForm.updateEligibility,
         implementationScope: quotationForm.implementationScope,
         specialConditions: quotationForm.specialConditions,
@@ -1286,6 +1313,22 @@ export default function SaasBillingPage() {
                       <input id="quo-users" type="number" min={1} className="saas-input" value={quotationForm.maxUsers} onChange={(e) => setQuotationForm({ ...quotationForm, maxUsers: e.target.value })} />
                     </div>
                     <div className="saas-field">
+                      <label htmlFor="quo-beds">Max Beds</label>
+                      <input id="quo-beds" type="number" min={0} className="saas-input" value={quotationForm.maxBeds} onChange={(e) => setQuotationForm({ ...quotationForm, maxBeds: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-storage">Cloud Storage (GB)</label>
+                      <input id="quo-storage" type="number" min={0} step="0.5" className="saas-input" value={quotationForm.maxStorageGb} onChange={(e) => setQuotationForm({ ...quotationForm, maxStorageGb: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-start">License Effective Date</label>
+                      <input id="quo-start" type="date" className="saas-input" value={quotationForm.licenseStartDate} onChange={(e) => setQuotationForm({ ...quotationForm, licenseStartDate: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-exp">License Expiry (Fixed-Term)</label>
+                      <input id="quo-exp" type="date" className="saas-input" value={quotationForm.licenseExpiryDate} onChange={(e) => setQuotationForm({ ...quotationForm, licenseExpiryDate: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
                       <label htmlFor="quo-hosting">Hosting Responsibility</label>
                       <select id="quo-hosting" className="saas-select" value={quotationForm.hostingResponsibility} onChange={(e) => setQuotationForm({ ...quotationForm, hostingResponsibility: e.target.value })}>
                         <option value="digisky_managed">DIGISKY Managed Cloud</option>
@@ -1297,9 +1340,51 @@ export default function SaasBillingPage() {
                       <label htmlFor="quo-supp">Support Duration (Months)</label>
                       <input id="quo-supp" type="number" min={0} className="saas-input" value={quotationForm.supportDurationMonths} onChange={(e) => setQuotationForm({ ...quotationForm, supportDurationMonths: e.target.value })} />
                     </div>
+                    <div className="saas-checkbox-row">
+                      <label className="saas-checkbox-label">
+                        <input type="checkbox" checked={quotationForm.amcApplicable} onChange={(e) => setQuotationForm({ ...quotationForm, amcApplicable: e.target.checked })} />
+                        <span>AMC Applicable</span>
+                      </label>
+                    </div>
+                    {quotationForm.amcApplicable && (
+                      <div className="saas-field">
+                        <label htmlFor="quo-amc-amt">Annual AMC Amount (INR)</label>
+                        <input id="quo-amc-amt" type="number" min={0} className="saas-input" value={quotationForm.amcAmountRupees} onChange={(e) => setQuotationForm({ ...quotationForm, amcAmountRupees: e.target.value })} />
+                      </div>
+                    )}
+                    <div className="saas-field">
+                      <label htmlFor="quo-upd">Software Update Eligibility</label>
+                      <input id="quo-upd" className="saas-input" value={quotationForm.updateEligibility} onChange={(e) => setQuotationForm({ ...quotationForm, updateEligibility: e.target.value })} />
+                    </div>
                     <div className="saas-field full">
-                      <label htmlFor="quo-mods">Included Modules (comma-separated)</label>
-                      <input id="quo-mods" className="saas-input" value={quotationForm.selectedModules} onChange={(e) => setQuotationForm({ ...quotationForm, selectedModules: e.target.value })} />
+                      <label>Included HMS Modules ({(quotationForm.selectedModules || []).length} selected)</label>
+                      <div className="saas-chips" style={{ padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 8, background: '#f8fafc' }}>
+                        {ALL_HMS_MODULES.map((mod) => {
+                          const active = (quotationForm.selectedModules || []).includes(mod)
+                          return (
+                            <label key={mod} className="saas-checkbox-label" style={{ padding: '4px 8px', borderRadius: 6, background: active ? '#ecfdf5' : '#ffffff', border: `1px solid ${active ? '#0f766e' : '#e2e8f0'}`, fontSize: 12 }}>
+                              <input
+                                type="checkbox"
+                                checked={active}
+                                onChange={(e) => {
+                                  const curr = Array.isArray(quotationForm.selectedModules) ? quotationForm.selectedModules : []
+                                  const next = e.target.checked ? [...new Set([...curr, mod])] : curr.filter((m) => m !== mod)
+                                  setQuotationForm({ ...quotationForm, selectedModules: next })
+                                }}
+                              />
+                              <span style={{ textTransform: 'capitalize' }}>{mod.replace(/_/g, ' ')}</span>
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-host-terms">Hosting Terms</label>
+                      <input id="quo-host-terms" className="saas-input" value={quotationForm.hostingTerms} onChange={(e) => setQuotationForm({ ...quotationForm, hostingTerms: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label htmlFor="quo-supp-terms">Support Terms</label>
+                      <input id="quo-supp-terms" className="saas-input" value={quotationForm.supportTerms} onChange={(e) => setQuotationForm({ ...quotationForm, supportTerms: e.target.value })} />
                     </div>
                     <div className="saas-field full">
                       <label htmlFor="quo-terms">Special Contractual Terms</label>
@@ -1418,7 +1503,7 @@ export default function SaasBillingPage() {
                           <td><StatusBadge value={q.status} /></td>
                           <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                             <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPreviewQuotation(q)}>Preview</button>
-                            <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/quotations/${q._id}.pdf`} target="_blank" rel="noreferrer">PDF</a>
+                            <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/quotations/${q._id}.pdf?v=${encodeURIComponent(q.updatedAt || q.status)}`} target="_blank" rel="noreferrer">PDF</a>
                             {q.status === 'draft' && (
                               <>
                                 <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => {
@@ -1438,13 +1523,18 @@ export default function SaasBillingPage() {
                                     implementationFeeRupees: (q.implementationFeePaise || 0) / 100,
                                     gstRatePercent: q.gstRatePercent ?? 18,
                                     advanceRequiredRupees: (q.advanceRequiredPaise || 0) / 100,
+                                    maxDoctors: q.limits?.maxDoctors ?? 20,
+                                    maxUsers: q.limits?.maxUsers ?? 50,
+                                    maxBeds: q.limits?.maxBeds ?? 100,
+                                    maxStorageGb: ((q.limits?.maxStorageBytes || 0) / (1024 * 1024 * 1024)) || 10,
+                                    selectedModules: Array.isArray(q.selectedModules) ? q.selectedModules : [],
                                   })
                                 }}>Edit</button>
                                 <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleQuotationAction(q, 'send')}>Mark Sent</button>
                               </>
                             )}
                             <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleQuotationAction(q, 'duplicate')}>Revise</button>
-                            {['draft', 'sent'].includes(q.status) && (
+                            {q.status === 'sent' && (
                               <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleQuotationAction(q, 'accept')}>Accept</button>
                             )}
                             {q.status === 'accepted' && (

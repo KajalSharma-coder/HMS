@@ -157,8 +157,13 @@ function getSellerIdentity() {
   }
 }
 
-async function createSaasInvoice({ hospital, subscription, plan, includeSetupFee = false, periodStart = null, periodEnd = null, billingCycle = null }) {
-  const breakdown = calculateInvoiceBreakdown(plan, subscription, { includeSetupFee, billingCycle })
+async function createSaasInvoice({ hospital, subscription, plan, includeSetupFee = false, includeImplementationFee = false, periodStart = null, periodEnd = null, billingCycle = null }) {
+  const breakdown = calculateInvoiceBreakdown(plan, subscription, { includeSetupFee, includeImplementationFee, billingCycle })
+  const seller = getSellerIdentity()
+  const isProd = process.env.NODE_ENV === 'production' && String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase() === 'production'
+  if (isProd && breakdown.totalTaxPaise > 0 && !seller.gstin) {
+    throw Object.assign(new Error('DIGISKY_GSTIN must be configured before issuing production tax invoices.'), { status: 503 })
+  }
   const at = new Date()
   const month = at.getMonth() + 1
   const fy = month >= 4 ? `${at.getFullYear()}-${at.getFullYear() + 1}` : `${at.getFullYear() - 1}-${at.getFullYear()}`
@@ -183,7 +188,7 @@ async function createSaasInvoice({ hospital, subscription, plan, includeSetupFee
     amountPaidPaise: 0,
     balancePaise: breakdown.totalPaise,
     status: breakdown.totalPaise === 0 ? 'paid' : 'issued',
-    sellerSnapshot: getSellerIdentity(),
+    sellerSnapshot: seller,
     buyerSnapshot: {
       hospitalName: hospital.name || '',
       hospitalCode: hospital.code || '',

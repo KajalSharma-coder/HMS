@@ -1002,6 +1002,34 @@ router.patch('/quotations/:id', requireRoles('super_admin'), async (req, res, ne
     if (b.gstin !== undefined) quotation.customerSnapshot.gstin = String(b.gstin).trim().toUpperCase()
     if (b.licensingModel) quotation.licensingModel = b.licensingModel
     if (Array.isArray(b.selectedModules)) quotation.selectedModules = b.selectedModules.map(String)
+    if (b.maxDoctors !== undefined || b.maxUsers !== undefined || b.maxBeds !== undefined || b.maxStorageBytes !== undefined) {
+      quotation.limits = {
+        maxDoctors: Math.max(1, Number(b.maxDoctors ?? quotation.limits?.maxDoctors ?? 20)),
+        maxUsers: Math.max(1, Number(b.maxUsers ?? quotation.limits?.maxUsers ?? 50)),
+        maxBeds: Math.max(0, Number(b.maxBeds ?? quotation.limits?.maxBeds ?? 100)),
+        maxStorageBytes: Math.max(0, Number(b.maxStorageBytes ?? quotation.limits?.maxStorageBytes ?? 10 * 1024 * 1024 * 1024)),
+      }
+    }
+    if (b.licenseStartDate !== undefined || b.licenseExpiryDate !== undefined) {
+      quotation.licenseConfig = {
+        ...quotation.licenseConfig,
+        ...(b.licenseStartDate !== undefined ? { startDate: b.licenseStartDate ? new Date(b.licenseStartDate) : null } : {}),
+        ...(b.licenseExpiryDate !== undefined ? { expiryDate: b.licenseExpiryDate ? new Date(b.licenseExpiryDate) : null } : {}),
+      }
+    }
+    if (b.hostingResponsibility !== undefined || b.amcApplicable !== undefined || b.amcAmountPaise !== undefined || b.updateEligibility !== undefined) {
+      quotation.serviceConfig = {
+        ...quotation.serviceConfig,
+        ...(b.hostingResponsibility !== undefined ? { hostingResponsibility: b.hostingResponsibility } : {}),
+        ...(b.amcApplicable !== undefined ? { amcApplicable: Boolean(b.amcApplicable) } : {}),
+        ...(b.amcAmountPaise !== undefined ? { amcAmountPaise: Math.max(0, Math.round(Number(b.amcAmountPaise))) } : {}),
+        ...(b.updateEligibility !== undefined ? { updateEligibility: String(b.updateEligibility).slice(0, 300) } : {}),
+      }
+    }
+    if (b.hostingTerms !== undefined) quotation.hostingTerms = b.hostingTerms
+    if (b.supportTerms !== undefined) quotation.supportTerms = b.supportTerms
+    if (b.amcTerms !== undefined) quotation.amcTerms = b.amcTerms
+    if (b.specialConditions !== undefined) quotation.specialConditions = b.specialConditions
     const calc = calculateQuotationBreakdown({
       softwareAmountPaise: b.softwareAmountPaise ?? quotation.softwareAmountPaise,
       setupFeePaise: b.setupFeePaise ?? quotation.setupFeePaise,
@@ -1114,7 +1142,9 @@ router.post('/quotations/:id/accept', requireRoles('super_admin'), async (req, r
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid quotation ID' })
     const quotation = await SaasQuotation.findById(req.params.id)
     if (!quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
-    if (quotation.status === 'cancelled') return res.status(409).json({ success: false, message: 'Cancelled quotation cannot be accepted' })
+    if (quotation.status !== 'sent') {
+      return res.status(409).json({ success: false, message: `Only sent quotations can be accepted (current status: ${quotation.status}).` })
+    }
     quotation.status = 'accepted'
     quotation.acceptedAt = new Date()
     quotation.acceptedByNote = String(req.body?.note || 'Customer acceptance recorded by Super Admin').slice(0, 300)
@@ -1130,6 +1160,9 @@ router.get('/quotations/:id.pdf', requireRoles('super_admin'), async (req, res, 
     if (!quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
     const pdf = await createQuotationPdf(quotation)
     res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private')
+    res.setHeader('Pragma', 'no-cache')
+    res.setHeader('Expires', '0')
     res.setHeader('Content-Disposition', `attachment; filename="${quotation.quotationNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
     return res.send(pdf)
   } catch (err) { return next(err) }
@@ -1143,6 +1176,10 @@ router.post('/agreements', requireRoles('super_admin'), async (req, res, next) =
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })
 
     const quotation = b.quotationId && mongoose.isValidObjectId(b.quotationId) ? await SaasQuotation.findById(b.quotationId) : null
+    if (b.quotationId && !quotation) return res.status(404).json({ success: false, message: 'Quotation not found' })
+    if (quotation && quotation.status !== 'accepted') {
+      return res.status(409).json({ success: false, message: `Only accepted quotations can be converted to an agreement (current status: ${quotation.status}).` })
+    }
     const licensingModel = b.licensingModel || quotation?.licensingModel || 'lifetime_perpetual'
     const isPerpetual = licensingModel === 'lifetime_perpetual'
     const totalContractPaise = Math.max(0, Math.round(Number(b.totalContractPaise ?? quotation?.totalPaise ?? 0)))
