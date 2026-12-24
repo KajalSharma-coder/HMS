@@ -1,6 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const mongoose = require('mongoose')
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key-min-32-characters-long'
+process.env.JWT_ISSUER = process.env.JWT_ISSUER || 'careflow-hms'
 const app = require('../src/app')
 const { connectDatabase } = require('../src/config/db')
 const Hospital = require('../src/models/Hospital')

@@ -195,11 +195,17 @@ describe('Phase 43B — DIGISKY SaaS Subscription, Licensing & Billing (Mocked G
 
   it('processes one-time order, recurring AutoPay mandate, webhooks, duplicate event protection, and cancellation', async () => {
     const origFetch = global.fetch
+    let lastOrder = { id: '', amount: 0 }
     global.fetch = async (url, opts = {}) => {
       const u = String(url)
       if (u === 'https://api.razorpay.com/v1/orders') {
         const b = JSON.parse(opts.body)
-        return new Response(JSON.stringify({ id: `order_saas_${Date.now()}`, amount: b.amount, currency: 'INR', status: 'created' }), { status: 200 })
+        lastOrder = { id: `order_saas_${Date.now()}`, amount: b.amount }
+        return new Response(JSON.stringify({ id: lastOrder.id, amount: b.amount, currency: 'INR', status: 'created' }), { status: 200 })
+      }
+      if (u.startsWith('https://api.razorpay.com/v1/payments/') && (!opts.method || opts.method === 'GET')) {
+        const pid = decodeURIComponent(u.split('/v1/payments/')[1])
+        return new Response(JSON.stringify({ id: pid, order_id: lastOrder.id, amount: lastOrder.amount, currency: 'INR', status: 'captured', method: 'upi' }), { status: 200 })
       }
       if (u === 'https://api.razorpay.com/v1/plans') {
         return new Response(JSON.stringify({ id: `plan_saas_${Date.now()}` }), { status: 200 })
