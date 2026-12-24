@@ -944,10 +944,15 @@
   color: #ffffff;
 }
 
+.pub-pricing-section .pub-container {
+  max-width: 1440px;
+  padding: 0 40px;
+}
+
 .pub-pricing-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 18px;
+  gap: 20px;
   align-items: stretch;
 }
 
@@ -1129,6 +1134,9 @@
 }
 
 @media (max-width: 720px) {
+  .pub-pricing-section .pub-container {
+    padding: 0 20px;
+  }
   .pub-pricing-grid {
     grid-template-columns: 1fr;
   }
