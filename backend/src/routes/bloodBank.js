@@ -24,6 +24,7 @@ const Invoice = require('../models/Invoice')
 const Refund = require('../models/Refund')
 const LedgerEntry = require('../models/LedgerEntry')
 const { protect, requirePermission } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
@@ -116,6 +117,7 @@ async function requireClinicalActivation(req, res, next) {
 }
 
 router.use(protect)
+router.use(enforceSubscriptionEntitlement({ featureModule: 'blood_bank' }))
 router.use(requireBloodBankIndexes)
 
 // ── Dashboard Summary ────────────────────────────────────────────────────────

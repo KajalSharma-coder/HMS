@@ -11,6 +11,7 @@ const StaffNotification = require('../models/StaffNotification')
 const Announcement = require('../models/Announcement')
 const { ShiftDefinition, DutyAssignment, AttendanceRecord, LeaveRequest, InternalTask } = require('../models/HrOperations')
 const { protect, requireAnyPermission, publicUser } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const { notifyStaff } = require('../services/staffNotifications')
@@ -18,6 +19,7 @@ const { deliverAnnouncement } = require('../services/announcements')
 
 const router = Router()
 router.use(protect)
+router.use(enforceSubscriptionEntitlement({ featureModule: 'hr' }))
 
 function validId(v) { return mongoose.isValidObjectId(v) }
 

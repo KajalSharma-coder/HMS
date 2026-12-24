@@ -372,6 +372,7 @@ export default function SaasBillingPage() {
         licensingModel: planForm.licensingModel,
         description: planForm.description,
         monthlyPaise: Math.round(Number(planForm.monthlyRupees || 0) * 100),
+        quarterlyPaise: Math.round(Number(planForm.quarterlyRupees || 0) * 100),
         yearlyPaise: Math.round(Number(planForm.yearlyRupees || 0) * 100),
         oneTimePaise: Math.round(Number(planForm.oneTimeRupees || 0) * 100),
         setupFeePaise: Math.round(Number(planForm.setupFeeRupees || 0) * 100),
@@ -418,6 +419,7 @@ export default function SaasBillingPage() {
         isRecommended: Boolean(editingPlan.isRecommended),
         displayOrder: Number(editingPlan.displayOrder ?? 100),
         monthlyPaise: Math.round(Number(editingPlan.monthlyRupees || 0) * 100),
+        quarterlyPaise: Math.round(Number(editingPlan.quarterlyRupees || 0) * 100),
         yearlyPaise: Math.round(Number(editingPlan.yearlyRupees || 0) * 100),
         oneTimePaise: Math.round(Number(editingPlan.oneTimeRupees || 0) * 100),
         setupFeePaise: Math.round(Number(editingPlan.setupFeeRupees || 0) * 100),
@@ -1353,6 +1355,10 @@ export default function SaasBillingPage() {
                     <input id="plan-monthly" type="number" min={0} className="saas-input" value={planForm.monthlyRupees} onChange={(e) => setPlanForm({ ...planForm, monthlyRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
+                    <label htmlFor="plan-quarterly">Quarterly Fee (INR)</label>
+                    <input id="plan-quarterly" type="number" min={0} className="saas-input" value={planForm.quarterlyRupees || 0} onChange={(e) => setPlanForm({ ...planForm, quarterlyRupees: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
                     <label htmlFor="plan-yearly">Yearly Fee (INR)</label>
                     <input id="plan-yearly" type="number" min={0} className="saas-input" value={planForm.yearlyRupees} onChange={(e) => setPlanForm({ ...planForm, yearlyRupees: e.target.value })} />
                   </div>
@@ -1449,6 +1455,7 @@ export default function SaasBillingPage() {
                     <label htmlFor="assign-cycle">Billing Cycle</label>
                     <select id="assign-cycle" className="saas-select" value={assignForm.billingCycle} onChange={(e) => setAssignForm({ ...assignForm, billingCycle: e.target.value })}>
                       <option value="monthly">Monthly</option>
+                      <option value="quarterly">Quarterly (3 Months)</option>
                       <option value="yearly">Yearly</option>
                       <option value="one_time">One-Time Purchase</option>
                       <option value="fixed_term">Fixed Term</option>
@@ -1486,13 +1493,13 @@ export default function SaasBillingPage() {
                 <div className="saas-table-wrap">
                   <table className="saas-table">
                     <thead>
-                      <tr><th>Plan</th><th>Monthly / Yearly</th><th>Limits</th><th>Action</th></tr>
+                      <tr><th>Plan</th><th>Monthly / Quarterly / Yearly</th><th>Limits</th><th>Action</th></tr>
                     </thead>
                     <tbody>
                       {(overview.plans || []).map((p) => (
                         <tr key={p._id}>
                           <td><strong>{p.name}</strong><span className="saas-subtext">{p.planCode}</span></td>
-                          <td>{formatInr(p.billingCycles?.monthlyPaise)} / {formatInr(p.billingCycles?.yearlyPaise)}</td>
+                          <td>{formatInr(p.billingCycles?.monthlyPaise)} / {formatInr(p.billingCycles?.quarterlyPaise)} / {formatInr(p.billingCycles?.yearlyPaise)}</td>
                           <td>{p.limits?.maxDoctors} docs · {p.limits?.maxUsers} users</td>
                           <td>
                             <button
@@ -1502,6 +1509,7 @@ export default function SaasBillingPage() {
                                 setEditingPlan({
                                   ...p,
                                   monthlyRupees: (p.billingCycles?.monthlyPaise || 0) / 100,
+                                  quarterlyRupees: (p.billingCycles?.quarterlyPaise || 0) / 100,
                                   yearlyRupees: (p.billingCycles?.yearlyPaise || 0) / 100,
                                   setupFeeRupees: (p.setupFeePaise || 0) / 100,
                                 })
@@ -3122,6 +3130,10 @@ export default function SaasBillingPage() {
                 <input type="number" min={0} className="saas-input" value={editingPlan.monthlyRupees} onChange={(e) => setEditingPlan({ ...editingPlan, monthlyRupees: e.target.value })} />
               </div>
               <div className="saas-field">
+                <label>Quarterly (INR)</label>
+                <input type="number" min={0} className="saas-input" value={editingPlan.quarterlyRupees || 0} onChange={(e) => setEditingPlan({ ...editingPlan, quarterlyRupees: e.target.value })} />
+              </div>
+              <div className="saas-field">
                 <label>Yearly (INR)</label>
                 <input type="number" min={0} className="saas-input" value={editingPlan.yearlyRupees} onChange={(e) => setEditingPlan({ ...editingPlan, yearlyRupees: e.target.value })} />
               </div>
@@ -3250,6 +3262,7 @@ export default function SaasBillingPage() {
                     <label>Preferred Cycle</label>
                     <select className="saas-select" value={upgradeForm.billingCycle} onChange={(e) => setUpgradeForm({ ...upgradeForm, billingCycle: e.target.value })}>
                       <option value="monthly">Monthly</option>
+                      <option value="quarterly">Quarterly (3 Months)</option>
                       <option value="yearly">Yearly</option>
                     </select>
                   </div>

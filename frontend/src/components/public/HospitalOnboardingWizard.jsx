@@ -277,7 +277,7 @@ export default function HospitalOnboardingWizard() {
               <div className="onb-field">
                 <label htmlFor="onb-cycle">Billing Cycle</label>
                 <select id="onb-cycle" className="onb-select" value={billingCycle} onChange={(e) => setBillingCycle(e.target.value)}>
-                  {(selectedPlan?.supportedBillingCycles || ['monthly', 'yearly']).map((c) => (
+                  {(selectedPlan?.supportedBillingCycles || ['monthly', 'quarterly', 'yearly']).map((c) => (
                     <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>
                   ))}
                 </select>
@@ -287,10 +287,20 @@ export default function HospitalOnboardingWizard() {
             {quote && (
               <div className="onb-summary-box">
                 <div className="onb-summary-row"><span>Software License ({quote.billingCycle.replace(/_/g, ' ')})</span><strong>{formatInr(quote.recurringPaise)}</strong></div>
-                {quote.setupFeePaise > 0 && <div className="onb-summary-row"><span>One-Time Setup Fee</span><strong>{formatInr(quote.setupFeePaise)}</strong></div>}
+                {quote.setupFeePaise > 0 && <div className="onb-summary-row"><span>One-Time Setup Fee (Initial Onboarding Only)</span><strong>{formatInr(quote.setupFeePaise)}</strong></div>}
                 {quote.implementationFeePaise > 0 && <div className="onb-summary-row"><span>Implementation Charge</span><strong>{formatInr(quote.implementationFeePaise)}</strong></div>}
                 <div className="onb-summary-row"><span>GST ({quote.gstRatePercent}%)</span><strong>{formatInr(quote.totalTaxPaise)}</strong></div>
-                <div className="onb-summary-row total"><span>Total Payable (INR)</span><span>{formatInr(quote.totalPaise)}</span></div>
+                <div className="onb-summary-row total"><span>Total Payable Today (INR)</span><span>{formatInr(quote.totalPaise)}</span></div>
+                <div className="onb-summary-row" style={{ fontSize: 12.5, opacity: 0.85 }}>
+                  <span>License Duration</span>
+                  <strong>{quote.billingCycle === 'one_time' ? 'Perpetual' : quote.billingCycle === 'yearly' ? '1 Calendar Year' : quote.billingCycle === 'quarterly' ? '3 Calendar Months' : '1 Calendar Month'}</strong>
+                </div>
+                {quote.billingCycle !== 'one_time' && quote.renewalTotalPaise > 0 && (
+                  <div className="onb-summary-row" style={{ fontSize: 12.5, opacity: 0.85 }}>
+                    <span>Next Renewal ({quote.nextRenewalAt ? new Date(quote.nextRenewalAt).toLocaleDateString('en-IN') : 'Next Cycle'})</span>
+                    <strong>{formatInr(quote.renewalTotalPaise)} incl. GST (no setup fee)</strong>
+                  </div>
+                )}
               </div>
             )}
 

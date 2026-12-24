@@ -155,7 +155,9 @@ function calculateInvoiceBreakdown(plan, subscription, { includeSetupFee = false
       ? Number(snap?.oneTimePaise ?? plan?.oneTimePaise ?? 0)
       : cycle === 'yearly'
         ? Number(snap?.yearlyPaise ?? plan?.billingCycles?.yearlyPaise ?? 0)
-        : Number(snap?.monthlyPaise ?? plan?.billingCycles?.monthlyPaise ?? 0)
+        : cycle === 'quarterly'
+          ? Number(snap?.quarterlyPaise ?? plan?.billingCycles?.quarterlyPaise ?? 0)
+          : Number(snap?.monthlyPaise ?? plan?.billingCycles?.monthlyPaise ?? 0)
 
   const setupFeePaise = includeSetupFee
     ? (custom ? Number(custom.setupFeePaise || 0) : Number(snap?.setupFeePaise ?? plan?.setupFeePaise ?? 0))
@@ -303,24 +305,26 @@ async function createDigiskyOrder(saasPayment, invoice) {
 async function createDigiskyRazorpaySubscription({ subscription, plan, hospital }) {
   const creds = resolveDigiskyCredentials(subscription.gatewayMode)
   if (!creds.configured) throw new Error(creds.reason || 'DIGISKY Razorpay credentials are not configured')
-  const cycle = subscription.billingCycle === 'yearly' ? 'yearly' : 'monthly'
+  const cycle = ['yearly', 'quarterly', 'monthly'].includes(subscription.billingCycle) ? subscription.billingCycle : 'monthly'
   let razorpayPlanId = plan?.razorpayPlanIds?.[cycle] || ''
 
   if (!razorpayPlanId) {
     const breakdown = calculateInvoiceBreakdown(plan, subscription, { includeSetupFee: false, billingCycle: cycle })
+    const rzpPeriod = cycle === 'yearly' ? 'yearly' : 'monthly'
+    const rzpInterval = cycle === 'quarterly' ? 3 : 1
     const planResp = await fetch('https://api.razorpay.com/v1/plans', {
       method: 'POST',
       headers: { Authorization: `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        period: cycle === 'yearly' ? 'yearly' : 'monthly',
-        interval: 1,
+        period: rzpPeriod,
+        interval: rzpInterval,
         item: {
           name: `${plan.name} (${cycle})`,
           amount: breakdown.totalPaise,
           currency: 'INR',
           description: `Careflow HMS ${plan.planCode} ${cycle} SaaS license`,
         },
-        notes: { planCode: plan.planCode, billingScope: 'digisky_saas' },
+        notes: { planCode: plan.planCode, billingScope: 'digisky_saas', billingCycle: cycle },
       }),
       signal: AbortSignal.timeout(12_000),
     })
@@ -341,7 +345,7 @@ async function createDigiskyRazorpaySubscription({ subscription, plan, hospital 
     headers: { Authorization: `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       plan_id: razorpayPlanId,
-      total_count: cycle === 'yearly' ? 10 : 120,
+      total_count: cycle === 'yearly' ? 10 : cycle === 'quarterly' ? 40 : 120,
       customer_notify: 1,
       ...(startAt ? { start_at: startAt } : {}),
       notes: {
@@ -373,12 +377,29 @@ async function cancelDigiskyRazorpaySubscription(subscription, { cancelAtPeriodE
   return { cancelledRemote: resp.ok }
 }
 
+function addCalendarMonths(fromDate, months) {
+  const src = new Date(fromDate || Date.now())
+  const origDay = src.getUTCDate()
+  const targetMonthIndex = src.getUTCMonth() + months
+  const year = src.getUTCFullYear() + Math.floor(targetMonthIndex / 12)
+  const month = ((targetMonthIndex % 12) + 12) % 12
+  const lastDayOfTargetMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  const clampedDay = Math.min(origDay, lastDayOfTargetMonth)
+  return new Date(Date.UTC(
+    year,
+    month,
+    clampedDay,
+    src.getUTCHours(),
+    src.getUTCMinutes(),
+    src.getUTCSeconds(),
+    src.getUTCMilliseconds()
+  ))
+}
+
 function addBillingPeriod(fromDate, cycle = 'monthly') {
-  const d = new Date(fromDate || Date.now())
-  if (cycle === 'yearly') d.setUTCFullYear(d.getUTCFullYear() + 1)
-  else if (cycle === 'quarterly') d.setUTCMonth(d.getUTCMonth() + 3)
-  else d.setUTCMonth(d.getUTCMonth() + 1)
-  return d
+  if (cycle === 'yearly') return addCalendarMonths(fromDate, 12)
+  if (cycle === 'quarterly') return addCalendarMonths(fromDate, 3)
+  return addCalendarMonths(fromDate, 1)
 }
 
 const SERVICE_DEFAULT_TITLES = {
@@ -970,6 +991,8 @@ module.exports = {
   getHospitalEntitlement,
   getServiceDefaultTitle,
   getServiceIdPrefix,
+  addCalendarMonths,
+  addBillingPeriod,
   computeServicePeriodEnd,
   buildServicePeriodKey,
   createSaasInvoicePdf,

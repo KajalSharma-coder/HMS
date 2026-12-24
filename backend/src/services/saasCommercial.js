@@ -13,7 +13,7 @@ const { SaasOnboardingSession } = require('../models/SaasCommercial')
 const Hospital = require('../models/Hospital')
 const User = require('../models/User')
 const { nextIdentifier, nextCounter } = require('./sequence')
-const { getSellerIdentity, resolveDigiskyCredentials } = require('./saasBilling')
+const { getSellerIdentity, resolveDigiskyCredentials, addBillingPeriod } = require('./saasBilling')
 const { sendEmailMessage } = require('./notificationProviders')
 
 function isProdEnvironment() {
@@ -29,6 +29,7 @@ function buildPlanSnapshot(plan) {
     licensingModel: plan.licensingModel || 'subscription',
     planVersion: Number(plan.planVersion || 1),
     monthlyPaise: Number(plan.billingCycles?.monthlyPaise || 0),
+    quarterlyPaise: Number(plan.billingCycles?.quarterlyPaise || 0),
     yearlyPaise: Number(plan.billingCycles?.yearlyPaise || 0),
     oneTimePaise: Number(plan.oneTimePaise || 0),
     setupFeePaise: Number(plan.setupFeePaise || 0),
@@ -48,7 +49,11 @@ function buildPlanSnapshot(plan) {
 
 function buildPublicPlanProjection(plan) {
   const monthlyPaise = Number(plan.billingCycles?.monthlyPaise || 0)
+  const quarterlyPaise = Number(plan.billingCycles?.quarterlyPaise || 0)
   const yearlyPaise = Number(plan.billingCycles?.yearlyPaise || 0)
+  const quarterlyBaseline = monthlyPaise * 3
+  const quarterlySavingsPaise = monthlyPaise > 0 && quarterlyPaise > 0 && quarterlyBaseline > quarterlyPaise ? quarterlyBaseline - quarterlyPaise : 0
+  const quarterlySavingsPercent = quarterlyBaseline > 0 && quarterlySavingsPaise > 0 ? Math.round((quarterlySavingsPaise / quarterlyBaseline) * 100) : 0
   const annualBaseline = monthlyPaise * 12
   const annualSavingsPaise = monthlyPaise > 0 && yearlyPaise > 0 && annualBaseline > yearlyPaise ? annualBaseline - yearlyPaise : 0
   const annualSavingsPercent = annualBaseline > 0 && annualSavingsPaise > 0 ? Math.round((annualSavingsPaise / annualBaseline) * 100) : 0
@@ -57,6 +62,7 @@ function buildPublicPlanProjection(plan) {
     ? plan.supportedBillingCycles
     : [
         ...(monthlyPaise > 0 ? ['monthly'] : []),
+        ...(quarterlyPaise > 0 ? ['quarterly'] : []),
         ...(yearlyPaise > 0 ? ['yearly'] : []),
         ...(Number(plan.oneTimePaise || 0) > 0 ? ['one_time'] : []),
       ]
@@ -74,11 +80,14 @@ function buildPublicPlanProjection(plan) {
     pricing: {
       currency: 'INR',
       monthlyPaise,
+      quarterlyPaise,
       yearlyPaise,
       oneTimePaise: Number(plan.oneTimePaise || 0),
       setupFeePaise: Number(plan.setupFeePaise || 0),
       implementationFeePaise: Number(plan.implementationFeePaise || 0),
       annualAmcPaise: Number(plan.annualAmcPaise || 0),
+      quarterlySavingsPaise,
+      quarterlySavingsPercent,
       annualSavingsPaise,
       annualSavingsPercent,
       gstRatePercent: Number(plan.gstRatePercent ?? 18),
@@ -105,12 +114,14 @@ function buildPublicPlanProjection(plan) {
 }
 
 function calculatePublicQuote(plan, billingCycle = 'monthly') {
-  const cycle = ['monthly', 'yearly', 'one_time', 'fixed_term'].includes(billingCycle) ? billingCycle : 'monthly'
+  const cycle = ['monthly', 'quarterly', 'yearly', 'one_time', 'fixed_term'].includes(billingCycle) ? billingCycle : 'monthly'
   const recurringPaise = cycle === 'one_time'
     ? Number(plan.oneTimePaise || 0)
     : cycle === 'yearly'
       ? Number(plan.billingCycles?.yearlyPaise || 0)
-      : Number(plan.billingCycles?.monthlyPaise || 0)
+      : cycle === 'quarterly'
+        ? Number(plan.billingCycles?.quarterlyPaise || 0)
+        : Number(plan.billingCycles?.monthlyPaise || 0)
   const setupFeePaise = Number(plan.setupFeePaise || 0)
   const implementationFeePaise = cycle === 'one_time' ? Number(plan.implementationFeePaise || 0) : 0
   const subtotalPaise = recurringPaise + setupFeePaise + implementationFeePaise
@@ -119,6 +130,11 @@ function calculatePublicQuote(plan, billingCycle = 'monthly') {
   const gstRatePercent = Number(plan.gstRatePercent ?? 18)
   const totalTaxPaise = Math.round(taxablePaise * (gstRatePercent / 100))
   const totalPaise = taxablePaise + totalTaxPaise
+  const renewalBasePaise = cycle === 'one_time' ? 0 : recurringPaise
+  const renewalGstPaise = Math.round(renewalBasePaise * (gstRatePercent / 100))
+  const renewalTotalPaise = renewalBasePaise + renewalGstPaise
+  const now = new Date()
+  const nextRenewalAt = cycle === 'one_time' ? null : addBillingPeriod(now, cycle)
 
   return {
     billingCycle: cycle,
@@ -131,9 +147,13 @@ function calculatePublicQuote(plan, billingCycle = 'monthly') {
     gstRatePercent,
     totalTaxPaise,
     totalPaise,
+    renewalBasePaise,
+    renewalGstPaise,
+    renewalTotalPaise,
+    nextRenewalAt,
     trialDays: cycle === 'one_time' ? 0 : Number(plan.trialDays || 0),
     currency: 'INR',
-    quotedAt: new Date(),
+    quotedAt: now,
   }
 }
 

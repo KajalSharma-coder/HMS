@@ -28,6 +28,7 @@ const Refund = require('../models/Refund')
 const LedgerEntry = require('../models/LedgerEntry')
 const { InventoryItem, InventoryStock, Warehouse, StockMovement } = require('../models/Operations')
 const { protect, requirePermission } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { requirePatientPortal } = require('../middleware/patientPortal')
 const { resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
@@ -180,6 +181,7 @@ router.get('/portal/:slug/reports', requirePatientPortal, async (req, res, next)
 
 // All routes below require authenticated staff session
 router.use(protect)
+router.use(enforceSubscriptionEntitlement({ featureModule: 'radiology' }))
 // Deployment safety: keep writes disabled until required indexes exist
 router.use(requireRadiologyIndexes)
 

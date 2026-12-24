@@ -385,7 +385,7 @@ describe('Phase 43B — DIGISKY SaaS Subscription, Licensing & Billing (Mocked G
     const paidUntil = new Date('2027-02-06T00:00:00.000Z')
     const sub = await HospitalSubscription.findOneAndUpdate(
       { hospital: hospitalA._id },
-      { $set: { status: 'active', mandateStatus: 'none', razorpaySubscriptionId: '', currentPeriodStart: new Date('2026-12-23T00:00:00.000Z'), currentPeriodEnd: paidUntil, nextRenewalAt: paidUntil } },
+      { $set: { status: 'active', mandateStatus: 'none', razorpaySubscriptionId: '', cancelledAt: null, cancelAtPeriodEnd: false, currentPeriodStart: new Date('2026-12-23T00:00:00.000Z'), currentPeriodEnd: paidUntil, nextRenewalAt: paidUntil } },
       { returnDocument: 'after' }
     )
     await SaasInvoice.create({

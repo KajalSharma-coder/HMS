@@ -24,6 +24,7 @@ const Refund = require('../models/Refund')
 const LedgerEntry = require('../models/LedgerEntry')
 const { InventoryItem, InventoryStock, Warehouse, StockMovement } = require('../models/Operations')
 const { protect, requirePermission } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { requirePatientPortal } = require('../middleware/patientPortal')
 const { resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
@@ -131,6 +132,7 @@ router.get('/portal/:slug/surgeries', requirePatientPortal, async (req, res, nex
 
 // Authenticated staff routes
 router.use(protect)
+router.use(enforceSubscriptionEntitlement({ featureModule: 'ot' }))
 router.use(requireOtIndexes)
 
 // ── Summary KPIs ─────────────────────────────────────────────────────────────

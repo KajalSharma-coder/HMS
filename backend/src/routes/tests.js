@@ -9,6 +9,7 @@ const Appointment = require('../models/Appointment')
 const Hospital = require('../models/Hospital')
 const Patient = require('../models/Patient')
 const { protect, requirePermission, requireRoles } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { hospitalFilter, resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
@@ -16,7 +17,7 @@ const { createTextPdf } = require('../utils/pdf')
 const { notifyEvent } = require('../services/notifications')
 const { notifyStaff } = require('../services/staffNotifications')
 
-const router = Router(); router.use(protect)
+const router = Router(); router.use(protect); router.use(enforceSubscriptionEntitlement({ featureModule: 'tests' }))
 const categories = ['Blood Tests','Urine Tests','Imaging Tests','Heart Tests','Hormone Tests','Other Tests']
 const statuses = ['pending','confirmed','sample_collected','processing','completed','cancelled','rejected']
 const reportUpload = express.raw({ type: 'application/pdf', limit: '4mb' })

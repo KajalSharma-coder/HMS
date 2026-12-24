@@ -22,6 +22,7 @@ const Payment = require('../models/Payment')
 const Invoice = require('../models/Invoice')
 const LedgerEntry = require('../models/LedgerEntry')
 const { protect, requirePermission } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { requirePatientPortal } = require('../middleware/patientPortal')
 const { resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
@@ -134,6 +135,7 @@ router.get('/portal/:slug/summary', requirePatientPortal, async (req, res, next)
 })
 
 router.use(protect)
+router.use(enforceSubscriptionEntitlement({ featureModule: 'insurance' }))
 router.use(requireInsuranceIndexes)
 
 // ── Summary Dashboard ────────────────────────────────────────────────────────

@@ -52,6 +52,7 @@ const {
   getSellerIdentity,
   getServiceDefaultTitle,
   getServiceIdPrefix,
+  addBillingPeriod,
   computeServicePeriodEnd,
   buildServicePeriodKey,
   createSaasInvoicePdf,
@@ -389,7 +390,9 @@ router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => 
           ? Number(s.customPricing.recurringPaise || 0)
           : s.billingCycle === 'yearly'
             ? Math.round(Number(s.planSnapshot?.yearlyPaise ?? s.plan?.billingCycles?.yearlyPaise ?? 0) / 12)
-            : Number(s.planSnapshot?.monthlyPaise ?? s.plan?.billingCycles?.monthlyPaise ?? 0)
+            : s.billingCycle === 'quarterly'
+              ? Math.round(Number(s.planSnapshot?.quarterlyPaise ?? s.plan?.billingCycles?.quarterlyPaise ?? 0) / 3)
+              : Number(s.planSnapshot?.monthlyPaise ?? s.plan?.billingCycles?.monthlyPaise ?? 0)
         mrrPaise += monthly
       }
     }
@@ -522,6 +525,7 @@ router.post('/plans', requireRoles('super_admin'), async (req, res, next) => {
       publishedAt: isPublic ? new Date() : null,
       billingCycles: {
         monthlyPaise: Math.max(0, Math.round(Number(b.monthlyPaise || 0))),
+        quarterlyPaise: Math.max(0, Math.round(Number(b.quarterlyPaise || 0))),
         yearlyPaise: Math.max(0, Math.round(Number(b.yearlyPaise || 0))),
       },
       oneTimePaise: Math.max(0, Math.round(Number(b.oneTimePaise || 0))),
@@ -588,6 +592,7 @@ router.patch('/plans/:id', requireRoles('super_admin'), async (req, res, next) =
     if (b.allowDirectPurchase !== undefined) plan.allowDirectPurchase = Boolean(b.allowDirectPurchase)
     if (b.allowContactSales !== undefined) plan.allowContactSales = Boolean(b.allowContactSales)
     if (b.monthlyPaise !== undefined) { plan.billingCycles.monthlyPaise = Math.max(0, Math.round(Number(b.monthlyPaise))); pricingChanged = true }
+    if (b.quarterlyPaise !== undefined) { plan.billingCycles.quarterlyPaise = Math.max(0, Math.round(Number(b.quarterlyPaise))); pricingChanged = true }
     if (b.yearlyPaise !== undefined) { plan.billingCycles.yearlyPaise = Math.max(0, Math.round(Number(b.yearlyPaise))); pricingChanged = true }
     if (b.oneTimePaise !== undefined) { plan.oneTimePaise = Math.max(0, Math.round(Number(b.oneTimePaise))); pricingChanged = true }
     if (b.setupFeePaise !== undefined) { plan.setupFeePaise = Math.max(0, Math.round(Number(b.setupFeePaise))); pricingChanged = true }
@@ -620,7 +625,7 @@ router.post('/subscriptions/assign', requireRoles('super_admin'), async (req, re
     ])
     if (!hospital || !plan) return res.status(404).json({ success: false, message: 'Hospital or plan not found' })
 
-    const billingCycle = ['monthly', 'yearly', 'one_time', 'fixed_term', 'custom'].includes(b.billingCycle) ? b.billingCycle : 'monthly'
+    const billingCycle = ['monthly', 'quarterly', 'yearly', 'one_time', 'fixed_term', 'custom'].includes(b.billingCycle) ? b.billingCycle : 'monthly'
     const licenseType = ['subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'].includes(b.licenseType)
       ? b.licenseType
       : (billingCycle === 'one_time' ? 'lifetime_perpetual' : 'subscription')
@@ -631,7 +636,7 @@ router.post('/subscriptions/assign', requireRoles('super_admin'), async (req, re
     const fixedExpiry = licenseType === 'fixed_term' && b.expiryDate ? new Date(b.expiryDate) : null
     const periodEnd = isPerpetual
       ? null
-      : (fixedExpiry || trialEndAt || new Date(now.getTime() + (billingCycle === 'yearly' ? 365 : 30) * 86400_000))
+      : (fixedExpiry || trialEndAt || addBillingPeriod(now, billingCycle))
     const creds = resolveDigiskyCredentials()
     const snapshot = buildPlanSnapshot(plan)
 
@@ -2496,7 +2501,7 @@ router.post('/my-subscription/upgrade-request', requireRoles('hospital_admin'), 
       : ''
     sub.upgradeRequest = {
       requestedPlan: plan?._id || null,
-      requestedCycle: ['monthly', 'yearly', 'one_time'].includes(billingCycle) ? billingCycle : sub.billingCycle,
+      requestedCycle: ['monthly', 'quarterly', 'yearly', 'one_time'].includes(billingCycle) ? billingCycle : sub.billingCycle,
       note: `${moduleNote}${String(note || '')}`.trim().slice(0, 300),
       requestedAt: new Date(),
     }

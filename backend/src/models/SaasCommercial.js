@@ -25,7 +25,7 @@ const saasOnboardingSessionSchema = new Schema({
   plan: { type: Schema.Types.ObjectId, ref: 'SubscriptionPlan', required: true },
   planVersion: { type: Number, default: 1, min: 1 },
   licensingModel: { type: String, required: true, trim: true },
-  billingCycle: { type: String, enum: ['monthly', 'yearly', 'one_time', 'fixed_term'], required: true },
+  billingCycle: { type: String, enum: ['monthly', 'quarterly', 'yearly', 'one_time', 'fixed_term'], required: true },
   enableAutopay: { type: Boolean, default: false },
   quoteSnapshot: {
     subtotalPaise: { type: Number, default: 0, min: 0 },

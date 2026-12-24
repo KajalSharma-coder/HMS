@@ -825,8 +825,11 @@ function ServicesPage({ lang }) {
             <button type="button" className={`pub-cycle-btn ${cycle === 'monthly' ? 'active' : ''}`} onClick={() => setCycle('monthly')}>
               Monthly Billing
             </button>
+            <button type="button" className={`pub-cycle-btn ${cycle === 'quarterly' ? 'active' : ''}`} onClick={() => setCycle('quarterly')}>
+              Quarterly Billing (3 Months)
+            </button>
             <button type="button" className={`pub-cycle-btn ${cycle === 'yearly' ? 'active' : ''}`} onClick={() => setCycle('yearly')}>
-              Yearly Billing (Save on Annual)
+              Yearly Billing (Best Value)
             </button>
           </div>
 
@@ -858,11 +861,17 @@ function ServicesPage({ lang }) {
           ) : (
             <div className="pub-pricing-grid">
               {plans.map((p) => {
-                const isOneTime = p.licensingModel === 'lifetime_perpetual' || (!p.pricing?.monthlyPaise && !p.pricing?.yearlyPaise && p.pricing?.oneTimePaise > 0)
+                const isOneTime = p.licensingModel === 'lifetime_perpetual' || (!p.pricing?.monthlyPaise && !p.pricing?.quarterlyPaise && !p.pricing?.yearlyPaise && p.pricing?.oneTimePaise > 0)
                 const activePaise = isOneTime
                   ? p.pricing?.oneTimePaise
-                  : (cycle === 'yearly' ? p.pricing?.yearlyPaise : p.pricing?.monthlyPaise)
+                  : cycle === 'yearly'
+                    ? p.pricing?.yearlyPaise
+                    : cycle === 'quarterly'
+                      ? p.pricing?.quarterlyPaise
+                      : p.pricing?.monthlyPaise
                 const activeCycle = isOneTime ? 'one_time' : cycle
+                const gstRate = p.pricing?.gstRatePercent ?? 18
+                const renewalWithGstPaise = Math.round(Number(activePaise || 0) * (1 + gstRate / 100))
                 return (
                   <article key={p.id} className={`pub-price-card ${p.isRecommended ? 'recommended' : ''}`}>
                     {p.isRecommended && <span className="pub-price-badge">Recommended</span>}
@@ -872,12 +881,16 @@ function ServicesPage({ lang }) {
                     <div className="pub-price-amount">
                       <strong>{formatPublicInr(activePaise)}</strong>
                       <span>
-                        {isOneTime ? 'one-time license' : cycle === 'yearly' ? '/ year' : '/ month'}
+                        {isOneTime ? 'one-time license' : cycle === 'yearly' ? '/ year' : cycle === 'quarterly' ? '/ quarter' : '/ month'}
                         {!isOneTime && cycle === 'yearly' && p.pricing?.annualSavingsPercent > 0 ? ` · Save ${p.pricing.annualSavingsPercent}%` : ''}
+                        {!isOneTime && cycle === 'quarterly' && p.pricing?.quarterlySavingsPercent > 0 ? ` · Save ${p.pricing.quarterlySavingsPercent}%` : ''}
                       </span>
                     </div>
                     <div className="pub-price-meta">
-                      <span>+{p.pricing?.gstRatePercent ?? 18}% GST applicable {p.pricing?.setupFeePaise > 0 ? `· Setup: ${formatPublicInr(p.pricing.setupFeePaise)}` : ''}</span>
+                      <span>+{gstRate}% GST applicable {p.pricing?.setupFeePaise > 0 ? `· One-time Setup: ${formatPublicInr(p.pricing.setupFeePaise)}` : ''}</span>
+                      {!isOneTime && activePaise > 0 && (
+                        <span>Renewal total: {formatPublicInr(renewalWithGstPaise)} incl. {gstRate}% GST</span>
+                      )}
                       <span>Limits: {p.limits?.maxDoctors} Doctors · {p.limits?.maxUsers} Staff · {p.limits?.maxBeds} Beds</span>
                       {!isOneTime && p.trialDays > 0 && <span>Includes {p.trialDays}-day free trial</span>}
                     </div>
@@ -901,6 +914,34 @@ function ServicesPage({ lang }) {
                   </article>
                 )
               })}
+            </div>
+          )}
+
+          {plans.length > 0 && (
+            <div style={{ marginTop: 28, overflowX: 'auto', background: 'rgba(15, 23, 42, 0.65)', border: '1px solid rgba(148, 163, 184, 0.22)', borderRadius: 14, padding: 18 }}>
+              <h3 style={{ margin: '0 0 12px', color: '#f8fafc', fontSize: 16 }}>Module-Wise Plan Comparison</h3>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, color: '#e2e8f0' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.25)', textAlign: 'left' }}>
+                    <th style={{ padding: '8px 10px' }}>Module / Capability</th>
+                    {plans.map((p) => (
+                      <th key={p.id} style={{ padding: '8px 10px', textAlign: 'center' }}>{p.name}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from(new Set(plans.flatMap((p) => p.enabledModules || []))).map((mod) => (
+                    <tr key={mod} style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.12)' }}>
+                      <td style={{ padding: '8px 10px', textTransform: 'capitalize' }}>{String(mod).replace(/_/g, ' ')}</td>
+                      {plans.map((p) => (
+                        <td key={p.id} style={{ padding: '8px 10px', textAlign: 'center' }}>
+                          {(p.enabledModules || []).includes(mod) ? '✓' : '—'}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
 
