@@ -917,34 +917,6 @@ function ServicesPage({ lang }) {
             </div>
           )}
 
-          {plans.length > 0 && (
-            <div style={{ marginTop: 28, overflowX: 'auto', background: 'rgba(15, 23, 42, 0.65)', border: '1px solid rgba(148, 163, 184, 0.22)', borderRadius: 14, padding: 18 }}>
-              <h3 style={{ margin: '0 0 12px', color: '#f8fafc', fontSize: 16 }}>Module-Wise Plan Comparison</h3>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, color: '#e2e8f0' }}>
-                <thead>
-                  <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.25)', textAlign: 'left' }}>
-                    <th style={{ padding: '8px 10px' }}>Module / Capability</th>
-                    {plans.map((p) => (
-                      <th key={p.id} style={{ padding: '8px 10px', textAlign: 'center' }}>{p.name}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {Array.from(new Set(plans.flatMap((p) => p.enabledModules || []))).map((mod) => (
-                    <tr key={mod} style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.12)' }}>
-                      <td style={{ padding: '8px 10px', textTransform: 'capitalize' }}>{String(mod).replace(/_/g, ' ')}</td>
-                      {plans.map((p) => (
-                        <td key={p.id} style={{ padding: '8px 10px', textAlign: 'center' }}>
-                          {(p.enabledModules || []).includes(mod) ? '✓' : '—'}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
           <div className="pub-enterprise-banner">
             <div>
               <h3>Lifetime Software License &amp; Custom Enterprise Agreements</h3>
