@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'whatsapp', 'storage', 'saas_billing', 'saas_commercial', 'scheduler')]
+  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'whatsapp', 'storage', 'saas_billing', 'saas_commercial', 'scheduler', 'patient_bills')]
   [string]$Module,
 
   [ValidateSet('DryRun', 'Apply')]
