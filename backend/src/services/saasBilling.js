@@ -376,8 +376,49 @@ async function cancelDigiskyRazorpaySubscription(subscription, { cancelAtPeriodE
 function addBillingPeriod(fromDate, cycle = 'monthly') {
   const d = new Date(fromDate || Date.now())
   if (cycle === 'yearly') d.setUTCFullYear(d.getUTCFullYear() + 1)
+  else if (cycle === 'quarterly') d.setUTCMonth(d.getUTCMonth() + 3)
   else d.setUTCMonth(d.getUTCMonth() + 1)
   return d
+}
+
+const SERVICE_DEFAULT_TITLES = {
+  amc: 'Annual Maintenance & Support Agreement',
+  cloud_hosting: 'Cloud Hosting Agreement',
+  database_hosting: 'Database Hosting Agreement',
+  cloud_storage: 'Cloud Storage Agreement',
+  backup_service: 'Backup & Disaster Recovery Service Agreement',
+  technical_support: 'Technical Support Agreement',
+  software_updates: 'Software Updates & Patch Agreement',
+  messaging_addon: 'Messaging Add-on Service Agreement',
+}
+
+const SERVICE_ID_PREFIXES = {
+  amc: 'AMC',
+  cloud_hosting: 'HST',
+  database_hosting: 'HST',
+  cloud_storage: 'HST',
+  backup_service: 'HST',
+  technical_support: 'SUP',
+  software_updates: 'SUP',
+  messaging_addon: 'SUP',
+}
+
+function getServiceDefaultTitle(serviceType) {
+  return SERVICE_DEFAULT_TITLES[serviceType] || 'Annual Maintenance & Support Agreement'
+}
+
+function getServiceIdPrefix(serviceType) {
+  return SERVICE_ID_PREFIXES[serviceType] || 'AMC'
+}
+
+function computeServicePeriodEnd(startDate, renewalFrequency = 'yearly') {
+  const start = new Date(startDate)
+  if (renewalFrequency === 'one_time') return new Date(start)
+  return addBillingPeriod(start, renewalFrequency)
+}
+
+function buildServicePeriodKey(serviceType, startDate, endDate, amountPaise) {
+  return `${serviceType}:${new Date(startDate).toISOString().slice(0, 10)}:${new Date(endDate).toISOString().slice(0, 10)}:${Math.round(Number(amountPaise || 0))}`
 }
 
 async function finalizeSaasPaymentCapture(saasPayment, gatewayPaymentId, method = '', source = 'verification') {
@@ -927,6 +968,10 @@ module.exports = {
   applySaasRefundReconciliation,
   computeHospitalOutstandingSummary,
   getHospitalEntitlement,
+  getServiceDefaultTitle,
+  getServiceIdPrefix,
+  computeServicePeriodEnd,
+  buildServicePeriodKey,
   createSaasInvoicePdf,
   createSaasAgreementPdf,
   createSaasServiceAgreementPdf,

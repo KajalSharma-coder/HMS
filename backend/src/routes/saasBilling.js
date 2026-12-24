@@ -50,6 +50,10 @@ const {
   computeHospitalOutstandingSummary,
   getHospitalEntitlement,
   getSellerIdentity,
+  getServiceDefaultTitle,
+  getServiceIdPrefix,
+  computeServicePeriodEnd,
+  buildServicePeriodKey,
   createSaasInvoicePdf,
   createSaasAgreementPdf,
   createSaasServiceAgreementPdf,
@@ -411,11 +415,32 @@ router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => 
 
     const capturedPayments = payments.filter((p) => ['captured', 'partially_refunded'].includes(p.status) && classifyRevenue(p) !== 'mandate_auth')
     const netAmount = (p) => Math.max(0, Number(p.amountPaise || 0) - Number(p.refundedPaise || 0))
+    const saById = new Map(serviceAgreements.map((sa) => [String(sa._id), sa]))
+    const classifyServiceSubtype = (p) => {
+      const sa = p.serviceAgreement ? saById.get(String(p.serviceAgreement)) : null
+      if (!sa) return 'amc'
+      if (['cloud_hosting', 'database_hosting', 'cloud_storage', 'backup_service'].includes(sa.serviceType)) return 'hosting'
+      if (['technical_support', 'software_updates', 'messaging_addon'].includes(sa.serviceType)) return 'other_service'
+      return 'amc'
+    }
     const totalCollectedPaise = capturedPayments.reduce((sum, p) => sum + netAmount(p), 0)
     const recurringCollectedPaise = capturedPayments.filter((p) => classifyRevenue(p) === 'recurring_subscription').reduce((s, p) => s + netAmount(p), 0)
     const oneTimeCollectedPaise = capturedPayments.filter((p) => classifyRevenue(p) === 'one_time_license').reduce((s, p) => s + netAmount(p), 0)
-    const amcCollectedPaise = capturedPayments.filter((p) => classifyRevenue(p) === 'amc_service').reduce((s, p) => s + netAmount(p), 0)
+    const allServicePayments = capturedPayments.filter((p) => classifyRevenue(p) === 'amc_service')
+    const amcCollectedPaise = allServicePayments.filter((p) => classifyServiceSubtype(p) === 'amc').reduce((s, p) => s + netAmount(p), 0)
+    const hostingCollectedPaise = allServicePayments.filter((p) => classifyServiceSubtype(p) === 'hosting').reduce((s, p) => s + netAmount(p), 0)
+    const otherServiceCollectedPaise = allServicePayments.filter((p) => classifyServiceSubtype(p) === 'other_service').reduce((s, p) => s + netAmount(p), 0)
+    const verifiedOfflineCollectedPaise = capturedPayments.filter((p) => p.gatewayMode === 'offline').reduce((s, p) => s + netAmount(p), 0)
+    const capturedOnlineCollectedPaise = capturedPayments.filter((p) => p.gatewayMode !== 'offline').reduce((s, p) => s + netAmount(p), 0)
+    const refundedTotalPaise = payments.reduce((s, p) => s + Number(p.refundedPaise || 0), 0)
+    const pendingVerificationPaise = payments.filter((p) => p.status === 'pending' && p.offlineDetails?.verificationStatus === 'pending').reduce((s, p) => s + Number(p.amountPaise || 0), 0)
     const installmentReceivablePaise = agreements.filter((a) => ['approved', 'active'].includes(a.status)).reduce((s, a) => s + Number(a.balancePaise || 0), 0)
+    const amcHostingOutstandingPaise = serviceAgreements.filter((sa) => sa.status !== 'cancelled').reduce((s, sa) => {
+      const bal = sa.balancePaise !== null && sa.balancePaise !== undefined
+        ? Number(sa.balancePaise)
+        : (sa.paymentStatus === 'paid' ? 0 : Number(sa.totalAmountPaise || sa.amountPaise || 0))
+      return s + Math.max(0, bal)
+    }, 0)
     const creds = resolveDigiskyCredentials()
 
     return res.json({
@@ -428,7 +453,14 @@ router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => 
           recurringCollectedPaise,
           oneTimeCollectedPaise,
           amcCollectedPaise,
+          hostingCollectedPaise,
+          otherServiceCollectedPaise,
+          verifiedOfflineCollectedPaise,
+          capturedOnlineCollectedPaise,
+          refundedTotalPaise,
+          pendingVerificationPaise,
           installmentReceivablePaise,
+          amcHostingOutstandingPaise,
           outstandingInvoicesCount: outstandingInvoices.length,
           outstandingBalancePaise: outstandingInvoices.reduce((s, i) => s + Number(i.balancePaise || 0), 0),
           counts,
@@ -1722,8 +1754,10 @@ router.post('/service-agreements', requireRoles('super_admin'), async (req, res,
   try {
     const b = req.body || {}
     if (!mongoose.isValidObjectId(b.hospitalId)) return res.status(400).json({ success: false, message: 'Valid hospitalId is required' })
+    const serviceType = b.serviceType || 'amc'
+    const renewalFrequency = ['monthly', 'quarterly', 'yearly', 'one_time'].includes(b.renewalFrequency) ? b.renewalFrequency : 'yearly'
     const startDate = b.startDate ? new Date(b.startDate) : new Date()
-    const endDate = b.endDate ? new Date(b.endDate) : new Date(startDate.getTime() + 365 * 86400_000)
+    const endDate = b.endDate ? new Date(b.endDate) : computeServicePeriodEnd(startDate, renewalFrequency)
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate < startDate) {
       return res.status(400).json({ success: false, message: 'Valid startDate and endDate (endDate >= startDate) are required' })
     }
@@ -1731,36 +1765,31 @@ router.post('/service-agreements', requireRoles('super_admin'), async (req, res,
     const gstRatePercent = Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18)))
     const gstAmountPaise = Math.round(amountPaise * (gstRatePercent / 100))
     const totalAmountPaise = amountPaise + gstAmountPaise
-    const serviceType = b.serviceType || 'amc'
-    const renewalFrequency = ['monthly', 'yearly', 'one_time'].includes(b.renewalFrequency) ? b.renewalFrequency : 'yearly'
     // Never initialize a non-zero AMC/hosting agreement as paid without verified payment
     const paymentStatus = totalAmountPaise === 0 ? 'paid' : 'pending'
-    const periodKey = `${serviceType}:${startDate.toISOString().slice(0, 10)}:${endDate.toISOString().slice(0, 10)}:${amountPaise}`
+    const periodKey = buildServicePeriodKey(serviceType, startDate, endDate, amountPaise)
 
-    // Prevent accidental duplicate submissions for the same hospital, service type, period & amount
-    const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
-    const dayEnd = (d) => { const x = new Date(d); x.setHours(23, 59, 59, 999); return x }
-    const dup = await SaasServiceAgreement.findOne({
+    // Prevent duplicate or overlapping non-cancelled service agreements (adjacent endDate == startDate is allowed)
+    const overlap = await SaasServiceAgreement.findOne({
       hospital: b.hospitalId,
       serviceType,
-      amountPaise,
       status: { $ne: 'cancelled' },
-      startDate: { $gte: dayStart(startDate), $lte: dayEnd(startDate) },
-      endDate: { $gte: dayStart(endDate), $lte: dayEnd(endDate) },
+      startDate: { $lt: endDate },
+      endDate: { $gt: startDate },
     }).lean()
-    if (dup) {
+    if (overlap) {
       return res.status(409).json({
         success: false,
-        message: `Duplicate service agreement already exists (${dup.serviceAgreementNumber}) for this hospital, service type, and period.`,
+        message: `Overlapping or duplicate service agreement already exists (${overlap.serviceAgreementNumber}) for this hospital and service type.`,
       })
     }
 
     const sa = await SaasServiceAgreement.create({
-      serviceAgreementNumber: await nextIdentifier('AMC'),
+      serviceAgreementNumber: await nextIdentifier(getServiceIdPrefix(serviceType)),
       hospital: b.hospitalId,
       parentAgreement: b.parentAgreementId && mongoose.isValidObjectId(b.parentAgreementId) ? b.parentAgreementId : null,
       serviceType,
-      title: String(b.title || 'Annual Maintenance & Support Agreement').trim(),
+      title: String(b.title || '').trim() || getServiceDefaultTitle(serviceType),
       startDate,
       endDate,
       nextRenewalDate: renewalFrequency === 'one_time' ? null : (b.nextRenewalDate ? new Date(b.nextRenewalDate) : endDate),
@@ -1805,8 +1834,10 @@ router.patch('/service-agreements/:id', requireRoles('super_admin'), async (req,
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid service agreement ID' })
     const existing = await SaasServiceAgreement.findById(req.params.id)
     if (!existing) return res.status(404).json({ success: false, message: 'Service agreement not found' })
+    if (existing.status === 'cancelled') return res.status(409).json({ success: false, message: 'Cancelled service agreement cannot be modified' })
+
     const b = req.body || {}
-    if (['active', 'expiring_soon', 'expired'].includes(b.status) && existing.status !== 'cancelled') existing.status = b.status
+    if (['active', 'expiring_soon', 'expired'].includes(b.status)) existing.status = b.status
     if (['pending', 'overdue'].includes(b.paymentStatus)) {
       existing.paymentStatus = b.paymentStatus
     } else if (b.paymentStatus === 'paid') {
@@ -1818,8 +1849,42 @@ router.patch('/service-agreements/:id', requireRoles('super_admin'), async (req,
       existing.paymentStatus = 'paid'
     }
     if (b.title) existing.title = String(b.title).trim().slice(0, 140)
-    if (b.endDate) existing.endDate = new Date(b.endDate)
-    if (b.nextRenewalDate !== undefined) existing.nextRenewalDate = b.nextRenewalDate ? new Date(b.nextRenewalDate) : null
+    if (['monthly', 'quarterly', 'yearly', 'one_time'].includes(b.renewalFrequency)) {
+      existing.renewalFrequency = b.renewalFrequency
+    }
+    const nextStart = b.startDate ? new Date(b.startDate) : new Date(existing.startDate)
+    const nextEnd = b.endDate ? new Date(b.endDate) : new Date(existing.endDate)
+    if (Number.isNaN(nextStart.getTime()) || Number.isNaN(nextEnd.getTime()) || nextEnd < nextStart) {
+      return res.status(400).json({ success: false, message: 'Valid startDate and endDate (endDate >= startDate) are required' })
+    }
+    if (b.startDate || b.endDate) {
+      const overlap = await SaasServiceAgreement.findOne({
+        _id: { $ne: existing._id },
+        hospital: existing.hospital,
+        serviceType: existing.serviceType,
+        status: { $ne: 'cancelled' },
+        startDate: { $lt: nextEnd },
+        endDate: { $gt: nextStart },
+      }).lean()
+      if (overlap) {
+        return res.status(409).json({
+          success: false,
+          message: `Edited dates overlap with existing service agreement (${overlap.serviceAgreementNumber}).`,
+        })
+      }
+      existing.startDate = nextStart
+      existing.endDate = nextEnd
+    }
+
+    // Keep nextRenewalDate synchronized when dates or frequency change unless explicitly overridden
+    if (existing.renewalFrequency === 'one_time') {
+      existing.nextRenewalDate = null
+    } else if (b.nextRenewalDate !== undefined) {
+      existing.nextRenewalDate = b.nextRenewalDate ? new Date(b.nextRenewalDate) : existing.endDate
+    } else if (b.endDate || b.renewalFrequency) {
+      existing.nextRenewalDate = existing.endDate
+    }
+
     if (b.renewalTerms !== undefined) existing.renewalTerms = String(b.renewalTerms).trim().slice(0, 400)
     if (b.contractReference !== undefined) existing.contractReference = String(b.contractReference).trim().slice(0, 100)
     if (Array.isArray(b.includedServices)) existing.includedServices = b.includedServices.map(String)
@@ -1834,10 +1899,14 @@ router.patch('/service-agreements/:id', requireRoles('super_admin'), async (req,
       existing.balancePaise = existing.paymentStatus === 'paid' ? 0 : existing.totalAmountPaise
     }
 
+    existing.periodKey = buildServicePeriodKey(existing.serviceType, existing.startDate, existing.endDate, existing.amountPaise)
     await existing.save()
     const populated = await SaasServiceAgreement.findById(existing._id).populate('hospital', 'name code').lean()
     return res.json({ success: true, data: { serviceAgreement: populated } })
-  } catch (err) { return next(err) }
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate service agreement period conflict' })
+    return next(err)
+  }
 })
 
 router.get('/service-agreements/:id.pdf', requireRoles('super_admin'), async (req, res, next) => {
@@ -2049,10 +2118,7 @@ router.post('/service-agreements/:id/renew', requireRoles('super_admin'), async 
 
     const b = req.body || {}
     const startDate = b.startDate ? new Date(b.startDate) : new Date(oldSa.endDate)
-    const defaultEnd = new Date(startDate)
-    if (oldSa.renewalFrequency === 'monthly') defaultEnd.setMonth(defaultEnd.getMonth() + 1)
-    else defaultEnd.setFullYear(defaultEnd.getFullYear() + 1)
-    const endDate = b.endDate ? new Date(b.endDate) : defaultEnd
+    const endDate = b.endDate ? new Date(b.endDate) : computeServicePeriodEnd(startDate, oldSa.renewalFrequency)
 
     const existingRenewal = await SaasServiceAgreement.findOne({ renewedFrom: oldSa._id, status: { $ne: 'cancelled' } }).lean()
     if (existingRenewal) {
@@ -2065,7 +2131,7 @@ router.post('/service-agreements/:id/renew', requireRoles('super_admin'), async 
     const totalAmountPaise = amountPaise + gstAmountPaise
 
     const renewed = await SaasServiceAgreement.create({
-      serviceAgreementNumber: await nextIdentifier('AMC'),
+      serviceAgreementNumber: await nextIdentifier(getServiceIdPrefix(oldSa.serviceType)),
       hospital: oldSa.hospital,
       parentAgreement: oldSa.parentAgreement || null,
       renewedFrom: oldSa._id,

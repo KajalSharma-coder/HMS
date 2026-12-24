@@ -265,7 +265,7 @@ const saasServiceAgreementSchema = new Schema({
   title: { type: String, required: true, trim: true, maxlength: 140 },
   startDate: { type: Date, required: true },
   endDate: { type: Date, required: true, index: true },
-  renewalFrequency: { type: String, enum: ['monthly', 'yearly', 'one_time'], default: 'yearly' },
+  renewalFrequency: { type: String, enum: ['monthly', 'quarterly', 'yearly', 'one_time'], default: 'yearly' },
   amountPaise: { type: Number, required: true, min: 0 },
   gstRatePercent: { type: Number, default: 18, min: 0, max: 28 },
   gstAmountPaise: { type: Number, default: 0, min: 0 },

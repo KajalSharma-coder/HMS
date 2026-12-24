@@ -1514,3 +1514,90 @@ test('11. Phase 43D.9: unpaid AMC initialization guard, PATCH paid block, concur
   const sum = computeHospitalOutstandingSummary({ serviceAgreements: [reconciled.toObject(), cancelledDup] })
   assert.equal(sum.amcHostingDuesPaise, 2832000)
 })
+
+test('12. Phase 43E: service prefixes/titles, calendar periods, overlap vs adjacent renewals, stale nextRenewalDate fix, unverified offline guard & metrics breakdown', async () => {
+  const suffix = `${Date.now().toString().slice(-6)}43e`
+  const hospId = createdHospitalIds[0]
+  assert.ok(hospId)
+
+  // 1. Monthly cloud hosting without explicit endDate or title -> HST- prefix, Cloud Hosting Agreement, 2026-06-01 -> 2026-07-01
+  const hstRes = await apiReq('POST', '/api/v1/saas/service-agreements', {
+    token: superToken,
+    body: {
+      hospitalId: hospId,
+      serviceType: 'cloud_hosting',
+      renewalFrequency: 'monthly',
+      startDate: '2026-06-01',
+      amountPaise: 100000,
+      gstRatePercent: 18,
+    },
+  })
+  assert.equal(hstRes.status, 201)
+  const hst = hstRes.body.data.serviceAgreement
+  assert.match(hst.serviceAgreementNumber, /^HST-/)
+  assert.equal(hst.title, 'Cloud Hosting Agreement')
+  assert.equal(new Date(hst.endDate).toISOString().slice(0, 10), '2026-07-01')
+  assert.equal(new Date(hst.nextRenewalDate).toISOString().slice(0, 10), '2026-07-01')
+  assert.equal(hst.periodKey, 'cloud_hosting:2026-06-01:2026-07-01:100000')
+
+  // 2. Overlapping hosting period (2026-06-15..2026-07-15) must be rejected (409)
+  const overlapRes = await apiReq('POST', '/api/v1/saas/service-agreements', {
+    token: superToken,
+    body: {
+      hospitalId: hospId,
+      serviceType: 'cloud_hosting',
+      renewalFrequency: 'monthly',
+      startDate: '2026-06-15',
+      endDate: '2026-07-15',
+      amountPaise: 100000,
+      gstRatePercent: 18,
+    },
+  })
+  assert.equal(overlapRes.status, 409)
+
+  // 3. Adjacent non-overlapping renewal (2026-07-01..2026-08-01) is allowed (201)
+  const adjRes = await apiReq('POST', '/api/v1/saas/service-agreements', {
+    token: superToken,
+    body: {
+      hospitalId: hospId,
+      serviceType: 'cloud_hosting',
+      renewalFrequency: 'monthly',
+      startDate: '2026-07-01',
+      amountPaise: 100000,
+      gstRatePercent: 18,
+    },
+  })
+  assert.equal(adjRes.status, 201)
+  assert.equal(new Date(adjRes.body.data.serviceAgreement.endDate).toISOString().slice(0, 10), '2026-08-01')
+
+  // 4. Editing endDate updates nextRenewalDate & periodKey automatically
+  const patchRes = await apiReq('PATCH', `/api/v1/saas/service-agreements/${adjRes.body.data.serviceAgreement._id}`, {
+    token: superToken,
+    body: { endDate: '2026-08-05' },
+  })
+  assert.equal(patchRes.status, 200)
+  assert.equal(new Date(patchRes.body.data.serviceAgreement.nextRenewalDate).toISOString().slice(0, 10), '2026-08-05')
+  assert.equal(patchRes.body.data.serviceAgreement.periodKey, 'cloud_hosting:2026-07-01:2026-08-05:100000')
+
+  // 5. Unverified offline payment stays pending & does NOT reduce balance or count as collected revenue
+  const unverified = await apiReq('POST', `/api/v1/saas/service-agreements/${hst._id}/record-payment`, {
+    token: superToken,
+    body: { amountPaise: 118000, paymentMethod: 'neft', referenceNumber: `HST-PEND-${suffix}`, verifyImmediately: false },
+  })
+  assert.equal(unverified.status, 201)
+  assert.equal(unverified.body.data.payment.status, 'pending')
+  assert.equal(unverified.body.data.serviceAgreement.balancePaise, 118000)
+
+  const ov1 = await apiReq('GET', '/api/v1/saas/overview', { token: superToken })
+  assert.ok(ov1.body.data.metrics.pendingVerificationPaise >= 118000)
+  assert.equal(ov1.body.data.metrics.hostingCollectedPaise, 0)
+
+  // Verify it -> hostingCollectedPaise increases by 118000
+  await apiReq('POST', `/api/v1/saas/service-agreements/${hst._id}/payments/${unverified.body.data.payment._id}/verify`, {
+    token: superToken,
+    body: { action: 'verify' },
+  })
+  const ov2 = await apiReq('GET', '/api/v1/saas/overview', { token: superToken })
+  assert.ok(ov2.body.data.metrics.hostingCollectedPaise >= 118000)
+  assert.ok(ov2.body.data.metrics.verifiedOfflineCollectedPaise >= 118000)
+})
