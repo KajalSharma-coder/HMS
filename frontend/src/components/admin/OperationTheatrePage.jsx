@@ -7,7 +7,6 @@ import './EmergencyPage.css'
 
 const URGENCIES = ['elective', 'urgent', 'emergency']
 const SOURCES = ['opd', 'ipd', 'emergency', 'external_referral']
-const THEATRE_STATUSES = ['available', 'reserved', 'occupied', 'cleaning', 'maintenance', 'out_of_service']
 const PAYMENT_MODES = ['cash', 'upi', 'debit_card', 'credit_card', 'net_banking', 'bank_transfer', 'cheque', 'health_insurance', 'other']
 
 function hasPermission(user, perm) {

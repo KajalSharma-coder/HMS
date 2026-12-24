@@ -229,7 +229,7 @@ export default function SaasBillingPage() {
     adminConfirmPassword: '',
     allowActivationBeforeFullPayment: false,
   })
-  const [quotationForm, setQuotationForm] = useState({
+  const [quotationForm, setQuotationForm] = useState(() => ({
     hospitalId: '',
     hospitalName: '',
     contactName: '',
@@ -266,7 +266,7 @@ export default function SaasBillingPage() {
     updateEligibility: 'Security and minor updates during active support/AMC.',
     implementationScope: 'Initial tenant setup, master configuration, and admin training.',
     specialConditions: 'Software license grants usage rights only; source code and intellectual property remain with DIGISKY.',
-  })
+  }))
   const [offlineTarget, setOfflineTarget] = useState(null)
   const [offlineForm, setOfflineForm] = useState({
     amountRupees: '',
@@ -275,7 +275,7 @@ export default function SaasBillingPage() {
     evidenceNote: '',
     verifyImmediately: false,
   })
-  const [serviceAgrForm, setServiceAgrForm] = useState({
+  const [serviceAgrForm, setServiceAgrForm] = useState(() => ({
     hospitalId: '',
     serviceType: 'amc',
     title: 'Annual Maintenance & Support Contract',
@@ -286,7 +286,7 @@ export default function SaasBillingPage() {
     gstRatePercent: 18,
     paymentStatus: 'pending',
     renewalTerms: 'Optional annual renewal; perpetual software license remains valid independently.',
-  })
+  }))
 
   // Hospital Admin state
   const [myData, setMyData] = useState(null)
@@ -2080,8 +2080,7 @@ export default function SaasBillingPage() {
                       <th>Agreement ID</th>
                       <th>Hospital</th>
                       <th>Service Type</th>
-                      <th>Frequency</th>
-                      <th>Validity</th>
+                      <th>Frequency &amp; Validity</th>
                       <th>Base / GST / Total</th>
                       <th>Paid / Balance</th>
                       <th>Payment / Status</th>
@@ -2091,7 +2090,7 @@ export default function SaasBillingPage() {
                   </thead>
                   <tbody>
                     {filteredServiceAgreements.length === 0 ? (
-                      <tr><td colSpan={10} className="saas-empty">No AMC or hosting agreements match your filters.</td></tr>
+                      <tr><td colSpan={9} className="saas-empty">No AMC or hosting agreements match your filters.</td></tr>
                     ) : (
                       filteredServiceAgreements.map((sa) => {
                         const totalPaise = Number(sa.totalAmountPaise || sa.amountPaise || 0)
@@ -2104,8 +2103,10 @@ export default function SaasBillingPage() {
                             <td><strong>{sa.serviceAgreementNumber}</strong><span className="saas-subtext">{sa.title}</span></td>
                             <td>{sa.hospital?.name || 'Hospital'}<span className="saas-subtext">{sa.hospital?.code}</span></td>
                             <td style={{ textTransform: 'uppercase' }}>{String(sa.serviceType || '').replace(/_/g, ' ')}</td>
-                            <td style={{ textTransform: 'capitalize' }}>{sa.renewalFrequency}</td>
-                            <td>{formatDate(sa.startDate)} – {formatDate(sa.endDate)}</td>
+                            <td>
+                              <span style={{ textTransform: 'capitalize', fontWeight: 600 }}>{sa.renewalFrequency}</span>
+                              <span className="saas-subtext">{formatDate(sa.startDate)} – {formatDate(sa.endDate)}</span>
+                            </td>
                             <td>
                               {formatInr(sa.amountPaise)} + {formatInr(sa.gstAmountPaise)} ({sa.gstRatePercent || 0}%)
                               <span className="saas-subtext"><strong>Total: {formatInr(totalPaise)}</strong></span>
