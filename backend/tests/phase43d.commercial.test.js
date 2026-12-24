@@ -1422,3 +1422,95 @@ test('10. Phase 43D.8: AMC & Hosting full lifecycle, duplicate prevention, invoi
     assert.equal(crossPdf.status, 404)
   }
 })
+
+test('11. Phase 43D.9: unpaid AMC initialization guard, PATCH paid block, concurrent duplicate protection, and legacy AMC reconciliation', async () => {
+  const suffix = `${Date.now().toString().slice(-6)}43d9`
+  const hospId = createdHospitalIds[0]
+  assert.ok(hospId)
+
+  // 1. Even if paymentStatus: 'paid' is sent on creation for a non-zero AMC, server forces unpaid pending + full balance
+  const forcedUnpaid = await apiReq('POST', '/api/v1/saas/service-agreements', {
+    token: superToken,
+    body: {
+      hospitalId: hospId,
+      serviceType: 'cloud_hosting',
+      title: `Unpaid Guard Test ${suffix}`,
+      startDate: '2027-02-01',
+      endDate: '2028-02-01',
+      amountPaise: 2400000,
+      gstRatePercent: 18,
+      paymentStatus: 'paid',
+    },
+  })
+  assert.equal(forcedUnpaid.status, 201)
+  const sa = forcedUnpaid.body.data.serviceAgreement
+  assert.equal(sa.paymentStatus, 'pending')
+  assert.equal(sa.amountPaidPaise, 0)
+  assert.equal(sa.balancePaise, 2832000)
+
+  // 2. PATCH cannot mark unpaid AMC as paid without verified payment
+  const patchPaid = await apiReq('PATCH', `/api/v1/saas/service-agreements/${sa._id}`, {
+    token: superToken,
+    body: { paymentStatus: 'paid' },
+  })
+  assert.equal(patchPaid.status, 409)
+
+  // 3. Concurrent duplicate creation requests -> exactly one 201 and one 409
+  const [c1, c2] = await Promise.all([
+    apiReq('POST', '/api/v1/saas/service-agreements', {
+      token: superToken,
+      body: {
+        hospitalId: hospId,
+        serviceType: 'backup_service',
+        title: `Concurrent Backup ${suffix}`,
+        startDate: '2027-03-01',
+        endDate: '2028-03-01',
+        amountPaise: 1200000,
+        gstRatePercent: 18,
+      },
+    }),
+    apiReq('POST', '/api/v1/saas/service-agreements', {
+      token: superToken,
+      body: {
+        hospitalId: hospId,
+        serviceType: 'backup_service',
+        title: `Concurrent Backup ${suffix}`,
+        startDate: '2027-03-01',
+        endDate: '2028-03-01',
+        amountPaise: 1200000,
+        gstRatePercent: 18,
+      },
+    }),
+  ])
+  const statuses = [c1.status, c2.status].sort()
+  assert.deepEqual(statuses, [201, 409])
+
+  // 4. Legacy unpaid AMC (paymentStatus: 'paid', amountPaidPaise: 0, balancePaise: null) reconciles cleanly
+  const { SaasServiceAgreement } = require('../src/models/SaasCommercial')
+  const { reconcileServiceAgreementPayments, computeHospitalOutstandingSummary } = require('../src/services/saasBilling')
+  const legacyDoc = await SaasServiceAgreement.create({
+    serviceAgreementNumber: `AMC-LEG-${suffix}`,
+    hospital: hospId,
+    serviceType: 'technical_support',
+    title: 'Legacy Unpaid Support',
+    startDate: new Date('2026-12-23'),
+    endDate: new Date('2027-12-23'),
+    amountPaise: 2400000,
+    gstRatePercent: 18,
+    gstAmountPaise: 432000,
+    totalAmountPaise: 2832000,
+    amountPaidPaise: 0,
+    balancePaise: null,
+    paymentStatus: 'paid',
+    status: 'active',
+  })
+  const reconciled = await reconcileServiceAgreementPayments(legacyDoc._id)
+  assert.equal(reconciled.paymentStatus, 'pending')
+  assert.equal(reconciled.amountPaidPaise, 0)
+  assert.equal(reconciled.balancePaise, 2832000)
+
+  // Cancelled duplicate excluded from outstanding receivables
+  const cancelledDup = { ...reconciled.toObject(), status: 'cancelled' }
+  const sum = computeHospitalOutstandingSummary({ serviceAgreements: [reconciled.toObject(), cancelledDup] })
+  assert.equal(sum.amcHostingDuesPaise, 2832000)
+})

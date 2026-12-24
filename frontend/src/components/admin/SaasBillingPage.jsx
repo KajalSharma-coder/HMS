@@ -262,7 +262,7 @@ export default function SaasBillingPage() {
     renewalFrequency: 'yearly',
     amountRupees: 24000,
     gstRatePercent: 18,
-    paymentStatus: 'paid',
+    paymentStatus: 'pending',
     renewalTerms: 'Optional annual renewal; perpetual software license remains valid independently.',
   })
 

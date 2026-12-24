@@ -1733,7 +1733,9 @@ router.post('/service-agreements', requireRoles('super_admin'), async (req, res,
     const totalAmountPaise = amountPaise + gstAmountPaise
     const serviceType = b.serviceType || 'amc'
     const renewalFrequency = ['monthly', 'yearly', 'one_time'].includes(b.renewalFrequency) ? b.renewalFrequency : 'yearly'
-    const paymentStatus = ['pending', 'paid', 'overdue'].includes(b.paymentStatus) ? b.paymentStatus : 'pending'
+    // Never initialize a non-zero AMC/hosting agreement as paid without verified payment
+    const paymentStatus = totalAmountPaise === 0 ? 'paid' : 'pending'
+    const periodKey = `${serviceType}:${startDate.toISOString().slice(0, 10)}:${endDate.toISOString().slice(0, 10)}:${amountPaise}`
 
     // Prevent accidental duplicate submissions for the same hospital, service type, period & amount
     const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
@@ -1767,13 +1769,14 @@ router.post('/service-agreements', requireRoles('super_admin'), async (req, res,
       gstRatePercent,
       gstAmountPaise,
       totalAmountPaise,
-      amountPaidPaise: paymentStatus === 'paid' ? totalAmountPaise : 0,
-      balancePaise: paymentStatus === 'paid' ? 0 : totalAmountPaise,
+      amountPaidPaise: 0,
+      balancePaise: totalAmountPaise,
       renewalTerms: String(b.renewalTerms || '').trim().slice(0, 400),
       paymentStatus,
       status: ['active', 'expiring_soon', 'expired', 'cancelled'].includes(b.status) ? b.status : 'active',
       includedServices: Array.isArray(b.includedServices) ? b.includedServices.map(String) : [],
       contractReference: String(b.contractReference || '').trim(),
+      periodKey,
       createdBy: req.user._id,
     })
 
@@ -1789,7 +1792,12 @@ router.post('/service-agreements', requireRoles('super_admin'), async (req, res,
 
     const populated = await SaasServiceAgreement.findById(sa._id).populate('hospital', 'name code').lean()
     return res.status(201).json({ success: true, data: { serviceAgreement: populated } })
-  } catch (err) { return next(err) }
+  } catch (err) {
+    if (err.code === 11000) {
+      return res.status(409).json({ success: false, message: 'Duplicate service agreement already exists for this hospital, service type, and period.' })
+    }
+    return next(err)
+  }
 })
 
 router.patch('/service-agreements/:id', requireRoles('super_admin'), async (req, res, next) => {
@@ -1799,7 +1807,16 @@ router.patch('/service-agreements/:id', requireRoles('super_admin'), async (req,
     if (!existing) return res.status(404).json({ success: false, message: 'Service agreement not found' })
     const b = req.body || {}
     if (['active', 'expiring_soon', 'expired'].includes(b.status) && existing.status !== 'cancelled') existing.status = b.status
-    if (['pending', 'paid', 'overdue'].includes(b.paymentStatus)) existing.paymentStatus = b.paymentStatus
+    if (['pending', 'overdue'].includes(b.paymentStatus)) {
+      existing.paymentStatus = b.paymentStatus
+    } else if (b.paymentStatus === 'paid') {
+      const totalPaise = Number(existing.totalAmountPaise || existing.amountPaise || 0)
+      const currentPaid = Number(existing.amountPaidPaise || 0)
+      if (totalPaise > 0 && currentPaid < totalPaise) {
+        return res.status(409).json({ success: false, message: 'Cannot mark unpaid service agreement as paid without verified payment.' })
+      }
+      existing.paymentStatus = 'paid'
+    }
     if (b.title) existing.title = String(b.title).trim().slice(0, 140)
     if (b.endDate) existing.endDate = new Date(b.endDate)
     if (b.nextRenewalDate !== undefined) existing.nextRenewalDate = b.nextRenewalDate ? new Date(b.nextRenewalDate) : null
@@ -2069,6 +2086,7 @@ router.post('/service-agreements/:id/renew', requireRoles('super_admin'), async 
       status: 'active',
       includedServices: oldSa.includedServices || [],
       contractReference: oldSa.contractReference || '',
+      periodKey: `${oldSa.serviceType}:${startDate.toISOString().slice(0, 10)}:${endDate.toISOString().slice(0, 10)}:${amountPaise}`,
       createdBy: req.user._id,
     })
 

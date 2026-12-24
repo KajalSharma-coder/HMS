@@ -283,8 +283,20 @@ const saasServiceAgreementSchema = new Schema({
   status: { type: String, enum: ['active', 'expiring_soon', 'expired', 'cancelled'], default: 'active', index: true },
   includedServices: [{ type: String, trim: true, maxlength: 160 }],
   contractReference: { type: String, trim: true, maxlength: 100, default: '' },
+  periodKey: { type: String, trim: true, default: '' },
   createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true })
+
+saasServiceAgreementSchema.index(
+  { hospital: 1, serviceType: 1, amountPaise: 1, periodKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: { $in: ['active', 'expiring_soon', 'expired'] },
+      periodKey: { $type: 'string', $gt: '' },
+    },
+  }
+)
 
 module.exports = {
   SaasOnboardingSession: mongoose.models.SaasOnboardingSession || mongoose.model('SaasOnboardingSession', saasOnboardingSessionSchema),
