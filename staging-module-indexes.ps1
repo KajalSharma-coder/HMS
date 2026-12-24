@@ -92,6 +92,11 @@ $ModuleRegistry = @{
     modelNames  = @('SchedulerLock')
     collections = @('schedulerlocks')
   }
+  patient_bills = @{
+    modulePath  = './backend/src/models/PatientBill'
+    modelNames  = @('PatientBill')
+    collections = @('patientbills')
+  }
 }
 
 $Spec = $ModuleRegistry[$Module]

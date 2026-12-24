@@ -15,20 +15,20 @@ const money = (value, language = 'en', currency = 'INR') => formatCurrency(Numbe
 const labels = { captured: 'Captured', pending: 'Pending', unpaid: 'Unpaid', partially_paid: 'Partially paid', paid: 'Paid', created: 'Created', authorized: 'Authorized', failed: 'Failed', refunded: 'Refunded', partially_refunded: 'Partially refunded', requested: 'Requested', approved: 'Approved', processing: 'Processing', processed: 'Processed', rejected: 'Rejected' }
 const serviceLabels = { appointment: 'Appointment', test_booking: 'Test booking', admission: 'Admission', revisit: 'Revisit', discharge: 'Discharge', pharmacy_sale: 'Pharmacy sale', patient_bill: 'Patient bill' }
 const BILLING_CATEGORY_OPTIONS = [
-  ['self_pay', 'Self-Pay'],
-  ['health_insurance', 'Health Insurance'],
-  ['tpa_cashless', 'TPA / Cashless'],
-  ['government_scheme', 'Government Health Scheme'],
-  ['corporate_sponsored', 'Corporate Sponsored'],
-  ['charity_sponsored', 'Charity / Sponsored'],
-  ['other', 'Other'],
+  { value: 'self_pay', label: 'Self-Pay / Cash' },
+  { value: 'health_insurance', label: 'Health Insurance' },
+  { value: 'tpa_cashless', label: 'TPA / Cashless' },
+  { value: 'government_scheme', label: 'Government Scheme' },
+  { value: 'corporate_sponsored', label: 'Corporate Sponsored' },
+  { value: 'charity_sponsored', label: 'Charity / Sponsored' },
+  { value: 'other', label: 'Other' },
 ]
 const ARRIVAL_SOURCE_OPTIONS = [
-  ['self_walk_in', 'Self / Walk-in'],
-  ['doctor_referral', 'Doctor Referral'],
-  ['hospital_referral', 'Hospital Referral / Transfer'],
-  ['ambulance', 'Ambulance'],
-  ['other', 'Other'],
+  { value: 'self_walk_in', label: 'Self / Walk-in' },
+  { value: 'doctor_referral', label: 'Doctor Referral' },
+  { value: 'hospital_referral', label: 'Hospital / Clinic Referral' },
+  { value: 'ambulance', label: 'Ambulance / Emergency' },
+  { value: 'other', label: 'Other' },
 ]
 const statusLabels = { created: 'Created', pending: 'Pending', authorized: 'Authorized', captured: 'Captured', failed: 'Failed', partially_refunded: 'Partially refunded', refunded: 'Refunded', requested: 'Requested', approved: 'Approved', processing: 'Processing', processed: 'Processed', rejected: 'Rejected' }
 const accountsError = (error, fallback) => {
@@ -161,9 +161,28 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
   }
   async function submitCreateBill(event) {
     event.preventDefault()
+    if (billSaving) return
+    if (!billForm.patientId) {
+      setError(tr('Please select a patient'))
+      return
+    }
+    const validItems = billForm.lineItems.filter((li) => String(li.description || '').trim().length >= 2 && Number(li.quantity || 0) >= 1 && Number(li.unitRateRupees || 0) >= 0)
+    if (!validItems.length) {
+      setError(tr('Please add at least one valid line item'))
+      return
+    }
+    const sub = validItems.reduce((s, li) => s + ((Number(li.quantity || 0) * Number(li.unitRateRupees || 0)) || 0), 0)
+    const disc = canManage ? Math.min(sub, Math.max(0, Number(billForm.discountRupees || 0))) : 0
+    const tax = Math.max(0, sub - disc) * (Math.max(0, Number(billForm.taxRatePercent || 0)) / 100)
+    if (sub - disc + tax <= 0) {
+      setError(tr('Total payable must be greater than zero'))
+      return
+    }
     setBillSaving(true)
     setError('')
     try {
+      const safeBillingCategory = BILLING_CATEGORY_OPTIONS.some((o) => o.value === billForm.billingCategory) ? billForm.billingCategory : 'self_pay'
+      const safeArrivalSource = ARRIVAL_SOURCE_OPTIONS.some((o) => o.value === billForm.arrivalSource) ? billForm.arrivalSource : 'self_walk_in'
       const payload = {
         hospitalId: hospitalId || undefined,
         patientId: billForm.patientId,
@@ -171,9 +190,9 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
         encounterId: billForm.encounterId,
         encounterRef: billForm.encounterRef,
         visitType: billForm.visitType,
-        arrivalSource: billForm.arrivalSource,
+        arrivalSource: safeArrivalSource,
         arrivalSourceDetails: billForm.arrivalSourceDetails,
-        billingCategory: billForm.billingCategory,
+        billingCategory: safeBillingCategory,
         insuranceDetails: {
           providerName: billForm.providerName,
           policyNumber: billForm.policyNumber,
@@ -188,15 +207,27 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
         discountReason: billForm.discountReason,
         taxRatePercent: Number(billForm.taxRatePercent || 0),
         notes: billForm.notes,
-        lineItems: billForm.lineItems.map((li) => ({
-          description: li.description,
-          quantity: Number(li.quantity || 1),
+        lineItems: validItems.map((li) => ({
+          description: String(li.description).trim(),
+          quantity: Math.max(1, Math.round(Number(li.quantity || 1))),
           unitRatePaise: Math.round(Number(li.unitRateRupees || 0) * 100),
         })),
       }
       await api.post('/accounts/bills', payload)
       toast.success(tr('Patient bill created'))
       setCreateBillOpen(false)
+      setBillForm((prev) => ({
+        ...prev,
+        patientId: '',
+        encounterKey: '',
+        encounterType: 'other',
+        encounterId: '',
+        encounterRef: '',
+        discountRupees: '',
+        discountReason: '',
+        notes: '',
+        lineItems: [{ description: '', quantity: 1, unitRateRupees: '' }],
+      }))
       setRefresh((x) => x + 1)
     } catch (e) {
       setError(accountsError(e, 'Could not create patient bill'))
@@ -505,158 +536,212 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
     )}
     {createBillOpen && (
       <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Create Patient Bill')}>
-        <form className="modal-card" onSubmit={submitCreateBill} style={{ maxWidth: 760, width: '95vw', maxHeight: '90vh', overflowY: 'auto' }}>
-          <h3>{tr('Create Patient Bill')}</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 10 }}>
-            <label>
-              {tr('Search Patient (name, ID, mobile)')}
-              <input
-                value={patientSearchQ}
-                onChange={(e) => searchPatientsForBill(e.target.value)}
-                placeholder={tr('Type patient name, ID or mobile...')}
-              />
-            </label>
-            <label>
-              {tr('Select Patient')} *
-              <select
-                required
-                value={billForm.patientId}
-                onChange={(e) => selectBillPatient(e.target.value)}
-                data-testid="bill-patient-select"
-              >
-                <option value="">{tr('Select patient')}</option>
-                {patientOptions.map((p) => (
-                  <option key={p._id} value={p._id}>
-                    {p.fullName} ({p.patientId}) {p.mobile ? `· ${p.mobile}` : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {tr('Linked Encounter')}
-              <select
-                value={billForm.encounterKey}
-                onChange={(e) => {
-                  const key = e.target.value
-                  const enc = encounterOptions.find((x) => `${x.encounterType}:${x.encounterId}` === key)
-                  setBillForm((prev) => ({
-                    ...prev,
-                    encounterKey: key,
-                    encounterType: enc?.encounterType || 'other',
-                    encounterId: enc?.encounterId || '',
-                    encounterRef: enc?.encounterRef || '',
-                    visitType: enc?.visitType || prev.visitType,
-                  }))
-                }}
-              >
-                <option value="">{tr('Standalone / General Bill')}</option>
-                {encounterOptions.map((enc) => (
-                  <option
-                    key={`${enc.encounterType}:${enc.encounterId}`}
-                    value={`${enc.encounterType}:${enc.encounterId}`}
-                    disabled={enc.alreadyBilled}
-                  >
-                    {enc.label}{enc.alreadyBilled ? ` (${tr('Already billed')})` : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {tr('Visit Type')}
-              <select value={billForm.visitType} onChange={(e) => setBillForm({ ...billForm, visitType: e.target.value })}>
-                <option value="opd">{tr('OPD')}</option>
-                <option value="ipd">{tr('IPD')}</option>
-                <option value="emergency">{tr('Emergency')}</option>
-                <option value="daycare">{tr('Daycare')}</option>
-                <option value="diagnostics">{tr('Diagnostics')}</option>
-                <option value="other">{tr('Other')}</option>
-              </select>
-            </label>
-            <label>
-              {tr('Bill Date')} *
-              <input type="date" required value={billForm.billDate} onChange={(e) => setBillForm({ ...billForm, billDate: e.target.value })} />
-            </label>
-            <label>
-              {tr('Due Date')}
-              <input type="date" value={billForm.dueDate} onChange={(e) => setBillForm({ ...billForm, dueDate: e.target.value })} />
-            </label>
-            <label>
-              {tr('Patient Arrival Source')}
-              <select value={billForm.arrivalSource} onChange={(e) => setBillForm({ ...billForm, arrivalSource: e.target.value })}>
-                {ARRIVAL_SOURCE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{tr(opt.label)}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {tr('Billing Category')}
-              <select value={billForm.billingCategory} onChange={(e) => setBillForm({ ...billForm, billingCategory: e.target.value })}>
-                {BILLING_CATEGORY_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{tr(opt.label)}</option>
-                ))}
-              </select>
-            </label>
+        <form className="modal-card bill-modal-card" onSubmit={submitCreateBill}>
+          <div className="bill-modal-header">
+            <div>
+              <h3>{tr('Create Patient Bill')}</h3>
+              <p>{tr('Select patient and line items to generate an authoritative patient bill.')}</p>
+            </div>
           </div>
-          {['doctor_referral', 'hospital_referral', 'other'].includes(billForm.arrivalSource) && (
-            <label style={{ marginTop: 10 }}>
-              {tr('Referral / Arrival Details')}
-              <input
-                value={billForm.arrivalSourceDetails}
-                onChange={(e) => setBillForm({ ...billForm, arrivalSourceDetails: e.target.value })}
-                placeholder={tr('Referring doctor, hospital or notes')}
-              />
-            </label>
-          )}
-          {['health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored'].includes(billForm.billingCategory) && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginTop: 10, padding: 12, borderRadius: 10, background: 'var(--surface-secondary, #f8fafc)' }}>
-              <label>
-                {tr('Insurer / TPA / Sponsor')}
-                <input value={billForm.providerName} onChange={(e) => setBillForm({ ...billForm, providerName: e.target.value })} placeholder={tr('Provider name')} />
+
+          <section className="bill-section">
+            <h4 className="bill-section-title">{tr('Patient & Encounter Details')}</h4>
+            <div className="bill-grid">
+              <label className="bill-field">
+                <span>{tr('Search Patient (name, ID, mobile)')}</span>
+                <input
+                  value={patientSearchQ}
+                  onChange={(e) => searchPatientsForBill(e.target.value)}
+                  placeholder={tr('Type patient name, ID or mobile...')}
+                />
               </label>
-              <label>
-                {tr('Policy / Scheme Number')}
-                <input value={billForm.policyNumber} onChange={(e) => setBillForm({ ...billForm, policyNumber: e.target.value })} placeholder={tr('Policy / Card #')} />
-              </label>
-              <label>
-                {tr('Authorization Ref')}
-                <input value={billForm.authorizationRef} onChange={(e) => setBillForm({ ...billForm, authorizationRef: e.target.value })} placeholder={tr('Pre-auth ref')} />
-              </label>
-              <label>
-                {tr('Claim Status')}
-                <select value={billForm.claimStatus} onChange={(e) => setBillForm({ ...billForm, claimStatus: e.target.value })}>
-                  <option value="not_submitted">{tr('Not submitted')}</option>
-                  <option value="pre_auth_pending">{tr('Pre-auth pending')}</option>
-                  <option value="pre_auth_approved">{tr('Pre-auth approved')}</option>
-                  <option value="submitted">{tr('Submitted')}</option>
-                  <option value="approved">{tr('Approved')}</option>
-                  <option value="partially_approved">{tr('Partially approved')}</option>
-                  <option value="rejected">{tr('Rejected')}</option>
+              <label className="bill-field">
+                <span>{tr('Select Patient')} *</span>
+                <select
+                  required
+                  value={billForm.patientId}
+                  onChange={(e) => selectBillPatient(e.target.value)}
+                  data-testid="bill-patient-select"
+                >
+                  <option value="">{tr('Select patient')}</option>
+                  {patientOptions.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.fullName} ({p.patientId}) {p.mobile ? `· ${p.mobile}` : ''}
+                    </option>
+                  ))}
                 </select>
               </label>
-              <label>
-                {`${tr('Approved Coverage')} (${currency})`}
-                <input type="number" min="0" step="0.01" value={billForm.approvedCoverageRupees} onChange={(e) => setBillForm({ ...billForm, approvedCoverageRupees: e.target.value })} placeholder="0.00" />
+              <label className="bill-field">
+                <span>{tr('Linked Encounter')}</span>
+                <select
+                  value={billForm.encounterKey}
+                  data-testid="bill-encounter-select"
+                  onChange={(e) => {
+                    const key = e.target.value
+                    const enc = encounterOptions.find((x) => `${x.encounterType}:${x.encounterId}` === key)
+                    setBillForm((prev) => ({
+                      ...prev,
+                      encounterKey: key,
+                      encounterType: enc?.encounterType || 'other',
+                      encounterId: enc?.encounterId || '',
+                      encounterRef: enc?.encounterRef || '',
+                      visitType: enc?.visitType || prev.visitType,
+                      arrivalSource: enc?.arrivalSource || prev.arrivalSource || 'self_walk_in',
+                      arrivalSourceDetails: enc?.arrivalSourceDetails ?? prev.arrivalSourceDetails ?? '',
+                      billingCategory: enc?.billingCategory || prev.billingCategory || 'self_pay',
+                      providerName: enc?.billingInsurance?.providerName ?? prev.providerName,
+                      policyNumber: enc?.billingInsurance?.policyNumber ?? prev.policyNumber,
+                      membershipId: enc?.billingInsurance?.membershipId ?? prev.membershipId,
+                      authorizationRef: enc?.billingInsurance?.authorizationRef ?? prev.authorizationRef,
+                      claimStatus: enc?.billingInsurance?.claimStatus ?? prev.claimStatus,
+                    }))
+                  }}
+                >
+                  <option value="">{tr('Standalone / General Bill')}</option>
+                  {encounterOptions.map((enc) => (
+                    <option
+                      key={`${enc.encounterType}:${enc.encounterId}`}
+                      value={`${enc.encounterType}:${enc.encounterId}`}
+                      disabled={enc.alreadyBilled}
+                    >
+                      {enc.label}{enc.alreadyBilled ? ` (${tr('Already billed')})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="bill-field">
+                <span>{tr('Visit Type')}</span>
+                <select value={billForm.visitType} onChange={(e) => setBillForm({ ...billForm, visitType: e.target.value })}>
+                  <option value="opd">{tr('OPD')}</option>
+                  <option value="ipd">{tr('IPD')}</option>
+                  <option value="emergency">{tr('Emergency')}</option>
+                  <option value="daycare">{tr('Daycare')}</option>
+                  <option value="diagnostics">{tr('Diagnostics')}</option>
+                  <option value="other">{tr('Other')}</option>
+                </select>
+              </label>
+              <label className="bill-field">
+                <span>{tr('Bill Date')} *</span>
+                <input type="date" required value={billForm.billDate} onChange={(e) => setBillForm({ ...billForm, billDate: e.target.value })} />
+              </label>
+              <label className="bill-field">
+                <span>{tr('Due Date')}</span>
+                <input type="date" value={billForm.dueDate} onChange={(e) => setBillForm({ ...billForm, dueDate: e.target.value })} />
               </label>
             </div>
+          </section>
+
+          <section className="bill-section">
+            <h4 className="bill-section-title">{tr('Arrival Source & Billing Category')}</h4>
+            <div className="bill-grid">
+              <label className="bill-field">
+                <span>{tr('Patient Arrival Source')} *</span>
+                <select
+                  required
+                  value={billForm.arrivalSource || 'self_walk_in'}
+                  onChange={(e) => setBillForm({ ...billForm, arrivalSource: e.target.value })}
+                  data-testid="bill-arrival-source-select"
+                >
+                  <option value="" disabled>{tr('Select arrival source')}</option>
+                  {ARRIVAL_SOURCE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{tr(opt.label)}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="bill-field">
+                <span>{tr('Billing Category')} *</span>
+                <select
+                  required
+                  value={billForm.billingCategory || 'self_pay'}
+                  onChange={(e) => setBillForm({ ...billForm, billingCategory: e.target.value })}
+                  data-testid="bill-category-select"
+                >
+                  <option value="" disabled>{tr('Select billing category')}</option>
+                  {BILLING_CATEGORY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{tr(opt.label)}</option>
+                  ))}
+                </select>
+              </label>
+              {['doctor_referral', 'hospital_referral', 'other'].includes(billForm.arrivalSource) && (
+                <label className="bill-field bill-field-full">
+                  <span>{tr('Referral / Arrival Details')}</span>
+                  <input
+                    value={billForm.arrivalSourceDetails}
+                    onChange={(e) => setBillForm({ ...billForm, arrivalSourceDetails: e.target.value })}
+                    placeholder={tr('Referring doctor, hospital or notes')}
+                  />
+                </label>
+              )}
+            </div>
+          </section>
+
+          {['health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored'].includes(billForm.billingCategory) && (
+            <section className="bill-section bill-section-accent" data-testid="bill-insurance-section">
+              <h4 className="bill-section-title">{tr('Insurance / Sponsor Details')}</h4>
+              <div className="bill-grid-3">
+                <label className="bill-field">
+                  <span>{tr('Insurer / TPA / Sponsor')}</span>
+                  <input value={billForm.providerName} onChange={(e) => setBillForm({ ...billForm, providerName: e.target.value })} placeholder={tr('Provider name')} />
+                </label>
+                <label className="bill-field">
+                  <span>{tr('Policy / Scheme Number')}</span>
+                  <input value={billForm.policyNumber} onChange={(e) => setBillForm({ ...billForm, policyNumber: e.target.value })} placeholder={tr('Policy / Card #')} />
+                </label>
+                <label className="bill-field">
+                  <span>{tr('Membership ID')}</span>
+                  <input value={billForm.membershipId} onChange={(e) => setBillForm({ ...billForm, membershipId: e.target.value })} placeholder={tr('Membership ID')} />
+                </label>
+                <label className="bill-field">
+                  <span>{tr('Authorization Ref')}</span>
+                  <input value={billForm.authorizationRef} onChange={(e) => setBillForm({ ...billForm, authorizationRef: e.target.value })} placeholder={tr('Pre-auth ref')} />
+                </label>
+                <label className="bill-field">
+                  <span>{tr('Claim Status')}</span>
+                  <select value={billForm.claimStatus} onChange={(e) => setBillForm({ ...billForm, claimStatus: e.target.value })}>
+                    <option value="not_submitted">{tr('Not submitted')}</option>
+                    <option value="pre_auth_pending">{tr('Pre-auth pending')}</option>
+                    <option value="pre_auth_approved">{tr('Pre-auth approved')}</option>
+                    <option value="submitted">{tr('Submitted')}</option>
+                    <option value="approved">{tr('Approved')}</option>
+                    <option value="partially_approved">{tr('Partially approved')}</option>
+                    <option value="rejected">{tr('Rejected')}</option>
+                  </select>
+                </label>
+                <label className="bill-field">
+                  <span>{`${tr('Approved Coverage')} (${currency})`}</span>
+                  <input type="number" min="0" step="0.01" value={billForm.approvedCoverageRupees} onChange={(e) => setBillForm({ ...billForm, approvedCoverageRupees: e.target.value })} placeholder="0.00" />
+                </label>
+              </div>
+            </section>
           )}
-          <div style={{ marginTop: 14 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <strong>{tr('Service / Treatment Line Items')}</strong>
+
+          <section className="bill-section">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <h4 className="bill-section-title">{tr('Service & Treatment Line Items')}</h4>
               <button
                 type="button"
                 className="btn-secondary"
                 onClick={() => setBillForm((prev) => ({ ...prev, lineItems: [...prev.lineItems, { description: '', quantity: 1, unitRateRupees: '' }] }))}
+                data-testid="bill-add-item-btn"
               >
                 + {tr('Add item')}
               </button>
+            </div>
+            <div className="bill-items-head">
+              <span>{tr('Description')}</span>
+              <span>{tr('Quantity')}</span>
+              <span>{`${tr('Unit Rate')} (${currency})`}</span>
+              <span style={{ textAlign: 'right' }}>{tr('Amount')}</span>
+              <span />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {billForm.lineItems.map((item, idx) => {
                 const lineAmt = (Number(item.quantity || 0) * Number(item.unitRateRupees || 0)) || 0
                 return (
-                  <div key={idx} style={{ display: 'grid', gridTemplateColumns: '2fr 80px 120px 110px auto', gap: 8, alignItems: 'center' }}>
+                  <div key={idx} className="bill-items-row">
                     <input
                       required
+                      minLength={2}
                       placeholder={tr('Service or treatment description')}
                       value={item.description}
                       onChange={(e) => {
@@ -691,21 +776,21 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
                         setBillForm({ ...billForm, lineItems: next })
                       }}
                     />
-                    <span style={{ textAlign: 'right', fontWeight: 600 }}>{money(lineAmt, language, currency)}</span>
-                    {billForm.lineItems.length > 1 && (
-                      <button
-                        type="button"
-                        className="text-link"
-                        onClick={() => setBillForm((prev) => ({ ...prev, lineItems: prev.lineItems.filter((_, i) => i !== idx) }))}
-                      >
-                        ×
-                      </button>
-                    )}
+                    <span className="bill-item-amount">{money(lineAmt, language, currency)}</span>
+                    <button
+                      type="button"
+                      className="bill-remove-btn"
+                      disabled={billForm.lineItems.length <= 1}
+                      onClick={() => setBillForm((prev) => ({ ...prev, lineItems: prev.lineItems.filter((_, i) => i !== idx) }))}
+                    >
+                      {tr('Remove')}
+                    </button>
                   </div>
                 )
               })}
             </div>
-          </div>
+          </section>
+
           {(() => {
             const sub = billForm.lineItems.reduce((s, li) => s + ((Number(li.quantity || 0) * Number(li.unitRateRupees || 0)) || 0), 0)
             const disc = canManage ? Math.min(sub, Math.max(0, Number(billForm.discountRupees || 0))) : 0
@@ -713,30 +798,56 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
             const tax = taxable * (Math.max(0, Number(billForm.taxRatePercent || 0)) / 100)
             const total = taxable + tax
             return (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginTop: 12 }}>
-                {canManage && (
-                  <label>
-                    {`${tr('Discount')} (${currency})`}
-                    <input type="number" min="0" step="0.01" value={billForm.discountRupees} onChange={(e) => setBillForm({ ...billForm, discountRupees: e.target.value })} placeholder="0.00" />
+              <section className="bill-section">
+                <h4 className="bill-section-title">{tr('Discount, Tax & Payment Summary')}</h4>
+                <div className={canManage ? 'bill-grid-3' : 'bill-grid'}>
+                  {canManage && (
+                    <label className="bill-field">
+                      <span>{`${tr('Discount')} (${currency})`}</span>
+                      <input type="number" min="0" step="0.01" value={billForm.discountRupees} onChange={(e) => setBillForm({ ...billForm, discountRupees: e.target.value })} placeholder="0.00" />
+                    </label>
+                  )}
+                  {canManage && (
+                    <label className="bill-field">
+                      <span>{tr('Discount Reason')}</span>
+                      <input value={billForm.discountReason} onChange={(e) => setBillForm({ ...billForm, discountReason: e.target.value })} placeholder={tr('Optional discount reason')} />
+                    </label>
+                  )}
+                  <label className="bill-field">
+                    <span>{tr('Tax (%)')}</span>
+                    <input type="number" min="0" max="28" step="0.01" value={billForm.taxRatePercent} onChange={(e) => setBillForm({ ...billForm, taxRatePercent: e.target.value })} />
                   </label>
-                )}
-                <label>
-                  {tr('Tax (%)')}
-                  <input type="number" min="0" max="50" step="0.01" value={billForm.taxRatePercent} onChange={(e) => setBillForm({ ...billForm, taxRatePercent: e.target.value })} />
-                </label>
-                <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, padding: '10px 12px', borderRadius: 10, background: 'var(--surface-secondary, #f8fafc)', fontWeight: 600 }}>
-                  <span>{tr('Subtotal')}: {money(sub, language, currency)}</span>
-                  <span>{tr('Discount')}: {money(disc, language, currency)}</span>
-                  <span>{tr('Tax')}: {money(tax, language, currency)}</span>
-                  <span>{tr('Total Payable')}: {money(total, language, currency)}</span>
                 </div>
-              </div>
+                <div className="bill-summary-card">
+                  <div className="bill-summary-item">
+                    <span>{tr('Subtotal')}</span>
+                    <strong>{money(sub, language, currency)}</strong>
+                  </div>
+                  <div className="bill-summary-item">
+                    <span>{tr('Discount')}</span>
+                    <strong>− {money(disc, language, currency)}</strong>
+                  </div>
+                  <div className="bill-summary-item">
+                    <span>{tr('Tax')}</span>
+                    <strong>{money(tax, language, currency)}</strong>
+                  </div>
+                  <div className="bill-summary-item bill-summary-total">
+                    <span>{tr('Total Payable')}</span>
+                    <strong>{money(total, language, currency)}</strong>
+                  </div>
+                </div>
+              </section>
             )
           })()}
-          <label style={{ marginTop: 10 }}>
-            {tr('Billing Notes')}
-            <textarea rows={2} value={billForm.notes} onChange={(e) => setBillForm({ ...billForm, notes: e.target.value })} placeholder={tr('Optional billing remarks')} />
-          </label>
+
+          <section className="bill-section">
+            <h4 className="bill-section-title">{tr('Billing Notes')}</h4>
+            <label className="bill-field bill-field-full">
+              <span>{tr('Billing Notes')}</span>
+              <textarea rows={3} value={billForm.notes} onChange={(e) => setBillForm({ ...billForm, notes: e.target.value })} placeholder={tr('Optional billing remarks')} />
+            </label>
+          </section>
+
           <div className="modal-actions">
             <button type="button" className="btn-secondary" onClick={() => setCreateBillOpen(false)}>{tr('Cancel')}</button>
             <button type="submit" className="primary-btn" disabled={billSaving}>{billSaving ? tr('Creating...') : tr('Create Bill')}</button>
