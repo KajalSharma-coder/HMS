@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'whatsapp', 'storage', 'saas_billing', 'saas_commercial')]
+  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'whatsapp', 'storage', 'saas_billing', 'saas_commercial', 'scheduler')]
   [string]$Module,
 
   [ValidateSet('DryRun', 'Apply')]
@@ -86,6 +86,11 @@ $ModuleRegistry = @{
     modulePath  = './backend/src/models/SaasCommercial'
     modelNames  = @('SaasOnboardingSession', 'EnterpriseInquiry', 'SaasQuotation', 'SaasAgreement', 'SaasServiceAgreement')
     collections = @('saasonboardingsessions', 'enterpriseinquiries', 'saasquotations', 'saasagreements', 'saasserviceagreements')
+  }
+  scheduler = @{
+    modulePath  = './backend/src/models/SchedulerLock'
+    modelNames  = @('SchedulerLock')
+    collections = @('schedulerlocks')
   }
 }
 

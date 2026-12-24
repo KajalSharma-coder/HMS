@@ -8,8 +8,15 @@ const t = (key, values) => translate(document.documentElement.lang, key, values)
 
 const STATUS_BADGE = {
   operationally_verified: { label: 'Operationally verified', bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' },
+  connected: { label: 'Connected', bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' },
+  live: { label: 'Live', bg: '#ecfdf5', color: '#065f46', border: '#6ee7b7' },
   configured: { label: 'Configured', bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' },
+  test_mode: { label: 'Test Mode', bg: '#fefce8', color: '#a16207', border: '#fde047' },
+  verification_pending: { label: 'Verification Pending', bg: '#fffbeb', color: '#b45309', border: '#fcd34d' },
+  approval_required: { label: 'Approval Required', bg: '#fff7ed', color: '#c2410c', border: '#fdba74' },
+  not_configured: { label: 'Not Configured', bg: '#f8fafc', color: '#475569', border: '#cbd5e1' },
   disabled: { label: 'Disabled', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' },
+  configuration_error: { label: 'Configuration Error', bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' },
   unavailable: { label: 'Unavailable', bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' },
 }
 

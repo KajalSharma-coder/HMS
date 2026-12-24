@@ -183,8 +183,13 @@ router.get('/system-status', async (req, res, next) => {
     const mongoose = require('mongoose')
     const Notification = require('../models/Notification')
     const Payment = require('../models/Payment')
+    const { getStorageStatus } = require('../services/persistentStorage')
     const hospitalId = req.user.role === 'super_admin' ? (req.query.hospitalId || req.user.hospital?._id || req.user.hospital) : (req.user.hospital?._id || req.user.hospital)
-    const hospital = hospitalId ? await Hospital.findById(hospitalId).select('name code isActive settings.modules settings.payment.enabled settings.timezone').lean() : null
+    const hospital = hospitalId
+      ? await Hospital.findById(hospitalId)
+        .select('name code isActive settings.modules settings.payment settings.notifications.whatsappEnabled settings.notifications.whatsappBusiness.wabaId settings.notifications.whatsappBusiness.phoneNumberId settings.notifications.whatsappBusiness.tokenConfigured settings.notifications.whatsappBusiness.metaVerified settings.notifications.whatsappBusiness.liveApproved settings.notifications.whatsappBusiness.verificationError settings.notifications.whatsappBusiness.connectionStatus settings.notifications.whatsappBusiness.templateApprovalStatus settings.timezone')
+        .lean()
+      : null
     const dbReady = mongoose.connection.readyState === 1
     const { getEmailProviderDiagnostics } = require('../services/notificationProviders')
     const emailDiag = getEmailProviderDiagnostics()
@@ -192,36 +197,93 @@ router.get('/system-status', async (req, res, next) => {
     const emailLive = process.env.NOTIFICATION_DELIVERY_MODE === 'live' || process.env.EMAIL_NOTIFICATION_DELIVERY_MODE === 'live'
     const vapidConfigured = Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY)
     const pushEnabled = process.env.PUSH_NOTIFICATIONS_ENABLED !== 'false'
-    const rzpConfigured = Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)
+    const rzpTestConfigured = Boolean(
+      (process.env.RAZORPAY_TEST_KEY_ID || process.env.RAZORPAY_KEY_ID) &&
+      (process.env.RAZORPAY_TEST_KEY_SECRET || process.env.RAZORPAY_KEY_SECRET)
+    )
+    const rzpLiveConfigured = Boolean(process.env.RAZORPAY_LIVE_KEY_ID && process.env.RAZORPAY_LIVE_KEY_SECRET)
+    const rzpLiveEnvAllowed = process.env.RAZORPAY_LIVE_ENABLED === 'true' && String(process.env.HMS_DEPLOY_ENV || '').toLowerCase() === 'production'
+    const hospPay = hospital?.settings?.payment || {}
+    const waBiz = hospital?.settings?.notifications?.whatsappBusiness || {}
+    const waGlobalLive = String(process.env.WHATSAPP_DELIVERY_MODE || '').toLowerCase() === 'live'
+    const storageInfo = getStorageStatus()
+
     const [emailVerified, rzpVerified] = await Promise.all([
       dbReady && hospitalId ? Notification.exists({ hospital: hospitalId, channel: 'email', status: { $in: ['sent', 'delivered'] } }) : false,
       dbReady && hospitalId ? Payment.exists({ hospital: hospitalId, status: 'captured', gatewayPaymentId: { $regex: '^pay_' } }) : false,
     ])
+    const emailLabelMap = { resend: 'Resend API', gmail_api: 'Gmail API', smtp: 'SMTP' }
+    const emailProviderLabel = emailLabelMap[emailDiag.provider] || String(emailDiag.provider || 'SMTP').toUpperCase()
     const emailStatus = !emailDiag.configured
-      ? 'unavailable'
+      ? 'not_configured'
       : !(otpLive || emailLive)
         ? 'disabled'
         : emailDiag.lastFailureAt && (!emailDiag.lastSuccessAt || emailDiag.lastFailureAt > emailDiag.lastSuccessAt)
-          ? 'unavailable'
+          ? 'configuration_error'
           : (emailDiag.providerAccepted || emailVerified)
-            ? 'operationally_verified'
+            ? 'connected'
             : 'configured'
     const emailDetail = !emailDiag.configured
       ? `${emailDiag.provider} credentials not configured`
-      : emailDiag.lastFailureCategory && emailStatus === 'unavailable'
+      : emailDiag.lastFailureCategory && emailStatus === 'configuration_error'
         ? `${emailDiag.provider} failed (${emailDiag.lastFailureCategory})`
         : emailDiag.providerAccepted
           ? `${emailDiag.provider} provider-accepted`
           : emailDiag.authenticated
             ? `${emailDiag.provider} authenticated`
             : `${emailDiag.provider} configured (${otpLive ? 'live OTP' : 'mock mode'})`
+
+    let rzpStatus = 'disabled'
+    let rzpDetail = 'Disabled for hospital'
+    if (hospPay.enabled) {
+      if (hospPay.mode === 'live') {
+        if (!hospPay.liveApproved) {
+          rzpStatus = 'approval_required'
+          rzpDetail = 'Super Admin live approval required'
+        } else if (!rzpLiveConfigured || !rzpLiveEnvAllowed) {
+          rzpStatus = 'configuration_error'
+          rzpDetail = 'Live credentials or production live gate missing'
+        } else {
+          rzpStatus = 'live'
+          rzpDetail = 'Live Mode active'
+        }
+      } else if (!rzpTestConfigured) {
+        rzpStatus = 'not_configured'
+        rzpDetail = 'Test gateway keys missing (simulated fallback only in non-prod)'
+      } else {
+        rzpStatus = 'test_mode'
+        rzpDetail = rzpVerified ? 'Test Mode verified (captured test payment)' : 'Test Mode credentials configured'
+      }
+    }
+
+    let waStatus = 'not_configured'
+    let waDetail = 'Hospital WhatsApp Business Account not configured'
+    if (waBiz.verificationError) {
+      waStatus = 'configuration_error'
+      waDetail = waBiz.verificationError
+    } else if (waBiz.wabaId && waBiz.phoneNumberId && waBiz.tokenConfigured) {
+      if (!waBiz.metaVerified) {
+        waStatus = 'verification_pending'
+        waDetail = 'Credentials saved; Meta WABA verification pending'
+      } else if (!waBiz.liveApproved) {
+        waStatus = 'approval_required'
+        waDetail = 'Meta verified; Super Admin live approval required'
+      } else if (!waGlobalLive || !hospital?.settings?.notifications?.whatsappEnabled) {
+        waStatus = 'connected'
+        waDetail = 'Verified & approved (global live delivery gated)'
+      } else {
+        waStatus = 'live'
+        waDetail = 'Hospital WhatsApp Business active'
+      }
+    }
+
     const integrations = [
-      { id: 'database', label: 'Database (MongoDB)', status: dbReady ? 'operationally_verified' : 'unavailable', detail: dbReady ? 'Connected and ready' : 'Database connection unavailable' },
-      { id: 'email_otp', label: `Email & Patient OTP (${emailDiag.provider === 'gmail_api' ? 'Gmail API' : 'SMTP'})`, status: emailStatus, detail: emailDetail },
-      { id: 'web_push', label: 'Web Push (VAPID)', status: !pushEnabled ? 'disabled' : vapidConfigured ? 'configured' : 'unavailable', detail: !pushEnabled ? 'Disabled by configuration' : vapidConfigured ? 'VAPID keys configured' : 'VAPID keys missing' },
-      { id: 'razorpay', label: 'Payments (Razorpay)', status: !hospital?.settings?.payment?.enabled ? 'disabled' : !rzpConfigured ? 'unavailable' : rzpVerified ? 'operationally_verified' : 'configured', detail: !hospital?.settings?.payment?.enabled ? 'Disabled for hospital' : rzpConfigured ? 'Test/Gateway credentials configured' : 'Gateway keys missing (simulated only)' },
-      { id: 'whatsapp', label: 'WhatsApp', status: 'disabled', detail: 'Explicitly inactive' },
-      { id: 'sms', label: 'SMS', status: 'disabled', detail: 'Explicitly inactive' },
+      { id: 'database', label: 'Database (MongoDB)', status: dbReady ? 'connected' : 'configuration_error', detail: dbReady ? 'Connected and ready' : 'Database connection unavailable' },
+      { id: 'email_otp', label: `Email & Patient OTP (${emailProviderLabel})`, status: emailStatus, detail: emailDetail },
+      { id: 'razorpay', label: 'Hospital Payments (Razorpay)', status: rzpStatus, detail: rzpDetail },
+      { id: 'whatsapp', label: 'WhatsApp Business (Multi-Tenant)', status: waStatus, detail: waDetail },
+      { id: 'storage', label: `Persistent Storage (${String(storageInfo.provider || 'local').toUpperCase()})`, status: storageInfo.ready ? (storageInfo.s3Configured ? 'connected' : 'configured') : 'not_configured', detail: storageInfo.errorReason || (storageInfo.s3Configured ? 'Private S3/R2 bucket configured' : 'Local development storage active') },
+      { id: 'web_push', label: 'Web Push (VAPID)', status: !pushEnabled ? 'disabled' : vapidConfigured ? 'configured' : 'not_configured', detail: !pushEnabled ? 'Disabled by configuration' : vapidConfigured ? 'VAPID keys configured' : 'VAPID keys missing' },
     ]
     return res.json({ success: true, data: { hospital, integrations } })
   } catch (error) { return next(error) }
