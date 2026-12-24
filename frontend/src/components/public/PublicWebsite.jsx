@@ -887,41 +887,82 @@ function ServicesPage({ lang }) {
                       </span>
                     </div>
                     <div className="pub-price-meta">
-                      <span>+{gstRate}% GST applicable {p.pricing?.setupFeePaise > 0 ? `· One-time Setup: ${formatPublicInr(p.pricing.setupFeePaise)}` : ''}</span>
-                      {!isOneTime && activePaise > 0 && (
-                        <span>Renewal total: {formatPublicInr(renewalWithGstPaise)} incl. {gstRate}% GST</span>
+                      {isOneTime ? (
+                        <>
+                          <span>+{gstRate}% GST ({formatPublicInr(Math.round(Number(activePaise || 0) * (gstRate / 100)))}) · Total {formatPublicInr(renewalWithGstPaise)}</span>
+                          <span>Additional Setup Fee: ₹0 · Perpetual License</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>+{gstRate}% GST applicable {p.pricing?.setupFeePaise > 0 ? `· One-time Setup: ${formatPublicInr(p.pricing.setupFeePaise)}` : ''}</span>
+                          {activePaise > 0 && (
+                            <span>Renewal total: {formatPublicInr(renewalWithGstPaise)} incl. {gstRate}% GST</span>
+                          )}
+                        </>
                       )}
-                      <span>Limits: {p.limits?.maxDoctors} Doctors · {p.limits?.maxUsers} Staff · {p.limits?.maxBeds} Beds</span>
+                      <span>Limits: {p.limits?.maxDoctors} Doctors · {p.limits?.maxUsers} Staff · {p.limits?.maxBeds > 0 ? `${p.limits.maxBeds} Beds` : 'Unlimited Beds'}</span>
                       {!isOneTime && p.trialDays > 0 && <span>Includes {p.trialDays}-day free trial</span>}
                     </div>
-                    <ul className="pub-price-features">
+                    <ul className="pub-price-features" style={{ flex: 1 }}>
                       {(p.publicFeatures?.length ? p.publicFeatures : p.enabledModules?.slice(0, 6) || []).map((feat) => (
                         <li key={feat}><Check size={15} color="#14b8a6" /> <span style={{ textTransform: 'capitalize' }}>{String(feat).replace(/_/g, ' ')}</span></li>
                       ))}
                     </ul>
-                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 8 }}>
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 'auto', paddingTop: 8 }}>
                       {p.allowDirectPurchase && (
                         <Link to={`/get-started?planId=${p.id}&cycle=${activeCycle}`} className="pub-btn-primary" style={{ flex: 1, justifyContent: 'center' }}>
                           {isOneTime ? 'Purchase License' : 'Subscribe Now'}
                         </Link>
                       )}
-                      {p.allowContactSales && (
-                        <button type="button" className="pub-btn-secondary" onClick={() => { setInquirySent(''); setInquiryOpen(true) }}>
-                          Contact Sales
+                      {(p.allowContactSales || isOneTime) && (
+                        <button
+                          type="button"
+                          className={p.allowDirectPurchase ? 'pub-btn-secondary' : 'pub-btn-primary'}
+                          style={{ flex: p.allowDirectPurchase ? undefined : 1, justifyContent: 'center' }}
+                          onClick={() => { setInquirySent(''); setInquiryOpen(true) }}
+                        >
+                          {isOneTime ? 'Request Quotation' : 'Contact Sales'}
                         </button>
                       )}
                     </div>
                   </article>
                 )
               })}
+              {!plans.some((p) => p.licensingModel === 'lifetime_perpetual' || p.planCode === 'LIFETIME') && (
+                <article className="pub-price-card">
+                  <span className="pub-price-badge">Perpetual Enterprise License</span>
+                  <h3>Lifetime Software License</h3>
+                  <p className="pub-price-desc">One-time perpetual Careflow HMS license with all modules. AMC &amp; hosting billed separately.</p>
+                  <div className="pub-price-amount">
+                    <strong>₹1,50,000</strong>
+                    <span>one-time license</span>
+                  </div>
+                  <div className="pub-price-meta">
+                    <span>+18% GST (₹27,000) · Total ₹1,77,000</span>
+                    <span>Additional Setup Fee: ₹0 · Perpetual License</span>
+                    <span>All existing HMS modules included</span>
+                  </div>
+                  <ul className="pub-price-features" style={{ flex: 1 }}>
+                    <li><Check size={15} color="#14b8a6" /> <span>Perpetual Software License</span></li>
+                    <li><Check size={15} color="#14b8a6" /> <span>All Existing HMS Modules</span></li>
+                    <li><Check size={15} color="#14b8a6" /> <span>No Recurring Software Fee</span></li>
+                    <li><Check size={15} color="#14b8a6" /> <span>Optional AMC &amp; Cloud Hosting</span></li>
+                  </ul>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 'auto', paddingTop: 8 }}>
+                    <button type="button" className="pub-btn-primary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => { setInquirySent(''); setInquiryOpen(true) }}>
+                      Request Quotation
+                    </button>
+                  </div>
+                </article>
+              )}
             </div>
           )}
 
           <div className="pub-enterprise-banner">
             <div>
-              <h3>Lifetime Software License &amp; Custom Enterprise Agreements</h3>
+              <h3>Custom Enterprise Agreements &amp; Managed Services</h3>
               <p>
-                Need a perpetual hospital license, fixed-term agreement, custom module bundle, installment schedule, or optional Annual Maintenance Contract (AMC) &amp; managed cloud hosting? Request a formal commercial quotation.
+                Need a fixed-term agreement, custom multi-hospital deployment, installment schedule, or optional Annual Maintenance Contract (AMC) &amp; managed cloud hosting? Request a tailored commercial quotation.
               </p>
             </div>
             <button type="button" className="pub-btn-primary" onClick={() => { setInquirySent(''); setInquiryOpen(true) }}>
