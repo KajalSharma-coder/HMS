@@ -211,13 +211,52 @@ describe('Commercial Plans, Quarterly Billing, Dynamic Pricing & Module Entitlem
     const readLab = await fetch(`${baseUrl}/api/v1/tests`, { headers: { Cookie: basicCookie } })
     assert.equal(readLab.status, 200)
 
-    // Login superAdmin & verify MRR = round(700000/3) + round(1100000/3) + 0 (LIFETIME excluded)
+    // BASIC plan also blocks pharmacy, inventory, and admissions writes with 403 MODULE_NOT_IN_PLAN
+    for (const [ep, payload] of [
+      ['/api/v1/operations/medicines', { name: 'Paracetamol', code: 'PCM-1' }],
+      ['/api/v1/admissions', { patientId: new mongoose.Types.ObjectId() }],
+    ]) {
+      const blocked = await fetch(`${baseUrl}${ep}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: basicCookie, Origin: baseUrl },
+        body: JSON.stringify(payload),
+      })
+      assert.equal(blocked.status, 403, `Expected 403 on ${ep}`)
+      const bJson = await blocked.json()
+      assert.equal(bJson.code, 'MODULE_NOT_IN_PLAN', `Expected MODULE_NOT_IN_PLAN on ${ep}`)
+    }
+
+    // Emergency care and permitted exports remain exempt
+    const emergRes = await fetch(`${baseUrl}/api/v1/emergency/cases`, { headers: { Cookie: basicCookie } })
+    assert.notEqual(emergRes.status, 403)
+
+    // Login superAdmin & verify PATCH /plans/:id limits update + destructive license-type guard
     const loginSuper = await fetch(`${baseUrl}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'super@p49.test', password: 'StrongPassword123!' }),
     })
     const superCookie = (loginSuper.headers.get('set-cookie') || '').split(';')[0]
+
+    const patchLimits = await fetch(`${baseUrl}/api/v1/saas/plans/${basic._id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: superCookie, Origin: baseUrl },
+      body: JSON.stringify({ maxDoctors: 15, maxUsers: 40, maxBeds: 0, maxStorageBytes: 0 }),
+    })
+    assert.equal(patchLimits.status, 200)
+    const patchLimitsJson = await patchLimits.json()
+    assert.equal(patchLimitsJson.data.plan.limits.maxDoctors, 15)
+    assert.equal(patchLimitsJson.data.plan.limits.maxBeds, 0)
+
+    const destructiveSwitch = await fetch(`${baseUrl}/api/v1/saas/plans/${basic._id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: superCookie, Origin: baseUrl },
+      body: JSON.stringify({ licensingModel: 'lifetime_perpetual' }),
+    })
+    assert.equal(destructiveSwitch.status, 409)
+    const destrJson = await destructiveSwitch.json()
+    assert.equal(destrJson.code, 'PLAN_HAS_ACTIVE_CONTRACTS')
+
     const ovRes = await fetch(`${baseUrl}/api/v1/saas/overview`, { headers: { Cookie: superCookie } })
     const ovBody = await ovRes.json()
     assert.equal(ovRes.status, 200)

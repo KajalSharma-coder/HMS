@@ -123,6 +123,37 @@ function UsageBar({ label, used = 0, limit = 0, isBytes = false }) {
   )
 }
 
+const HMS_MODULE_CATALOG = [
+  { key: 'dashboard', label: 'Dashboard' },
+  { key: 'patients', label: 'Patients' },
+  { key: 'appointments', label: 'Appointments' },
+  { key: 'doctors', label: 'Doctors' },
+  { key: 'staff', label: 'Staff & Users' },
+  { key: 'my_workspace', label: 'My Workspace' },
+  { key: 'accounts', label: 'Accounts & Billing' },
+  { key: 'tests', label: 'Laboratory' },
+  { key: 'radiology', label: 'Radiology & Imaging' },
+  { key: 'admissions', label: 'IPD Admissions' },
+  { key: 'discharges', label: 'Discharges' },
+  { key: 'revisits', label: 'Revisits' },
+  { key: 'nursing', label: 'Nursing & Inpatient' },
+  { key: 'pharmacy', label: 'Pharmacy' },
+  { key: 'inventory', label: 'Inventory' },
+  { key: 'reports', label: 'Reports & Analytics' },
+  { key: 'hr', label: 'HR & Duty Roster' },
+  { key: 'ot', label: 'Operation Theatre' },
+  { key: 'insurance', label: 'Insurance & TPA' },
+  { key: 'emergency', label: 'Emergency & Casualty' },
+  { key: 'blood_bank', label: 'Blood Bank' },
+  { key: 'notifications', label: 'Notifications' },
+  { key: 'audit', label: 'Audit Logs' },
+  { key: 'exports', label: 'Data Exports' },
+]
+
+const BASIC_PRESET_MODULES = ['dashboard', 'patients', 'appointments', 'accounts']
+const PRO_PRESET_MODULES = ['dashboard', 'patients', 'appointments', 'doctors', 'staff', 'my_workspace', 'accounts']
+const ALL_PRESET_MODULES = HMS_MODULE_CATALOG.map((m) => m.key)
+
 export default function SaasBillingPage() {
   const { user } = useAuth()
   const isSuper = user?.role === 'super_admin'
@@ -147,10 +178,11 @@ export default function SaasBillingPage() {
     targetCategory: '',
     licensingModel: 'subscription',
     description: '',
-    monthlyRupees: 4999,
-    yearlyRupees: 49990,
+    monthlyRupees: 3000,
+    quarterlyRupees: 7000,
+    yearlyRupees: 15000,
     oneTimeRupees: 0,
-    setupFeeRupees: 5000,
+    setupFeeRupees: 20000,
     implementationFeeRupees: 0,
     annualAmcRupees: 0,
     trialDays: 14,
@@ -159,14 +191,17 @@ export default function SaasBillingPage() {
     maxUsers: 25,
     maxDoctors: 10,
     maxBeds: 50,
+    maxStorageGb: 5,
     publicationStatus: 'draft',
     displayOrder: 10,
     isRecommended: false,
     allowDirectPurchase: false,
     allowContactSales: true,
-    enabledModules: 'patients,appointments,doctors,staff,departments,tests,admissions,discharges,pharmacy,inventory,emergency,radiology,ot,bloodbank,insurance',
+    enabledModules: [...PRO_PRESET_MODULES],
     publicFeatures: 'OPD & IPD Management, Lab & Radiology, Pharmacy & Inventory, GST Billing',
   })
+  const [previewModalOpen, setPreviewModalOpen] = useState(false)
+  const [previewCycle, setPreviewCycle] = useState('monthly')
 
   const [assignForm, setAssignForm] = useState({
     hospitalId: '',
@@ -383,15 +418,18 @@ export default function SaasBillingPage() {
         gstRatePercent: Number(planForm.gstRatePercent || 18),
         maxUsers: Number(planForm.maxUsers || 25),
         maxDoctors: Number(planForm.maxDoctors || 10),
-        maxBeds: Number(planForm.maxBeds || 50),
+        maxBeds: Number(planForm.maxBeds ?? 50),
+        maxStorageBytes: Math.round(Number(planForm.maxStorageGb ?? 5) * 1024 * 1024 * 1024),
         publicationStatus: planForm.publicationStatus,
         isPublic: planForm.publicationStatus === 'published',
         displayOrder: Number(planForm.displayOrder || 10),
         isRecommended: Boolean(planForm.isRecommended),
         allowDirectPurchase: Boolean(planForm.allowDirectPurchase),
         allowContactSales: Boolean(planForm.allowContactSales),
-        enabledModules: planForm.enabledModules.split(',').map((s) => s.trim()).filter(Boolean),
-        publicFeatures: planForm.publicFeatures.split(',').map((s) => s.trim()).filter(Boolean),
+        enabledModules: Array.isArray(planForm.enabledModules)
+          ? planForm.enabledModules
+          : String(planForm.enabledModules || '').split(',').map((s) => s.trim()).filter(Boolean),
+        publicFeatures: String(planForm.publicFeatures || '').split(',').map((s) => s.trim()).filter(Boolean),
       })
       toast.success('Subscription plan created')
       setPlanForm((p) => ({ ...p, planCode: '', name: '', description: '' }))
@@ -412,6 +450,7 @@ export default function SaasBillingPage() {
         name: editingPlan.name,
         publicTitle: editingPlan.publicTitle,
         description: editingPlan.description,
+        licensingModel: editingPlan.licensingModel,
         isActive: editingPlan.isActive,
         publicationStatus: editingPlan.publicationStatus,
         isPublic: editingPlan.publicationStatus === 'published',
@@ -426,12 +465,38 @@ export default function SaasBillingPage() {
         trialDays: Number(editingPlan.trialDays ?? 14),
         graceDays: Number(editingPlan.graceDays ?? 7),
         gstRatePercent: Number(editingPlan.gstRatePercent ?? 18),
+        maxDoctors: Number(editingPlan.maxDoctors ?? 10),
+        maxUsers: Number(editingPlan.maxUsers ?? 25),
+        maxBeds: Number(editingPlan.maxBeds ?? 50),
+        maxStorageBytes: Math.round(Number(editingPlan.maxStorageGb ?? 5) * 1024 * 1024 * 1024),
+        enabledModules: Array.isArray(editingPlan.enabledModules) ? editingPlan.enabledModules : [],
       })
       toast.success('Subscription plan updated')
       setEditingPlan(null)
       await loadAll()
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to update plan')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleTogglePlanPublication = async (plan) => {
+    const nextPub = plan.publicationStatus === 'published' ? 'draft' : 'published'
+    const actionLabel = nextPub === 'published' ? 'Publish to Public Pricing' : 'Unpublish (Move to Draft)'
+    if (!window.confirm(`${actionLabel} for "${plan.name}" (${plan.planCode})?\nHistorical subscriptions and issued invoices remain unchanged.`)) {
+      return
+    }
+    setSaving(true)
+    try {
+      await api.patch(`/saas/plans/${plan._id}`, {
+        publicationStatus: nextPub,
+        isPublic: nextPub === 'published',
+      })
+      toast.success(nextPub === 'published' ? `${plan.name} published` : `${plan.name} unpublished`)
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update publication status')
     } finally {
       setSaving(false)
     }
@@ -1320,9 +1385,9 @@ export default function SaasBillingPage() {
               <div className="saas-card">
                 <div className="saas-card-header">
                   <h3><Plus size={15} /> Create Subscription / License Plan</h3>
-                  <a href="/services#pricing" target="_blank" rel="noreferrer" className="saas-btn saas-btn-secondary saas-btn-sm">
+                  <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPreviewModalOpen(true)}>
                     Preview Public Pricing
-                  </a>
+                  </button>
                 </div>
                 <form onSubmit={handleCreatePlan} className="saas-form-grid">
                   <div className="saas-field">
@@ -1387,16 +1452,47 @@ export default function SaasBillingPage() {
                     <input id="plan-users" type="number" min={1} className="saas-input" value={planForm.maxUsers} onChange={(e) => setPlanForm({ ...planForm, maxUsers: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-beds">Max Beds</label>
+                    <label htmlFor="plan-beds">Max Beds (0 = Unlimited)</label>
                     <input id="plan-beds" type="number" min={0} className="saas-input" value={planForm.maxBeds} onChange={(e) => setPlanForm({ ...planForm, maxBeds: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
+                    <label htmlFor="plan-storage">Cloud Storage (GB, 0 = Unlimited)</label>
+                    <input id="plan-storage" type="number" min={0} className="saas-input" value={planForm.maxStorageGb} onChange={(e) => setPlanForm({ ...planForm, maxStorageGb: e.target.value })} />
                   </div>
                   <div className="saas-field">
                     <label htmlFor="plan-trial">Free Trial (Days)</label>
                     <input id="plan-trial" type="number" min={0} className="saas-input" value={planForm.trialDays} onChange={(e) => setPlanForm({ ...planForm, trialDays: e.target.value })} />
                   </div>
-                  <div className="saas-field full">
-                    <label htmlFor="plan-modules">Enabled Modules (comma-separated)</label>
-                    <input id="plan-modules" className="saas-input" value={planForm.enabledModules} onChange={(e) => setPlanForm({ ...planForm, enabledModules: e.target.value })} />
+                  <div className="saas-section-box">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <h4>Included Modules ({Array.isArray(planForm.enabledModules) ? planForm.enabledModules.length : 0})</h4>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPlanForm({ ...planForm, enabledModules: [...BASIC_PRESET_MODULES] })}>Basic</button>
+                        <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPlanForm({ ...planForm, enabledModules: [...PRO_PRESET_MODULES] })}>Pro</button>
+                        <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPlanForm({ ...planForm, enabledModules: [...ALL_PRESET_MODULES] })}>All</button>
+                      </div>
+                    </div>
+                    <div className="saas-module-grid">
+                      {HMS_MODULE_CATALOG.map((m) => {
+                        const checked = Array.isArray(planForm.enabledModules) && planForm.enabledModules.includes(m.key)
+                        return (
+                          <label key={m.key} className="saas-module-item">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const cur = Array.isArray(planForm.enabledModules) ? planForm.enabledModules : []
+                                setPlanForm({
+                                  ...planForm,
+                                  enabledModules: e.target.checked ? [...new Set([...cur, m.key])] : cur.filter((x) => x !== m.key),
+                                })
+                              }}
+                            />
+                            <span>{m.label}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
                   </div>
                   <div className="saas-checkbox-row">
                     <label className="saas-checkbox-label">
@@ -1493,33 +1589,80 @@ export default function SaasBillingPage() {
                 <div className="saas-table-wrap">
                   <table className="saas-table">
                     <thead>
-                      <tr><th>Plan</th><th>Monthly / Quarterly / Yearly</th><th>Limits</th><th>Action</th></tr>
+                      <tr>
+                        <th>Plan &amp; Type</th>
+                        <th>Pricing &amp; Setup</th>
+                        <th>Status</th>
+                        <th>Modules &amp; Limits</th>
+                        <th>Actions</th>
+                      </tr>
                     </thead>
                     <tbody>
-                      {(overview.plans || []).map((p) => (
-                        <tr key={p._id}>
-                          <td><strong>{p.name}</strong><span className="saas-subtext">{p.planCode}</span></td>
-                          <td>{formatInr(p.billingCycles?.monthlyPaise)} / {formatInr(p.billingCycles?.quarterlyPaise)} / {formatInr(p.billingCycles?.yearlyPaise)}</td>
-                          <td>{p.limits?.maxDoctors} docs · {p.limits?.maxUsers} users</td>
-                          <td>
-                            <button
-                              type="button"
-                              className="saas-btn saas-btn-secondary saas-btn-sm"
-                              onClick={() =>
-                                setEditingPlan({
-                                  ...p,
-                                  monthlyRupees: (p.billingCycles?.monthlyPaise || 0) / 100,
-                                  quarterlyRupees: (p.billingCycles?.quarterlyPaise || 0) / 100,
-                                  yearlyRupees: (p.billingCycles?.yearlyPaise || 0) / 100,
-                                  setupFeeRupees: (p.setupFeePaise || 0) / 100,
-                                })
-                              }
-                            >
-                              <Edit3 size={12} /> Edit
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                      {(overview.plans || []).map((p) => {
+                        const isLife = p.licensingModel === 'lifetime_perpetual'
+                        const storageGb = p.limits?.maxStorageBytes ? Math.round((p.limits.maxStorageBytes / (1024 * 1024 * 1024)) * 10) / 10 : 0
+                        return (
+                          <tr key={p._id}>
+                            <td>
+                              <strong>{p.name}</strong>
+                              {p.isRecommended && <span className="saas-badge active" style={{ marginLeft: 6 }}>Recommended</span>}
+                              <span className="saas-subtext">{p.planCode} · {(p.licensingModel || 'subscription').replace(/_/g, ' ')}</span>
+                            </td>
+                            <td>
+                              {isLife ? (
+                                <span>One-Time: {formatInr(p.oneTimePaise)}</span>
+                              ) : (
+                                <span>{formatInr(p.billingCycles?.monthlyPaise)} / {formatInr(p.billingCycles?.quarterlyPaise)} / {formatInr(p.billingCycles?.yearlyPaise)}</span>
+                              )}
+                              <span className="saas-subtext">Setup: {formatInr(p.setupFeePaise)} · GST {p.gstRatePercent ?? 18}%</span>
+                            </td>
+                            <td>
+                              <span className={`saas-badge ${p.publicationStatus === 'published' ? 'active' : 'pending'}`}>
+                                {p.publicationStatus || 'draft'}
+                              </span>
+                            </td>
+                            <td>
+                              <span>{(p.enabledModules || []).length} modules</span>
+                              <span className="saas-subtext">
+                                {p.limits?.maxDoctors ?? 10} docs · {p.limits?.maxUsers ?? 25} staff · {p.limits?.maxBeds > 0 ? `${p.limits.maxBeds} beds` : 'Unlimited beds'} · {storageGb > 0 ? `${storageGb} GB` : 'Unlimited'}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="saas-actions-row">
+                                <button
+                                  type="button"
+                                  className="saas-btn saas-btn-secondary saas-btn-sm"
+                                  onClick={() =>
+                                    setEditingPlan({
+                                      ...p,
+                                      monthlyRupees: (p.billingCycles?.monthlyPaise || 0) / 100,
+                                      quarterlyRupees: (p.billingCycles?.quarterlyPaise || 0) / 100,
+                                      yearlyRupees: (p.billingCycles?.yearlyPaise || 0) / 100,
+                                      oneTimeRupees: (p.oneTimePaise || 0) / 100,
+                                      setupFeeRupees: (p.setupFeePaise || 0) / 100,
+                                      maxDoctors: p.limits?.maxDoctors ?? 10,
+                                      maxUsers: p.limits?.maxUsers ?? 25,
+                                      maxBeds: p.limits?.maxBeds ?? 50,
+                                      maxStorageGb: p.limits?.maxStorageBytes ? Math.round((p.limits.maxStorageBytes / (1024 * 1024 * 1024)) * 10) / 10 : 0,
+                                      enabledModules: Array.isArray(p.enabledModules) ? [...p.enabledModules] : [],
+                                    })
+                                  }
+                                >
+                                  <Edit3 size={12} /> Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`saas-btn saas-btn-sm ${p.publicationStatus === 'published' ? 'saas-btn-secondary' : 'saas-btn-primary'}`}
+                                  disabled={saving}
+                                  onClick={() => handleTogglePlanPublication(p)}
+                                >
+                                  {p.publicationStatus === 'published' ? 'Unpublish' : 'Publish'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -3115,36 +3258,83 @@ export default function SaasBillingPage() {
       {/* Super Admin: Edit Plan Modal */}
       {editingPlan && (
         <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Edit Subscription Plan">
-          <form className="saas-modal" onSubmit={handleSaveEditedPlan}>
+          <form className="saas-modal saas-modal-lg" onSubmit={handleSaveEditedPlan}>
             <div className="saas-card-header">
-              <h3>Edit Plan: {editingPlan.planCode}</h3>
+              <div>
+                <h3>Edit Plan: {editingPlan.planCode}</h3>
+                <span className="saas-subtext">Changes apply to new purchases; historical contracts and invoices keep their snapshot.</span>
+              </div>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingPlan(null)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
-              <div className="saas-field full">
+              <div className="saas-field">
                 <label>Plan Name</label>
                 <input className="saas-input" required value={editingPlan.name} onChange={(e) => setEditingPlan({ ...editingPlan, name: e.target.value })} />
               </div>
               <div className="saas-field">
-                <label>Monthly (INR)</label>
-                <input type="number" min={0} className="saas-input" value={editingPlan.monthlyRupees} onChange={(e) => setEditingPlan({ ...editingPlan, monthlyRupees: e.target.value })} />
+                <label>License Type</label>
+                <select className="saas-select" value={editingPlan.licensingModel || 'subscription'} onChange={(e) => setEditingPlan({ ...editingPlan, licensingModel: e.target.value })}>
+                  <option value="subscription">Recurring Subscription</option>
+                  <option value="fixed_term">Fixed-Term License</option>
+                  <option value="lifetime_perpetual">Lifetime / Perpetual License</option>
+                  <option value="custom_enterprise">Custom Enterprise</option>
+                </select>
+                <span className="saas-field-hint">Switching between recurring and lifetime is blocked if active contracts exist.</span>
               </div>
-              <div className="saas-field">
-                <label>Quarterly (INR)</label>
-                <input type="number" min={0} className="saas-input" value={editingPlan.quarterlyRupees || 0} onChange={(e) => setEditingPlan({ ...editingPlan, quarterlyRupees: e.target.value })} />
-              </div>
-              <div className="saas-field">
-                <label>Yearly (INR)</label>
-                <input type="number" min={0} className="saas-input" value={editingPlan.yearlyRupees} onChange={(e) => setEditingPlan({ ...editingPlan, yearlyRupees: e.target.value })} />
-              </div>
-              <div className="saas-field">
-                <label>Setup Fee (INR)</label>
-                <input type="number" min={0} className="saas-input" value={editingPlan.setupFeeRupees} onChange={(e) => setEditingPlan({ ...editingPlan, setupFeeRupees: e.target.value })} />
-              </div>
-              <div className="saas-field">
-                <label>GST (%)</label>
-                <input type="number" min={0} max={28} className="saas-input" value={editingPlan.gstRatePercent} onChange={(e) => setEditingPlan({ ...editingPlan, gstRatePercent: e.target.value })} />
-              </div>
+
+              {editingPlan.licensingModel === 'lifetime_perpetual' ? (
+                <div className="saas-section-box">
+                  <h4>Lifetime Perpetual License Pricing</h4>
+                  <div className="saas-form-grid">
+                    <div className="saas-field">
+                      <label>One-Time Software Price (INR)</label>
+                      <input type="number" min={0} className="saas-input" value={editingPlan.oneTimeRupees || 0} onChange={(e) => setEditingPlan({ ...editingPlan, oneTimeRupees: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label>Additional Setup Fee (INR)</label>
+                      <input type="number" min={0} className="saas-input" value={editingPlan.setupFeeRupees || 0} onChange={(e) => setEditingPlan({ ...editingPlan, setupFeeRupees: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label>GST (%)</label>
+                      <input type="number" min={0} max={28} className="saas-input" value={editingPlan.gstRatePercent ?? 18} onChange={(e) => setEditingPlan({ ...editingPlan, gstRatePercent: e.target.value })} />
+                    </div>
+                    <div className="saas-field">
+                      <label>Lifetime Summary (Incl. GST)</label>
+                      <div className="saas-input" style={{ display: 'flex', alignItems: 'center', background: '#ecfdf5', fontWeight: 700, color: '#065f46' }}>
+                        {(() => {
+                          const base = Number(editingPlan.oneTimeRupees || 0) + Number(editingPlan.setupFeeRupees || 0)
+                          const gst = Math.round(base * (Number(editingPlan.gstRatePercent ?? 18) / 100))
+                          return `Total: ${formatInr((base + gst) * 100)} (GST ${formatInr(gst * 100)})`
+                        })()}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="saas-field">
+                    <label>Monthly Fee (INR)</label>
+                    <input type="number" min={0} className="saas-input" value={editingPlan.monthlyRupees} onChange={(e) => setEditingPlan({ ...editingPlan, monthlyRupees: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
+                    <label>Quarterly Fee (INR)</label>
+                    <input type="number" min={0} className="saas-input" value={editingPlan.quarterlyRupees || 0} onChange={(e) => setEditingPlan({ ...editingPlan, quarterlyRupees: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
+                    <label>Yearly Fee (INR)</label>
+                    <input type="number" min={0} className="saas-input" value={editingPlan.yearlyRupees} onChange={(e) => setEditingPlan({ ...editingPlan, yearlyRupees: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
+                    <label>One-Time Setup Fee (INR)</label>
+                    <input type="number" min={0} className="saas-input" value={editingPlan.setupFeeRupees} onChange={(e) => setEditingPlan({ ...editingPlan, setupFeeRupees: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
+                    <label>GST (%)</label>
+                    <input type="number" min={0} max={28} className="saas-input" value={editingPlan.gstRatePercent} onChange={(e) => setEditingPlan({ ...editingPlan, gstRatePercent: e.target.value })} />
+                  </div>
+                </>
+              )}
+
               <div className="saas-field">
                 <label>Public Visibility</label>
                 <select className="saas-select" value={editingPlan.publicationStatus || 'draft'} onChange={(e) => setEditingPlan({ ...editingPlan, publicationStatus: e.target.value })}>
@@ -3153,6 +3343,65 @@ export default function SaasBillingPage() {
                   <option value="archived">Archived</option>
                 </select>
               </div>
+
+              <div className="saas-section-box">
+                <h4>Resource Limits</h4>
+                <div className="saas-form-grid">
+                  <div className="saas-field">
+                    <label>Max Doctors</label>
+                    <input type="number" min={1} className="saas-input" value={editingPlan.maxDoctors ?? 10} onChange={(e) => setEditingPlan({ ...editingPlan, maxDoctors: e.target.value })} />
+                    <span className="saas-field-hint">Maximum active doctor profiles allowed (min 1).</span>
+                  </div>
+                  <div className="saas-field">
+                    <label>Max Staff Users</label>
+                    <input type="number" min={1} className="saas-input" value={editingPlan.maxUsers ?? 25} onChange={(e) => setEditingPlan({ ...editingPlan, maxUsers: e.target.value })} />
+                    <span className="saas-field-hint">Total active staff login accounts (min 1).</span>
+                  </div>
+                  <div className="saas-field">
+                    <label>Max Hospital Beds</label>
+                    <input type="number" min={0} className="saas-input" value={editingPlan.maxBeds ?? 50} onChange={(e) => setEditingPlan({ ...editingPlan, maxBeds: e.target.value })} />
+                    <span className="saas-field-hint">Active inpatient beds. Enter 0 for unlimited.</span>
+                  </div>
+                  <div className="saas-field">
+                    <label>Cloud Storage Quota (GB)</label>
+                    <input type="number" min={0} step="0.5" className="saas-input" value={editingPlan.maxStorageGb ?? 5} onChange={(e) => setEditingPlan({ ...editingPlan, maxStorageGb: e.target.value })} />
+                    <span className="saas-field-hint">Private S3/R2 medical document quota. Enter 0 for unlimited.</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="saas-section-box">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <h4>Included Modules ({Array.isArray(editingPlan.enabledModules) ? editingPlan.enabledModules.length : 0})</h4>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingPlan({ ...editingPlan, enabledModules: [...BASIC_PRESET_MODULES] })}>Basic</button>
+                    <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingPlan({ ...editingPlan, enabledModules: [...PRO_PRESET_MODULES] })}>Pro</button>
+                    <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingPlan({ ...editingPlan, enabledModules: [...ALL_PRESET_MODULES] })}>All</button>
+                  </div>
+                </div>
+                <div className="saas-module-grid">
+                  {HMS_MODULE_CATALOG.map((m) => {
+                    const checked = Array.isArray(editingPlan.enabledModules) && editingPlan.enabledModules.includes(m.key)
+                    return (
+                      <label key={m.key} className="saas-module-item">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const cur = Array.isArray(editingPlan.enabledModules) ? editingPlan.enabledModules : []
+                            setEditingPlan({
+                              ...editingPlan,
+                              enabledModules: e.target.checked ? [...new Set([...cur, m.key])] : cur.filter((x) => x !== m.key),
+                            })
+                          }}
+                        />
+                        <span>{m.label}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+
               <div className="saas-checkbox-row">
                 <label className="saas-checkbox-label">
                   <input type="checkbox" checked={Boolean(editingPlan.allowDirectPurchase)} onChange={(e) => setEditingPlan({ ...editingPlan, allowDirectPurchase: e.target.checked })} />
@@ -3169,6 +3418,59 @@ export default function SaasBillingPage() {
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Super Admin: Public Pricing Preview Modal */}
+      {previewModalOpen && overview && (
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Public Pricing Preview">
+          <div className="saas-modal saas-modal-lg">
+            <div className="saas-card-header">
+              <div>
+                <h3>Public Pricing Preview</h3>
+                <span className="saas-subtext">Live preview of plans currently marked Published (excluding drafts &amp; test plans).</span>
+              </div>
+              <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPreviewModalOpen(false)}><X size={14} /></button>
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+              {['monthly', 'quarterly', 'yearly'].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`saas-btn saas-btn-sm ${previewCycle === c ? 'saas-btn-primary' : 'saas-btn-secondary'}`}
+                  onClick={() => setPreviewCycle(c)}
+                  style={{ textTransform: 'capitalize' }}
+                >
+                  {c}
+                </button>
+              ))}
+              <a href="/services#pricing" target="_blank" rel="noreferrer" className="saas-btn saas-btn-secondary saas-btn-sm" style={{ marginLeft: 'auto' }}>
+                Open Live Page ↗
+              </a>
+            </div>
+            <div className="saas-grid-2">
+              {(overview.plans || [])
+                .filter((p) => p.publicationStatus === 'published' && p.isActive !== false && !p.isTestPlan)
+                .map((p) => {
+                  const isLife = p.licensingModel === 'lifetime_perpetual'
+                  const base = isLife ? p.oneTimePaise : p.billingCycles?.[`${previewCycle}Paise`]
+                  return (
+                    <div key={p._id} className="saas-section-box">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong>{p.name} ({p.planCode})</strong>
+                        {p.isRecommended && <span className="saas-badge active">Recommended</span>}
+                      </div>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: '#0f172a' }}>
+                        {formatInr(base)} <span style={{ fontSize: 12, fontWeight: 500, color: '#64748b' }}>{isLife ? 'one-time' : `/ ${previewCycle}`}</span>
+                      </div>
+                      <span className="saas-field-hint">
+                        +{p.gstRatePercent ?? 18}% GST · Setup: {formatInr(p.setupFeePaise)} · {(p.enabledModules || []).length} modules
+                      </span>
+                    </div>
+                  )
+                })}
+            </div>
+          </div>
         </div>
       )}
 

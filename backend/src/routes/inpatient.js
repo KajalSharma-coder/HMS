@@ -11,12 +11,14 @@ const TestBooking = require('../models/TestBooking')
 const { Prescription, DispensingEvent, Medicine } = require('../models/Operations')
 const { InpatientVital, InpatientNote, TreatmentOrder, MedicationAdministration, NursingCareTask, NursingHandover } = require('../models/InpatientCare')
 const { protect, requirePermission, requireAnyPermission, requireRoles } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const { notifyStaff } = require('../services/staffNotifications')
 
 const router = Router()
 router.use(protect)
+router.use(enforceSubscriptionEntitlement({ featureModule: 'nursing' }))
 
 function validId(v) { return mongoose.isValidObjectId(v) }
 

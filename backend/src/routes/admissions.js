@@ -7,11 +7,12 @@ const Room = require('../models/Room')
 const Doctor = require('../models/Doctor')
 const Hospital = require('../models/Hospital')
 const { protect, requirePermission, requireAnyPermission, requireRoles } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { hospitalFilter, resolveHospital } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const { notifyEvent } = require('../services/notifications')
 const { BUILT_INS, keyPattern, roomCategories, roomCategory } = require('../services/roomCategories')
-const router=Router();router.use(protect)
+const router=Router();router.use(protect);router.use(enforceSubscriptionEntitlement({ featureModule: 'admissions' }))
 const states=['requested','under_review','approved','admitted','rejected','cancelled','discharged']
 const adminScope=(req)=>{const f=hospitalFilter(req,req.query.hospital);if(req.user.role==='doctor')f.assignedDoctor=req.user.doctorProfileId||null;return f}
 const populate=(q)=>q.populate('patient','patientId fullName age dateOfBirth gender mobile guardianName guardianMobile emergencyContactName emergencyContactMobile address').populate('assignedDoctor','doctorId fullName user').populate('referringDoctor','doctorId fullName').populate('room','name roomNumber category floor perDayCharge').populate('bed','bedNumber status')

@@ -2,6 +2,7 @@ const express = require('express')
 const mongoose = require('mongoose')
 const { randomUUID } = require('node:crypto')
 const { protect, requirePermission, requireAnyPermission } = require('../middleware/auth')
+const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const { createTextPdf } = require('../utils/pdf')
@@ -9,6 +10,7 @@ const { Medicine, InventoryItem, InventoryStock, Warehouse, Supplier, StockBatch
 
 const router = express.Router()
 router.use(protect)
+router.use(enforceSubscriptionEntitlement({ featureModule: 'pharmacy' }))
 const fail = (res, status, message) => res.status(status).json({ success: false, message })
 async function scope(req, res) { const result = await resolveHospital(req, req.query.hospital || req.body.hospital); if (result.error) { fail(res, result.status, result.error); return null } return result.hospitalId }
 async function txn(fn) { const session = await mongoose.startSession(); try { let result; await session.withTransaction(async () => { result = await fn(session) }); return result } finally { await session.endSession() } }

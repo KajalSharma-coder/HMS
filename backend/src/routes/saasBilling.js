@@ -572,7 +572,18 @@ router.patch('/plans/:id', requireRoles('super_admin'), async (req, res, next) =
     if (b.detailedDescription !== undefined) plan.detailedDescription = String(b.detailedDescription).slice(0, 2000)
     if (b.targetCategory !== undefined) plan.targetCategory = String(b.targetCategory).trim().slice(0, 100)
     if (b.licensingModel && ['monthly_subscription', 'yearly_subscription', 'subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'].includes(b.licensingModel)) {
-      plan.licensingModel = b.licensingModel
+      if (b.licensingModel !== plan.licensingModel) {
+        const linkedSubs = await HospitalSubscription.countDocuments({ plan: plan._id })
+        const switchingPerpetual = (plan.licensingModel === 'lifetime_perpetual') !== (b.licensingModel === 'lifetime_perpetual')
+        if (linkedSubs > 0 && switchingPerpetual) {
+          return res.status(409).json({
+            success: false,
+            code: 'PLAN_HAS_ACTIVE_CONTRACTS',
+            message: 'Cannot switch between recurring and lifetime license models while hospital contracts reference this plan.',
+          })
+        }
+        plan.licensingModel = b.licensingModel
+      }
     }
     if (b.isActive !== undefined) plan.isActive = Boolean(b.isActive)
     if (b.isTestPlan !== undefined) plan.isTestPlan = Boolean(b.isTestPlan)
@@ -601,6 +612,21 @@ router.patch('/plans/:id', requireRoles('super_admin'), async (req, res, next) =
     if (b.trialDays !== undefined) plan.trialDays = Math.max(0, Math.min(365, Number(b.trialDays)))
     if (b.graceDays !== undefined) plan.graceDays = Math.max(0, Math.min(90, Number(b.graceDays)))
     if (b.gstRatePercent !== undefined) { plan.gstRatePercent = Math.max(0, Math.min(28, Number(b.gstRatePercent))); pricingChanged = true }
+    if (Array.isArray(b.supportedBillingCycles)) {
+      plan.supportedBillingCycles = b.supportedBillingCycles.filter((c) => ['monthly', 'quarterly', 'yearly', 'one_time', 'fixed_term', 'custom'].includes(c))
+    }
+    if (b.maxDoctors !== undefined || b.limits?.maxDoctors !== undefined) {
+      plan.limits.maxDoctors = Math.max(1, Math.round(Number(b.maxDoctors ?? b.limits.maxDoctors)))
+    }
+    if (b.maxUsers !== undefined || b.limits?.maxUsers !== undefined) {
+      plan.limits.maxUsers = Math.max(1, Math.round(Number(b.maxUsers ?? b.limits.maxUsers)))
+    }
+    if (b.maxBeds !== undefined || b.limits?.maxBeds !== undefined) {
+      plan.limits.maxBeds = Math.max(0, Math.round(Number(b.maxBeds ?? b.limits.maxBeds)))
+    }
+    if (b.maxStorageBytes !== undefined || b.limits?.maxStorageBytes !== undefined) {
+      plan.limits.maxStorageBytes = Math.max(0, Math.round(Number(b.maxStorageBytes ?? b.limits.maxStorageBytes)))
+    }
     if (Array.isArray(b.enabledModules)) plan.enabledModules = b.enabledModules.map(String)
     if (Array.isArray(b.publicFeatures)) plan.publicFeatures = b.publicFeatures.map(String)
     if (Array.isArray(b.includedServices)) plan.includedServices = b.includedServices.map(String)
