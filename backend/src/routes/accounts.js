@@ -351,7 +351,7 @@ router.get('/portal/:slug/invoices/:invoiceId.pdf', requirePatientPortal, async 
   try { const invoice = await Invoice.findOne({ _id: req.params.invoiceId, hospital: req.patientPortal.hospitalId, patient: req.patientPortal.patientId }).lean(); if (!invoice) return res.status(404).json({ success: false, message: 'Receipt not found' }); const logo=await loadReceiptLogo(invoice.hospitalSnapshot.logoUrl); const pdf = createTextPdf(invoice.hospitalSnapshot.name, [`Receipt ${invoice.invoiceNumber}`, invoice.hospitalSnapshot.address, `Patient: ${invoice.patientSnapshot.name} (${invoice.patientSnapshot.patientId})`, `Service: ${invoice.serviceDescription}`, `Amount paid: ${invoice.currency} ${(invoice.amountPaise / 100).toFixed(2)}`, `Payment: ${invoice.gatewayPaymentId || invoice.payment}`, `Date: ${invoice.paidAt.toISOString()}`],logo); res.setHeader('Content-Type','application/pdf'); res.setHeader('Content-Disposition',`attachment; filename="${invoice.invoiceNumber.replace(/[^A-Za-z0-9-]/g,'_')}.pdf"`); return res.send(pdf) } catch (error) { return next(error) }
 })
 
-router.post('/orders', protect, requirePermission('accounts:create'), orderLimit, [body('patientId').isMongoId(), body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale']), body('serviceReference').isMongoId()], async (req, res, next) => {
+router.post('/orders', protect, requirePermission('accounts:create'), orderLimit, [body('patientId').isMongoId(), body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale','patient_bill']), body('serviceReference').isMongoId()], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid payment details' })
     const scope = await resolveHospital(req, req.body.hospitalId); if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
@@ -386,7 +386,7 @@ router.post('/verify', protect, requirePermission('accounts:create'), [body('raz
 const ALLOWED_OFFLINE_MODES = ['cash', 'upi', 'debit_card', 'credit_card', 'net_banking', 'bank_transfer', 'cheque', 'health_insurance', 'other', 'card']
 router.post('/offline-payments', protect, requirePermission('accounts:create'), [
   body('patientId').isMongoId(),
-  body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale']),
+  body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale','patient_bill']),
   body('serviceReference').isString().isLength({ min: 3, max: 80 }),
   body('amountPaise').isInt({ min: 1 }),
   body('paymentMethod').isIn(ALLOWED_OFFLINE_MODES),
@@ -436,6 +436,233 @@ router.post('/offline-payments', protect, requirePermission('accounts:create'), 
   } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'Payment reference already recorded' }); if (/not payable|no payable|not found|already paid/.test(error.message)) return res.status(400).json({ success: false, message: error.message }); return next(error) }
 })
 
+router.get('/patients/:patientId/encounters', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.patientId)) return res.status(400).json({ success: false, message: 'Invalid patient ID' })
+    const scope = await resolveHospital(req, req.query.hospitalId)
+    if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+    const Appointment = require('../models/Appointment')
+    const Admission = require('../models/Admission')
+    const EmergencyCase = require('../models/EmergencyCase')
+    const PatientBill = require('../models/PatientBill')
+    const [patient, appts, admissions, emergencies, existingBills] = await Promise.all([
+      Patient.findOne({ _id: req.params.patientId, hospital: scope.hospitalId }).select('patientId fullName mobile arrivalSource arrivalSourceDetails billingCategory billingInsurance').lean(),
+      Appointment.find({ hospital: scope.hospitalId, patient: req.params.patientId, bookingStatus: { $ne: 'cancelled' } }).populate('doctor', 'fullName').sort({ appointmentDate: -1 }).limit(25).lean(),
+      Admission.find({ hospital: scope.hospitalId, patient: req.params.patientId, status: { $nin: ['rejected', 'cancelled'] } }).sort({ createdAt: -1 }).limit(25).lean(),
+      EmergencyCase.find({ hospital: scope.hospitalId, patient: req.params.patientId }).sort({ arrivedAt: -1 }).limit(25).lean(),
+      PatientBill.find({ hospital: scope.hospitalId, patient: req.params.patientId, paymentStatus: { $ne: 'void' } }).select('encounterType encounterId billNumber').lean(),
+    ])
+    if (!patient) return res.status(404).json({ success: false, message: 'Patient not found' })
+    const billedKeys = new Set(existingBills.filter((b) => b.encounterId).map((b) => `${b.encounterType}:${b.encounterId}`))
+    const encounters = [
+      ...appts.map((a) => ({
+        encounterType: 'opd_appointment',
+        encounterId: String(a._id),
+        encounterRef: a.appointmentId,
+        label: `OPD · ${a.appointmentId} (${a.doctor?.fullName || 'Doctor'})`,
+        visitType: a.visitType || 'opd',
+        date: a.appointmentDate || a.createdAt,
+        suggestedFeePaise: a.paymentStatus === 'paid' ? 0 : Math.round(Number(a.consultationFee || 0) * 100),
+        arrivalSource: a.arrivalSource || patient.arrivalSource || '',
+        arrivalSourceDetails: a.arrivalSourceDetails || patient.arrivalSourceDetails || '',
+        billingCategory: a.billingCategory || patient.billingCategory || 'self_pay',
+        billingInsurance: a.billingInsurance || patient.billingInsurance || {},
+        alreadyBilled: billedKeys.has(`opd_appointment:${a._id}`) || a.paymentStatus === 'paid',
+      })),
+      ...admissions.map((ad) => ({
+        encounterType: 'ipd_admission',
+        encounterId: String(ad._id),
+        encounterRef: ad.admissionId,
+        label: `IPD · ${ad.admissionId} (${ad.status})`,
+        visitType: ad.isEmergency ? 'emergency' : 'ipd',
+        date: ad.createdAt,
+        suggestedFeePaise: 0,
+        arrivalSource: ad.arrivalSource || patient.arrivalSource || '',
+        arrivalSourceDetails: ad.arrivalSourceDetails || patient.arrivalSourceDetails || '',
+        billingCategory: ad.billingCategory || patient.billingCategory || 'self_pay',
+        billingInsurance: ad.billingInsurance || patient.billingInsurance || {},
+        alreadyBilled: billedKeys.has(`ipd_admission:${ad._id}`),
+      })),
+      ...emergencies.map((em) => ({
+        encounterType: 'emergency',
+        encounterId: String(em._id),
+        encounterRef: em.caseNumber,
+        label: `Emergency · ${em.caseNumber} (${em.status})`,
+        visitType: 'emergency',
+        date: em.arrivedAt || em.createdAt,
+        suggestedFeePaise: 0,
+        arrivalSource: em.arrivalSource || patient.arrivalSource || '',
+        arrivalSourceDetails: em.arrivalSourceDetails || patient.arrivalSourceDetails || '',
+        billingCategory: em.billingCategory || patient.billingCategory || 'self_pay',
+        billingInsurance: em.billingInsurance || patient.billingInsurance || {},
+        alreadyBilled: billedKeys.has(`emergency:${em._id}`),
+      })),
+    ]
+    return res.json({ success: true, data: { patient, encounters } })
+  } catch (error) { return next(error) }
+})
+
+router.post('/bills', protect, requirePermission('accounts:create'), [
+  body('patientId').isMongoId(),
+  body('lineItems').isArray({ min: 1, max: 50 }),
+  body('lineItems.*.description').isString().trim().isLength({ min: 2, max: 240 }),
+  body('lineItems.*.quantity').isInt({ min: 1, max: 10000 }),
+  body('lineItems.*.unitRatePaise').isInt({ min: 0, max: 1000000000 }),
+  body('encounterType').optional().isIn(['opd_appointment', 'ipd_admission', 'emergency', 'other']),
+  body('arrivalSource').optional().isIn(['', 'self_walk_in', 'doctor_referral', 'hospital_referral', 'ambulance', 'other']),
+  body('billingCategory').optional().isIn(['self_pay', 'health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored', 'other']),
+  body('discountPaise').optional().isInt({ min: 0, max: 1000000000 }),
+  body('taxRatePercent').optional().isFloat({ min: 0, max: 28 }),
+], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid bill details' })
+    const scope = await resolveHospital(req, req.body.hospitalId)
+    if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+
+    const PatientBill = require('../models/PatientBill')
+    const { nextCounter } = require('../services/sequence')
+    const patient = await Patient.findOne({ _id: req.body.patientId, hospital: scope.hospitalId, isActive: true }).select('patientId fullName arrivalSource arrivalSourceDetails billingCategory billingInsurance').lean()
+    if (!patient) return res.status(404).json({ success: false, message: 'Patient not found' })
+
+    const discountPaise = Math.max(0, Math.round(Number(req.body.discountPaise || 0)))
+    if (discountPaise > 0) {
+      const perms = req.user?.effectivePermissions || []
+      const canDiscount = req.user.role === 'super_admin' || req.user.role === 'hospital_admin' || perms.includes('*') || perms.includes('accounts:manage') || perms.includes('accounts:approve')
+      if (!canDiscount) {
+        return res.status(403).json({ success: false, message: 'You do not have permission to apply discounts' })
+      }
+    }
+
+    const encounterType = req.body.encounterType || 'other'
+    const encounterId = String(req.body.encounterId || '').trim()
+    if (encounterId && encounterType !== 'other') {
+      const dupBill = await PatientBill.findOne({ hospital: scope.hospitalId, encounterType, encounterId, paymentStatus: { $ne: 'void' } }).select('billNumber').lean()
+      if (dupBill) {
+        return res.status(409).json({ success: false, message: `An active bill (${dupBill.billNumber}) already exists for this encounter` })
+      }
+      if (encounterType === 'opd_appointment' && mongoose.isValidObjectId(encounterId)) {
+        const paidAppt = await require('../models/Appointment').findOne({ _id: encounterId, hospital: scope.hospitalId, paymentStatus: 'paid' }).select('appointmentId').lean()
+        if (paidAppt) {
+          return res.status(409).json({ success: false, message: `Appointment ${paidAppt.appointmentId} is already paid` })
+        }
+      }
+    }
+
+    const normalizedItems = req.body.lineItems.map((item) => {
+      const qty = Math.max(1, Math.round(Number(item.quantity || 1)))
+      const unitRatePaise = Math.max(0, Math.round(Number(item.unitRatePaise || 0)))
+      return {
+        description: String(item.description).trim().slice(0, 240),
+        serviceCode: String(item.serviceCode || '').trim().slice(0, 60),
+        sourceServiceType: String(item.sourceServiceType || '').trim().slice(0, 40),
+        sourceServiceId: String(item.sourceServiceId || '').trim().slice(0, 80),
+        quantity: qty,
+        unitRatePaise,
+        amountPaise: qty * unitRatePaise,
+      }
+    })
+    const subtotalPaise = normalizedItems.reduce((s, x) => s + x.amountPaise, 0)
+    if (subtotalPaise <= 0) return res.status(400).json({ success: false, message: 'Bill subtotal must be greater than zero' })
+    const clampedDiscount = Math.min(subtotalPaise, discountPaise)
+    const taxablePaise = Math.max(0, subtotalPaise - clampedDiscount)
+    const taxRatePercent = Math.min(28, Math.max(0, Number(req.body.taxRatePercent ?? 0)))
+    const taxPaise = Math.round(taxablePaise * (taxRatePercent / 100))
+    const totalPaise = taxablePaise + taxPaise
+    if (totalPaise <= 0) return res.status(400).json({ success: false, message: 'Total payable must be greater than zero' })
+
+    const billingCategory = req.body.billingCategory || patient.billingCategory || 'self_pay'
+    const insInput = req.body.insuranceDetails || {}
+    const isInsuredCategory = ['health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored'].includes(billingCategory)
+    const approvedCoveragePaise = isInsuredCategory ? Math.min(totalPaise, Math.max(0, Math.round(Number(insInput.approvedCoveragePaise || 0)))) : 0
+    const claimStatus = ['not_submitted', 'pre_auth_pending', 'approved', 'partially_approved', 'rejected', 'settled'].includes(insInput.claimStatus) ? insInput.claimStatus : 'not_submitted'
+    const insurerReceivablePaise = isInsuredCategory && ['approved', 'partially_approved', 'settled'].includes(claimStatus) ? approvedCoveragePaise : 0
+    const patientResponsibilityPaise = Math.max(0, totalPaise - insurerReceivablePaise)
+
+    const seq = await nextCounter(`patient-bill-${scope.hospitalId}-${new Date().getFullYear()}`)
+    const billNumber = `BILL-${new Date().getFullYear()}-${String(seq).padStart(6, '0')}`
+    const bill = await PatientBill.create({
+      billNumber,
+      hospital: scope.hospitalId,
+      patient: patient._id,
+      encounterType,
+      encounterId,
+      encounterRef: String(req.body.encounterRef || '').trim().slice(0, 80),
+      visitType: String(req.body.visitType || (encounterType === 'emergency' ? 'emergency' : encounterType === 'ipd_admission' ? 'ipd' : 'opd')).trim().slice(0, 60),
+      arrivalSource: req.body.arrivalSource !== undefined ? req.body.arrivalSource : (patient.arrivalSource || ''),
+      arrivalSourceDetails: String(req.body.arrivalSourceDetails ?? patient.arrivalSourceDetails ?? '').trim().slice(0, 300),
+      billingCategory,
+      insuranceDetails: {
+        providerName: String(insInput.providerName || '').trim().slice(0, 140),
+        policyNumber: String(insInput.policyNumber || '').trim().slice(0, 80),
+        membershipId: String(insInput.membershipId || '').trim().slice(0, 80),
+        authorizationRef: String(insInput.authorizationRef || '').trim().slice(0, 80),
+        claimStatus,
+        approvedCoveragePaise,
+      },
+      billDate: req.body.billDate ? new Date(req.body.billDate) : new Date(),
+      dueDate: req.body.dueDate ? new Date(req.body.dueDate) : null,
+      lineItems: normalizedItems,
+      subtotalPaise,
+      discountPaise: clampedDiscount,
+      discountReason: String(req.body.discountReason || '').trim().slice(0, 240),
+      taxRatePercent,
+      taxPaise,
+      totalPaise,
+      amountPaidPaise: 0,
+      balancePaise: totalPaise,
+      patientResponsibilityPaise,
+      insurerReceivablePaise,
+      paymentStatus: 'unpaid',
+      notes: String(req.body.notes || '').trim().slice(0, 1000),
+      createdBy: req.user._id,
+    })
+
+    await recordAudit(req, { action: 'accounts.bill.create', hospital: scope.hospitalId, resource: 'PatientBill', resourceId: bill._id, details: { billNumber, billingCategory, totalPaise } })
+    const populated = await PatientBill.findById(bill._id).populate('patient', 'patientId fullName mobile').lean()
+    return res.status(201).json({ success: true, data: { bill: populated } })
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate bill number or encounter bill' })
+    return next(error)
+  }
+})
+
+router.get('/bills/:id.pdf', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid bill ID' })
+    const PatientBill = require('../models/PatientBill')
+    const bill = await PatientBill.findOne({ _id: req.params.id, ...hospitalFilter(req, req.query.hospitalId) }).populate('patient', 'patientId fullName address').populate('hospital', 'name address logoUrl settings.branding').lean()
+    if (!bill) return res.status(404).json({ success: false, message: 'Patient bill not found' })
+    const logo = await loadReceiptLogo(bill.hospital?.settings?.branding?.logoFile || bill.hospital?.logoUrl || '')
+    const lines = [
+      `Bill Number: ${bill.billNumber}`,
+      `Bill Date: ${new Date(bill.billDate).toISOString().slice(0, 10)}${bill.dueDate ? ` · Due: ${new Date(bill.dueDate).toISOString().slice(0, 10)}` : ''}`,
+      `Patient: ${bill.patient?.fullName || 'N/A'} (${bill.patient?.patientId || 'N/A'})`,
+      `Visit Type: ${bill.visitType || 'opd'} · Billing Category: ${String(bill.billingCategory || 'self_pay').replace(/_/g, ' ')}`,
+      ...bill.lineItems.map((li, idx) => `${idx + 1}. ${li.description} (Qty ${li.quantity} × INR ${(li.unitRatePaise / 100).toFixed(2)}) = INR ${(li.amountPaise / 100).toFixed(2)}`),
+      `Subtotal: INR ${(bill.subtotalPaise / 100).toFixed(2)}`,
+      ...(bill.discountPaise > 0 ? [`Discount: INR ${(bill.discountPaise / 100).toFixed(2)}`] : []),
+      ...(bill.taxPaise > 0 ? [`Tax (${bill.taxRatePercent}%): INR ${(bill.taxPaise / 100).toFixed(2)}`] : []),
+      `Total Payable: INR ${(bill.totalPaise / 100).toFixed(2)}`,
+      `Paid: INR ${(bill.amountPaidPaise / 100).toFixed(2)} · Balance Due: INR ${(bill.balancePaise / 100).toFixed(2)}`,
+      `Status: ${bill.paymentStatus}`,
+    ]
+    const pdf = createTextPdf(bill.hospital?.settings?.branding?.displayName || bill.hospital?.name || 'Careflow HMS', lines, logo)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${bill.billNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
+    return res.send(pdf)
+  } catch (error) { return next(error) }
+})
+
+router.get('/bills/:id', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid bill ID' })
+    const PatientBill = require('../models/PatientBill')
+    const bill = await PatientBill.findOne({ _id: req.params.id, ...hospitalFilter(req, req.query.hospitalId) }).populate('patient', 'patientId fullName mobile address').lean()
+    if (!bill) return res.status(404).json({ success: false, message: 'Patient bill not found' })
+    return res.json({ success: true, data: { bill } })
+  } catch (error) { return next(error) }
+})
+
 router.get('/outstanding', protect, requirePermission('accounts:view'), async (req, res, next) => {
   try {
     const filter = hospitalFilter(req, req.query.hospitalId)
@@ -443,22 +670,72 @@ router.get('/outstanding', protect, requirePermission('accounts:view'), async (r
     const TestBooking = require('../models/TestBooking')
     const DischargeRequest = require('../models/DischargeRequest')
     const { DispensingEvent } = require('../models/Operations')
-    const [appts, tests, discharges, dispensings] = await Promise.all([
+    const PatientBill = require('../models/PatientBill')
+    const [customBills, appts, tests, discharges, dispensings] = await Promise.all([
+      PatientBill.find({ ...filter, paymentStatus: { $in: ['unpaid', 'partially_paid'] }, balancePaise: { $gt: 0 } }).populate('patient', 'patientId fullName mobile').sort({ billDate: -1, createdAt: -1 }).limit(100).lean(),
       Appointment.find({ ...filter, bookingStatus: { $ne: 'cancelled' }, paymentStatus: { $ne: 'paid' }, consultationFee: { $gt: 0 } }).populate('patient', 'patientId fullName').populate('doctor', 'fullName').sort({ createdAt: -1 }).limit(50).lean(),
       TestBooking.find({ ...filter, bookingStatus: { $nin: ['cancelled', 'rejected'] }, paymentStatus: { $ne: 'paid' } }).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).limit(50).lean(),
       DischargeRequest.find({ ...filter, status: { $ne: 'rejected' }, 'billing.pendingAmount': { $gt: 0 } }).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).limit(50).lean(),
       DispensingEvent.find({ ...filter, settledByDischarge: null, paymentStatus: { $in: ['pending', 'partially_paid'] } }).populate('patient', 'patientId fullName').sort({ createdAt: -1 }).limit(50).lean(),
     ])
-    const bills = [
-      ...appts.map((a) => ({ id: String(a._id), reference: a.appointmentId, serviceType: 'appointment', patient: a.patient, description: `Consultation · ${a.doctor?.fullName || a.appointmentId}`, amountPaise: Math.round(Number(a.consultationFee || 0) * 100), status: a.paymentStatus || 'pending', createdAt: a.createdAt })),
-      ...tests.map((t) => ({ id: String(t._id), reference: t.bookingId, serviceType: 'test_booking', patient: t.patient, description: `Medical tests · ${t.bookingId}`, amountPaise: Math.round((t.items || []).reduce((s, i) => s + Number(i.price || 0), 0) * 100), status: t.paymentStatus || 'pending', createdAt: t.createdAt })).filter((b) => b.amountPaise > 0),
-      ...discharges.map((d) => ({ id: String(d._id), reference: d.dischargeId, serviceType: 'discharge', patient: d.patient, description: `Discharge bill · ${d.dischargeId}`, amountPaise: Math.round(Number(d.billing?.pendingAmount || 0) * 100), status: 'pending', createdAt: d.createdAt })),
+    const billedEncounterIds = new Set(customBills.filter((b) => b.encounterId).map((b) => String(b.encounterId)))
+    let bills = [
+      ...customBills.map((b) => ({
+        id: String(b._id),
+        billId: String(b._id),
+        reference: b.billNumber,
+        billNumber: b.billNumber,
+        serviceType: 'patient_bill',
+        patient: b.patient,
+        description: b.lineItems?.map((i) => i.description).slice(0, 2).join(', ') || b.billNumber,
+        visitType: b.visitType || 'opd',
+        billingCategory: b.billingCategory || 'self_pay',
+        billDate: b.billDate || b.createdAt,
+        dueDate: b.dueDate || null,
+        totalPaise: b.totalPaise,
+        paidPaise: b.amountPaidPaise || 0,
+        balancePaise: b.balancePaise,
+        amountPaise: b.balancePaise,
+        patientResponsibilityPaise: b.patientResponsibilityPaise ?? b.balancePaise,
+        insurerReceivablePaise: b.insurerReceivablePaise || 0,
+        status: b.paymentStatus,
+        createdAt: b.createdAt,
+      })),
+      ...appts.filter((a) => !billedEncounterIds.has(String(a._id))).map((a) => {
+        const tp = Math.round(Number(a.consultationFee || 0) * 100)
+        return { id: String(a._id), reference: a.appointmentId, billNumber: a.appointmentId, serviceType: 'appointment', patient: a.patient, description: `Consultation · ${a.doctor?.fullName || a.appointmentId}`, visitType: a.visitType || 'opd', billingCategory: a.billingCategory || 'self_pay', billDate: a.appointmentDate || a.createdAt, dueDate: null, totalPaise: tp, paidPaise: 0, balancePaise: tp, amountPaise: tp, status: a.paymentStatus || 'pending', createdAt: a.createdAt }
+      }),
+      ...tests.map((t) => {
+        const tp = Math.round((t.items || []).reduce((s, i) => s + Number(i.price || 0), 0) * 100)
+        return { id: String(t._id), reference: t.bookingId, billNumber: t.bookingId, serviceType: 'test_booking', patient: t.patient, description: `Medical tests · ${t.bookingId}`, visitType: 'lab', billingCategory: 'self_pay', billDate: t.createdAt, dueDate: null, totalPaise: tp, paidPaise: 0, balancePaise: tp, amountPaise: tp, status: t.paymentStatus || 'pending', createdAt: t.createdAt }
+      }).filter((b) => b.amountPaise > 0),
+      ...discharges.map((d) => {
+        const tp = Math.round(Number(d.billing?.totalAmount || d.billing?.pendingAmount || 0) * 100)
+        const paid = Math.round(Number(d.billing?.amountPaid || 0) * 100)
+        const due = Math.round(Number(d.billing?.pendingAmount || 0) * 100)
+        return { id: String(d._id), reference: d.dischargeId, billNumber: d.dischargeId, serviceType: 'discharge', patient: d.patient, description: `Discharge bill · ${d.dischargeId}`, visitType: 'ipd', billingCategory: 'self_pay', billDate: d.createdAt, dueDate: null, totalPaise: tp, paidPaise: paid, balancePaise: due, amountPaise: due, status: 'pending', createdAt: d.createdAt }
+      }),
       ...dispensings.map((p) => {
         const tp = p.totalPaise > 0 ? p.totalPaise : Math.round(Number(p.totalAmount || 0) * 100)
-        const due = Math.max(0, tp - Number(p.returnedPaise || 0) - Number(p.amountPaidPaise || 0))
-        return { id: String(p._id), reference: p.receiptNumber, serviceType: 'pharmacy_sale', patient: p.patient, description: `Pharmacy · ${p.receiptNumber}`, amountPaise: due, status: p.paymentStatus || 'pending', createdAt: p.occurredAt || p.createdAt }
+        const paid = Number(p.amountPaidPaise || 0)
+        const due = Math.max(0, tp - Number(p.returnedPaise || 0) - paid)
+        return { id: String(p._id), reference: p.receiptNumber, billNumber: p.receiptNumber, serviceType: 'pharmacy_sale', patient: p.patient, description: `Pharmacy · ${p.receiptNumber}`, visitType: 'pharmacy', billingCategory: 'self_pay', billDate: p.occurredAt || p.createdAt, dueDate: null, totalPaise: tp, paidPaise: paid, balancePaise: due, amountPaise: due, status: p.paymentStatus || 'pending', createdAt: p.occurredAt || p.createdAt }
       }).filter((b) => b.amountPaise > 0),
     ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+
+    const catFilter = String(req.query.billingCategory || '').trim()
+    if (catFilter && catFilter !== 'all') {
+      bills = bills.filter((b) => b.billingCategory === catFilter)
+    }
+    const q = String(req.query.search || '').trim().toLowerCase()
+    if (q) {
+      bills = bills.filter((b) =>
+        String(b.billNumber || b.reference || '').toLowerCase().includes(q) ||
+        String(b.patient?.fullName || '').toLowerCase().includes(q) ||
+        String(b.patient?.patientId || '').toLowerCase().includes(q) ||
+        String(b.description || '').toLowerCase().includes(q)
+      )
+    }
     return res.json({ success: true, data: { bills } })
   } catch (error) { return next(error) }
 })

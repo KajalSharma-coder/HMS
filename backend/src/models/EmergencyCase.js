@@ -176,6 +176,17 @@ const emergencyCaseSchema = new Schema({
     patientAcknowledged: { type: Boolean, default: false },
   },
   closedAt: { type: Date, default: null },
+  arrivalSource: { type: String, enum: ['', 'self_walk_in', 'doctor_referral', 'hospital_referral', 'ambulance', 'other'], default: '' },
+  arrivalSourceDetails: { type: String, trim: true, maxlength: 300, default: '' },
+  billingCategory: { type: String, enum: ['self_pay', 'health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored', 'other'], default: 'self_pay' },
+  billingInsurance: {
+    providerName: { type: String, trim: true, maxlength: 140, default: '' },
+    policyNumber: { type: String, trim: true, maxlength: 80, default: '' },
+    membershipId: { type: String, trim: true, maxlength: 80, default: '' },
+    authorizationRef: { type: String, trim: true, maxlength: 80, default: '' },
+    claimStatus: { type: String, enum: ['not_submitted', 'pre_auth_pending', 'approved', 'partially_approved', 'rejected', 'settled'], default: 'not_submitted' },
+    approvedCoveragePaise: { type: Number, min: 0, default: 0 },
+  },
   createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
 }, { timestamps: true })
 

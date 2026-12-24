@@ -27,6 +27,17 @@ const patientSchema = new mongoose.Schema({
   chronicConditions: { type: [String], default: [] },
   previousMedicalHistory: { type: String, trim: true, maxlength: 4000, default: '' },
   visitType: { type: String, enum: ['', 'general_illness', 'accident', 'emergency', 'surgery', 'routine_checkup', 'follow_up', 'maternity', 'other'], default: '' },
+  arrivalSource: { type: String, enum: ['', 'self_walk_in', 'doctor_referral', 'hospital_referral', 'ambulance', 'other'], default: '' },
+  arrivalSourceDetails: { type: String, trim: true, maxlength: 300, default: '' },
+  billingCategory: { type: String, enum: ['self_pay', 'health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored', 'other'], default: 'self_pay' },
+  billingInsurance: {
+    providerName: { type: String, trim: true, maxlength: 140, default: '' },
+    policyNumber: { type: String, trim: true, maxlength: 80, default: '' },
+    membershipId: { type: String, trim: true, maxlength: 80, default: '' },
+    authorizationRef: { type: String, trim: true, maxlength: 80, default: '' },
+    claimStatus: { type: String, enum: ['not_submitted', 'pre_auth_pending', 'approved', 'partially_approved', 'rejected', 'settled'], default: 'not_submitted' },
+    approvedCoveragePaise: { type: Number, min: 0, default: 0 },
+  },
   chiefComplaint: { type: String, trim: true, maxlength: 1000, default: '' },
   medicalCondition: { type: String, trim: true, maxlength: 1000, default: '' },
   clinicalHistory: [{

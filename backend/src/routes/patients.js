@@ -33,10 +33,14 @@ const patientFields = [
   body('chronicConditions.*').optional().isString().trim().isLength({ max: 120 }),
   body('previousMedicalHistory').optional().isString().trim().isLength({ max: 4000 }),
   body('visitType').optional().isIn(['', 'general_illness', 'accident', 'emergency', 'surgery', 'routine_checkup', 'follow_up', 'maternity', 'other']),
+body('arrivalSource').optional().isIn(['', 'self_walk_in', 'doctor_referral', 'hospital_referral', 'ambulance', 'other']),
+body('arrivalSourceDetails').optional().isString().trim().isLength({ max: 300 }),
+body('billingCategory').optional().isIn(['self_pay', 'health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored', 'other']),
+body('billingInsurance').optional().isObject(),
   body('chiefComplaint').optional().isString().trim().isLength({ max: 1000 }),
   body('medicalCondition').optional().isString().trim().isLength({ max: 1000 }),
 ]
-const listProjection = 'patientId fullName dateOfBirth age gender mobile email bloodGroup allergyStatus visitType medicalCondition isActive registrationDate createdAt'
+const listProjection = 'patientId fullName dateOfBirth age gender mobile email bloodGroup allergyStatus visitType arrivalSource arrivalSourceDetails billingCategory billingInsurance medicalCondition isActive registrationDate createdAt'
 const profileProjection = '-__v'
 const sendScopeError = (res, scope) => res.status(scope.status).json({ success: false, message: scope.error })
 function parsePagination(query) {
@@ -109,7 +113,7 @@ router.post('/', requirePermission('patients:create'), patientFields, async (req
       recordedByRole: req.user.role,
       recordedAt: new Date(),
     }] : []
-    const allowed = ['fullName', 'dateOfBirth', 'age', 'gender', 'mobile', 'whatsappNumber', 'whatsappCountryCode', 'preferredLanguage', 'alternateMobile', 'email', 'address', 'bloodGroup', 'emergencyContactName', 'emergencyContactMobile', 'guardianName', 'guardianMobile', 'previousMedicalHistory', 'visitType', 'chiefComplaint', 'medicalCondition']
+    const allowed = ['fullName', 'dateOfBirth', 'age', 'gender', 'mobile', 'whatsappNumber', 'whatsappCountryCode', 'preferredLanguage', 'alternateMobile', 'email', 'address', 'bloodGroup', 'emergencyContactName', 'emergencyContactMobile', 'guardianName', 'guardianMobile', 'previousMedicalHistory', 'visitType', 'arrivalSource', 'arrivalSourceDetails', 'billingCategory', 'billingInsurance', 'chiefComplaint', 'medicalCondition']
     const payload = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)))
     const patient = await Patient.create({
       ...payload,
@@ -151,7 +155,7 @@ router.put('/:id', requirePermission('patients:edit'), patientFields, async (req
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Check the patient details and try again' })
     if (req.body.dateOfBirth && new Date(req.body.dateOfBirth) > new Date()) return res.status(400).json({ success: false, message: 'Date of birth cannot be in the future' })
     const filter = patientLookup(req)
-    const editable = ['fullName', 'dateOfBirth', 'age', 'gender', 'mobile', 'alternateMobile', 'email', 'address', 'bloodGroup', 'emergencyContactName', 'emergencyContactMobile', 'guardianName', 'guardianMobile', 'allergyStatus', 'allergies', 'chronicConditions', 'previousMedicalHistory', 'visitType', 'chiefComplaint', 'medicalCondition']
+    const editable = ['fullName', 'dateOfBirth', 'age', 'gender', 'mobile', 'alternateMobile', 'email', 'address', 'bloodGroup', 'emergencyContactName', 'emergencyContactMobile', 'guardianName', 'guardianMobile', 'allergyStatus', 'allergies', 'chronicConditions', 'previousMedicalHistory', 'visitType', 'arrivalSource', 'arrivalSourceDetails', 'billingCategory', 'billingInsurance', 'chiefComplaint', 'medicalCondition']
     const updates = Object.fromEntries(Object.entries(req.body).filter(([key]) => editable.includes(key)))
     if (updates.allergyStatus === 'none_known') updates.allergies = []
     else if (Array.isArray(updates.allergies) && updates.allergies.length && !updates.allergyStatus) updates.allergyStatus = 'confirmed'

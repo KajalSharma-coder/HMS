@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, CreditCard, Search, RefreshCw, WalletCards, Download } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, CreditCard, Search, RefreshCw, WalletCards, Download, Plus, Eye } from 'lucide-react'
 import api from '../../services/api'
 import './AccountsPage.css'
 import './date-filter-focus.css'
@@ -12,8 +12,24 @@ import toast from 'react-hot-toast'
 const tr = (key, values) => translate(document.documentElement.lang, key, values)
 
 const money = (value, language = 'en', currency = 'INR') => formatCurrency(Number(value || 0), language, currency)
-const labels = { captured: 'Captured', pending: 'Pending', created: 'Created', authorized: 'Authorized', failed: 'Failed', refunded: 'Refunded', partially_refunded: 'Partially refunded', requested: 'Requested', approved: 'Approved', processing: 'Processing', processed: 'Processed', rejected: 'Rejected' }
-const serviceLabels = { appointment: 'Appointment', test_booking: 'Test booking', admission: 'Admission', revisit: 'Revisit', discharge: 'Discharge', pharmacy_sale: 'Pharmacy sale' }
+const labels = { captured: 'Captured', pending: 'Pending', unpaid: 'Unpaid', partially_paid: 'Partially paid', paid: 'Paid', created: 'Created', authorized: 'Authorized', failed: 'Failed', refunded: 'Refunded', partially_refunded: 'Partially refunded', requested: 'Requested', approved: 'Approved', processing: 'Processing', processed: 'Processed', rejected: 'Rejected' }
+const serviceLabels = { appointment: 'Appointment', test_booking: 'Test booking', admission: 'Admission', revisit: 'Revisit', discharge: 'Discharge', pharmacy_sale: 'Pharmacy sale', patient_bill: 'Patient bill' }
+const BILLING_CATEGORY_OPTIONS = [
+  ['self_pay', 'Self-Pay'],
+  ['health_insurance', 'Health Insurance'],
+  ['tpa_cashless', 'TPA / Cashless'],
+  ['government_scheme', 'Government Health Scheme'],
+  ['corporate_sponsored', 'Corporate Sponsored'],
+  ['charity_sponsored', 'Charity / Sponsored'],
+  ['other', 'Other'],
+]
+const ARRIVAL_SOURCE_OPTIONS = [
+  ['self_walk_in', 'Self / Walk-in'],
+  ['doctor_referral', 'Doctor Referral'],
+  ['hospital_referral', 'Hospital Referral / Transfer'],
+  ['ambulance', 'Ambulance'],
+  ['other', 'Other'],
+]
 const statusLabels = { created: 'Created', pending: 'Pending', authorized: 'Authorized', captured: 'Captured', failed: 'Failed', partially_refunded: 'Partially refunded', refunded: 'Refunded', requested: 'Requested', approved: 'Approved', processing: 'Processing', processed: 'Processed', rejected: 'Rejected' }
 const accountsError = (error, fallback) => {
   const message = String(error?.response?.data?.message || error?.message || fallback)
@@ -34,6 +50,37 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
   const [refundTarget, setRefundTarget] = useState(null); const [refundForm, setRefundForm] = useState({ amount: '', reason: '' }); const [refundSaving, setRefundSaving] = useState(false)
   const [collectTarget, setCollectTarget] = useState(null); const [collectForm, setCollectForm] = useState({ amount: '', paymentMethod: 'cash', referenceNumber: '' }); const [collectSaving, setCollectSaving] = useState(false)
   const [expenseForm, setExpenseForm] = useState({ category: '', amount: '', paymentMethod: 'cash', referenceNumber: '', description: '' }); const [expenseSaving, setExpenseSaving] = useState(false)
+  const [billingCategoryFilter, setBillingCategoryFilter] = useState('all')
+  const [createBillOpen, setCreateBillOpen] = useState(false)
+  const [billSaving, setBillSaving] = useState(false)
+  const [billViewTarget, setBillViewTarget] = useState(null)
+  const [patientSearchQ, setPatientSearchQ] = useState('')
+  const [patientOptions, setPatientOptions] = useState([])
+  const [encounterOptions, setEncounterOptions] = useState([])
+  const [billForm, setBillForm] = useState(() => ({
+    patientId: '',
+    encounterKey: '',
+    encounterType: 'other',
+    encounterId: '',
+    encounterRef: '',
+    visitType: 'opd',
+    arrivalSource: 'self_walk_in',
+    arrivalSourceDetails: '',
+    billingCategory: 'self_pay',
+    providerName: '',
+    policyNumber: '',
+    membershipId: '',
+    authorizationRef: '',
+    claimStatus: 'not_submitted',
+    approvedCoverageRupees: '',
+    billDate: new Date().toISOString().slice(0, 10),
+    dueDate: '',
+    discountRupees: '',
+    discountReason: '',
+    taxRatePercent: 0,
+    notes: '',
+    lineItems: [{ description: '', quantity: 1, unitRateRupees: '' }],
+  }))
   const [refresh, setRefresh] = useState(0)
   const [search, setSearch] = useState(navIntent?.paymentId || ''); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [hospitals,setHospitals]=useState([]);const [hospitalId,setHospitalId]=useState('');const [serviceType,setServiceType]=useState('');const [status,setStatus]=useState('');const [from,setFrom]=useState('');const [to,setTo]=useState('')
   const invalidDateRange = Boolean(from && to && from > to)
@@ -48,7 +95,7 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
     }
     // oxlint-disable-next-line react/set-state-in-effect
     setLoading(true); setError('')
-    const params=new URLSearchParams();if(hospitalId)params.set('hospitalId',hospitalId);if(serviceType)params.set('serviceType',serviceType);if(status)params.set('status',status);if(from)params.set('from',from);if(to)params.set('to',to);const query=params.toString()?`?${params}`:''
+    const params=new URLSearchParams();if(hospitalId)params.set('hospitalId',hospitalId);if(serviceType)params.set('serviceType',serviceType);if(status)params.set('status',status);if(from)params.set('from',from);if(to)params.set('to',to);if(view==='outstanding'&&billingCategoryFilter&&billingCategoryFilter!=='all')params.set('billingCategory',billingCategoryFilter);const query=params.toString()?`?${params}`:''
     const summaryRequest = api.get(`/accounts/summary${query}`)
     const path = { outstanding: `/accounts/outstanding${query}`, transactions: `/accounts/transactions?limit=100${query?`&${params}`:''}`, invoices: `/accounts/invoices?limit=100${query?`&${params}`:''}`, refunds: `/accounts/refunds${query}`, expenses: `/accounts/expenses${query}`, ledger: `/accounts/ledger${query}`, reconciliation: `/accounts/reconciliation/exceptions${query}` }[view]
     const dataRequest = path ? api.get(path) : Promise.resolve({ data: { data: {} } })
@@ -66,7 +113,7 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
       else setError(accountsError(reconciliationResult.reason, 'Could not load reconciliation report'))
     }).finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [view,hospitalId,serviceType,status,from,to,refresh])
+  }, [view,hospitalId,serviceType,status,from,to,billingCategoryFilter,refresh])
   const visible = rows.filter((row) => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()))
   const cards = [
     ['Verified collections', summary?.grossCollections, ArrowUpRight, `Today ${money(summary?.todayCollections, language, currency)} · Month ${money(summary?.monthlyCollections, language, currency)} · Net ${money(summary?.netCollections, language, currency)}`],
@@ -75,6 +122,88 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
     ['Net cash flow', summary?.netCashFlow, WalletCards, `Refunds ${money(summary?.totalRefunds, language, currency)} · Expenses ${money(summary?.expenses, language, currency)}`],
   ]
   async function downloadInvoice(id, name) { try { const { data } = await api.get(`/accounts/invoices/${id}.pdf`, { responseType: 'blob' }); const url = URL.createObjectURL(data); const a = document.createElement('a'); a.href = url; a.download = `${name || 'invoice'}.pdf`; a.click(); URL.revokeObjectURL(url) } catch (e) { setError(accountsError(e, 'Invoice download failed')) } }
+  async function downloadBillPdf(id, name) { try { const { data } = await api.get(`/accounts/bills/${id}.pdf`, { responseType: 'blob' }); const url = URL.createObjectURL(data); const a = document.createElement('a'); a.href = url; a.download = `${name || 'bill'}.pdf`; a.click(); URL.revokeObjectURL(url) } catch (e) { setError(accountsError(e, 'Bill PDF download failed')) } }
+  async function openBillView(id) { try { const { data } = await api.get(`/accounts/bills/${id}`); setBillViewTarget(data.data.bill) } catch (e) { setError(accountsError(e, 'Could not load bill details')) } }
+  async function searchPatientsForBill(q) {
+    setPatientSearchQ(q)
+    try {
+      const sp = new URLSearchParams({ limit: '15' })
+      if (q.trim()) sp.set('search', q.trim())
+      if (hospitalId) sp.set('hospitalId', hospitalId)
+      const { data } = await api.get(`/patients?${sp}`)
+      setPatientOptions(data.data?.patients || [])
+    } catch { setPatientOptions([]) }
+  }
+  async function selectBillPatient(pid) {
+    setBillForm((prev) => ({ ...prev, patientId: pid, encounterKey: '', encounterType: 'other', encounterId: '', encounterRef: '' }))
+    setEncounterOptions([])
+    if (!pid) return
+    try {
+      const sp = hospitalId ? `?hospitalId=${hospitalId}` : ''
+      const { data } = await api.get(`/accounts/patients/${pid}/encounters${sp}`)
+      const p = data.data?.patient
+      setEncounterOptions(data.data?.encounters || [])
+      if (p) {
+        setBillForm((prev) => ({
+          ...prev,
+          patientId: pid,
+          arrivalSource: p.arrivalSource || prev.arrivalSource,
+          arrivalSourceDetails: p.arrivalSourceDetails || '',
+          billingCategory: p.billingCategory || 'self_pay',
+          providerName: p.billingInsurance?.providerName || '',
+          policyNumber: p.billingInsurance?.policyNumber || '',
+          membershipId: p.billingInsurance?.membershipId || '',
+          authorizationRef: p.billingInsurance?.authorizationRef || '',
+          claimStatus: p.billingInsurance?.claimStatus || 'not_submitted',
+        }))
+      }
+    } catch { setEncounterOptions([]) }
+  }
+  async function submitCreateBill(event) {
+    event.preventDefault()
+    setBillSaving(true)
+    setError('')
+    try {
+      const payload = {
+        hospitalId: hospitalId || undefined,
+        patientId: billForm.patientId,
+        encounterType: billForm.encounterType,
+        encounterId: billForm.encounterId,
+        encounterRef: billForm.encounterRef,
+        visitType: billForm.visitType,
+        arrivalSource: billForm.arrivalSource,
+        arrivalSourceDetails: billForm.arrivalSourceDetails,
+        billingCategory: billForm.billingCategory,
+        insuranceDetails: {
+          providerName: billForm.providerName,
+          policyNumber: billForm.policyNumber,
+          membershipId: billForm.membershipId,
+          authorizationRef: billForm.authorizationRef,
+          claimStatus: billForm.claimStatus,
+          approvedCoveragePaise: billForm.approvedCoverageRupees ? Math.round(Number(billForm.approvedCoverageRupees) * 100) : 0,
+        },
+        billDate: billForm.billDate || undefined,
+        dueDate: billForm.dueDate || undefined,
+        discountPaise: canManage && billForm.discountRupees ? Math.round(Number(billForm.discountRupees) * 100) : 0,
+        discountReason: billForm.discountReason,
+        taxRatePercent: Number(billForm.taxRatePercent || 0),
+        notes: billForm.notes,
+        lineItems: billForm.lineItems.map((li) => ({
+          description: li.description,
+          quantity: Number(li.quantity || 1),
+          unitRatePaise: Math.round(Number(li.unitRateRupees || 0) * 100),
+        })),
+      }
+      await api.post('/accounts/bills', payload)
+      toast.success(tr('Patient bill created'))
+      setCreateBillOpen(false)
+      setRefresh((x) => x + 1)
+    } catch (e) {
+      setError(accountsError(e, 'Could not create patient bill'))
+    } finally {
+      setBillSaving(false)
+    }
+  }
   function requestRefund(row) {
     const maxRupees = ((row.amountPaise || 0) / 100).toFixed(2)
     setRefundTarget(row)
@@ -295,8 +424,8 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
         </form>
       </section>
     )}
-    {['outstanding','transactions','invoices','refunds','expenses','ledger'].includes(view) && <section className="panel accounts-transactions"><div className="panel-header"><div><h3>{tr(headings[view])}</h3><p>{tr("Financial history is retained for audit.")}</p></div><label className="accounts-search"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr('Search {view}', { view: tr(headings[view]).toLowerCase() })}/></label></div>
-      {loading ? <div className="chart-empty" role="status">{tr('Loading records…')}</div> : !visible.length ? <div className="chart-empty">{tr('No {view} records yet.', { view: tr(headings[view]).toLowerCase() })}</div> : <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr>{view === 'outstanding' ? <><th>{tr('Reference')}</th><th>{tr('Patient')}</th><th>{tr('Service')}</th><th>{tr('Amount due')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></> : view === 'expenses' ? <><th>{tr('Category')}</th><th>{tr('Description')}</th><th>{tr('Reference')}</th><th>{tr('Amount')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></> : view === 'invoices' ? <><th>{tr("Invoice")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Paid date")}</th><th aria-label={tr("Actions")}/></> : view === 'refunds' ? <><th>{tr("Refund")}</th><th>{tr("Payment")}</th><th>{tr("Amount")}</th><th>{tr("Reason")}</th><th>{tr("Status")}</th><th>{tr("Actions")}</th></> : view === 'ledger' ? <><th>{tr("Entry")}</th><th>{tr("Type")}</th><th>{tr("Reference")}</th><th>{tr("Debit")}</th><th>{tr("Credit")}</th><th>{tr("Date")}</th></> : <><th>{tr("Transaction")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Gateway reference")}</th><th>{tr("Date")}</th><th>{tr("Status")}</th><th aria-label={tr("Actions")}/></>}</tr></thead><tbody>{visible.map((row) => <tr key={row._id || `${row.serviceType}-${row.id}`}>{view === 'outstanding' ? <><td><b>{row.reference}</b></td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td>{tr(serviceLabels[row.serviceType] || row.serviceType)} · {row.description}</td><td>{money((row.amountPaise || 0) / 100, language, currency)}</td><td><span className="payment-badge pending">{tr(labels[row.status] || row.status)}</span></td><td><button type="button" className="text-link" onClick={() => { setCollectTarget(row); setCollectForm({ amount: ((row.amountPaise || 0) / 100).toFixed(2), paymentMethod: 'cash', referenceNumber: `OFF-${Date.now().toString().slice(-6)}` }) }}>{tr('Collect payment')}</button></td></> : view === 'expenses' ? <><td><b>{row.category}</b></td><td>{row.description}</td><td>{row.referenceNumber}</td><td>{money((row.amountPaise || 0) / 100, language, currency)}</td><td><span className={`payment-badge ${row.status === 'approved' ? 'captured' : 'pending'}`}>{tr(row.status)}</span></td><td>{row.status === 'requested' && canManage && <button type="button" className="text-link" onClick={() => approveExpense(row)}>{tr('Approve')}</button>}</td></> : view === 'invoices' ? <><td>{row.invoiceNumber}</td><td>{row.patientSnapshot?.name || row.patient?.fullName}<small>{row.patientSnapshot?.patientId || row.patient?.patientId}</small></td><td>{row.serviceDescription}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{formatDateTime(row.paidAt, language, timeZone, { dateStyle: 'medium' })}</td><td><button className="text-link" onClick={()=>downloadInvoice(row._id,row.invoiceNumber)}><Download size={14}/> {tr("PDF")}</button></td></> : view === 'refunds' ? <><td>{row.refundId}</td><td>{row.payment?.paymentId}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.reason}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{row.status==='requested'&&<><button className="text-link" onClick={()=>decideRefund(row,'approve')}>{tr("Approve")}</button> <button className="text-link" onClick={()=>decideRefund(row,'reject')}>{tr("Reject")}</button></>}</td></> : view === 'ledger' ? <><td>{row.entryId}</td><td>{tr(row.entryType)}</td><td>{String(row.referenceId)}</td><td>{money(row.debitPaise/100, language, currency)}</td><td>{money(row.creditPaise/100, language, currency)}</td><td>{formatDateTime(row.createdAt, language, timeZone)}</td></> : <><td><b>{row.paymentId}</b></td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td>{tr(serviceLabels[row.serviceType] || row.serviceType || '')}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.gatewayPaymentId || row.gatewayOrderId || '—'}</td><td>{formatDateTime(row.createdAt, language, timeZone, { dateStyle: 'medium' })}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{['captured','partially_refunded'].includes(row.status)&&<button className="text-link" onClick={()=>requestRefund(row)}>{tr("Request refund")}</button>}</td></>}</tr>)}</tbody></table></div>}
+    {['outstanding','transactions','invoices','refunds','expenses','ledger'].includes(view) && <section className="panel accounts-transactions"><div className="panel-header"><div><h3>{tr(headings[view])}</h3><p>{tr("Financial history is retained for audit.")}</p></div><div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>{view === 'outstanding' && (<select aria-label={tr('Filter by billing category')} value={billingCategoryFilter} onChange={(e) => setBillingCategoryFilter(e.target.value)} style={{ minHeight: 38, borderRadius: 10, border: '1px solid var(--border-color, #d0d7de)', padding: '0 10px', background: 'var(--surface-primary, #fff)' }}><option value="">{tr('All billing categories')}</option>{BILLING_CATEGORY_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{tr(opt.label)}</option>)}</select>)}<label className="accounts-search"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr('Search {view}', { view: tr(headings[view]).toLowerCase() })}/></label>{view === 'outstanding' && (<button type="button" className="primary-btn" onClick={() => { setCreateBillOpen(true); if (!patientOptions.length) searchPatientsForBill('') }} data-testid="create-bill-btn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Plus size={16} /> {tr('Create Bill')}</button>)}</div></div>
+      {loading ? <div className="chart-empty" role="status">{tr('Loading records…')}</div> : !visible.length ? <div className="chart-empty">{tr('No {view} records yet.', { view: tr(headings[view]).toLowerCase() })}</div> : <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr>{view === 'outstanding' ? <><th>{tr('Bill #')}</th><th>{tr('Patient')}</th><th>{tr('Bill / Due Date')}</th><th>{tr('Visit Type')}</th><th>{tr('Billing Category')}</th><th>{tr('Total Bill')}</th><th>{tr('Paid')}</th><th>{tr('Balance Due')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></> : view === 'expenses' ? <><th>{tr('Category')}</th><th>{tr('Description')}</th><th>{tr('Reference')}</th><th>{tr('Amount')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></> : view === 'invoices' ? <><th>{tr("Invoice")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Paid date")}</th><th aria-label={tr("Actions")}/></> : view === 'refunds' ? <><th>{tr("Refund")}</th><th>{tr("Payment")}</th><th>{tr("Amount")}</th><th>{tr("Reason")}</th><th>{tr("Status")}</th><th>{tr("Actions")}</th></> : view === 'ledger' ? <><th>{tr("Entry")}</th><th>{tr("Type")}</th><th>{tr("Reference")}</th><th>{tr("Debit")}</th><th>{tr("Credit")}</th><th>{tr("Date")}</th></> : <><th>{tr("Transaction")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Gateway reference")}</th><th>{tr("Date")}</th><th>{tr("Status")}</th><th aria-label={tr("Actions")}/></>}</tr></thead><tbody>{visible.map((row) => <tr key={row._id || `${row.serviceType}-${row.id}`}>{view === 'outstanding' ? <><td><b>{row.billNumber || row.reference}</b>{row.description ? <small>{row.description}</small> : null}</td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td><span>{row.billDate ? formatDateTime(row.billDate, language, timeZone, { dateStyle: 'medium' }) : '—'}</span>{row.dueDate ? <small>{tr('Due')}: {formatDateTime(row.dueDate, language, timeZone, { dateStyle: 'medium' })}</small> : null}</td><td>{tr(row.visitType || serviceLabels[row.serviceType] || row.serviceType)}</td><td>{tr(BILLING_CATEGORY_OPTIONS.find((c) => c.value === row.billingCategory)?.label || row.billingCategory || 'Self-Pay / Cash')}</td><td>{money(((row.totalPaise ?? row.amountPaise) || 0) / 100, language, currency)}</td><td>{money((row.paidPaise || 0) / 100, language, currency)}</td><td><b>{money(((row.balancePaise ?? row.amountPaise) || 0) / 100, language, currency)}</b></td><td><span className="payment-badge pending">{tr(labels[row.status] || row.status)}</span></td><td><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{row.billId && <button type="button" className="text-link" onClick={() => openBillView(row.billId)}><Eye size={14} /> {tr('View')}</button>}{row.billId && <button type="button" className="text-link" onClick={() => downloadBillPdf(row.billId, row.billNumber || row.reference)}><Download size={14} /> {tr('PDF')}</button>}<button type="button" className="text-link" onClick={() => { setCollectTarget(row); setCollectForm({ amount: (((row.balancePaise ?? row.amountPaise) || 0) / 100).toFixed(2), paymentMethod: 'cash', referenceNumber: `OFF-${Date.now().toString().slice(-6)}` }) }}>{tr('Collect payment')}</button></div></td></> : view === 'expenses' ? <><td><b>{row.category}</b></td><td>{row.description}</td><td>{row.referenceNumber}</td><td>{money((row.amountPaise || 0) / 100, language, currency)}</td><td><span className={`payment-badge ${row.status === 'approved' ? 'captured' : 'pending'}`}>{tr(row.status)}</span></td><td>{row.status === 'requested' && canManage && <button type="button" className="text-link" onClick={() => approveExpense(row)}>{tr('Approve')}</button>}</td></> : view === 'invoices' ? <><td>{row.invoiceNumber}</td><td>{row.patientSnapshot?.name || row.patient?.fullName}<small>{row.patientSnapshot?.patientId || row.patient?.patientId}</small></td><td>{row.serviceDescription}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{formatDateTime(row.paidAt, language, timeZone, { dateStyle: 'medium' })}</td><td><button className="text-link" onClick={()=>downloadInvoice(row._id,row.invoiceNumber)}><Download size={14}/> {tr("PDF")}</button></td></> : view === 'refunds' ? <><td>{row.refundId}</td><td>{row.payment?.paymentId}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.reason}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{row.status==='requested'&&<><button className="text-link" onClick={()=>decideRefund(row,'approve')}>{tr("Approve")}</button> <button className="text-link" onClick={()=>decideRefund(row,'reject')}>{tr("Reject")}</button></>}</td></> : view === 'ledger' ? <><td>{row.entryId}</td><td>{tr(row.entryType)}</td><td>{String(row.referenceId)}</td><td>{money(row.debitPaise/100, language, currency)}</td><td>{money(row.creditPaise/100, language, currency)}</td><td>{formatDateTime(row.createdAt, language, timeZone)}</td></> : <><td><b>{row.paymentId}</b></td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td>{tr(serviceLabels[row.serviceType] || row.serviceType || '')}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.gatewayPaymentId || row.gatewayOrderId || '—'}</td><td>{formatDateTime(row.createdAt, language, timeZone, { dateStyle: 'medium' })}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{['captured','partially_refunded'].includes(row.status)&&<button className="text-link" onClick={()=>requestRefund(row)}>{tr("Request refund")}</button>}</td></>}</tr>)}</tbody></table></div>}
     </section>}
     {collectTarget && (
       <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Collect payment')}>
@@ -372,6 +501,289 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
             <button type="submit" className="primary-btn" disabled={refundSaving}>{refundSaving ? tr('Saving...') : tr('Submit refund request')}</button>
           </div>
         </form>
+      </div>
+    )}
+    {createBillOpen && (
+      <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Create Patient Bill')}>
+        <form className="modal-card" onSubmit={submitCreateBill} style={{ maxWidth: 760, width: '95vw', maxHeight: '90vh', overflowY: 'auto' }}>
+          <h3>{tr('Create Patient Bill')}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 10 }}>
+            <label>
+              {tr('Search Patient (name, ID, mobile)')}
+              <input
+                value={patientSearchQ}
+                onChange={(e) => searchPatientsForBill(e.target.value)}
+                placeholder={tr('Type patient name, ID or mobile...')}
+              />
+            </label>
+            <label>
+              {tr('Select Patient')} *
+              <select
+                required
+                value={billForm.patientId}
+                onChange={(e) => selectBillPatient(e.target.value)}
+                data-testid="bill-patient-select"
+              >
+                <option value="">{tr('Select patient')}</option>
+                {patientOptions.map((p) => (
+                  <option key={p._id} value={p._id}>
+                    {p.fullName} ({p.patientId}) {p.mobile ? `· ${p.mobile}` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {tr('Linked Encounter')}
+              <select
+                value={billForm.encounterKey}
+                onChange={(e) => {
+                  const key = e.target.value
+                  const enc = encounterOptions.find((x) => `${x.encounterType}:${x.encounterId}` === key)
+                  setBillForm((prev) => ({
+                    ...prev,
+                    encounterKey: key,
+                    encounterType: enc?.encounterType || 'other',
+                    encounterId: enc?.encounterId || '',
+                    encounterRef: enc?.encounterRef || '',
+                    visitType: enc?.visitType || prev.visitType,
+                  }))
+                }}
+              >
+                <option value="">{tr('Standalone / General Bill')}</option>
+                {encounterOptions.map((enc) => (
+                  <option
+                    key={`${enc.encounterType}:${enc.encounterId}`}
+                    value={`${enc.encounterType}:${enc.encounterId}`}
+                    disabled={enc.alreadyBilled}
+                  >
+                    {enc.label}{enc.alreadyBilled ? ` (${tr('Already billed')})` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {tr('Visit Type')}
+              <select value={billForm.visitType} onChange={(e) => setBillForm({ ...billForm, visitType: e.target.value })}>
+                <option value="opd">{tr('OPD')}</option>
+                <option value="ipd">{tr('IPD')}</option>
+                <option value="emergency">{tr('Emergency')}</option>
+                <option value="daycare">{tr('Daycare')}</option>
+                <option value="diagnostics">{tr('Diagnostics')}</option>
+                <option value="other">{tr('Other')}</option>
+              </select>
+            </label>
+            <label>
+              {tr('Bill Date')} *
+              <input type="date" required value={billForm.billDate} onChange={(e) => setBillForm({ ...billForm, billDate: e.target.value })} />
+            </label>
+            <label>
+              {tr('Due Date')}
+              <input type="date" value={billForm.dueDate} onChange={(e) => setBillForm({ ...billForm, dueDate: e.target.value })} />
+            </label>
+            <label>
+              {tr('Patient Arrival Source')}
+              <select value={billForm.arrivalSource} onChange={(e) => setBillForm({ ...billForm, arrivalSource: e.target.value })}>
+                {ARRIVAL_SOURCE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{tr(opt.label)}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {tr('Billing Category')}
+              <select value={billForm.billingCategory} onChange={(e) => setBillForm({ ...billForm, billingCategory: e.target.value })}>
+                {BILLING_CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{tr(opt.label)}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {['doctor_referral', 'hospital_referral', 'other'].includes(billForm.arrivalSource) && (
+            <label style={{ marginTop: 10 }}>
+              {tr('Referral / Arrival Details')}
+              <input
+                value={billForm.arrivalSourceDetails}
+                onChange={(e) => setBillForm({ ...billForm, arrivalSourceDetails: e.target.value })}
+                placeholder={tr('Referring doctor, hospital or notes')}
+              />
+            </label>
+          )}
+          {['health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored'].includes(billForm.billingCategory) && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginTop: 10, padding: 12, borderRadius: 10, background: 'var(--surface-secondary, #f8fafc)' }}>
+              <label>
+                {tr('Insurer / TPA / Sponsor')}
+                <input value={billForm.providerName} onChange={(e) => setBillForm({ ...billForm, providerName: e.target.value })} placeholder={tr('Provider name')} />
+              </label>
+              <label>
+                {tr('Policy / Scheme Number')}
+                <input value={billForm.policyNumber} onChange={(e) => setBillForm({ ...billForm, policyNumber: e.target.value })} placeholder={tr('Policy / Card #')} />
+              </label>
+              <label>
+                {tr('Authorization Ref')}
+                <input value={billForm.authorizationRef} onChange={(e) => setBillForm({ ...billForm, authorizationRef: e.target.value })} placeholder={tr('Pre-auth ref')} />
+              </label>
+              <label>
+                {tr('Claim Status')}
+                <select value={billForm.claimStatus} onChange={(e) => setBillForm({ ...billForm, claimStatus: e.target.value })}>
+                  <option value="not_submitted">{tr('Not submitted')}</option>
+                  <option value="pre_auth_pending">{tr('Pre-auth pending')}</option>
+                  <option value="pre_auth_approved">{tr('Pre-auth approved')}</option>
+                  <option value="submitted">{tr('Submitted')}</option>
+                  <option value="approved">{tr('Approved')}</option>
+                  <option value="partially_approved">{tr('Partially approved')}</option>
+                  <option value="rejected">{tr('Rejected')}</option>
+                </select>
+              </label>
+              <label>
+                {`${tr('Approved Coverage')} (${currency})`}
+                <input type="number" min="0" step="0.01" value={billForm.approvedCoverageRupees} onChange={(e) => setBillForm({ ...billForm, approvedCoverageRupees: e.target.value })} placeholder="0.00" />
+              </label>
+            </div>
+          )}
+          <div style={{ marginTop: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <strong>{tr('Service / Treatment Line Items')}</strong>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setBillForm((prev) => ({ ...prev, lineItems: [...prev.lineItems, { description: '', quantity: 1, unitRateRupees: '' }] }))}
+              >
+                + {tr('Add item')}
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {billForm.lineItems.map((item, idx) => {
+                const lineAmt = (Number(item.quantity || 0) * Number(item.unitRateRupees || 0)) || 0
+                return (
+                  <div key={idx} style={{ display: 'grid', gridTemplateColumns: '2fr 80px 120px 110px auto', gap: 8, alignItems: 'center' }}>
+                    <input
+                      required
+                      placeholder={tr('Service or treatment description')}
+                      value={item.description}
+                      onChange={(e) => {
+                        const next = [...billForm.lineItems]
+                        next[idx] = { ...next[idx], description: e.target.value }
+                        setBillForm({ ...billForm, lineItems: next })
+                      }}
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      required
+                      placeholder={tr('Qty')}
+                      value={item.quantity}
+                      onChange={(e) => {
+                        const next = [...billForm.lineItems]
+                        next[idx] = { ...next[idx], quantity: e.target.value }
+                        setBillForm({ ...billForm, lineItems: next })
+                      }}
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      placeholder={tr('Unit rate')}
+                      value={item.unitRateRupees}
+                      onChange={(e) => {
+                        const next = [...billForm.lineItems]
+                        next[idx] = { ...next[idx], unitRateRupees: e.target.value }
+                        setBillForm({ ...billForm, lineItems: next })
+                      }}
+                    />
+                    <span style={{ textAlign: 'right', fontWeight: 600 }}>{money(lineAmt, language, currency)}</span>
+                    {billForm.lineItems.length > 1 && (
+                      <button
+                        type="button"
+                        className="text-link"
+                        onClick={() => setBillForm((prev) => ({ ...prev, lineItems: prev.lineItems.filter((_, i) => i !== idx) }))}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+          {(() => {
+            const sub = billForm.lineItems.reduce((s, li) => s + ((Number(li.quantity || 0) * Number(li.unitRateRupees || 0)) || 0), 0)
+            const disc = canManage ? Math.min(sub, Math.max(0, Number(billForm.discountRupees || 0))) : 0
+            const taxable = Math.max(0, sub - disc)
+            const tax = taxable * (Math.max(0, Number(billForm.taxRatePercent || 0)) / 100)
+            const total = taxable + tax
+            return (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginTop: 12 }}>
+                {canManage && (
+                  <label>
+                    {`${tr('Discount')} (${currency})`}
+                    <input type="number" min="0" step="0.01" value={billForm.discountRupees} onChange={(e) => setBillForm({ ...billForm, discountRupees: e.target.value })} placeholder="0.00" />
+                  </label>
+                )}
+                <label>
+                  {tr('Tax (%)')}
+                  <input type="number" min="0" max="50" step="0.01" value={billForm.taxRatePercent} onChange={(e) => setBillForm({ ...billForm, taxRatePercent: e.target.value })} />
+                </label>
+                <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, padding: '10px 12px', borderRadius: 10, background: 'var(--surface-secondary, #f8fafc)', fontWeight: 600 }}>
+                  <span>{tr('Subtotal')}: {money(sub, language, currency)}</span>
+                  <span>{tr('Discount')}: {money(disc, language, currency)}</span>
+                  <span>{tr('Tax')}: {money(tax, language, currency)}</span>
+                  <span>{tr('Total Payable')}: {money(total, language, currency)}</span>
+                </div>
+              </div>
+            )
+          })()}
+          <label style={{ marginTop: 10 }}>
+            {tr('Billing Notes')}
+            <textarea rows={2} value={billForm.notes} onChange={(e) => setBillForm({ ...billForm, notes: e.target.value })} placeholder={tr('Optional billing remarks')} />
+          </label>
+          <div className="modal-actions">
+            <button type="button" className="btn-secondary" onClick={() => setCreateBillOpen(false)}>{tr('Cancel')}</button>
+            <button type="submit" className="primary-btn" disabled={billSaving}>{billSaving ? tr('Creating...') : tr('Create Bill')}</button>
+          </div>
+        </form>
+      </div>
+    )}
+    {billViewTarget && (
+      <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Bill Details')}>
+        <div className="modal-card" style={{ maxWidth: 680, width: '94vw', maxHeight: '90vh', overflowY: 'auto' }}>
+          <h3>{billViewTarget.billNumber} — {billViewTarget.patient?.fullName || '—'}</h3>
+          <p className="muted" style={{ marginBottom: 10 }}>
+            {billViewTarget.patient?.patientId || ''} · {tr(BILLING_CATEGORY_OPTIONS.find((c) => c.value === billViewTarget.billingCategory)?.label || billViewTarget.billingCategory || 'Self-Pay / Cash')} · {tr(ARRIVAL_SOURCE_OPTIONS.find((a) => a.value === billViewTarget.arrivalSource)?.label || billViewTarget.arrivalSource || 'Self / Walk-in')}
+          </p>
+          <table className="accounts-table" style={{ marginBottom: 12 }}>
+            <thead>
+              <tr>
+                <th>{tr('Service')}</th>
+                <th>{tr('Qty')}</th>
+                <th>{tr('Rate')}</th>
+                <th>{tr('Amount')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(billViewTarget.lineItems || []).map((li, i) => (
+                <tr key={i}>
+                  <td>{li.description}</td>
+                  <td>{li.quantity}</td>
+                  <td>{money((li.unitRatePaise || 0) / 100, language, currency)}</td>
+                  <td>{money((li.amountPaise || 0) / 100, language, currency)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: 10, borderRadius: 8, background: 'var(--surface-secondary, #f8fafc)' }}>
+            <span>{tr('Total Bill')}: <b>{money((billViewTarget.totalPaise || 0) / 100, language, currency)}</b></span>
+            <span>{tr('Paid')}: <b>{money((billViewTarget.amountPaidPaise || 0) / 100, language, currency)}</b></span>
+            <span>{tr('Balance Due')}: <b>{money((billViewTarget.balancePaise || 0) / 100, language, currency)}</b></span>
+            {billViewTarget.insurerReceivablePaise > 0 && (
+              <span>{tr('Insurer Responsibility')}: <b>{money((billViewTarget.insurerReceivablePaise || 0) / 100, language, currency)}</b></span>
+            )}
+          </div>
+          <div className="modal-actions" style={{ marginTop: 14 }}>
+            <button type="button" className="btn-secondary" onClick={() => setBillViewTarget(null)}>{tr('Close')}</button>
+            <button type="button" className="btn-secondary" onClick={() => downloadBillPdf(billViewTarget._id, billViewTarget.billNumber)}><Download size={14} /> {tr('PDF')}</button>
+          </div>
+        </div>
       </div>
     )}
     <footer className="page-footer"><span>{tr("Amounts are shown in Indian rupees.")}</span><span><CreditCard size={14}/> {tr("Captured payments only count as collections")}</span></footer>

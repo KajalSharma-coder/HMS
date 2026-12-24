@@ -42,6 +42,17 @@ const schema = new mongoose.Schema({
   doctorApprovedAt: { type: Date, default: null }, doctorApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   admissionNotes: { type: String, trim: true, maxlength: 2000, default: '' }, dischargeDate: { type: Date, default: null },
+  arrivalSource: { type: String, enum: ['', 'self_walk_in', 'doctor_referral', 'hospital_referral', 'ambulance', 'other'], default: '' },
+  arrivalSourceDetails: { type: String, trim: true, maxlength: 300, default: '' },
+  billingCategory: { type: String, enum: ['self_pay', 'health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored', 'other'], default: 'self_pay' },
+  billingInsurance: {
+    providerName: { type: String, trim: true, maxlength: 140, default: '' },
+    policyNumber: { type: String, trim: true, maxlength: 80, default: '' },
+    membershipId: { type: String, trim: true, maxlength: 80, default: '' },
+    authorizationRef: { type: String, trim: true, maxlength: 80, default: '' },
+    claimStatus: { type: String, enum: ['not_submitted', 'pre_auth_pending', 'approved', 'partially_approved', 'rejected', 'settled'], default: 'not_submitted' },
+    approvedCoveragePaise: { type: Number, min: 0, default: 0 },
+  },
 }, { timestamps: true })
 schema.index({ hospital: 1, patient: 1, createdAt: -1 })
 schema.index({ hospital: 1, status: 1, createdAt: -1 })
