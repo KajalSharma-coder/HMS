@@ -117,47 +117,71 @@ async function main() {
       return
     }
 
+    let mutated = false
     const session = await mongoose.startSession()
     try {
       await session.withTransaction(async () => {
         const locked1 = await SaasServiceAgreement.findById(amc1._id).session(session)
         const locked2 = await SaasServiceAgreement.findById(amc2._id).session(session)
+        const eventsToCreate = []
 
         const total1 = Number(locked1.totalAmountPaise || locked1.amountPaise || 2832000)
-        locked1.amountPaidPaise = 0
-        locked1.balancePaise = total1
-        locked1.paymentStatus = 'pending'
-        locked1.status = 'active'
-        if (!locked1.periodKey && locked1.startDate && locked1.endDate) {
-          locked1.periodKey = `${locked1.serviceType}:${new Date(locked1.startDate).toISOString().slice(0, 10)}:${new Date(locked1.endDate).toISOString().slice(0, 10)}:${locked1.amountPaise}`
-        }
-        await locked1.save({ session })
-
-        const total2 = Number(locked2.totalAmountPaise || locked2.amountPaise || 2832000)
-        locked2.amountPaidPaise = 0
-        locked2.balancePaise = total2
-        locked2.paymentStatus = 'pending'
-        locked2.status = 'cancelled'
-        locked2.cancelledAt = new Date()
-        locked2.cancellationReason = 'Cancelled duplicate unpaid AMC submission (Phase 43D.9 financial reconciliation)'
-        await locked2.save({ session })
-
-        await SaasLifecycleEvent.create([
-          {
+        const expectedPeriodKey1 = locked1.startDate && locked1.endDate
+          ? `${locked1.serviceType}:${new Date(locked1.startDate).toISOString().slice(0, 10)}:${new Date(locked1.endDate).toISOString().slice(0, 10)}:${locked1.amountPaise}`
+          : locked1.periodKey
+        const needsReconcile1 = (
+          Number(locked1.amountPaidPaise || 0) !== 0
+          || Number(locked1.balancePaise ?? -1) !== total1
+          || locked1.paymentStatus !== 'pending'
+          || locked1.status !== 'active'
+          || locked1.periodKey !== expectedPeriodKey1
+        )
+        if (needsReconcile1) {
+          locked1.amountPaidPaise = 0
+          locked1.balancePaise = total1
+          locked1.paymentStatus = 'pending'
+          locked1.status = 'active'
+          if (expectedPeriodKey1) locked1.periodKey = expectedPeriodKey1
+          await locked1.save({ session })
+          eventsToCreate.push({
             hospital: hospital._id,
             eventType: 'saas.service_agreement.reconciled',
             actorRole: 'super_admin',
             source: 'reconcileAmc43d9',
             summary: `Reconciled ${locked1.serviceAgreementNumber} to unpaid pending balance (${total1} paise) after verifying zero payments/credits.`,
-          },
-          {
+          })
+          mutated = true
+        }
+
+        const total2 = Number(locked2.totalAmountPaise || locked2.amountPaise || 2832000)
+        const cancelReason = 'Cancelled duplicate unpaid AMC submission (Phase 43D.9 financial reconciliation)'
+        const needsCancel2 = (
+          locked2.status !== 'cancelled'
+          || Number(locked2.amountPaidPaise || 0) !== 0
+          || Number(locked2.balancePaise ?? -1) !== total2
+          || locked2.paymentStatus !== 'pending'
+        )
+        if (needsCancel2) {
+          locked2.amountPaidPaise = 0
+          locked2.balancePaise = total2
+          locked2.paymentStatus = 'pending'
+          locked2.status = 'cancelled'
+          locked2.cancelledAt = locked2.cancelledAt || new Date()
+          locked2.cancellationReason = locked2.cancellationReason || cancelReason
+          await locked2.save({ session })
+          eventsToCreate.push({
             hospital: hospital._id,
             eventType: 'saas.service_agreement.cancelled',
             actorRole: 'super_admin',
             source: 'reconcileAmc43d9',
             summary: `Cancelled duplicate ${locked2.serviceAgreementNumber}: ${locked2.cancellationReason}`,
-          },
-        ], { session })
+          })
+          mutated = true
+        }
+
+        if (eventsToCreate.length > 0) {
+          await SaasLifecycleEvent.create(eventsToCreate, { session, ordered: true })
+        }
       })
     } finally {
       await session.endSession()
@@ -176,6 +200,7 @@ async function main() {
           paymentStatus: final1.paymentStatus,
           amountPaidPaise: final1.amountPaidPaise,
           balancePaise: final1.balancePaise,
+          periodKey: final1.periodKey,
         },
         amc2: {
           serviceAgreementNumber: final2.serviceAgreementNumber,
@@ -186,7 +211,7 @@ async function main() {
           cancellationReason: final2.cancellationReason,
         },
       },
-      mutated: true,
+      mutated,
     }, null, 2))
   } finally {
     await mongoose.disconnect()
