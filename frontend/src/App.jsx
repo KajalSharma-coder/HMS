@@ -154,6 +154,7 @@ const HOSPITAL_NAV = [
     tabs: [
       { id: 'Accounts Dashboard', label: 'Accounts Dashboard', permission: 'accounts:view', moduleKey: 'accounts' },
       { id: 'Outstanding Bills', label: 'Outstanding Bills', permission: 'accounts:view', moduleKey: 'accounts' },
+      { id: 'Patient Bills', label: 'Patient Bills', permission: 'accounts:view', moduleKey: 'accounts' },
       { id: 'Transactions', label: 'Transactions', permission: 'accounts:view', moduleKey: 'accounts' },
       { id: 'Invoices', label: 'Invoices', permission: 'accounts:view', moduleKey: 'accounts' },
       { id: 'Refund Management', label: 'Refund Management', permission: 'accounts:view', moduleKey: 'accounts' },
@@ -649,7 +650,7 @@ function Dashboard() {
     if (['Pharmacy', 'Prescriptions', 'Medicine Directory', 'Medicine Availability', 'Dispensing', 'Pharmacy Bills', 'Returns', 'Pharmacy Stock Requests', 'Suppliers', 'Purchase Orders', 'Goods Receipt', 'Warehouses', 'Inventory', 'General Inventory', 'Inventory Stock Requests', 'Stock Movements', 'Expiry Alerts', 'Stock Transfers', 'Financial Reports', 'Hospital Analytics', 'Audit Logs'].includes(view)) {
       return <OperationsPage key={`ops-${view}-${navIntent?.receiptNumber || navIntent?.orderNumber || 'all'}`} view={view} navIntent={navIntent} />
     }
-    if (['Accounts Dashboard', 'Outstanding Bills', 'Transactions', 'Invoices', 'Refund Management', 'Expenses', 'Accounting Ledger', 'Reconciliation', 'Account Reports'].includes(view)) {
+    if (['Accounts Dashboard', 'Outstanding Bills', 'Patient Bills', 'Transactions', 'Invoices', 'Refund Management', 'Expenses', 'Accounting Ledger', 'Reconciliation', 'Account Reports'].includes(view)) {
       return (
         <AccountsPage
           key={`acct-${view}-${navIntent?.paymentId || 'all'}`}
@@ -658,6 +659,7 @@ function Dashboard() {
           view={{
             'Accounts Dashboard': 'dashboard',
             'Outstanding Bills': 'outstanding',
+            'Patient Bills': 'bills',
             Transactions: 'transactions',
             Invoices: 'invoices',
             'Refund Management': 'refunds',

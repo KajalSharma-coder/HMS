@@ -519,5 +519,52 @@ describe('Phase 52 Patient Bill Creation, Arrival Source & Billing Category', { 
     assert.equal(afterInsRefund.insurerBalancePaise, 10000)
     assert.equal(afterInsRefund.balancePaise, 10000)
     assert.equal(afterInsRefund.paymentStatus, 'partially_paid')
+
+    // Phase 52C: Pay remaining ₹100 insurer balance -> fully paid bill remains accessible in /bills, /transactions, /invoices, and consolidated PDF
+    const finalIns = await call('/accounts/offline-payments', {
+      as: accountantUser,
+      method: 'POST',
+      body: {
+        patientId: patient._id,
+        serviceType: 'patient_bill',
+        serviceReference: splitBill.billNumber,
+        amountPaise: 10000,
+        paymentMethod: 'bank_transfer',
+        payerCategory: 'insurance_tpa',
+        payerName: 'HDFC Ergo',
+        referenceNumber: `INS-NEFT-FINAL-${prefix}`,
+        evidenceNote: 'Final TPA Settlement',
+      },
+    })
+    assert.equal(finalIns.response.status, 201)
+
+    const billsHist = await call(`/accounts/bills?paymentStatus=paid&search=${encodeURIComponent(splitBill.billNumber)}`)
+    assert.equal(billsHist.response.status, 200)
+    assert.equal(billsHist.data.data.bills.length, 1)
+    assert.equal(billsHist.data.data.bills[0].paymentStatus, 'paid')
+    assert.equal(billsHist.data.data.bills[0].balancePaise, 0)
+
+    const txRes = await call(`/accounts/transactions?payerCategory=insurance_tpa&search=${encodeURIComponent(splitBill.billNumber)}`)
+    assert.equal(txRes.response.status, 200)
+    const capturedTxs = txRes.data.data.transactions.filter((t) => ['captured', 'partially_refunded', 'refunded'].includes(t.status))
+    assert.ok(capturedTxs.length >= 2)
+    assert.ok(capturedTxs.every((t) => t.billNumber === splitBill.billNumber && t.invoiceNumber))
+
+    const invRes = await call(`/accounts/invoices?payerCategory=patient_attendant&search=${encodeURIComponent(splitBill.billNumber)}`)
+    assert.equal(invRes.response.status, 200)
+    assert.equal(invRes.data.data.invoices.length, 1)
+    assert.equal(invRes.data.data.invoices[0].billNumber, splitBill.billNumber)
+    assert.equal(invRes.data.data.invoices[0].payerCategory, 'patient_attendant')
+
+    const pdfRes = await fetch(`${base}/accounts/bills/${splitBill._id}.pdf`, {
+      headers: { Origin: 'http://localhost:5173', Cookie: `${cookie}=${token(adminUser._id)}` },
+    })
+    assert.equal(pdfRes.status, 200)
+    assert.ok((pdfRes.headers.get('content-type') || '').includes('application/pdf'))
+
+    // Tenant isolation on /accounts/bills
+    const otherBills = await call(`/accounts/bills?search=${encodeURIComponent(splitBill.billNumber)}`, { as: otherAdminUser })
+    assert.equal(otherBills.response.status, 200)
+    assert.equal(otherBills.data.data.bills.length, 0)
   })
 })
