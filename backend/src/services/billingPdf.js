@@ -222,7 +222,7 @@ function drawTableSection(doc, y, sectionTitle, columns, rows, baseFont) {
   const tableW = doc.page.width - 80
 
   const drawTableHeader = (cy) => {
-    if (cy + 42 > doc.page.height - 60) {
+    if (cy + 78 > doc.page.height - 60) {
       doc.addPage()
       cy = 40
     }
@@ -278,12 +278,15 @@ function finalizeFooterAndBuffer(doc, baseFont, footerLeft) {
     const range = doc.bufferedPageRange()
     for (let i = 0; i < range.count; i++) {
       doc.switchToPage(range.start + i)
-      const fy = doc.page.height - 32
+      const prevBottom = doc.page.margins.bottom
+      doc.page.margins.bottom = 0
+      const fy = doc.page.height - 30
       doc.save()
       doc.moveTo(40, fy - 6).lineTo(doc.page.width - 40, fy - 6).strokeColor('#cbd5e1').lineWidth(0.5).stroke()
       doc.font(baseFont).fillColor('#64748b').fontSize(7.5).text(footerLeft, 40, fy, { width: 340, lineBreak: false })
       doc.text(`Page ${i + 1} of ${range.count}`, doc.page.width - 160, fy, { width: 120, align: 'right', lineBreak: false })
       doc.restore()
+      doc.page.margins.bottom = prevBottom
     }
     doc.end()
   })
