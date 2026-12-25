@@ -3,7 +3,7 @@ const { Schema } = mongoose
 
 const ARRIVAL_SOURCES = ['', 'self_walk_in', 'doctor_referral', 'hospital_referral', 'ambulance', 'other']
 const BILLING_CATEGORIES = ['self_pay', 'health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored', 'other']
-const CLAIM_STATUSES = ['not_submitted', 'pre_auth_pending', 'approved', 'partially_approved', 'rejected', 'settled']
+const CLAIM_STATUSES = ['not_submitted', 'pre_auth_pending', 'pre_auth_approved', 'submitted', 'approved', 'partially_approved', 'rejected', 'settled']
 
 const lineItemSchema = new Schema({
   description: { type: String, required: true, trim: true, maxlength: 240 },
@@ -48,6 +48,10 @@ const patientBillSchema = new Schema({
   balancePaise: { type: Number, required: true, min: 0 },
   patientResponsibilityPaise: { type: Number, default: 0, min: 0 },
   insurerReceivablePaise: { type: Number, default: 0, min: 0 },
+  patientPaidPaise: { type: Number, default: 0, min: 0 },
+  insurerPaidPaise: { type: Number, default: 0, min: 0 },
+  patientBalancePaise: { type: Number, default: 0, min: 0 },
+  insurerBalancePaise: { type: Number, default: 0, min: 0 },
   paymentStatus: { type: String, enum: ['unpaid', 'partially_paid', 'paid', 'void'], default: 'unpaid', index: true },
   notes: { type: String, trim: true, maxlength: 1000, default: '' },
   createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },

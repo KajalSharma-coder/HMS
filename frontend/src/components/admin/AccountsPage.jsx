@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, CreditCard, Search, RefreshCw, WalletCards, Download, Plus, Eye } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, CreditCard, Search, RefreshCw, WalletCards, Download, Plus, Eye, X } from 'lucide-react'
 import api from '../../services/api'
 import './AccountsPage.css'
 import './date-filter-focus.css'
@@ -30,6 +30,45 @@ const ARRIVAL_SOURCE_OPTIONS = [
   { value: 'ambulance', label: 'Ambulance / Emergency' },
   { value: 'other', label: 'Other' },
 ]
+const PAYER_CATEGORY_OPTIONS = [
+  { value: 'patient_attendant', label: 'Patient / Attendant' },
+  { value: 'insurance_tpa', label: 'Insurance Company / TPA' },
+  { value: 'government_scheme', label: 'Government Health Scheme' },
+  { value: 'corporate_employer', label: 'Corporate / Employer' },
+  { value: 'charity_sponsor', label: 'Charity / Sponsor' },
+  { value: 'other_authorized', label: 'Other Authorized Payer' },
+]
+const INSURER_PAYER_SET = new Set(['insurance_tpa', 'government_scheme', 'corporate_employer', 'charity_sponsor'])
+function applicablePayersForRow(row) {
+  if (!row || row.serviceType !== 'patient_bill') {
+    return [{ value: 'patient_attendant', label: 'Patient / Attendant' }]
+  }
+  const opts = []
+  const patBal = Number(row.patientBalancePaise ?? row.patientResponsibilityPaise ?? row.balancePaise ?? row.amountPaise ?? 0)
+  const insBal = Number(row.insurerBalancePaise ?? row.insurerReceivablePaise ?? 0)
+  if (patBal > 0 || insBal <= 0) opts.push({ value: 'patient_attendant', label: 'Patient / Attendant' })
+  if (insBal > 0) {
+    const map = {
+      health_insurance: { value: 'insurance_tpa', label: 'Insurance Company / TPA' },
+      tpa_cashless: { value: 'insurance_tpa', label: 'Insurance Company / TPA' },
+      government_scheme: { value: 'government_scheme', label: 'Government Health Scheme' },
+      corporate_sponsored: { value: 'corporate_employer', label: 'Corporate / Employer' },
+      charity_sponsored: { value: 'charity_sponsor', label: 'Charity / Sponsor' },
+    }
+    opts.push(map[row.billingCategory] || { value: 'insurance_tpa', label: 'Insurance Company / TPA' })
+  }
+  if (row.billingCategory === 'other' || opts.length === 0) {
+    opts.push({ value: 'other_authorized', label: 'Other Authorized Payer' })
+  }
+  return opts
+}
+function payerRemainingPaiseForRow(row, payerCat) {
+  if (!row) return 0
+  if (row.serviceType !== 'patient_bill') return Number(row.balancePaise ?? row.amountPaise ?? 0)
+  if (payerCat === 'patient_attendant') return Math.max(0, Number(row.patientBalancePaise ?? row.balancePaise ?? 0))
+  if (INSURER_PAYER_SET.has(payerCat)) return Math.max(0, Number(row.insurerBalancePaise ?? row.insurerReceivablePaise ?? 0))
+  return Math.max(0, Number(row.balancePaise ?? row.amountPaise ?? 0))
+}
 const statusLabels = { created: 'Created', pending: 'Pending', authorized: 'Authorized', captured: 'Captured', failed: 'Failed', partially_refunded: 'Partially refunded', refunded: 'Refunded', requested: 'Requested', approved: 'Approved', processing: 'Processing', processed: 'Processed', rejected: 'Rejected' }
 const accountsError = (error, fallback) => {
   const message = String(error?.response?.data?.message || error?.message || fallback)
@@ -48,7 +87,7 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
   const [summary, setSummary] = useState(null); const [rows, setRows] = useState([]); const [reconciliation, setReconciliation] = useState(null); const [exceptions, setExceptions] = useState([])
   const [resolveTarget, setResolveTarget] = useState(null); const [resolveForm, setResolveForm] = useState({ resolution: 'refunded', note: '' })
   const [refundTarget, setRefundTarget] = useState(null); const [refundForm, setRefundForm] = useState({ amount: '', reason: '' }); const [refundSaving, setRefundSaving] = useState(false)
-  const [collectTarget, setCollectTarget] = useState(null); const [collectForm, setCollectForm] = useState({ amount: '', paymentMethod: 'cash', referenceNumber: '' }); const [collectSaving, setCollectSaving] = useState(false)
+  const [collectTarget, setCollectTarget] = useState(null); const [collectForm, setCollectForm] = useState({ payerCategory: 'patient_attendant', payerName: '', amount: '', paymentMethod: 'cash', referenceNumber: '', transactionDate: '', evidenceNote: '', idempotencyKey: '' }); const [collectSaving, setCollectSaving] = useState(false)
   const [expenseForm, setExpenseForm] = useState({ category: '', amount: '', paymentMethod: 'cash', referenceNumber: '', description: '' }); const [expenseSaving, setExpenseSaving] = useState(false)
   const [billingCategoryFilter, setBillingCategoryFilter] = useState('all')
   const [createBillOpen, setCreateBillOpen] = useState(false)
@@ -272,27 +311,63 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
     }
   }
   async function decideRefund(row, decision) { try { await api.post(`/accounts/refunds/${row._id}/${decision}`, {}); setError(''); toast.success(tr(decision === 'approve' ? 'Refund approved.' : 'Refund rejected.')); setRefresh((value) => value + 1) } catch (e) { setError(accountsError(e, 'Refund update failed')) } }
+  function openCollectModal(row) {
+    const opts = applicablePayersForRow(row)
+    const defaultPayer = opts[0]?.value || 'patient_attendant'
+    const remPaise = payerRemainingPaiseForRow(row, defaultPayer)
+    const isIns = INSURER_PAYER_SET.has(defaultPayer)
+    setCollectTarget(row)
+    setCollectForm({
+      payerCategory: defaultPayer,
+      payerName: isIns ? (row.insuranceDetails?.providerName || '') : (row.patient?.fullName || ''),
+      amount: (remPaise / 100).toFixed(2),
+      paymentMethod: isIns ? 'bank_transfer' : 'cash',
+      referenceNumber: isIns ? '' : `OFF-${Date.now().toString().slice(-6)}`,
+      transactionDate: new Date().toISOString().slice(0, 10),
+      evidenceNote: '',
+      idempotencyKey: `off-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    })
+  }
   async function submitOfflinePayment(e) {
     e.preventDefault()
     if (!collectTarget || collectSaving) return
     const amountNum = Number(collectForm.amount)
     if (!Number.isFinite(amountNum) || amountNum <= 0) { setError(tr('Enter a valid payment amount')); return }
+    const maxPaise = payerRemainingPaiseForRow(collectTarget, collectForm.payerCategory)
+    const amountPaise = Math.round(amountNum * 100)
+    if (amountPaise > maxPaise) {
+      setError(tr('Offline payment exceeds the outstanding balance'))
+      return
+    }
+    const isIns = INSURER_PAYER_SET.has(collectForm.payerCategory)
+    if ((collectForm.paymentMethod !== 'cash' || isIns) && String(collectForm.referenceNumber || '').trim().length < 3) {
+      setError(tr('Settlement / UTR reference required'))
+      return
+    }
+    if (isIns && String(collectForm.evidenceNote || '').trim().length < 3) {
+      setError(tr('Enter authorization or settlement evidence note'))
+      return
+    }
     setCollectSaving(true)
+    setError('')
     try {
       await api.post('/accounts/offline-payments', {
         patientId: collectTarget.patient?._id || collectTarget.patient?.id,
         serviceType: collectTarget.serviceType,
         serviceReference: collectTarget.id,
-        amountPaise: Math.round(amountNum * 100),
+        amountPaise,
         paymentMethod: collectForm.paymentMethod,
+        payerCategory: collectForm.payerCategory,
+        payerName: String(collectForm.payerName || '').trim(),
         referenceNumber: collectForm.referenceNumber.trim(),
         transactionDate: collectForm.transactionDate || undefined,
         evidenceNote: collectForm.evidenceNote?.trim() || undefined,
+        idempotencyKey: collectForm.idempotencyKey || undefined,
         hospitalId: hospitalId || undefined,
       })
       toast.success(tr('Payment collected'))
       setCollectTarget(null)
-      setCollectForm({ amount: '', paymentMethod: 'cash', referenceNumber: '', transactionDate: '', evidenceNote: '' })
+      setCollectForm({ payerCategory: 'patient_attendant', payerName: '', amount: '', paymentMethod: 'cash', referenceNumber: '', transactionDate: '', evidenceNote: '', idempotencyKey: '' })
       setRefresh((v) => v + 1)
     } catch (err) {
       setError(accountsError(err, 'Could not record payment'))
@@ -456,46 +531,147 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
       </section>
     )}
     {['outstanding','transactions','invoices','refunds','expenses','ledger'].includes(view) && <section className="panel accounts-transactions"><div className="panel-header"><div><h3>{tr(headings[view])}</h3><p>{tr("Financial history is retained for audit.")}</p></div><div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>{view === 'outstanding' && (<select aria-label={tr('Filter by billing category')} value={billingCategoryFilter} onChange={(e) => setBillingCategoryFilter(e.target.value)} style={{ minHeight: 38, borderRadius: 10, border: '1px solid var(--border-color, #d0d7de)', padding: '0 10px', background: 'var(--surface-primary, #fff)' }}><option value="">{tr('All billing categories')}</option>{BILLING_CATEGORY_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{tr(opt.label)}</option>)}</select>)}<label className="accounts-search"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr('Search {view}', { view: tr(headings[view]).toLowerCase() })}/></label>{view === 'outstanding' && (<button type="button" className="primary-btn" onClick={() => { setCreateBillOpen(true); if (!patientOptions.length) searchPatientsForBill('') }} data-testid="create-bill-btn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Plus size={16} /> {tr('Create Bill')}</button>)}</div></div>
-      {loading ? <div className="chart-empty" role="status">{tr('Loading records…')}</div> : !visible.length ? <div className="chart-empty">{tr('No {view} records yet.', { view: tr(headings[view]).toLowerCase() })}</div> : <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr>{view === 'outstanding' ? <><th>{tr('Bill #')}</th><th>{tr('Patient')}</th><th>{tr('Bill / Due Date')}</th><th>{tr('Visit Type')}</th><th>{tr('Billing Category')}</th><th>{tr('Total Bill')}</th><th>{tr('Paid')}</th><th>{tr('Balance Due')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></> : view === 'expenses' ? <><th>{tr('Category')}</th><th>{tr('Description')}</th><th>{tr('Reference')}</th><th>{tr('Amount')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></> : view === 'invoices' ? <><th>{tr("Invoice")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Paid date")}</th><th aria-label={tr("Actions")}/></> : view === 'refunds' ? <><th>{tr("Refund")}</th><th>{tr("Payment")}</th><th>{tr("Amount")}</th><th>{tr("Reason")}</th><th>{tr("Status")}</th><th>{tr("Actions")}</th></> : view === 'ledger' ? <><th>{tr("Entry")}</th><th>{tr("Type")}</th><th>{tr("Reference")}</th><th>{tr("Debit")}</th><th>{tr("Credit")}</th><th>{tr("Date")}</th></> : <><th>{tr("Transaction")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Gateway reference")}</th><th>{tr("Date")}</th><th>{tr("Status")}</th><th aria-label={tr("Actions")}/></>}</tr></thead><tbody>{visible.map((row) => <tr key={row._id || `${row.serviceType}-${row.id}`}>{view === 'outstanding' ? <><td><b>{row.billNumber || row.reference}</b>{row.description ? <small>{row.description}</small> : null}</td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td><span>{row.billDate ? formatDateTime(row.billDate, language, timeZone, { dateStyle: 'medium' }) : '—'}</span>{row.dueDate ? <small>{tr('Due')}: {formatDateTime(row.dueDate, language, timeZone, { dateStyle: 'medium' })}</small> : null}</td><td>{tr(row.visitType || serviceLabels[row.serviceType] || row.serviceType)}</td><td>{tr(BILLING_CATEGORY_OPTIONS.find((c) => c.value === row.billingCategory)?.label || row.billingCategory || 'Self-Pay / Cash')}</td><td>{money(((row.totalPaise ?? row.amountPaise) || 0) / 100, language, currency)}</td><td>{money((row.paidPaise || 0) / 100, language, currency)}</td><td><b>{money(((row.balancePaise ?? row.amountPaise) || 0) / 100, language, currency)}</b></td><td><span className="payment-badge pending">{tr(labels[row.status] || row.status)}</span></td><td><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{row.billId && <button type="button" className="text-link" onClick={() => openBillView(row.billId)}><Eye size={14} /> {tr('View')}</button>}{row.billId && <button type="button" className="text-link" onClick={() => downloadBillPdf(row.billId, row.billNumber || row.reference)}><Download size={14} /> {tr('PDF')}</button>}<button type="button" className="text-link" onClick={() => { setCollectTarget(row); setCollectForm({ amount: (((row.balancePaise ?? row.amountPaise) || 0) / 100).toFixed(2), paymentMethod: 'cash', referenceNumber: `OFF-${Date.now().toString().slice(-6)}` }) }}>{tr('Collect payment')}</button></div></td></> : view === 'expenses' ? <><td><b>{row.category}</b></td><td>{row.description}</td><td>{row.referenceNumber}</td><td>{money((row.amountPaise || 0) / 100, language, currency)}</td><td><span className={`payment-badge ${row.status === 'approved' ? 'captured' : 'pending'}`}>{tr(row.status)}</span></td><td>{row.status === 'requested' && canManage && <button type="button" className="text-link" onClick={() => approveExpense(row)}>{tr('Approve')}</button>}</td></> : view === 'invoices' ? <><td>{row.invoiceNumber}</td><td>{row.patientSnapshot?.name || row.patient?.fullName}<small>{row.patientSnapshot?.patientId || row.patient?.patientId}</small></td><td>{row.serviceDescription}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{formatDateTime(row.paidAt, language, timeZone, { dateStyle: 'medium' })}</td><td><button className="text-link" onClick={()=>downloadInvoice(row._id,row.invoiceNumber)}><Download size={14}/> {tr("PDF")}</button></td></> : view === 'refunds' ? <><td>{row.refundId}</td><td>{row.payment?.paymentId}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.reason}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{row.status==='requested'&&<><button className="text-link" onClick={()=>decideRefund(row,'approve')}>{tr("Approve")}</button> <button className="text-link" onClick={()=>decideRefund(row,'reject')}>{tr("Reject")}</button></>}</td></> : view === 'ledger' ? <><td>{row.entryId}</td><td>{tr(row.entryType)}</td><td>{String(row.referenceId)}</td><td>{money(row.debitPaise/100, language, currency)}</td><td>{money(row.creditPaise/100, language, currency)}</td><td>{formatDateTime(row.createdAt, language, timeZone)}</td></> : <><td><b>{row.paymentId}</b></td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td>{tr(serviceLabels[row.serviceType] || row.serviceType || '')}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.gatewayPaymentId || row.gatewayOrderId || '—'}</td><td>{formatDateTime(row.createdAt, language, timeZone, { dateStyle: 'medium' })}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{['captured','partially_refunded'].includes(row.status)&&<button className="text-link" onClick={()=>requestRefund(row)}>{tr("Request refund")}</button>}</td></>}</tr>)}</tbody></table></div>}
+      {loading ? <div className="chart-empty" role="status">{tr('Loading records…')}</div> : !visible.length ? <div className="chart-empty">{tr('No {view} records yet.', { view: tr(headings[view]).toLowerCase() })}</div> : <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr>{view === 'outstanding' ? <><th>{tr('Bill #')}</th><th>{tr('Patient')}</th><th>{tr('Bill / Due Date')}</th><th>{tr('Visit Type')}</th><th>{tr('Billing Category')}</th><th>{tr('Total Bill')}</th><th>{tr('Paid')}</th><th>{tr('Balance Due')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></> : view === 'expenses' ? <><th>{tr('Category')}</th><th>{tr('Description')}</th><th>{tr('Reference')}</th><th>{tr('Amount')}</th><th>{tr('Status')}</th><th>{tr('Actions')}</th></> : view === 'invoices' ? <><th>{tr("Invoice")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Paid date")}</th><th aria-label={tr("Actions")}/></> : view === 'refunds' ? <><th>{tr("Refund")}</th><th>{tr("Payment")}</th><th>{tr("Amount")}</th><th>{tr("Reason")}</th><th>{tr("Status")}</th><th>{tr("Actions")}</th></> : view === 'ledger' ? <><th>{tr("Entry")}</th><th>{tr("Type")}</th><th>{tr("Reference")}</th><th>{tr("Debit")}</th><th>{tr("Credit")}</th><th>{tr("Date")}</th></> : <><th>{tr("Transaction")}</th><th>{tr("Patient")}</th><th>{tr("Service")}</th><th>{tr("Amount")}</th><th>{tr("Gateway reference")}</th><th>{tr("Date")}</th><th>{tr("Status")}</th><th aria-label={tr("Actions")}/></>}</tr></thead><tbody>{visible.map((row) => <tr key={row._id || `${row.serviceType}-${row.id}`}>{view === 'outstanding' ? <><td><b>{row.billNumber || row.reference}</b>{row.description ? <small>{row.description}</small> : null}</td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td><span>{row.billDate ? formatDateTime(row.billDate, language, timeZone, { dateStyle: 'medium' }) : '—'}</span>{row.dueDate ? <small>{tr('Due')}: {formatDateTime(row.dueDate, language, timeZone, { dateStyle: 'medium' })}</small> : null}</td><td>{tr(row.visitType || serviceLabels[row.serviceType] || row.serviceType)}</td><td>{tr(BILLING_CATEGORY_OPTIONS.find((c) => c.value === row.billingCategory)?.label || row.billingCategory || 'Self-Pay / Cash')}</td><td>{money(((row.totalPaise ?? row.amountPaise) || 0) / 100, language, currency)}</td><td>{money((row.paidPaise || 0) / 100, language, currency)}</td><td><b>{money(((row.balancePaise ?? row.amountPaise) || 0) / 100, language, currency)}</b>{row.insurerReceivablePaise > 0 ? <small>{tr('Patient')}: {money((row.patientBalancePaise ?? 0) / 100, language, currency)} · {tr('Insurer')}: {money((row.insurerBalancePaise ?? 0) / 100, language, currency)}</small> : null}</td><td><span className="payment-badge pending">{tr(labels[row.status] || row.status)}</span></td><td><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{row.billId && <button type="button" className="text-link" onClick={() => openBillView(row.billId)}><Eye size={14} /> {tr('View')}</button>}{row.billId && <button type="button" className="text-link" onClick={() => downloadBillPdf(row.billId, row.billNumber || row.reference)}><Download size={14} /> {tr('PDF')}</button>}<button type="button" className="text-link" onClick={() => openCollectModal(row)}>{tr('Collect payment')}</button></div></td></> : view === 'expenses' ? <><td><b>{row.category}</b></td><td>{row.description}</td><td>{row.referenceNumber}</td><td>{money((row.amountPaise || 0) / 100, language, currency)}</td><td><span className={`payment-badge ${row.status === 'approved' ? 'captured' : 'pending'}`}>{tr(row.status)}</span></td><td>{row.status === 'requested' && canManage && <button type="button" className="text-link" onClick={() => approveExpense(row)}>{tr('Approve')}</button>}</td></> : view === 'invoices' ? <><td>{row.invoiceNumber}</td><td>{row.patientSnapshot?.name || row.patient?.fullName}<small>{row.patientSnapshot?.patientId || row.patient?.patientId}</small></td><td>{row.serviceDescription}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{formatDateTime(row.paidAt, language, timeZone, { dateStyle: 'medium' })}</td><td><button className="text-link" onClick={()=>downloadInvoice(row._id,row.invoiceNumber)}><Download size={14}/> {tr("PDF")}</button></td></> : view === 'refunds' ? <><td>{row.refundId}</td><td>{row.payment?.paymentId}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.reason}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{row.status==='requested'&&<><button className="text-link" onClick={()=>decideRefund(row,'approve')}>{tr("Approve")}</button> <button className="text-link" onClick={()=>decideRefund(row,'reject')}>{tr("Reject")}</button></>}</td></> : view === 'ledger' ? <><td>{row.entryId}</td><td>{tr(row.entryType)}</td><td>{String(row.referenceId)}</td><td>{money(row.debitPaise/100, language, currency)}</td><td>{money(row.creditPaise/100, language, currency)}</td><td>{formatDateTime(row.createdAt, language, timeZone)}</td></> : <><td><b>{row.paymentId}</b></td><td>{row.patient?.fullName || '—'}<small>{row.patient?.patientId || ''}</small></td><td>{tr(serviceLabels[row.serviceType] || row.serviceType || '')}</td><td>{money(row.amountPaise/100, language, currency)}</td><td>{row.gatewayPaymentId || row.gatewayOrderId || '—'}</td><td>{formatDateTime(row.createdAt, language, timeZone, { dateStyle: 'medium' })}</td><td><span className={`payment-badge ${row.status}`}>{tr(labels[row.status] || row.status)}</span></td><td>{['captured','partially_refunded'].includes(row.status)&&<button className="text-link" onClick={()=>requestRefund(row)}>{tr("Request refund")}</button>}</td></>}</tr>)}</tbody></table></div>}
     </section>}
-    {collectTarget && (
-      <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Collect payment')}>
-        <form className="modal-card" onSubmit={submitOfflinePayment}>
-          <h3>{tr('Collect payment')} — {collectTarget.reference}</h3>
-          <p className="muted" style={{ marginBottom: 10 }}>
-            {collectTarget.patient?.fullName || '—'} ({collectTarget.patient?.patientId || ''}) · {tr('Amount due')}: {money((collectTarget.amountPaise || 0) / 100, language, currency)}
-          </p>
-          <label>
-            {`${tr('Amount')} (${currency})`}
-            <input type="number" min="0.01" max={((collectTarget.amountPaise || 0) / 100).toFixed(2)} step="0.01" required value={collectForm.amount} onChange={(e) => setCollectForm({ ...collectForm, amount: e.target.value })} />
-          </label>
-          <label>
-            {tr('Payment mode')}
-            <select value={collectForm.paymentMethod} onChange={(e) => setCollectForm({ ...collectForm, paymentMethod: e.target.value })}>
-              {PAYMENT_MODES.map((m) => (
-                <option key={m.value} value={m.value}>{language === 'hi' ? m.labelHi : m.label}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {tr('Reference number')}
-            <input required={collectForm.paymentMethod !== 'cash'} minLength={collectForm.paymentMethod !== 'cash' ? 3 : 0} value={collectForm.referenceNumber} onChange={(e) => setCollectForm({ ...collectForm, referenceNumber: e.target.value })} placeholder={collectForm.paymentMethod === 'cash' ? tr('Optional receipt ref') : tr('UTR / Cheque / Card ref')} />
-          </label>
-          <label>
-            {tr('Transaction date')}
-            <input type="date" value={collectForm.transactionDate || ''} onChange={(e) => setCollectForm({ ...collectForm, transactionDate: e.target.value })} />
-          </label>
-          <label>
-            {tr('Authorization / Evidence note')}
-            <input value={collectForm.evidenceNote || ''} onChange={(e) => setCollectForm({ ...collectForm, evidenceNote: e.target.value })} placeholder={tr('Receipt / payer / authorization note')} />
-          </label>
-          <div className="modal-actions">
-            <button type="button" className="btn-secondary" onClick={() => setCollectTarget(null)}>{tr('Cancel')}</button>
-            <button type="submit" className="primary-btn" disabled={collectSaving}>{collectSaving ? tr('Saving...') : tr('Confirm payment')}</button>
-          </div>
-        </form>
-      </div>
-    )}
+    {collectTarget && (() => {
+      const payerOpts = applicablePayersForRow(collectTarget)
+      const isInsurerPayer = INSURER_PAYER_SET.has(collectForm.payerCategory)
+      const payerMaxPaise = payerRemainingPaiseForRow(collectTarget, collectForm.payerCategory)
+      const patBalPaise = collectTarget.serviceType === 'patient_bill' ? Number(collectTarget.patientBalancePaise ?? collectTarget.balancePaise ?? 0) : Number(collectTarget.balancePaise ?? collectTarget.amountPaise ?? 0)
+      const insBalPaise = collectTarget.serviceType === 'patient_bill' ? Number(collectTarget.insurerBalancePaise ?? collectTarget.insurerReceivablePaise ?? 0) : 0
+      const totalBalPaise = Number(collectTarget.balancePaise ?? collectTarget.amountPaise ?? 0)
+      const enteredPaise = Math.max(0, Math.round(Number(collectForm.amount || 0) * 100))
+      const remainingAfterPaise = Math.max(0, payerMaxPaise - enteredPaise)
+      return (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Collect payment')}>
+          <form className="modal-card collect-modal-card" onSubmit={submitOfflinePayment} data-testid="collect-payment-modal">
+            <div className="accounts-modal-head">
+              <div>
+                <h3>{tr('Collect payment')} — {collectTarget.billNumber || collectTarget.reference}</h3>
+                <p>{collectTarget.patient?.fullName || '—'} ({collectTarget.patient?.patientId || '—'})</p>
+              </div>
+              <button type="button" className="accounts-modal-close" aria-label={tr('Close')} onClick={() => setCollectTarget(null)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="accounts-balance-cards">
+              <div className="accounts-balance-card">
+                <span>{tr('Patient Outstanding')}</span>
+                <strong data-testid="collect-patient-outstanding">{money(patBalPaise / 100, language, currency)}</strong>
+                {collectTarget.patientResponsibilityPaise > 0 && (
+                  <small>{tr('Share')}: {money(collectTarget.patientResponsibilityPaise / 100, language, currency)}</small>
+                )}
+              </div>
+              {insBalPaise > 0 || collectTarget.insurerReceivablePaise > 0 ? (
+                <div className="accounts-balance-card">
+                  <span>{tr('Insurer / Sponsor Outstanding')}</span>
+                  <strong data-testid="collect-insurer-outstanding">{money(insBalPaise / 100, language, currency)}</strong>
+                  <small>{tr('Share')}: {money((collectTarget.insurerReceivablePaise || 0) / 100, language, currency)}</small>
+                </div>
+              ) : null}
+              <div className="accounts-balance-card highlight">
+                <span>{tr('Total Outstanding')}</span>
+                <strong data-testid="collect-total-outstanding">{money(totalBalPaise / 100, language, currency)}</strong>
+                <small>{tr('Total Bill')}: {money(((collectTarget.totalPaise ?? totalBalPaise) || 0) / 100, language, currency)}</small>
+              </div>
+            </div>
+
+            <div className="collect-form-grid">
+              <label className="collect-field">
+                <span>{tr('Payment Received From')} *</span>
+                <select
+                  required
+                  value={collectForm.payerCategory}
+                  data-testid="collect-payer-select"
+                  onChange={(e) => {
+                    const nextPayer = e.target.value
+                    const nextRem = payerRemainingPaiseForRow(collectTarget, nextPayer)
+                    const nextIsIns = INSURER_PAYER_SET.has(nextPayer)
+                    setCollectForm((prev) => ({
+                      ...prev,
+                      payerCategory: nextPayer,
+                      payerName: nextIsIns ? (collectTarget.insuranceDetails?.providerName || '') : (collectTarget.patient?.fullName || ''),
+                      amount: (nextRem / 100).toFixed(2),
+                      paymentMethod: nextIsIns && prev.paymentMethod === 'cash' ? 'bank_transfer' : prev.paymentMethod,
+                      referenceNumber: nextIsIns ? '' : (prev.referenceNumber || `OFF-${Date.now().toString().slice(-6)}`),
+                    }))
+                  }}
+                >
+                  {payerOpts.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{tr(opt.label)}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="collect-field">
+                <span>{tr('Payer / Insurer Name')}</span>
+                <input
+                  value={collectForm.payerName || ''}
+                  onChange={(e) => setCollectForm({ ...collectForm, payerName: e.target.value })}
+                  placeholder={tr('Enter payer or insurer name')}
+                />
+              </label>
+              <label className="collect-field">
+                <span>{`${tr('Amount')} (${currency})`} *</span>
+                <input
+                  type="number"
+                  min="0.01"
+                  max={(payerMaxPaise / 100).toFixed(2)}
+                  step="0.01"
+                  required
+                  data-testid="collect-amount-input"
+                  value={collectForm.amount}
+                  onChange={(e) => setCollectForm({ ...collectForm, amount: e.target.value })}
+                />
+              </label>
+              <label className="collect-field">
+                <span>{tr('Payment mode')} *</span>
+                <select value={collectForm.paymentMethod} onChange={(e) => setCollectForm({ ...collectForm, paymentMethod: e.target.value })}>
+                  {PAYMENT_MODES.map((m) => (
+                    <option key={m.value} value={m.value}>{language === 'hi' ? m.labelHi : m.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="collect-field">
+                <span>{tr('Reference number')} {(collectForm.paymentMethod !== 'cash' || isInsurerPayer) ? '*' : ''}</span>
+                <input
+                  required={collectForm.paymentMethod !== 'cash' || isInsurerPayer}
+                  minLength={(collectForm.paymentMethod !== 'cash' || isInsurerPayer) ? 3 : 0}
+                  value={collectForm.referenceNumber}
+                  onChange={(e) => setCollectForm({ ...collectForm, referenceNumber: e.target.value })}
+                  placeholder={isInsurerPayer ? tr('UTR / NEFT / Settlement Ref') : (collectForm.paymentMethod === 'cash' ? tr('Optional receipt ref') : tr('UTR / Cheque / Card ref'))}
+                />
+              </label>
+              <label className="collect-field">
+                <span>{tr('Transaction date')}</span>
+                <input type="date" value={collectForm.transactionDate || ''} onChange={(e) => setCollectForm({ ...collectForm, transactionDate: e.target.value })} />
+              </label>
+              <label className="collect-field collect-field-full">
+                <span>{tr('Authorization / Evidence note')} {isInsurerPayer ? '*' : ''}</span>
+                <textarea
+                  rows={3}
+                  required={isInsurerPayer}
+                  minLength={isInsurerPayer ? 3 : 0}
+                  value={collectForm.evidenceNote || ''}
+                  onChange={(e) => setCollectForm({ ...collectForm, evidenceNote: e.target.value })}
+                  placeholder={tr('Receipt / payer / authorization note')}
+                />
+              </label>
+            </div>
+
+            <div className="collect-remaining-banner">
+              <span>{tr('Remaining After Payment')} ({tr(PAYER_CATEGORY_OPTIONS.find((p) => p.value === collectForm.payerCategory)?.label || collectForm.payerCategory)}):</span>
+              <strong>{money(remainingAfterPaise / 100, language, currency)}</strong>
+            </div>
+
+            <div className="modal-actions">
+              <button type="button" className="btn-secondary" onClick={() => setCollectTarget(null)}>{tr('Cancel')}</button>
+              <button type="submit" className="primary-btn" disabled={collectSaving} data-testid="collect-confirm-btn">{collectSaving ? tr('Saving...') : tr('Confirm payment')}</button>
+            </div>
+          </form>
+        </div>
+      )
+    })()}
     {refundTarget && (
       <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Request refund')}>
         <form className="modal-card" onSubmit={submitRefundRequest}>
@@ -857,42 +1033,138 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
     )}
     {billViewTarget && (
       <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Bill Details')}>
-        <div className="modal-card" style={{ maxWidth: 680, width: '94vw', maxHeight: '90vh', overflowY: 'auto' }}>
-          <h3>{billViewTarget.billNumber} — {billViewTarget.patient?.fullName || '—'}</h3>
-          <p className="muted" style={{ marginBottom: 10 }}>
-            {billViewTarget.patient?.patientId || ''} · {tr(BILLING_CATEGORY_OPTIONS.find((c) => c.value === billViewTarget.billingCategory)?.label || billViewTarget.billingCategory || 'Self-Pay / Cash')} · {tr(ARRIVAL_SOURCE_OPTIONS.find((a) => a.value === billViewTarget.arrivalSource)?.label || billViewTarget.arrivalSource || 'Self / Walk-in')}
-          </p>
-          <table className="accounts-table" style={{ marginBottom: 12 }}>
-            <thead>
-              <tr>
-                <th>{tr('Service')}</th>
-                <th>{tr('Qty')}</th>
-                <th>{tr('Rate')}</th>
-                <th>{tr('Amount')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(billViewTarget.lineItems || []).map((li, i) => (
-                <tr key={i}>
-                  <td>{li.description}</td>
-                  <td>{li.quantity}</td>
-                  <td>{money((li.unitRatePaise || 0) / 100, language, currency)}</td>
-                  <td>{money((li.amountPaise || 0) / 100, language, currency)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: 10, borderRadius: 8, background: 'var(--surface-secondary, #f8fafc)' }}>
-            <span>{tr('Total Bill')}: <b>{money((billViewTarget.totalPaise || 0) / 100, language, currency)}</b></span>
-            <span>{tr('Paid')}: <b>{money((billViewTarget.amountPaidPaise || 0) / 100, language, currency)}</b></span>
-            <span>{tr('Balance Due')}: <b>{money((billViewTarget.balancePaise || 0) / 100, language, currency)}</b></span>
-            {billViewTarget.insurerReceivablePaise > 0 && (
-              <span>{tr('Insurer Responsibility')}: <b>{money((billViewTarget.insurerReceivablePaise || 0) / 100, language, currency)}</b></span>
+        <div className="modal-card bill-view-modal-card" data-testid="bill-details-modal">
+          <div className="accounts-modal-head">
+            <div>
+              <h3>{billViewTarget.billNumber} — {billViewTarget.patient?.fullName || '—'}</h3>
+              <p>
+                {billViewTarget.patient?.patientId || '—'} · <span className={`payment-badge ${billViewTarget.paymentStatus === 'paid' ? 'captured' : 'pending'}`}>{tr(labels[billViewTarget.paymentStatus] || billViewTarget.paymentStatus)}</span>
+              </p>
+            </div>
+            <button type="button" className="accounts-modal-close" aria-label={tr('Close')} onClick={() => setBillViewTarget(null)}>
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="bill-view-meta-grid">
+            <div className="bill-view-meta-item">
+              <span>{tr('Bill Date')}</span>
+              <strong>{billViewTarget.billDate ? formatDateTime(billViewTarget.billDate, language, timeZone, { dateStyle: 'medium' }) : '—'}</strong>
+            </div>
+            <div className="bill-view-meta-item">
+              <span>{tr('Visit Type')}</span>
+              <strong>{tr(billViewTarget.visitType || 'OPD')}</strong>
+            </div>
+            <div className="bill-view-meta-item">
+              <span>{tr('Patient Arrival Source')}</span>
+              <strong>{tr(ARRIVAL_SOURCE_OPTIONS.find((a) => a.value === billViewTarget.arrivalSource)?.label || billViewTarget.arrivalSource || 'Self / Walk-in')}</strong>
+            </div>
+            <div className="bill-view-meta-item">
+              <span>{tr('Billing Category')}</span>
+              <strong>{tr(BILLING_CATEGORY_OPTIONS.find((c) => c.value === billViewTarget.billingCategory)?.label || billViewTarget.billingCategory || 'Self-Pay / Cash')}</strong>
+            </div>
+            {billViewTarget.insuranceDetails?.providerName && (
+              <div className="bill-view-meta-item">
+                <span>{tr('Insurer / TPA / Sponsor')}</span>
+                <strong>{billViewTarget.insuranceDetails.providerName}</strong>
+              </div>
+            )}
+            {billViewTarget.insuranceDetails?.policyNumber && (
+              <div className="bill-view-meta-item">
+                <span>{tr('Policy #')}</span>
+                <strong>{billViewTarget.insuranceDetails.policyNumber}</strong>
+              </div>
+            )}
+            {billViewTarget.insuranceDetails?.authorizationRef && (
+              <div className="bill-view-meta-item">
+                <span>{tr('Authorization Ref')}</span>
+                <strong>{billViewTarget.insuranceDetails.authorizationRef}</strong>
+              </div>
+            )}
+            {billViewTarget.insuranceDetails?.claimStatus && billViewTarget.insuranceDetails.claimStatus !== 'not_submitted' && (
+              <div className="bill-view-meta-item">
+                <span>{tr('Claim Status')}</span>
+                <strong>{billViewTarget.insuranceDetails.claimStatus.replace(/_/g, ' ')}</strong>
+              </div>
             )}
           </div>
-          <div className="modal-actions" style={{ marginTop: 14 }}>
+
+          <div className="bill-view-table-wrap">
+            <table className="bill-view-table">
+              <thead>
+                <tr>
+                  <th>{tr('Service')}</th>
+                  <th>{tr('Qty')}</th>
+                  <th>{tr('Rate')}</th>
+                  <th>{tr('Amount')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(billViewTarget.lineItems || []).map((li, i) => (
+                  <tr key={i}>
+                    <td>{li.description}</td>
+                    <td>{li.quantity}</td>
+                    <td>{money((li.unitRatePaise || 0) / 100, language, currency)}</td>
+                    <td>{money((li.amountPaise || 0) / 100, language, currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="accounts-balance-cards">
+            <div className="accounts-balance-card">
+              <span>{tr('Total Medical Bill')}</span>
+              <strong>{money((billViewTarget.totalPaise || 0) / 100, language, currency)}</strong>
+              <small>{tr('Paid')}: {money((billViewTarget.amountPaidPaise || 0) / 100, language, currency)}</small>
+            </div>
+            <div className="accounts-balance-card">
+              <span>{tr('Patient Share')}</span>
+              <strong>{money((billViewTarget.patientBalancePaise ?? billViewTarget.balancePaise ?? 0) / 100, language, currency)}</strong>
+              <small>{tr('Share')}: {money((billViewTarget.patientResponsibilityPaise ?? billViewTarget.totalPaise ?? 0) / 100, language, currency)} · {tr('Paid')}: {money((billViewTarget.patientPaidPaise || 0) / 100, language, currency)}</small>
+            </div>
+            {(billViewTarget.insurerReceivablePaise > 0 || billViewTarget.insurerResponsibilityPaise > 0) && (
+              <div className="accounts-balance-card">
+                <span>{tr('Insurer / Sponsor Share')}</span>
+                <strong>{money((billViewTarget.insurerBalancePaise ?? 0) / 100, language, currency)}</strong>
+                <small>{tr('Share')}: {money((billViewTarget.insurerResponsibilityPaise ?? billViewTarget.insurerReceivablePaise ?? 0) / 100, language, currency)} · {tr('Paid')}: {money((billViewTarget.insurerPaidPaise || 0) / 100, language, currency)}</small>
+              </div>
+            )}
+            <div className="accounts-balance-card highlight">
+              <span>{tr('Balance Due')}</span>
+              <strong>{money((billViewTarget.totalBalancePaise ?? billViewTarget.balancePaise ?? 0) / 100, language, currency)}</strong>
+              <small>{tr('Status')}: {tr(labels[billViewTarget.paymentStatus] || billViewTarget.paymentStatus)}</small>
+            </div>
+          </div>
+
+          {Array.isArray(billViewTarget.payments) && billViewTarget.payments.length > 0 && (
+            <div className="bill-view-table-wrap">
+              <table className="bill-view-table">
+                <thead>
+                  <tr>
+                    <th>{tr('Recorded Payments')}</th>
+                    <th>{tr('Payment mode')}</th>
+                    <th>{tr('Reference')}</th>
+                    <th>{tr('Amount')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {billViewTarget.payments.map((p) => (
+                    <tr key={p._id || p.paymentId}>
+                      <td>{tr(PAYER_CATEGORY_OPTIONS.find((o) => o.value === p.payerCategory)?.label || p.payerCategory || 'Recorded Payment')}{p.payerName ? ` (${p.payerName})` : ''}</td>
+                      <td>{p.paymentMethod || '—'}</td>
+                      <td>{p.paymentReference || p.gatewayPaymentId || p.paymentId}</td>
+                      <td>{money((p.amountPaise || 0) / 100, language, currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="modal-actions">
             <button type="button" className="btn-secondary" onClick={() => setBillViewTarget(null)}>{tr('Close')}</button>
-            <button type="button" className="btn-secondary" onClick={() => downloadBillPdf(billViewTarget._id, billViewTarget.billNumber)}><Download size={14} /> {tr('PDF')}</button>
+            <button type="button" className="primary-btn" onClick={() => downloadBillPdf(billViewTarget._id, billViewTarget.billNumber)}><Download size={14} /> {tr('PDF')}</button>
           </div>
         </div>
       </div>

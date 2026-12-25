@@ -1,5 +1,7 @@
 const mongoose = require('mongoose')
 
+const PAYER_CATEGORIES = ['', 'patient_attendant', 'insurance_tpa', 'government_scheme', 'corporate_employer', 'charity_sponsor', 'other_authorized']
+
 const schema = new mongoose.Schema({
   paymentId: { type: String, required: true, unique: true, immutable: true, index: true },
   hospital: { type: mongoose.Schema.Types.ObjectId, ref: 'Hospital', required: true, index: true, immutable: true },
@@ -10,6 +12,9 @@ const schema = new mongoose.Schema({
   status: { type: String, enum: ['created','pending','authorized','captured','failed','partially_refunded','refunded'], default: 'created', index: true },
   paymentMethod: { type: String, default: '' },
   paymentMode: { type: String, enum: ['', 'cash', 'upi', 'debit_card', 'credit_card', 'net_banking', 'bank_transfer', 'cheque', 'health_insurance', 'other', 'razorpay', 'mock'], default: '' },
+  payerCategory: { type: String, enum: PAYER_CATEGORIES, default: '' },
+  payerName: { type: String, trim: true, maxlength: 140, default: '' },
+  idempotencyKey: { type: String, trim: true, maxlength: 100, default: '' },
   paymentReference: { type: String, trim: true, maxlength: 120, default: '' },
   transactionDate: { type: Date, default: null },
   authorizedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
@@ -37,4 +42,6 @@ schema.index({ serviceType: 1, serviceReference: 1, status: 1 })
 schema.index({ hospital: 1, status: 1, capturedAt: -1 })
 schema.index({ hospital: 1, serviceType: 1, status: 1 })
 schema.index({ hospital: 1, gatewayMode: 1, settlementStatus: 1 })
+schema.index({ hospital: 1, idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string', $gt: '' } }, name: 'hospital_idempotency_key_unique' })
 module.exports = mongoose.models.Payment || mongoose.model('Payment', schema)
+module.exports.PAYER_CATEGORIES = PAYER_CATEGORIES

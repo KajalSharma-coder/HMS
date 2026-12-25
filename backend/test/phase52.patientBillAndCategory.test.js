@@ -333,4 +333,191 @@ describe('Phase 52 Patient Bill Creation, Arrival Source & Billing Category', { 
     assert.equal(billAfterRefund.balancePaise, 120000)
     assert.equal(billAfterRefund.paymentStatus, 'partially_paid')
   })
+
+  test('6. INR 1,000 split bill (INR 700 insurer / INR 300 patient): payer-specific payments, overpayment rejection, concurrency, idempotency & refund reconciliation', async () => {
+    const splitRes = await call('/accounts/bills', {
+      as: adminUser,
+      method: 'POST',
+      body: {
+        patientId: patient._id,
+        visitType: 'opd',
+        billingCategory: 'health_insurance',
+        insuranceDetails: {
+          providerName: 'HDFC Ergo',
+          policyNumber: 'HE-1000',
+          claimStatus: 'approved',
+          approvedCoveragePaise: 70000,
+        },
+        lineItems: [{ description: 'Procedure & Consultation', quantity: 1, unitRatePaise: 100000 }],
+      },
+    })
+    assert.equal(splitRes.response.status, 201)
+    const splitBill = splitRes.data.data.bill
+    assert.equal(splitBill.totalPaise, 100000)
+    assert.equal(splitBill.insurerReceivablePaise, 70000)
+    assert.equal(splitBill.patientResponsibilityPaise, 30000)
+    assert.equal(splitBill.patientBalancePaise, 30000)
+    assert.equal(splitBill.insurerBalancePaise, 70000)
+
+    // Reject patient overpayment (₹400 > ₹300 patient share)
+    const overPat = await call('/accounts/offline-payments', {
+      as: accountantUser,
+      method: 'POST',
+      body: {
+        patientId: patient._id,
+        serviceType: 'patient_bill',
+        serviceReference: splitBill.billNumber,
+        amountPaise: 40000,
+        paymentMethod: 'cash',
+        payerCategory: 'patient_attendant',
+      },
+    })
+    assert.equal(overPat.response.status, 400)
+
+    // Pay exact ₹300 patient share
+    const idemKey = `idem-pat-${prefix}`
+    const patPay = await call('/accounts/offline-payments', {
+      as: accountantUser,
+      method: 'POST',
+      body: {
+        patientId: patient._id,
+        serviceType: 'patient_bill',
+        serviceReference: splitBill.billNumber,
+        amountPaise: 30000,
+        paymentMethod: 'upi',
+        payerCategory: 'patient_attendant',
+        referenceNumber: `PAT-UTR-${prefix}`,
+        idempotencyKey: idemKey,
+      },
+    })
+    assert.equal(patPay.response.status, 201)
+
+    // Duplicate idempotencyKey rejected with 409
+    const dupIdem = await call('/accounts/offline-payments', {
+      as: accountantUser,
+      method: 'POST',
+      body: {
+        patientId: patient._id,
+        serviceType: 'patient_bill',
+        serviceReference: splitBill.billNumber,
+        amountPaise: 30000,
+        paymentMethod: 'upi',
+        payerCategory: 'patient_attendant',
+        referenceNumber: `PAT-UTR-DUP-${prefix}`,
+        idempotencyKey: idemKey,
+      },
+    })
+    assert.equal(dupIdem.response.status, 409)
+
+    const afterPat = await PatientBill.findById(splitBill._id).lean()
+    assert.equal(afterPat.patientPaidPaise, 30000)
+    assert.equal(afterPat.patientBalancePaise, 0)
+    assert.equal(afterPat.insurerPaidPaise, 0)
+    assert.equal(afterPat.insurerBalancePaise, 70000)
+    assert.equal(afterPat.balancePaise, 70000)
+    assert.equal(afterPat.paymentStatus, 'partially_paid')
+
+    // Insurer settlement without evidence note rejected (400)
+    const missingEv = await call('/accounts/offline-payments', {
+      as: accountantUser,
+      method: 'POST',
+      body: {
+        patientId: patient._id,
+        serviceType: 'patient_bill',
+        serviceReference: splitBill.billNumber,
+        amountPaise: 30000,
+        paymentMethod: 'bank_transfer',
+        payerCategory: 'insurance_tpa',
+        referenceNumber: `INS-NEFT-1-${prefix}`,
+      },
+    })
+    assert.equal(missingEv.response.status, 400)
+
+    // Partial insurer settlement ₹300, then concurrent ₹400 settlements -> only 1 succeeds
+    const insPart = await call('/accounts/offline-payments', {
+      as: accountantUser,
+      method: 'POST',
+      body: {
+        patientId: patient._id,
+        serviceType: 'patient_bill',
+        serviceReference: splitBill.billNumber,
+        amountPaise: 30000,
+        paymentMethod: 'bank_transfer',
+        payerCategory: 'insurance_tpa',
+        payerName: 'HDFC Ergo',
+        referenceNumber: `INS-NEFT-P1-${prefix}`,
+        evidenceNote: 'TPA Batch #1',
+      },
+    })
+    assert.equal(insPart.response.status, 201)
+
+    const [c1, c2] = await Promise.all([
+      call('/accounts/offline-payments', {
+        as: accountantUser,
+        method: 'POST',
+        body: {
+          patientId: patient._id,
+          serviceType: 'patient_bill',
+          serviceReference: splitBill.billNumber,
+          amountPaise: 40000,
+          paymentMethod: 'bank_transfer',
+          payerCategory: 'insurance_tpa',
+          payerName: 'HDFC Ergo',
+          referenceNumber: `INS-NEFT-C1-${prefix}`,
+          evidenceNote: 'TPA Batch #2A',
+        },
+      }),
+      call('/accounts/offline-payments', {
+        as: accountantUser,
+        method: 'POST',
+        body: {
+          patientId: patient._id,
+          serviceType: 'patient_bill',
+          serviceReference: splitBill.billNumber,
+          amountPaise: 40000,
+          paymentMethod: 'bank_transfer',
+          payerCategory: 'insurance_tpa',
+          payerName: 'HDFC Ergo',
+          referenceNumber: `INS-NEFT-C2-${prefix}`,
+          evidenceNote: 'TPA Batch #2B',
+        },
+      }),
+    ])
+    const statuses = [c1.response.status, c2.response.status].sort()
+    assert.equal(statuses[0], 201)
+    assert.ok([400, 409].includes(statuses[1]), `Expected 400/409 for concurrent excess settlement, got ${statuses[1]}`)
+
+    const paidBill = await PatientBill.findById(splitBill._id).lean()
+    assert.equal(paidBill.amountPaidPaise, 100000)
+    assert.equal(paidBill.patientPaidPaise, 30000)
+    assert.equal(paidBill.insurerPaidPaise, 70000)
+    assert.equal(paidBill.balancePaise, 0)
+    assert.equal(paidBill.patientBalancePaise, 0)
+    assert.equal(paidBill.insurerBalancePaise, 0)
+    assert.equal(paidBill.paymentStatus, 'paid')
+
+    // Refund ₹100 on insurer payment restores insurerBalancePaise to 10000 (not patientBalancePaise)
+    const refReq = await call('/accounts/refunds', {
+      as: adminUser,
+      method: 'POST',
+      body: {
+        paymentId: insPart.data.data.payment._id,
+        amountPaise: 10000,
+        reason: 'TPA clawback adjustment',
+      },
+    })
+    assert.equal(refReq.response.status, 201)
+    const refApp = await call(`/accounts/refunds/${refReq.data.data.refund._id}/approve`, {
+      as: adminUser,
+      method: 'POST',
+      body: {},
+    })
+    assert.equal(refApp.response.status, 200)
+
+    const afterInsRefund = await PatientBill.findById(splitBill._id).lean()
+    assert.equal(afterInsRefund.patientBalancePaise, 0)
+    assert.equal(afterInsRefund.insurerBalancePaise, 10000)
+    assert.equal(afterInsRefund.balancePaise, 10000)
+    assert.equal(afterInsRefund.paymentStatus, 'partially_paid')
+  })
 })

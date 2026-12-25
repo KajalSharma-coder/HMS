@@ -22,7 +22,70 @@ const { notifyStaff } = require('./staffNotifications')
 
 const models = { appointment: Appointment, test_booking: TestBooking, admission: Admission, revisit: Revisit, discharge: DischargeRequest, pharmacy_sale: DispensingEvent, radiology: RadiologyRequest, surgery: SurgeryCase, blood_bank: BloodBankRequest, patient_bill: PatientBill }
 function paise(amount) { if (!Number.isFinite(amount) || amount < 0) throw new Error('Invalid service amount'); const value = Math.round(amount * 100); if (!Number.isSafeInteger(value)) throw new Error('Service amount exceeds supported range'); return value }
-async function quote(type, id, hospitalId, patientId) {
+const INSURER_PAYER_CATEGORIES = new Set(['insurance_tpa', 'government_scheme', 'corporate_employer', 'charity_sponsor'])
+
+function computeBillBreakdown(bill) {
+  const totalPaise = Math.max(0, Number(bill?.totalPaise || 0))
+  const insurerResponsibilityPaise = Math.min(totalPaise, Math.max(0, Number(bill?.insurerReceivablePaise || 0)))
+  const patientResponsibilityPaise = bill?.patientResponsibilityPaise !== undefined
+    ? Math.max(0, Number(bill.patientResponsibilityPaise))
+    : Math.max(0, totalPaise - insurerResponsibilityPaise)
+  const amountPaidPaise = Math.max(0, Number(bill?.amountPaidPaise || 0))
+  const patientPaidPaise = Math.max(0, Number(bill?.patientPaidPaise || 0))
+  const insurerPaidPaise = Math.max(0, Number(bill?.insurerPaidPaise || 0))
+  const totalBalancePaise = bill?.balancePaise !== undefined
+    ? Math.max(0, Number(bill.balancePaise))
+    : Math.max(0, totalPaise - amountPaidPaise)
+  const patientBalancePaise = Math.min(totalBalancePaise, Math.max(0, patientResponsibilityPaise - patientPaidPaise))
+  const insurerBalancePaise = Math.min(totalBalancePaise, Math.max(0, insurerResponsibilityPaise - insurerPaidPaise))
+  return {
+    totalPaise,
+    patientResponsibilityPaise,
+    insurerResponsibilityPaise,
+    amountPaidPaise,
+    patientPaidPaise,
+    insurerPaidPaise,
+    totalBalancePaise,
+    patientBalancePaise,
+    insurerBalancePaise,
+  }
+}
+
+async function reconcilePatientBill(pb, session) {
+  const pays = await Payment.find({
+    hospital: pb.hospital,
+    serviceType: 'patient_bill',
+    serviceReference: pb._id,
+    status: { $in: ['captured', 'partially_refunded', 'refunded'] },
+  }).select('amountPaise refundPaise payerCategory').session(session).lean()
+
+  let patientPaid = 0
+  let insurerPaid = 0
+  let totalPaid = 0
+  for (const p of pays) {
+    const net = Math.max(0, Number(p.amountPaise || 0) - Number(p.refundPaise || 0))
+    totalPaid += net
+    if (INSURER_PAYER_CATEGORIES.has(p.payerCategory)) insurerPaid += net
+    else if (p.payerCategory) patientPaid += net
+  }
+
+  const totalPaise = Math.max(0, Number(pb.totalPaise || 0))
+  const insurerResp = Math.min(totalPaise, Math.max(0, Number(pb.insurerReceivablePaise || 0)))
+  const patientResp = pb.patientResponsibilityPaise !== undefined
+    ? Math.max(0, Number(pb.patientResponsibilityPaise))
+    : Math.max(0, totalPaise - insurerResp)
+
+  pb.amountPaidPaise = totalPaid
+  pb.patientPaidPaise = patientPaid
+  pb.insurerPaidPaise = insurerPaid
+  pb.balancePaise = Math.max(0, totalPaise - totalPaid)
+  pb.patientBalancePaise = Math.min(pb.balancePaise, Math.max(0, patientResp - patientPaid))
+  pb.insurerBalancePaise = Math.min(pb.balancePaise, Math.max(0, insurerResp - insurerPaid))
+  pb.paymentStatus = pb.balancePaise === 0 ? 'paid' : totalPaid > 0 ? 'partially_paid' : 'unpaid'
+  return pb
+}
+
+async function quote(type, id, hospitalId, patientId, options = {}) {
   const Model = models[type]; const publicId = { appointment: 'appointmentId', test_booking: 'bookingId', admission: 'admissionId', revisit: 'revisitId', discharge: 'dischargeId', pharmacy_sale: 'receiptNumber', radiology: 'requestNumber', surgery: 'caseNumber', blood_bank: 'requestNumber', patient_bill: 'billNumber' }[type]; if (!Model || (typeof id !== 'string' || id.length > 80)) throw new Error('Unsupported service or invalid reference')
   const refQuery = mongoose.isValidObjectId(id) ? { $or: [{ _id: id }, { [publicId]: id }] } : { [publicId]: id }
   const service = await Model.findOne({ ...refQuery, hospital: hospitalId, patient: patientId })
@@ -82,7 +145,16 @@ async function quote(type, id, hospitalId, patientId) {
   }
   if (type === 'patient_bill') {
     if (service.paymentStatus === 'void' || service.paymentStatus === 'paid') throw new Error('Patient bill is already paid or void')
-    const remP = Math.max(0, Number(service.balancePaise ?? (Number(service.totalPaise || 0) - Number(service.amountPaidPaise || 0))))
+    const b = computeBillBreakdown(service)
+    const payerCat = String(options?.payerCategory || '').trim()
+    let remP = b.totalBalancePaise
+    if (payerCat === 'patient_attendant') {
+      remP = b.patientBalancePaise
+      if (remP <= 0) throw new Error('No remaining patient responsibility on this bill')
+    } else if (INSURER_PAYER_CATEGORIES.has(payerCat)) {
+      remP = b.insurerBalancePaise
+      if (remP <= 0) throw new Error('No remaining insurer/sponsor responsibility on this bill')
+    }
     amount = remP / 100
     description = `Patient bill (${service.billNumber})`
   }
@@ -409,11 +481,22 @@ async function capture(payment, gatewayPaymentId, method, source = 'verification
       }
     }
     if (updated.serviceType === 'patient_bill') {
-      const pb = await PatientBill.findOne({ _id: updated.serviceReference, hospital: updated.hospital }).session(session)
+      const pb = await PatientBill.findOneAndUpdate(
+        { _id: updated.serviceReference, hospital: updated.hospital },
+        { $inc: { __v: 1 } },
+        { session, returnDocument: 'after' }
+      )
       if (pb) {
-        pb.amountPaidPaise = Math.min(Number(pb.totalPaise || 0), Number(pb.amountPaidPaise || 0) + updated.amountPaise)
-        pb.balancePaise = Math.max(0, Number(pb.totalPaise || 0) - pb.amountPaidPaise)
-        pb.paymentStatus = pb.balancePaise === 0 ? 'paid' : 'partially_paid'
+        await reconcilePatientBill(pb, session)
+        if (pb.amountPaidPaise > pb.totalPaise) {
+          throw Object.assign(new Error('Payment exceeds the total bill amount'), { status: 409 })
+        }
+        if (updated.payerCategory === 'patient_attendant' && pb.patientPaidPaise > pb.patientResponsibilityPaise) {
+          throw Object.assign(new Error('Payment exceeds the remaining patient responsibility'), { status: 409 })
+        }
+        if (INSURER_PAYER_CATEGORIES.has(updated.payerCategory) && pb.insurerPaidPaise > pb.insurerReceivablePaise) {
+          throw Object.assign(new Error('Settlement exceeds the remaining insurer/sponsor responsibility'), { status: 409 })
+        }
         await pb.save({ session })
       }
     }
@@ -434,7 +517,24 @@ async function generateInvoice(payment) {
   if (!patient || !hospital) throw new Error('Invoice identity snapshot could not be loaded')
   const at = payment.capturedAt || new Date(), month = at.getMonth() + 1, fy = month >= 4 ? `${at.getFullYear()}-${at.getFullYear()+1}` : `${at.getFullYear()-1}-${at.getFullYear()}`
   const seq = await nextCounter(`invoice-${hospital._id}-${fy}`); const prefix = hospital.settings?.payment?.invoicePrefix || 'INV'
-  try { const branding=hospital.settings?.branding||{};return await Invoice.create({ hospital: hospital._id, patient: patient._id, payment: payment._id, invoiceNumber: `${prefix}/${fy}/${String(seq).padStart(6,'0')}`, financialYear: fy, currency: payment.currency, amountPaise: payment.amountPaise, taxPaise: 0, patientSnapshot: { name: patient.fullName, patientId: patient.patientId, address: patient.address || '' }, hospitalSnapshot: { name: branding.displayName||hospital.name, code: hospital.code, address: hospital.address || '', phone: hospital.phone || '', email: hospital.email || '', logoUrl: hospital.logoUrl || '', logoFile: branding.logoFile||'', primaryColor:branding.primaryColor||'#176c75',secondaryColor:branding.secondaryColor||'#56b6a5',gstin: '' }, serviceType: payment.serviceType, serviceReference: String(payment.serviceReference), serviceDescription: payment.description, paymentMethod: payment.paymentMethod || '', gatewayPaymentId: payment.gatewayPaymentId || '', paidAt: at }) }
+  let billSummary
+  if (payment.serviceType === 'patient_bill') {
+    const pb = await PatientBill.findById(payment.serviceReference).lean()
+    if (pb) {
+      const b = computeBillBreakdown(pb)
+      billSummary = {
+        totalPaise: b.totalPaise,
+        patientResponsibilityPaise: b.patientResponsibilityPaise,
+        insurerReceivablePaise: b.insurerResponsibilityPaise,
+        patientPaidPaise: b.patientPaidPaise,
+        insurerPaidPaise: b.insurerPaidPaise,
+        patientBalancePaise: b.patientBalancePaise,
+        insurerBalancePaise: b.insurerBalancePaise,
+        totalBalancePaise: b.totalBalancePaise,
+      }
+    }
+  }
+  try { const branding=hospital.settings?.branding||{};return await Invoice.create({ hospital: hospital._id, patient: patient._id, payment: payment._id, invoiceNumber: `${prefix}/${fy}/${String(seq).padStart(6,'0')}`, financialYear: fy, currency: payment.currency, amountPaise: payment.amountPaise, taxPaise: 0, patientSnapshot: { name: patient.fullName, patientId: patient.patientId, address: patient.address || '' }, hospitalSnapshot: { name: branding.displayName||hospital.name, code: hospital.code, address: hospital.address || '', phone: hospital.phone || '', email: hospital.email || '', logoUrl: hospital.logoUrl || '', logoFile: branding.logoFile||'', primaryColor:branding.primaryColor||'#176c75',secondaryColor:branding.secondaryColor||'#56b6a5',gstin: '' }, serviceType: payment.serviceType, serviceReference: String(payment.serviceReference), serviceDescription: payment.description, paymentMethod: payment.paymentMethod || '', gatewayPaymentId: payment.gatewayPaymentId || '', payerCategory: payment.payerCategory || '', payerName: payment.payerName || '', paymentReference: payment.paymentReference || payment.referenceNumber || '', ...(billSummary ? { billSummary } : {}), paidAt: at }) }
   catch (error) { if (error.code === 11000) return Invoice.findOne({ payment: payment._id }); throw error }
 }
 async function finalizeRefund(refund, gatewayRefundId, source = 'webhook') {
@@ -470,15 +570,17 @@ async function finalizeRefund(refund, gatewayRefundId, source = 'webhook') {
       }
     }
     if (payment.serviceType === 'patient_bill') {
-      const pb = await PatientBill.findOne({ _id: payment.serviceReference, hospital: payment.hospital }).session(session)
+      const pb = await PatientBill.findOneAndUpdate(
+        { _id: payment.serviceReference, hospital: payment.hospital },
+        { $inc: { __v: 1 } },
+        { session, returnDocument: 'after' }
+      )
       if (pb) {
-        pb.amountPaidPaise = Math.max(0, Number(pb.amountPaidPaise || 0) - updated.amountPaise)
-        pb.balancePaise = Math.max(0, Number(pb.totalPaise || 0) - pb.amountPaidPaise)
-        pb.paymentStatus = pb.balancePaise === 0 ? 'paid' : pb.amountPaidPaise > 0 ? 'partially_paid' : 'unpaid'
+        await reconcilePatientBill(pb, session)
         await pb.save({ session })
       }
     }
   }) } finally { await session.endSession() }
   const completed=await Refund.findById(refund._id);if(completed?.status==='processed'){const payment=await Payment.findById(completed.payment).select('hospital patient');if(payment){const invoice=await Invoice.findOne({payment:payment._id}).select('invoiceNumber').lean();void notifyEvent({hospitalId:payment.hospital,patientId:payment.patient,eventType:'refund_completed',idempotencyKey:`refund:${completed._id}:completed`,variables:{amount:`INR ${(completed.amountPaise/100).toFixed(2)}`,invoiceNumber:invoice?.invoiceNumber||completed.refundId||'N/A'}})}}return completed
 }
-module.exports = { quote, paise, maskKeyId, isLiveEnvironmentAllowed, resolveModeCredentials, resolveGatewayConfig, gatewayConfigured, createGatewayOrder, validCheckoutSignature, capture, generateInvoice, finalizeRefund }
+module.exports = { quote, paise, maskKeyId, isLiveEnvironmentAllowed, resolveModeCredentials, resolveGatewayConfig, gatewayConfigured, createGatewayOrder, validCheckoutSignature, capture, generateInvoice, finalizeRefund, reconcilePatientBill, computeBillBreakdown, INSURER_PAYER_CATEGORIES }
