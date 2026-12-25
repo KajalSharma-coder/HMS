@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Activity,
@@ -18,6 +18,7 @@ import {
   Menu,
   Package,
   Pill,
+  Play,
   QrCode,
   ShieldCheck,
   Stethoscope,
@@ -769,6 +770,29 @@ function ServicesPage({ lang }) {
   const [plansError, setPlansError] = useState('')
   const [cycle, setCycle] = useState('monthly')
   const [inquiryOpen, setInquiryOpen] = useState(false)
+  const [tutorialOpen, setTutorialOpen] = useState(false)
+  const [tutorialLang, setTutorialLang] = useState(lang === 'hi' ? 'hi' : 'en')
+  const tutorialVideoRef = useRef(null)
+  const openTutorial = () => {
+    setTutorialLang(lang === 'hi' ? 'hi' : 'en')
+    setTutorialOpen(true)
+  }
+  const closeTutorial = () => {
+    if (tutorialVideoRef.current) tutorialVideoRef.current.pause()
+    setTutorialOpen(false)
+  }
+  const switchTutorialLang = (nextLang) => {
+    if (tutorialVideoRef.current) tutorialVideoRef.current.pause()
+    setTutorialLang(nextLang)
+  }
+  useEffect(() => {
+    if (!tutorialOpen) return undefined
+    const onKey = (e) => {
+      if (e.key === 'Escape') closeTutorial()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [tutorialOpen])
   const [inquirySent, setInquirySent] = useState('')
   const [inquiryBusy, setInquiryBusy] = useState(false)
   const [inquiryForm, setInquiryForm] = useState({
@@ -813,12 +837,23 @@ function ServicesPage({ lang }) {
     <>
       <section className="pub-pricing-section" id="pricing">
         <div className="pub-container">
-          <div className="pub-section-head">
-            <span className="pub-kicker dark">Commercial Licensing &amp; Subscriptions</span>
-            <h1>Transparent Software Pricing for Modern Hospitals</h1>
-            <p>
-              Choose a monthly or yearly subscription, or request a custom quotation for a lifetime perpetual license or enterprise deployment.
-            </p>
+          <div className="pub-pricing-head-row">
+            <div className="pub-section-head">
+              <span className="pub-kicker dark">Commercial Licensing &amp; Subscriptions</span>
+              <h1>Transparent Software Pricing for Modern Hospitals</h1>
+              <p>
+                Choose a monthly or yearly subscription, or request a custom quotation for a lifetime perpetual license or enterprise deployment.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="pub-how-to-btn"
+              onClick={openTutorial}
+              data-testid="how-to-use-btn"
+            >
+              <Play size={14} fill="currentColor" aria-hidden="true" />
+              <span>{lang === 'hi' ? 'उपयोग कैसे करें' : 'How to Use'}</span>
+            </button>
           </div>
 
           <div className="pub-cycle-toggle" role="group" aria-label="Billing cycle toggle">
@@ -1080,6 +1115,67 @@ function ServicesPage({ lang }) {
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {tutorialOpen && (
+        <div
+          className="pub-tutorial-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Subscription Tutorial"
+          onClick={(e) => { if (e.target === e.currentTarget) closeTutorial() }}
+          data-testid="subscription-tutorial-modal"
+        >
+          <div className="pub-tutorial-modal">
+            <div className="pub-tutorial-header">
+              <div>
+                <span className="pub-kicker dark" style={{ marginBottom: 4, display: 'inline-block' }}>Careflow HMS</span>
+                <h2>Subscription Tutorial</h2>
+              </div>
+              <div className="pub-tutorial-controls">
+                <div className="pub-tutorial-lang-switch" role="group" aria-label="Tutorial language">
+                  <button
+                    type="button"
+                    className={`pub-tutorial-lang-btn ${tutorialLang === 'hi' ? 'active' : ''}`}
+                    onClick={() => switchTutorialLang('hi')}
+                    data-testid="tutorial-lang-hi"
+                  >
+                    हिंदी (Hindi)
+                  </button>
+                  <button
+                    type="button"
+                    className={`pub-tutorial-lang-btn ${tutorialLang === 'en' ? 'active' : ''}`}
+                    onClick={() => switchTutorialLang('en')}
+                    data-testid="tutorial-lang-en"
+                  >
+                    English
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="pub-tutorial-close"
+                  onClick={closeTutorial}
+                  aria-label="Close"
+                  data-testid="tutorial-close-btn"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+            <div className="pub-tutorial-video-wrap">
+              <video
+                ref={tutorialVideoRef}
+                key={tutorialLang}
+                className="pub-tutorial-video"
+                controls
+                playsInline
+                preload="metadata"
+                src={tutorialLang === 'hi' ? '/tutorials/careflow-subscription-hi.mp4' : '/tutorials/careflow-subscription-en.mp4'}
+                data-testid="tutorial-video-player"
+              />
+            </div>
           </div>
         </div>
       )}
