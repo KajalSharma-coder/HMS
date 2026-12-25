@@ -19,6 +19,7 @@ const { loadReceiptLogo } = require('../utils/receiptLogo')
 const { recordAudit } = require('../utils/audit')
 const { requirePatientPortal } = require('../middleware/patientPortal')
 const { finalizeRefund } = require('../services/payments')
+const { generatePatientBillPdf, generateInvoiceReceiptPdf } = require('../services/billingPdf')
 const { notifyEvent } = require('../services/notifications')
 const router = Router()
 const orderLimit = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false })
@@ -382,7 +383,14 @@ function invoicePdfLines(invoice) {
 }
 
 router.get('/portal/:slug/invoices/:invoiceId.pdf', requirePatientPortal, async (req, res, next) => {
-  try { const invoice = await Invoice.findOne({ _id: req.params.invoiceId, hospital: req.patientPortal.hospitalId, patient: req.patientPortal.patientId }).lean(); if (!invoice) return res.status(404).json({ success: false, message: 'Receipt not found' }); const logo=await loadReceiptLogo(invoice.hospitalSnapshot.logoUrl); const pdf = createTextPdf(invoice.hospitalSnapshot.name, invoicePdfLines(invoice), logo); res.setHeader('Content-Type','application/pdf'); res.setHeader('Content-Disposition',`attachment; filename="${invoice.invoiceNumber.replace(/[^A-Za-z0-9-]/g,'_')}.pdf"`); return res.send(pdf) } catch (error) { return next(error) }
+  try {
+    const invoice = await Invoice.findOne({ _id: req.params.invoiceId, hospital: req.patientPortal.hospitalId, patient: req.patientPortal.patientId }).lean()
+    if (!invoice) return res.status(404).json({ success: false, message: 'Receipt not found' })
+    const pdf = await generateInvoiceReceiptPdf({ invoice })
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${invoice.invoiceNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
+    return res.send(pdf)
+  } catch (error) { return next(error) }
 })
 
 router.post('/orders', protect, requirePermission('accounts:create'), orderLimit, [body('patientId').isMongoId(), body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale','patient_bill']), body('serviceReference').isMongoId()], async (req, res, next) => {
@@ -689,36 +697,15 @@ router.get('/bills/:id.pdf', protect, requirePermission('accounts:view'), async 
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid bill ID' })
     const PatientBill = require('../models/PatientBill')
-    const bill = await PatientBill.findOne({ _id: req.params.id, ...hospitalFilter(req, req.query.hospitalId) }).populate('patient', 'patientId fullName address').populate('hospital', 'name address logoUrl settings.branding').lean()
+    const bill = await PatientBill.findOne({ _id: req.params.id, ...hospitalFilter(req, req.query.hospitalId) }).populate('patient', 'patientId fullName mobile address').populate('hospital', 'name address phone email logoUrl settings.branding settings.currency').lean()
     if (!bill) return res.status(404).json({ success: false, message: 'Patient bill not found' })
-    const billPayments = await Payment.find({ hospital: bill.hospital?._id || bill.hospital, serviceType: 'patient_bill', serviceReference: bill._id, status: { $in: ['captured', 'partially_refunded', 'refunded'] } }).select('paymentId amountPaise refundPaise paymentMethod payerCategory payerName paymentReference gatewayPaymentId capturedAt createdAt').sort({ capturedAt: 1, createdAt: 1 }).lean()
-    const b = computeBillBreakdown(bill)
-    const totalRefundedPaise = billPayments.reduce((s, p) => s + Number(p.refundPaise || 0), 0)
-    const logo = await loadReceiptLogo(bill.hospital?.settings?.branding?.logoFile || bill.hospital?.logoUrl || '')
-    const lines = [
-      `Consolidated Patient Bill: ${bill.billNumber}`,
-      `Bill Date: ${new Date(bill.billDate).toISOString().slice(0, 10)}${bill.dueDate ? ` · Due: ${new Date(bill.dueDate).toISOString().slice(0, 10)}` : ''}`,
-      `Patient: ${bill.patient?.fullName || 'N/A'} (${bill.patient?.patientId || 'N/A'})`,
-      ...(bill.encounterRef ? [`Encounter: ${bill.encounterType || 'opd'} · Ref: ${bill.encounterRef}`] : []),
-      `Visit Type: ${bill.visitType || 'opd'} · Arrival: ${String(bill.arrivalSource || 'self_walk_in').replace(/_/g, ' ')} · Category: ${String(bill.billingCategory || 'self_pay').replace(/_/g, ' ')}`,
-      ...(bill.insuranceDetails?.providerName ? [`Insurer / Sponsor: ${bill.insuranceDetails.providerName}${bill.insuranceDetails.policyNumber ? ` · Policy: ${bill.insuranceDetails.policyNumber}` : ''}${bill.insuranceDetails.claimStatus ? ` · Claim: ${bill.insuranceDetails.claimStatus.replace(/_/g, ' ')}` : ''}`] : []),
-      ...bill.lineItems.map((li, idx) => `${idx + 1}. ${li.description} (Qty ${li.quantity} × INR ${(li.unitRatePaise / 100).toFixed(2)}) = INR ${(li.amountPaise / 100).toFixed(2)}`),
-      `Subtotal: INR ${(bill.subtotalPaise / 100).toFixed(2)}`,
-      ...(bill.discountPaise > 0 ? [`Discount: INR ${(bill.discountPaise / 100).toFixed(2)}`] : []),
-      ...(bill.taxPaise > 0 ? [`Tax (${bill.taxRatePercent}%): INR ${(bill.taxPaise / 100).toFixed(2)}`] : []),
-      `Total Medical Bill: INR ${(b.totalPaise / 100).toFixed(2)}`,
-      `Patient Responsibility: INR ${(b.patientResponsibilityPaise / 100).toFixed(2)} · Paid: INR ${(b.patientPaidPaise / 100).toFixed(2)} · Remaining: INR ${(b.patientBalancePaise / 100).toFixed(2)}`,
-      ...(b.insurerResponsibilityPaise > 0 ? [`Insurer / Sponsor Responsibility: INR ${(b.insurerResponsibilityPaise / 100).toFixed(2)} · Paid: INR ${(b.insurerPaidPaise / 100).toFixed(2)} · Remaining: INR ${(b.insurerBalancePaise / 100).toFixed(2)}`] : []),
-      `Net Amount Received: INR ${(b.amountPaidPaise / 100).toFixed(2)}${totalRefundedPaise > 0 ? ` · Refunds: INR ${(totalRefundedPaise / 100).toFixed(2)}` : ''} · Remaining Balance: INR ${(b.totalBalancePaise / 100).toFixed(2)}`,
-      ...billPayments.map((p) => {
-        const net = Math.max(0, Number(p.amountPaise || 0) - Number(p.refundPaise || 0))
-        const payer = PAYER_LABEL_MAP[p.payerCategory] || p.payerCategory || 'Recorded Payment'
-        const dt = new Date(p.capturedAt || p.createdAt).toISOString().slice(0, 10)
-        return `Payment (${dt}): ${payer}${p.payerName ? ` (${p.payerName})` : ''} · Net INR ${(net / 100).toFixed(2)}${p.refundPaise > 0 ? ` (Refunded INR ${(p.refundPaise / 100).toFixed(2)})` : ''} · Mode: ${p.paymentMethod || 'N/A'} · Ref: ${p.paymentReference || p.gatewayPaymentId || p.paymentId}`
-      }),
-      `Final Payment Status: ${bill.paymentStatus}`,
-    ]
-    const pdf = createTextPdf(bill.hospital?.settings?.branding?.displayName || bill.hospital?.name || 'Careflow HMS', lines, logo)
+    const billPayments = await Payment.find({ hospital: bill.hospital?._id || bill.hospital, serviceType: 'patient_bill', serviceReference: bill._id, status: { $in: ['captured', 'partially_refunded', 'refunded'] } }).select('paymentId amountPaise refundPaise paymentMethod paymentMode payerCategory payerName paymentReference referenceNumber gatewayPaymentId transactionDate capturedAt createdAt').sort({ capturedAt: 1, createdAt: 1 }).lean()
+    const pdf = await generatePatientBillPdf({
+      bill,
+      hospital: bill.hospital,
+      patient: bill.patient,
+      payments: billPayments,
+    })
     res.setHeader('Content-Type', 'application/pdf')
     res.setHeader('Content-Disposition', `attachment; filename="${bill.billNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
     return res.send(pdf)
@@ -1172,7 +1159,20 @@ router.get('/invoices', protect, requirePermission('accounts:view'), async (req,
     return res.json({ success: true, data: { invoices: enriched, pagination: { page, limit, total, pages: Math.ceil(total / limit) } } })
   } catch (error) { return next(error) }
 })
-router.get('/invoices/:id.pdf', protect, requirePermission('accounts:view'), async (req,res,next)=>{ try { const invoice=await Invoice.findOne({ _id:req.params.id, ...hospitalFilter(req,req.query.hospitalId) }).lean(); if(!invoice)return res.status(404).json({success:false,message:'Invoice not found'}); const logo=await loadReceiptLogo(invoice.hospitalSnapshot.logoUrl); const pdf=createTextPdf(invoice.hospitalSnapshot.name, invoicePdfLines(invoice), logo); res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`attachment; filename="${invoice.invoiceNumber.replace(/[^A-Za-z0-9-]/g,'_')}.pdf"`);return res.send(pdf) }catch(error){return next(error)} })
+router.get('/invoices/:id.pdf', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try {
+    const invoice = await Invoice.findOne({ _id: req.params.id, ...hospitalFilter(req, req.query.hospitalId) }).lean()
+    if (!invoice) return res.status(404).json({ success: false, message: 'Invoice not found' })
+    const PatientBill = require('../models/PatientBill')
+    const bill = invoice.serviceType === 'patient_bill' && mongoose.isValidObjectId(invoice.serviceReference)
+      ? await PatientBill.findById(invoice.serviceReference).select('billNumber totalPaise patientResponsibilityPaise insurerReceivablePaise patientPaidPaise insurerPaidPaise patientBalancePaise insurerBalancePaise amountPaidPaise balancePaise').lean()
+      : null
+    const pdf = await generateInvoiceReceiptPdf({ invoice, bill })
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${invoice.invoiceNumber.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
+    return res.send(pdf)
+  } catch (error) { return next(error) }
+})
 router.get('/invoices/:id', protect, requirePermission('accounts:view'), async (req,res,next)=>{ try { const invoice=await Invoice.findOne({ _id:req.params.id, ...hospitalFilter(req,req.query.hospitalId) }).populate('patient','patientId fullName').lean(); if(!invoice)return res.status(404).json({success:false,message:'Invoice not found'}); return res.json({success:true,data:{invoice}}) } catch(error){return next(error)} })
 router.get('/ledger', protect, requirePermission('accounts:view'), async(req,res,next)=>{try{const filter=hospitalFilter(req,req.query.hospitalId);const entries=await LedgerEntry.find(filter).sort({createdAt:-1}).limit(500).lean();return res.json({success:true,data:{entries}})}catch(error){return next(error)}})
 router.post('/ledger/adjustments', protect, requirePermission('accounts:manage'), [body('paymentId').isMongoId(), body('amountPaise').isInt({min:1,max:100000000000}), body('direction').isIn(['debit','credit']), body('reason').isString().trim().isLength({min:5,max:500})], async(req,res,next)=>{
