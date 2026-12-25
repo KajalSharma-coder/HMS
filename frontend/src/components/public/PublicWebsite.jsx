@@ -8,6 +8,7 @@ import {
   Building2,
   CalendarDays,
   Check,
+  ChevronLeft,
   ChevronRight,
   ClipboardList,
   CreditCard,
@@ -17,6 +18,7 @@ import {
   Mail,
   Menu,
   Package,
+  Pause,
   Pill,
   Play,
   QrCode,
@@ -301,35 +303,258 @@ function HeroArtwork() {
   )
 }
 
+const HERO_SLIDES = {
+  en: [
+    {
+      image: '/slider/slide-1-hospital-management.webp',
+      title: 'Smart Hospital Management',
+      desc: 'Unify OPD, IPD, appointments, pharmacy, and multi-branch hospital operations on one secure enterprise platform.',
+      primaryTo: null, // uses auth-aware login/dashboard
+      secondaryLabel: 'Explore Plans',
+      secondaryTo: '/services',
+    },
+    {
+      image: '/slider/slide-2-patient-management.webp',
+      title: 'Digital Patient Management',
+      desc: 'Streamline patient registration, QR portal access, digital prescriptions, lab reports, and real-time care tracking.',
+      primaryTo: null,
+      secondaryLabel: 'View Services',
+      secondaryTo: '/services',
+    },
+    {
+      image: '/slider/slide-3-clinical-management.webp',
+      title: 'Complete Clinical Management',
+      desc: 'Empower doctors and nursing teams with integrated EMR, emergency care, OT scheduling, radiology, and blood bank workflows.',
+      primaryTo: null,
+      secondaryLabel: 'About Careflow',
+      secondaryTo: '/about',
+    },
+    {
+      image: '/slider/slide-4-hospital-billing.webp',
+      title: 'Simplified Hospital Billing',
+      desc: 'Automate itemized patient bills, TPA and insurance split settlements, GST receipts, and immutable accounting ledgers.',
+      primaryLabel: 'View Pricing & Plans',
+      primaryTo: '/services',
+      secondaryLabel: 'Contact Sales',
+      secondaryTo: '/contact',
+    },
+  ],
+  hi: [
+    {
+      image: '/slider/slide-1-hospital-management.webp',
+      title: 'स्मार्ट अस्पताल प्रबंधन',
+      desc: 'एक ही सुरक्षित एंटरप्राइज़ प्लेटफॉर्म पर ओपीडी, आईपीडी, अपॉइंटमेंट, फार्मेसी और मल्टी-ब्रांच अस्पताल संचालन को एकीकृत करें।',
+      primaryTo: null,
+      secondaryLabel: 'प्लान देखें',
+      secondaryTo: '/services',
+    },
+    {
+      image: '/slider/slide-2-patient-management.webp',
+      title: 'डिजिटल रोगी प्रबंधन',
+      desc: 'रोगी पंजीकरण, क्यूआर पोर्टल एक्सेस, डिजिटल प्रिस्क्रिप्शन, लैब रिपोर्ट और रीयल-टाइम केयर ट्रैकिंग को सहज बनाएं।',
+      primaryTo: null,
+      secondaryLabel: 'सेवाएं देखें',
+      secondaryTo: '/services',
+    },
+    {
+      image: '/slider/slide-3-clinical-management.webp',
+      title: 'संपूर्ण क्लिनिकल प्रबंधन',
+      desc: 'एकीकृत ईएमआर, आपातकालीन देखभाल, ओटी शेड्यूलिंग, रेडियोलॉजी और ब्लड बैंक वर्कफ़्लो के साथ डॉक्टरों और नर्सिंग टीमों को सशक्त बनाएं।',
+      primaryTo: null,
+      secondaryLabel: 'हमारे बारे में',
+      secondaryTo: '/about',
+    },
+    {
+      image: '/slider/slide-4-hospital-billing.webp',
+      title: 'सरल अस्पताल बिलिंग',
+      desc: 'बिना किसी त्रुटि के आइटमाइज़्ड रोगी बिल, टीपीए व बीमा विभाजन भुगतान, जीएसटी रसीदें और सटीक लेखा बही स्वचालित करें।',
+      primaryLabel: 'प्लान और मूल्य देखें',
+      primaryTo: '/services',
+      secondaryLabel: 'संपर्क करें',
+      secondaryTo: '/contact',
+    },
+  ],
+}
+
+function HeroSlider({ lang, nav, isAuthenticated }) {
+  const slides = HERO_SLIDES[lang] || HERO_SLIDES.en
+  const [active, setActive] = useState(0)
+  const [loadedIndices, setLoadedIndices] = useState(() => new Set([0]))
+  const [paused, setPaused] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [reducedMotion, setReducedMotion] = useState(() => (
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  ))
+  const touchStartX = useRef(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = (e) => setReducedMotion(e.matches)
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
+  }, [])
+
+  const goTo = (index) => {
+    const next = (index + slides.length) % slides.length
+    setActive(next)
+    setLoadedIndices((prev) => {
+      if (prev.has(next)) return prev
+      const copy = new Set(prev)
+      copy.add(next)
+      return copy
+    })
+  }
+
+  useEffect(() => {
+    if (paused || hovered || focused || reducedMotion) return undefined
+    const timer = setInterval(() => {
+      setActive((prev) => {
+        const next = (prev + 1) % slides.length
+        setLoadedIndices((s) => (s.has(next) ? s : new Set(s).add(next)))
+        return next
+      })
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [paused, hovered, focused, reducedMotion, slides.length])
+
+  const handleTouchStart = (e) => {
+    touchStartX.current = e.touches?.[0]?.clientX ?? null
+  }
+
+  const handleTouchEnd = (e) => {
+    if (touchStartX.current == null) return
+    const endX = e.changedTouches?.[0]?.clientX ?? touchStartX.current
+    const delta = endX - touchStartX.current
+    touchStartX.current = null
+    if (Math.abs(delta) > 45) {
+      goTo(delta < 0 ? active + 1 : active - 1)
+    }
+  }
+
+  return (
+    <section
+      className="pub-hero-slider"
+      aria-roledescription="carousel"
+      aria-label={lang === 'hi' ? 'केयरफ्लो एचएमएस मुख्य विशेषताएं' : 'Careflow HMS Highlights'}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false)
+      }}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      data-testid="hero-slider"
+    >
+      <div className="pub-slider-track">
+        {slides.map((slide, idx) => {
+          const isCurrent = idx === active
+          const shouldLoad = idx === 0 || loadedIndices.has(idx)
+          return (
+            <div
+              key={slide.image}
+              className={`pub-slide ${isCurrent ? 'active' : ''}`}
+              aria-hidden={!isCurrent}
+              data-testid={`hero-slide-${idx + 1}`}
+            >
+              {shouldLoad && (
+                <img
+                  src={slide.image}
+                  alt={slide.title}
+                  className="pub-slide-img"
+                  loading={idx === 0 ? 'eager' : 'lazy'}
+                  fetchPriority={idx === 0 ? 'high' : 'auto'}
+                  decoding="async"
+                />
+              )}
+              <div className="pub-slide-overlay" />
+              <div className="pub-slide-content-wrap">
+                <div className="pub-slide-copy">
+                  {isCurrent ? <h1>{slide.title}</h1> : <h2 className="pub-slide-h1">{slide.title}</h2>}
+                  <p>{slide.desc}</p>
+                  <div className="pub-cta-row">
+                    <Link
+                      to={slide.primaryTo || (isAuthenticated ? '/dashboard' : '/login')}
+                      className="pub-btn-primary pub-slider-primary-btn"
+                      tabIndex={isCurrent ? 0 : -1}
+                    >
+                      <span>{slide.primaryLabel || (isAuthenticated ? nav.dashboard : nav.login)}</span>
+                      <ChevronRight size={16} />
+                    </Link>
+                    {slide.secondaryTo && (
+                      <Link
+                        to={slide.secondaryTo}
+                        className="pub-btn-secondary pub-slider-secondary-btn"
+                        tabIndex={isCurrent ? 0 : -1}
+                      >
+                        <span>{slide.secondaryLabel}</span>
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <button
+        type="button"
+        className="pub-slider-arrow prev"
+        onClick={() => goTo(active - 1)}
+        aria-label={lang === 'hi' ? 'पिछली स्लाइड' : 'Previous slide'}
+        data-testid="slider-prev-btn"
+      >
+        <ChevronLeft size={20} />
+      </button>
+      <button
+        type="button"
+        className="pub-slider-arrow next"
+        onClick={() => goTo(active + 1)}
+        aria-label={lang === 'hi' ? 'अगली स्लाइड' : 'Next slide'}
+        data-testid="slider-next-btn"
+      >
+        <ChevronRight size={20} />
+      </button>
+
+      <div className="pub-slider-controls">
+        <div className="pub-slider-dots" role="tablist" aria-label={lang === 'hi' ? 'स्लाइड चुनें' : 'Select slide'}>
+          {slides.map((s, idx) => (
+            <button
+              key={s.image}
+              type="button"
+              role="tab"
+              aria-selected={idx === active}
+              aria-label={`${lang === 'hi' ? 'स्लाइड' : 'Slide'} ${idx + 1}: ${s.title}`}
+              className={`pub-slider-dot ${idx === active ? 'active' : ''}`}
+              onClick={() => goTo(idx)}
+              data-testid={`slider-dot-${idx + 1}`}
+            />
+          ))}
+        </div>
+        <button
+          type="button"
+          className="pub-slider-pause"
+          onClick={() => setPaused((p) => !p)}
+          aria-label={paused ? (lang === 'hi' ? 'स्लाइडशो चलाएं' : 'Play slideshow') : (lang === 'hi' ? 'स्लाइडशो रोकें' : 'Pause slideshow')}
+          data-testid="slider-pause-btn"
+        >
+          {paused ? <Play size={14} /> : <Pause size={14} />}
+        </button>
+      </div>
+    </section>
+  )
+}
+
 function HomePage({ lang, nav, isAuthenticated }) {
   const pillars = PILLARS[lang]
   const flow = CONNECTED_FLOW[lang]
 
   return (
     <>
-      <section className="pub-hero">
-        <div className="pub-hero-inner">
-          <div className="pub-hero-copy">
-            <h1>
-              {lang === 'hi'
-                ? 'बेहतर देखभाल। स्मार्ट संचालन।'
-                : 'Better Care. Smarter Operations.'}
-            </h1>
-            <p>
-              {lang === 'hi'
-                ? 'अस्पताल संचालन, क्लिनिकल वर्कफ़्लो और रोगी अनुभव के लिए एक एकीकृत प्लेटफॉर्म।'
-                : 'One connected platform for hospital operations, clinical workflows, and patient experiences.'}
-            </p>
-            <div className="pub-cta-row">
-              <Link to={isAuthenticated ? '/dashboard' : '/login'} className="pub-btn-primary">
-                <span>{isAuthenticated ? nav.dashboard : nav.login}</span>
-                <ChevronRight size={16} />
-              </Link>
-            </div>
-          </div>
-          <HeroArtwork />
-        </div>
-      </section>
+      <HeroSlider lang={lang} nav={nav} isAuthenticated={isAuthenticated} />
 
       <section className="pub-section pub-section-light">
         <div className="pub-container">

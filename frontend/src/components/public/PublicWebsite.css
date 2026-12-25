@@ -254,7 +254,228 @@
 }
 
 /* --------------------------------------------------------------------------
-   1. Luxury Hero Section (Ivory White)
+   1. Premium Full-Width Homepage Hero Slider
+   -------------------------------------------------------------------------- */
+.pub-hero-slider {
+  position: relative;
+  width: 100%;
+  height: clamp(460px, 64vh, 640px);
+  min-height: 460px;
+  background: #0b1525;
+  overflow: hidden;
+  border-bottom: 1px solid rgba(15, 118, 110, 0.25);
+}
+
+.pub-slider-track {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.pub-slide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease;
+  z-index: 1;
+}
+
+.pub-slide.active {
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.pub-slide-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
+.pub-slide-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(11, 21, 37, 0.9) 0%,
+    rgba(11, 21, 37, 0.72) 48%,
+    rgba(11, 21, 37, 0.34) 100%
+  );
+}
+
+.pub-slide-content-wrap {
+  position: relative;
+  z-index: 2;
+  max-width: 1200px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 72px;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+.pub-slide-copy {
+  max-width: 580px;
+}
+
+.pub-slide-copy h1,
+.pub-slide-h1 {
+  margin: 0 0 16px;
+  font-size: clamp(2rem, 4.2vw, 3.4rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: #ffffff;
+}
+
+.pub-slide-copy p {
+  margin: 0 0 28px;
+  font-size: clamp(1rem, 1.35vw, 1.15rem);
+  line-height: 1.65;
+  color: #cbd5e1;
+}
+
+.pub-hero-slider .pub-slider-primary-btn {
+  background: #0f766e;
+  color: #ffffff;
+}
+
+.pub-hero-slider .pub-slider-primary-btn:hover {
+  background: #0d9488;
+}
+
+.pub-hero-slider .pub-slider-secondary-btn {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.pub-hero-slider .pub-slider-secondary-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: #5eead4;
+}
+
+.pub-slider-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 4;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(11, 21, 37, 0.58);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.pub-slider-arrow:hover {
+  background: rgba(15, 118, 110, 0.85);
+  border-color: #5eead4;
+}
+
+.pub-slider-arrow.prev {
+  left: 18px;
+}
+
+.pub-slider-arrow.next {
+  right: 18px;
+}
+
+.pub-slider-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(11, 21, 37, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.pub-slider-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pub-slider-dot {
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.38);
+  cursor: pointer;
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+.pub-slider-dot.active {
+  width: 24px;
+  background: #2dd4bf;
+}
+
+.pub-slider-pause {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pub-slider-pause:hover {
+  background: rgba(15, 118, 110, 0.75);
+}
+
+@media (max-width: 768px) {
+  .pub-hero-slider {
+    height: clamp(440px, 68vh, 560px);
+    min-height: 440px;
+  }
+  .pub-slide-content-wrap {
+    padding: 0 24px 56px;
+    align-items: flex-end;
+  }
+  .pub-slide-overlay {
+    background: linear-gradient(
+      180deg,
+      rgba(11, 21, 37, 0.45) 0%,
+      rgba(11, 21, 37, 0.88) 70%,
+      rgba(11, 21, 37, 0.95) 100%
+    );
+  }
+  .pub-slider-arrow {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pub-slide {
+    transition: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   1b. Luxury Hero Section (Legacy fallback)
    -------------------------------------------------------------------------- */
 .pub-hero {
   background:
