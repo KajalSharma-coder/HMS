@@ -34,7 +34,7 @@ const {
   resolveEncryptionKeyring,
   getEncryptionStatus,
 } = require('../src/services/backupCrypto')
-const { executeBackupJob, verifyBackupRestore, detectMongoTool } = require('../src/services/backupExecutor')
+const { executeBackupJob, verifyBackupRestore, detectMongoTool, assertIsolatedRestoreDb, generateIsolatedRestoreDbName } = require('../src/services/backupExecutor')
 const { emitBackupAlert } = require('../src/services/backupScheduler')
 const { putObject } = require('../src/services/persistentStorage')
 
@@ -269,5 +269,44 @@ describe('Phase 58B — Backup & DR Production Hardening', () => {
       if (prevAlert !== undefined) process.env.BACKUP_ALERT_EMAIL = prevAlert
       if (prevSuper !== undefined) process.env.SUPER_ADMIN_EMAIL = prevSuper
     }
+  })
+
+  it('enforces MongoDB Atlas 38-byte max restore DB name length and records failed verification attempts', async () => {
+    const names = new Set()
+    for (let i = 0; i < 10; i += 1) {
+      const dbNameGenerated = generateIsolatedRestoreDbName()
+      assert.match(dbNameGenerated, /^careflow_hms_restorecheck_[0-9a-f]{12}$/)
+      assert.ok(Buffer.byteLength(dbNameGenerated, 'utf8') <= 38)
+      names.add(dbNameGenerated)
+    }
+    assert.equal(names.size, 10)
+
+    assert.throws(
+      () => assertIsolatedRestoreDb('careflow_hms_restorecheck_exceeds_38_bytes_limit'),
+      (err) => err.code === 'UNSAFE_RESTORE_TARGET'
+    )
+    assert.throws(
+      () => assertIsolatedRestoreDb('careflow_hms_staging'),
+      (err) => err.code === 'UNSAFE_RESTORE_TARGET'
+    )
+
+    // Tampered/missing archive records a failed RestoreVerification entry with sanitized notes
+    const badJob = await BackupJob.create({
+      backupId: `BKP-FAIL-RVF-${Date.now()}`,
+      environment: 'synthetic_test',
+      databaseName: dbName,
+      status: 'integrity_verified',
+      encrypted: true,
+      sha256: 'a'.repeat(64),
+      sizeBytes: 128,
+      storageProvider: 'local_operator',
+      storageRef: `missing-archive-${Date.now()}.cfbk`,
+      requestedBy: superAdmin._id,
+    })
+    await assert.rejects(() => verifyBackupRestore(badJob._id, { actorId: superAdmin._id, backupDir: tempBackupDir }))
+    const failedRvf = await RestoreVerification.findOne({ backupJob: badJob._id, status: 'failed' }).lean()
+    assert.ok(failedRvf)
+    assert.ok(Buffer.byteLength(failedRvf.targetDatabase, 'utf8') <= 38)
+    assert.match(failedRvf.notes, /not found/i)
   })
 })

@@ -290,13 +290,37 @@ function parseZipArchive(zipBuf) {
   return entries
 }
 
+const ATLAS_MAX_DB_NAME_BYTES = 38
+
 function assertIsolatedRestoreDb(dbName) {
-  if (!/^careflow_hms_restorecheck_[a-zA-Z0-9_]+$/.test(String(dbName || ''))) {
+  const name = String(dbName || '')
+  if (!/^careflow_hms_restorecheck_[a-zA-Z0-9_]+$/.test(name)) {
     throw Object.assign(
-      new Error(`Safety abort: restore verification target '${dbName}' must match ^careflow_hms_restorecheck_[a-zA-Z0-9_]+$`),
+      new Error(`Safety abort: restore verification target '${name}' must match ^careflow_hms_restorecheck_[a-zA-Z0-9_]+$`),
       { status: 400, code: 'UNSAFE_RESTORE_TARGET' }
     )
   }
+  if (Buffer.byteLength(name, 'utf8') > ATLAS_MAX_DB_NAME_BYTES) {
+    throw Object.assign(
+      new Error(`Safety abort: restore verification target '${name}' exceeds ${ATLAS_MAX_DB_NAME_BYTES}-byte MongoDB Atlas limit`),
+      { status: 400, code: 'UNSAFE_RESTORE_TARGET' }
+    )
+  }
+}
+
+function generateIsolatedRestoreDbName() {
+  // 'careflow_hms_restorecheck_' (26 bytes) + 12 hex chars = 38 bytes exact
+  const dbName = `careflow_hms_restorecheck_${crypto.randomBytes(6).toString('hex')}`
+  assertIsolatedRestoreDb(dbName)
+  return dbName
+}
+
+function sanitizeRestoreError(message) {
+  return String(message || 'Restore verification failed')
+    .replace(/(mongodb(?:\+srv)?:\/\/)([^:@\s]+):([^@\s]+)@/gi, '$1***:***@')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300)
 }
 
 function writeMongoConfigFile(filePath, uri) {
@@ -600,16 +624,19 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
   }
   activeRestoreJobs.add(jobKey)
   let restoreDb = ''
+  let ownedByThisJob = false
   let tempFiles = []
   let isolatedAssetDir = ''
   let dstConn = null
+  let job = null
+  const startedMs = Date.now()
   try {
     const mongorestore = detectMongoTool('mongorestore')
     if (!mongorestore) {
       throw Object.assign(new Error('mongorestore binary is not available on this host'), { status: 503, code: 'MONGORESTORE_UNAVAILABLE' })
     }
 
-    const job = await BackupJob.findById(jobId)
+    job = await BackupJob.findById(jobId)
     if (!job) throw Object.assign(new Error('Backup job not found'), { status: 404 })
     if (['deleted', 'failed', 'running', 'requested'].includes(job.status)) {
       throw Object.assign(new Error(`Backup job ${job.backupId} cannot be verified in status '${job.status}'`), { status: 409, code: 'INVALID_BACKUP_STATUS' })
@@ -618,8 +645,22 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
       throw Object.assign(new Error('Cannot verify restore for metadata-only or unencrypted backup job'), { status: 409, code: 'METADATA_ONLY_BACKUP' })
     }
 
-    const safeBackupSlug = job.backupId.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 22)
-    restoreDb = `careflow_hms_restorecheck_${safeBackupSlug}_${Date.now()}`
+    const baseUri = resolveBaseMongoUri()
+    const existingDbs = new Set()
+    if (mongoose.connection?.readyState === 1 && mongoose.connection?.db) {
+      const listed = await mongoose.connection.db.admin().listDatabases({ nameOnly: true })
+      for (const d of listed.databases || []) existingDbs.add(d.name)
+    }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const candidate = generateIsolatedRestoreDbName()
+      if (!existingDbs.has(candidate)) {
+        restoreDb = candidate
+        break
+      }
+    }
+    if (!restoreDb) {
+      throw Object.assign(new Error('Could not allocate a unique temporary restore database name'), { status: 409, code: 'RESTORE_DB_COLLISION' })
+    }
     assertIsolatedRestoreDb(restoreDb)
 
     const tempEnc = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz.cfbk`)
@@ -630,9 +671,7 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     isolatedAssetDir = path.join(os.tmpdir(), `cf_rst_assets_dir_${job.backupId}_${Date.now()}`)
     tempFiles = [tempEnc, tempPlain, tempCfg, tempAssetEnc, tempAssetZip]
 
-    const baseUri = resolveBaseMongoUri()
     const sourceDb = sourceDbOverride || job.databaseName
-    const startedMs = Date.now()
     await downloadBackupToFile({ storageProvider: job.storageProvider, storageRef: job.storageRef }, tempEnc, { backupDir })
     if ((await sha256File(tempEnc)) !== job.sha256) {
       throw Object.assign(new Error('Backup archive SHA-256 mismatch; refusing to restore'), { status: 409, code: 'BACKUP_TAMPERED' })
@@ -643,6 +682,7 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
 
     const restoreTimeoutMs = resolveTimeoutMs('BACKUP_RESTORE_TIMEOUT_MS', 300_000)
     writeMongoConfigFile(tempCfg, baseUri)
+    ownedByThisJob = true
     await runChildProcess(mongorestore, [
       `--config=${tempCfg}`,
       '--gzip',
@@ -727,6 +767,21 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
       await job.save()
     }
     return { verification: verification.toObject(), job: job.toObject(), durationMs }
+  } catch (err) {
+    if (job && actorId && restoreDb) {
+      const verificationId = await nextIdentifier('RVF').catch(() => `RVF-${Date.now()}`)
+      await RestoreVerification.create({
+        verificationId,
+        backupJob: job._id,
+        targetDatabase: restoreDb,
+        status: 'failed',
+        durationMs: Date.now() - startedMs,
+        notes: sanitizeRestoreError(err.message),
+        verifiedBy: actorId,
+      }).catch(() => {})
+    }
+    const cleanMsg = sanitizeRestoreError(err.message)
+    throw Object.assign(new Error(cleanMsg), { status: err.status || 500, code: err.code })
   } finally {
     activeRestoreJobs.delete(jobKey)
     for (const f of tempFiles) {
@@ -734,8 +789,17 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     }
     if (isolatedAssetDir && fs.existsSync(isolatedAssetDir)) fs.rmSync(isolatedAssetDir, { recursive: true, force: true })
     if (dstConn) {
-      await dstConn.dropDatabase().catch(() => {})
+      if (ownedByThisJob) await dstConn.dropDatabase().catch(() => {})
       await dstConn.close().catch(() => {})
+    } else if (ownedByThisJob && restoreDb) {
+      try {
+        assertIsolatedRestoreDb(restoreDb)
+        const cleanupUri = new URL(resolveBaseMongoUri())
+        cleanupUri.pathname = `/${restoreDb}`
+        const c = await mongoose.createConnection(cleanupUri.toString()).asPromise()
+        await c.dropDatabase().catch(() => {})
+        await c.close().catch(() => {})
+      } catch { /* ignore cleanup errors */ }
     }
   }
 }
@@ -749,5 +813,6 @@ module.exports = {
   detectMongoTool,
   getMongoToolInfo,
   assertIsolatedRestoreDb,
+  generateIsolatedRestoreDbName,
   DEFAULT_BACKUP_DIR,
 }
