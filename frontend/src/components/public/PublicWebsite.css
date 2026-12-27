@@ -312,33 +312,33 @@
 .pub-slide-content-wrap {
   position: relative;
   z-index: 2;
-  max-width: 1200px;
+  width: 100%;
   height: 100%;
-  margin: 0 auto;
-  padding: 0 72px;
+  margin: 0;
+  padding: 0 max(78px, 5vw);
   display: flex;
   align-items: center;
   box-sizing: border-box;
 }
 
 .pub-slide-copy {
-  max-width: 520px;
+  max-width: 420px;
 }
 
 .pub-slide-copy h1,
 .pub-slide-h1 {
-  margin: 0 0 16px;
-  font-size: clamp(2rem, 4.2vw, 3.4rem);
+  margin: 0 0 14px;
+  font-size: clamp(1.85rem, 3.3vw, 2.75rem);
   font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.1;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
   color: #ffffff;
 }
 
 .pub-slide-copy p {
-  margin: 0 0 28px;
-  font-size: clamp(1rem, 1.35vw, 1.15rem);
-  line-height: 1.65;
+  margin: 0 0 24px;
+  font-size: clamp(0.95rem, 1.15vw, 1.05rem);
+  line-height: 1.6;
   color: #cbd5e1;
 }
 
