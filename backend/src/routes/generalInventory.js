@@ -41,7 +41,7 @@ router.get('/inventory-items', requirePermission('inventory:view'), async (req, 
     const page = Math.max(1, Number(req.query.page) || 1)
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25))
     const [items, total] = await Promise.all([
-      InventoryItem.find(filter).sort({ name: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+      InventoryItem.find(filter).populate('supplier', 'name code').sort({ name: 1 }).skip((page - 1) * limit).limit(limit).lean(),
       InventoryItem.countDocuments(filter),
     ])
     const stocks = await InventoryStock.find({ ...hospitalFilter(req, hospital), item: { $in: items.map(item => item._id) } }).populate('warehouse', 'name code').lean()
@@ -61,10 +61,23 @@ router.post('/inventory-items', requirePermission('inventory:manage'), async (re
     if (!hospital) return
     const { code, name, type } = req.body
     if (!code || !name || !allowedTypes.includes(type)) return fail(res, 400, 'Code, name, and a supported inventory type are required')
-    const allowed = ['code', 'name', 'type', 'category', 'unit', 'minimumStock', 'reorderLevel', 'description', 'isActive']
+    const allowed = ['code', 'name', 'type', 'category', 'description', 'unit', 'supplier', 'purchasePrice', 'sellingPrice', 'minimumStock', 'reorderLevel', 'storageLocation', 'isActive']
     const payload = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)))
+    if (payload.supplier === '') payload.supplier = null
+    if (payload.supplier) {
+      if (!mongoose.isValidObjectId(payload.supplier)) return fail(res, 400, 'Invalid supplier')
+      const sup = await Supplier.findOne({ _id: payload.supplier, hospital }).select('_id').lean()
+      if (!sup) return fail(res, 400, 'Supplier not found in this hospital')
+    }
+    for (const numField of ['purchasePrice', 'sellingPrice', 'minimumStock', 'reorderLevel']) {
+      if (payload[numField] !== undefined) {
+        const n = Number(payload[numField])
+        if (!Number.isFinite(n) || n < 0) return fail(res, 400, `${numField} must be a non-negative number`)
+        payload[numField] = n
+      }
+    }
     const item = await InventoryItem.create({ ...payload, hospital, code: String(code).trim().toUpperCase() })
-    await recordAudit(req, { action: 'inventory.item.created', hospital, resource: 'InventoryItem', resourceId: item._id })
+    await recordAudit(req, { action: 'inventory.item.created', hospital, resource: 'InventoryItem', resourceId: item._id, metadata: { code: item.code, name: item.name } })
     return res.status(201).json({ success: true, item })
   } catch (error) {
     if (error.code === 11000) return fail(res, 409, 'Inventory code already exists')
@@ -77,13 +90,75 @@ router.patch('/inventory-items/:id', requirePermission('inventory:manage'), asyn
     const hospital = await getHospital(req, res)
     if (!hospital) return
     if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 400, 'Invalid inventory item')
-    const fields = ['code', 'name', 'type', 'category', 'unit', 'minimumStock', 'reorderLevel', 'isActive']
-    const updates = Object.fromEntries(Object.entries(req.body).filter(([field]) => fields.includes(field)))
-    if (updates.type && !allowedTypes.includes(updates.type)) return fail(res, 400, 'Unsupported inventory type')
-    if (updates.code) updates.code = String(updates.code).trim().toUpperCase()
-    const item = await InventoryItem.findOneAndUpdate({ _id: req.params.id, hospital }, { $set: updates }, { returnDocument: 'after', runValidators: true })
-    if (!item) return fail(res, 404, 'Inventory item not found')
-    await recordAudit(req, { action: 'inventory.item.updated', hospital, resource: 'InventoryItem', resourceId: item._id })
+    const b = req.body || {}
+    if (b.quantity !== undefined || b.available !== undefined || b.stock !== undefined) {
+      return fail(res, 400, 'Stock quantity cannot be edited directly; use stock adjustments with a reason')
+    }
+    const existing = await InventoryItem.findOne({ _id: req.params.id, hospital }).lean()
+    if (!existing) return fail(res, 404, 'Inventory item not found')
+    if (b.code !== undefined && String(b.code).trim().toUpperCase() !== existing.code) {
+      return fail(res, 400, 'Inventory item code cannot be modified once created')
+    }
+
+    const updates = {}
+    if (b.name !== undefined) {
+      const name = String(b.name).trim()
+      if (!name || name.length > 160) return fail(res, 400, 'Item name must be between 1 and 160 characters')
+      updates.name = name
+    }
+    if (b.type !== undefined) {
+      if (!allowedTypes.includes(b.type)) return fail(res, 400, 'Unsupported inventory type')
+      updates.type = b.type
+    }
+    if (b.category !== undefined) updates.category = String(b.category).trim().slice(0, 100)
+    if (b.description !== undefined) updates.description = String(b.description).trim().slice(0, 500)
+    if (b.unit !== undefined) {
+      const unit = String(b.unit).trim()
+      if (!unit || unit.length > 40) return fail(res, 400, 'Unit of measurement must be between 1 and 40 characters')
+      updates.unit = unit
+    }
+    if (b.storageLocation !== undefined) updates.storageLocation = String(b.storageLocation).trim().slice(0, 160)
+    if (b.supplier !== undefined) {
+      if (!b.supplier) {
+        updates.supplier = null
+      } else {
+        if (!mongoose.isValidObjectId(b.supplier)) return fail(res, 400, 'Invalid supplier')
+        const sup = await Supplier.findOne({ _id: b.supplier, hospital }).select('_id').lean()
+        if (!sup) return fail(res, 400, 'Supplier not found in this hospital')
+        updates.supplier = sup._id
+      }
+    }
+    for (const numField of ['purchasePrice', 'sellingPrice', 'minimumStock', 'reorderLevel']) {
+      if (b[numField] !== undefined) {
+        const n = Number(b[numField])
+        if (!Number.isFinite(n) || n < 0) return fail(res, 400, `${numField} must be a non-negative number`)
+        updates[numField] = n
+      }
+    }
+    if (b.isActive !== undefined) updates.isActive = Boolean(b.isActive)
+
+    const changes = {}
+    for (const [key, nextVal] of Object.entries(updates)) {
+      const prevRaw = existing[key]
+      const prevCmp = prevRaw && typeof prevRaw === 'object' ? String(prevRaw) : (prevRaw ?? '')
+      const nextCmp = nextVal && typeof nextVal === 'object' ? String(nextVal) : (nextVal ?? '')
+      if (prevCmp !== nextCmp) {
+        changes[key] = { from: prevRaw ?? null, to: nextVal }
+      }
+    }
+
+    const item = await InventoryItem.findOneAndUpdate(
+      { _id: req.params.id, hospital },
+      { $set: updates },
+      { returnDocument: 'after', runValidators: true }
+    ).populate('supplier', 'name code')
+    await recordAudit(req, {
+      action: 'inventory.item.updated',
+      hospital,
+      resource: 'InventoryItem',
+      resourceId: item._id,
+      metadata: { code: item.code, changes },
+    })
     return res.json({ success: true, item })
   } catch (error) {
     if (error.code === 11000) return fail(res, 409, 'Inventory code already exists')

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Pencil, X } from 'lucide-react'
 import api from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
 import { hospitalService } from '../../services/hospital.service'
@@ -10,6 +11,7 @@ import AccessibleChartSummary from '../ui/AccessibleChartSummary'
 import toast from 'react-hot-toast'
 import './AccountsLocalization.css'
 import './AnalyticsLocalization.css'
+import './OperationsPage.css'
 import './date-filter-focus.css'
 const tr = (key, values) => translate(document.documentElement.lang, key, values)
 const pharmacyError = (error, fallback) => {
@@ -66,6 +68,14 @@ export default function OperationsPage({ view, navIntent = null }) {
   const [error, setError] = useState('')
   const [form, setForm] = useState({})
   const [editing, setEditing] = useState(null)
+  const [invEditItem, setInvEditItem] = useState(null)
+  const [invEditForm, setInvEditForm] = useState(null)
+  const [invEditBusy, setInvEditBusy] = useState(false)
+  const [invEditError, setInvEditError] = useState('')
+  const [invSuppliers, setInvSuppliers] = useState([])
+  const [invWarehouses, setInvWarehouses] = useState([])
+  const [invAdjForm, setInvAdjForm] = useState({ warehouse: '', quantityDelta: '', reason: '' })
+  const [invAdjBusy, setInvAdjBusy] = useState(false)
   const [dispenseRefresh, setDispenseRefresh] = useState(0)
   const [returnTarget, setReturnTarget] = useState(null)
   const [returnForm, setReturnForm] = useState({ medicine: '', quantity: '1', reason: '' })
@@ -122,9 +132,126 @@ export default function OperationsPage({ view, navIntent = null }) {
     finally { setBusy(false) }
   }
   function beginEdit(item) {
-    const keys = view === 'Suppliers' ? ['name','contactPerson','phone','email','address','gstin','notes'] : view === 'Warehouses' ? ['name','code','type','address'] : view === 'General Inventory' ? ['code','name','type','category','unit','minimumStock','reorderLevel'] : ['code','name','genericName','brand','category','manufacturer','dosageForm','strength','unit','purchasePrice','sellingPrice','taxRate','minimumStock','reorderLevel','prescriptionRequired']
+    if (view === 'General Inventory') {
+      openGeneralInventoryEdit(item)
+      return
+    }
+    const keys = view === 'Suppliers' ? ['name','contactPerson','phone','email','address','gstin','notes'] : view === 'Warehouses' ? ['name','code','type','address'] : ['code','name','genericName','brand','category','manufacturer','dosageForm','strength','unit','purchasePrice','sellingPrice','taxRate','minimumStock','reorderLevel','prescriptionRequired']
     setEditing(item)
     setForm(Object.fromEntries(keys.map(key => [key, item[key] ?? ''])))
+  }
+
+  async function openGeneralInventoryEdit(item) {
+    setInvEditError('')
+    setInvEditItem(item)
+    setInvEditForm({
+      code: item.code || '',
+      name: item.name || '',
+      type: item.type || 'general_supply',
+      category: item.category || '',
+      description: item.description || '',
+      unit: item.unit || 'unit',
+      supplier: item.supplier?._id || item.supplier || '',
+      purchasePrice: item.purchasePrice ?? 0,
+      sellingPrice: item.sellingPrice ?? 0,
+      reorderLevel: item.reorderLevel ?? item.minimumStock ?? 0,
+      storageLocation: item.storageLocation || '',
+      isActive: item.isActive !== false,
+    })
+    setInvAdjForm({
+      warehouse: item.stock?.[0]?.warehouse?._id || '',
+      quantityDelta: '',
+      reason: '',
+    })
+    const params = hospitalId ? { hospital: hospitalId, limit: 100 } : { limit: 100 }
+    try {
+      const [sRes, wRes] = await Promise.all([
+        api.get('/operations/suppliers', { params }).catch(() => ({ data: { items: [] } })),
+        api.get('/operations/warehouses', { params }).catch(() => ({ data: { items: [] } })),
+      ])
+      const activeSuppliers = (sRes.data.items || []).filter((s) => s.isActive !== false)
+      const activeWarehouses = (wRes.data.items || []).filter((w) => w.isActive !== false)
+      setInvSuppliers(activeSuppliers)
+      setInvWarehouses(activeWarehouses)
+      setInvAdjForm((prev) => ({
+        ...prev,
+        warehouse: prev.warehouse || activeWarehouses[0]?._id || '',
+      }))
+    } catch { /* ignore non-fatal lookup */ }
+  }
+
+  async function saveGeneralInventoryEdit(e) {
+    e.preventDefault()
+    if (!invEditItem || invEditBusy) return
+    const name = String(invEditForm?.name || '').trim()
+    const unit = String(invEditForm?.unit || '').trim()
+    const purchasePrice = Number(invEditForm?.purchasePrice ?? 0)
+    const sellingPrice = Number(invEditForm?.sellingPrice ?? 0)
+    const reorderLevel = Number(invEditForm?.reorderLevel ?? 0)
+    if (!name) { setInvEditError(language === 'hi' ? 'आइटम का नाम आवश्यक है।' : 'Item name is required.'); return }
+    if (!unit) { setInvEditError(language === 'hi' ? 'माप की इकाई आवश्यक है।' : 'Unit of measurement is required.'); return }
+    if (!Number.isFinite(purchasePrice) || purchasePrice < 0 || !Number.isFinite(sellingPrice) || sellingPrice < 0 || !Number.isFinite(reorderLevel) || reorderLevel < 0) {
+      setInvEditError(language === 'hi' ? 'कीमत और रीऑर्डर स्तर 0 या उससे अधिक होने चाहिए।' : 'Prices and reorder level must be non-negative numbers.')
+      return
+    }
+    setInvEditBusy(true)
+    setInvEditError('')
+    try {
+      await api.patch(`/operations/inventory-items/${invEditItem._id}`, {
+        name,
+        type: invEditForm.type,
+        category: String(invEditForm.category || '').trim(),
+        description: String(invEditForm.description || '').trim(),
+        unit,
+        supplier: invEditForm.supplier || null,
+        purchasePrice,
+        sellingPrice,
+        reorderLevel,
+        storageLocation: String(invEditForm.storageLocation || '').trim(),
+        isActive: Boolean(invEditForm.isActive),
+        ...(hospitalId ? { hospital: hospitalId } : {}),
+      })
+      toast.success(language === 'hi' ? 'इन्वेंटरी आइटम अपडेट किया गया' : 'Inventory item updated')
+      setInvEditItem(null)
+      setInvEditForm(null)
+      await load()
+    } catch (err) {
+      const msg = err?.response?.data?.message || (language === 'hi' ? 'इन्वेंटरी आइटम अपडेट नहीं हो सका।' : 'Failed to update inventory item.')
+      setInvEditError(msg)
+      toast.error(msg)
+    } finally {
+      setInvEditBusy(false)
+    }
+  }
+
+  async function submitInlineStockAdjustment() {
+    if (!invEditItem || invAdjBusy) return
+    const delta = Number(invAdjForm.quantityDelta)
+    const reason = String(invAdjForm.reason || '').trim()
+    if (!invAdjForm.warehouse) { setInvEditError(language === 'hi' ? 'स्टॉक समायोजन के लिए गोदाम चुनें।' : 'Select a warehouse for stock adjustment.'); return }
+    if (!Number.isInteger(delta) || delta === 0) { setInvEditError(language === 'hi' ? 'शून्य से अलग पूर्ण संख्या दर्ज करें।' : 'Enter a non-zero whole number for quantity delta.'); return }
+    if (!reason) { setInvEditError(language === 'hi' ? 'स्टॉक समायोजन के लिए कारण अनिवार्य है।' : 'A mandatory reason is required for stock adjustments.'); return }
+    setInvAdjBusy(true)
+    setInvEditError('')
+    try {
+      await api.post(`/operations/inventory-items/${invEditItem._id}/adjustments`, {
+        warehouse: invAdjForm.warehouse,
+        quantityDelta: delta,
+        reason,
+        ...(hospitalId ? { hospital: hospitalId } : {}),
+      }, { headers: { 'Idempotency-Key': crypto.randomUUID() } })
+      toast.success(language === 'hi' ? 'स्टॉक समायोजन ऑडिट लॉग के साथ सहेजा गया' : 'Stock adjustment recorded with audit trail')
+      setInvAdjForm((prev) => ({ ...prev, quantityDelta: '', reason: '' }))
+      setInvEditItem(null)
+      setInvEditForm(null)
+      await load()
+    } catch (err) {
+      const msg = err?.response?.data?.message || (language === 'hi' ? 'स्टॉक समायोजन विफल रहा।' : 'Stock adjustment failed.')
+      setInvEditError(msg)
+      toast.error(msg)
+    } finally {
+      setInvAdjBusy(false)
+    }
   }
   async function updateStatus(item) {
     const active = !item.isActive
@@ -247,11 +374,136 @@ export default function OperationsPage({ view, navIntent = null }) {
         <button type="button" className="btn-secondary" onClick={() => setReturnTarget(null)}>{tr('Cancel')}</button>
       </form>
     )}
-    {hideMainTable ? null : loading ? <p role={pharmacyView || inventoryView || analytics || audit ? 'status' : undefined}>{tr("Loading…")}</p> : analytics ? <Analytics data={data} language={language} timeZone={timeZone} currency={currency} /> : financial ? <Financial data={data} language={language} timeZone={timeZone} currency={currency} /> : <div className="ops-table-wrap"><table className="ops-table"><thead><tr>{columns.map(x => <th key={x}>{tr(x)}</th>)}</tr></thead><tbody>{rows.map(item => <tr key={item._id}>{view === 'Audit Logs' ? <><td>{shortDate(item.createdAt, language, timeZone)}</td><td>{item.actor?.name || '—'}</td><td>{item.action ? tr(item.action) : '—'}</td><td>{auditResourceLabel(item.resource)}</td><td><details className="ops-details"><summary>{item.resourceId||tr('Details')}</summary><pre>{JSON.stringify(item.metadata||{},null,2)}</pre></details></td></> : ['Inventory', 'Expiry Alerts'].includes(view) ? <><td>{item.medicine?.name}</td><td>{item.batchNumber}</td><td>{item.warehouse?.name}</td><td>{formatNumber(item.availableQuantity, language)}</td><td>{shortDate(item.expiryDate, language, timeZone)}</td><td>{titleCase(item.stockStatus)}</td></> : view === 'Stock Movements' ? <><td>{shortDate(item.occurredAt || item.createdAt, language, timeZone)}</td><td>{item.medicine?.name || '—'}</td><td>{titleCase(item.kind)}</td><td>{item.quantityDelta > 0 ? `+${item.quantityDelta}` : item.quantityDelta}</td><td>{item.warehouse?.name || '—'}</td><td>{item.reason || '—'}</td></> : ['Dispensing', 'Pharmacy Bills', 'Returns'].includes(view) ? <><td>{item.receiptNumber}</td><td>{item.patient?.patientId}</td><td>{formatNumber(item.items?.length || 0, language)}</td><td>{formatCurrency(item.totalAmount, language, currency)} · {tr(item.paymentStatus || 'pending')}</td><td>{shortDate(item.occurredAt||item.createdAt, language, timeZone)}</td><td><div className="admin-actions-row"><button type="button" className="admin-action-btn" onClick={() => downloadDispenseReceipt(item)}>{tr('Receipt PDF')}</button>{view === 'Returns' && <button type="button" className="admin-action-btn" onClick={() => { setReturnTarget(item); setReturnForm({ medicine: item.items?.[0]?.medicine || '', quantity: '1', reason: '' }) }}>{tr('Return')}</button>}</div></td></> : ['Purchase Orders', 'Goods Receipt'].includes(view) ? <><td>{item.orderNumber}</td><td>{item.supplier?.name}</td><td>{tr(({ draft: 'Draft', submitted: 'Submitted', partially_received: 'Partially Received', received: 'Received', cancelled: 'Cancelled' })[item.status] || item.status)}</td><td>{formatNumber(item.items?.length || 0, language)}</td><td>{shortDate(item.createdAt, language, timeZone)}</td></> : view === 'Stock Transfers' ? <><td>{item.transferNumber}</td><td>{item.medicine?.name}</td><td>{item.source?.name} → {item.destination?.name}</td><td>{formatNumber(item.quantity, language)}</td><td>{titleCase(item.status)}</td></> : <><td>{item.name}</td><td>{item.code || item.email || item.phone || item.type || item.genericName || item._id}</td><td>{view === 'General Inventory' ? (item.stock || []).map(stock => `${stock.warehouse?.name || tr('Warehouse')}: ${formatNumber(stock.quantity, language)}`).join(' · ') || tr('No stock') : tr(item.isActive === false ? 'Inactive' : 'Active')}</td><td>{['Suppliers','Warehouses','General Inventory','Medicine Directory','Medicine Availability','Pharmacy'].includes(view) && <div className="admin-actions-row"><button className="admin-action-btn" onClick={()=>beginEdit(item)}>{tr("Edit")}</button><button className="admin-action-btn" onClick={()=>updateStatus(item)}>{tr(item.isActive ? 'Deactivate' : 'Activate')}</button></div>}</td></>}</tr>)}</tbody></table>{!rows.length && <p style={{ padding: 20 }}>{tr("No records found.")}</p>}</div>}
+    {hideMainTable ? null : loading ? <p role={pharmacyView || inventoryView || analytics || audit ? 'status' : undefined}>{tr("Loading…")}</p> : analytics ? <Analytics data={data} language={language} timeZone={timeZone} currency={currency} /> : financial ? <Financial data={data} language={language} timeZone={timeZone} currency={currency} /> : <div className="ops-table-wrap"><table className="ops-table"><thead><tr>{columns.map(x => <th key={x}>{tr(x)}</th>)}</tr></thead><tbody>{rows.map(item => <tr key={item._id}>{view === 'Audit Logs' ? <><td>{shortDate(item.createdAt, language, timeZone)}</td><td>{item.actor?.name || '—'}</td><td>{item.action ? tr(item.action) : '—'}</td><td>{auditResourceLabel(item.resource)}</td><td><details className="ops-details"><summary>{item.resourceId||tr('Details')}</summary><pre>{JSON.stringify(item.metadata||{},null,2)}</pre></details></td></> : ['Inventory', 'Expiry Alerts'].includes(view) ? <><td>{item.medicine?.name}</td><td>{item.batchNumber}</td><td>{item.warehouse?.name}</td><td>{formatNumber(item.availableQuantity, language)}</td><td>{shortDate(item.expiryDate, language, timeZone)}</td><td>{titleCase(item.stockStatus)}</td></> : view === 'Stock Movements' ? <><td>{shortDate(item.occurredAt || item.createdAt, language, timeZone)}</td><td>{item.medicine?.name || '—'}</td><td>{titleCase(item.kind)}</td><td>{item.quantityDelta > 0 ? `+${item.quantityDelta}` : item.quantityDelta}</td><td>{item.warehouse?.name || '—'}</td><td>{item.reason || '—'}</td></> : ['Dispensing', 'Pharmacy Bills', 'Returns'].includes(view) ? <><td>{item.receiptNumber}</td><td>{item.patient?.patientId}</td><td>{formatNumber(item.items?.length || 0, language)}</td><td>{formatCurrency(item.totalAmount, language, currency)} · {tr(item.paymentStatus || 'pending')}</td><td>{shortDate(item.occurredAt||item.createdAt, language, timeZone)}</td><td><div className="admin-actions-row"><button type="button" className="admin-action-btn" onClick={() => downloadDispenseReceipt(item)}>{tr('Receipt PDF')}</button>{view === 'Returns' && <button type="button" className="admin-action-btn" onClick={() => { setReturnTarget(item); setReturnForm({ medicine: item.items?.[0]?.medicine || '', quantity: '1', reason: '' }) }}>{tr('Return')}</button>}</div></td></> : ['Purchase Orders', 'Goods Receipt'].includes(view) ? <><td>{item.orderNumber}</td><td>{item.supplier?.name}</td><td>{tr(({ draft: 'Draft', submitted: 'Submitted', partially_received: 'Partially Received', received: 'Received', cancelled: 'Cancelled' })[item.status] || item.status)}</td><td>{formatNumber(item.items?.length || 0, language)}</td><td>{shortDate(item.createdAt, language, timeZone)}</td></> : view === 'Stock Transfers' ? <><td>{item.transferNumber}</td><td>{item.medicine?.name}</td><td>{item.source?.name} → {item.destination?.name}</td><td>{formatNumber(item.quantity, language)}</td><td>{titleCase(item.status)}</td></> : <><td>{item.name}</td><td>{item.code || item.email || item.phone || item.type || item.genericName || item._id}</td><td>{view === 'General Inventory' ? (item.stock || []).map(stock => `${stock.warehouse?.name || tr('Warehouse')}: ${formatNumber(stock.quantity, language)}`).join(' · ') || tr('No stock') : tr(item.isActive === false ? 'Inactive' : 'Active')}</td><td>{['Suppliers','Warehouses','General Inventory','Medicine Directory','Medicine Availability','Pharmacy'].includes(view) && <div className="admin-actions-row"><button type="button" className="admin-action-btn inv-edit-btn" onClick={()=>beginEdit(item)} aria-label={`${tr('Edit')} ${item.name}`}>{view === 'General Inventory' && <Pencil size={13} />}<span>{tr("Edit")}</span></button><button type="button" className="admin-action-btn" onClick={()=>updateStatus(item)}>{tr(item.isActive ? 'Deactivate' : 'Activate')}</button></div>}</td></>}</tr>)}</tbody></table>{!rows.length && <p style={{ padding: 20 }}>{tr("No records found.")}</p>}</div>}
     {!hideMainTable&&!analytics&&!financial&&pageInfo.total>pageInfo.limit&&<div style={{display:'flex',justifyContent:'flex-end',gap:12,alignItems:'center',marginTop:14}}><span>{(pharmacyView || audit) ? tr('Page {page} of {pages}', { page: formatNumber(page, language), pages: formatNumber(Math.ceil(pageInfo.total/pageInfo.limit), language) }) : `Page ${page} of ${Math.ceil(pageInfo.total/pageInfo.limit)}`}</span><button className="btn-secondary" disabled={page<=1} onClick={()=>setPage(n=>n-1)}>{tr("Previous")}</button><button className="btn-secondary" disabled={page>=Math.ceil(pageInfo.total/pageInfo.limit)} onClick={()=>setPage(n=>n+1)}>{tr("Next")}</button></div>}
     {['Purchase Orders','Goods Receipt','Stock Transfers','Inventory','General Inventory'].includes(view) && <OperationsWorkflow view={view === 'Goods Receipt' ? 'Purchase Orders' : view} rows={baseRows} onDone={load} hospitalId={hospitalId} />}
     {view === 'Purchase Orders' && <StockRequestsPanel hospitalId={hospitalId} user={user} onDone={load} />}
     {view === 'General Inventory' && <GeneralInventoryActions items={items} hospitalId={hospitalId} onDone={load} timeZone={timeZone} />}
+    {invEditItem && invEditForm && (
+      <div className="inv-modal-backdrop" role="dialog" aria-modal="true" aria-label={language === 'hi' ? 'इन्वेंटरी आइटम संपादित करें' : 'Edit Inventory Item'} onClick={(e) => { if (e.target === e.currentTarget && !invEditBusy) { setInvEditItem(null); setInvEditForm(null) } }}>
+        <div className="inv-modal">
+          <div className="inv-modal-header">
+            <div>
+              <h3>{language === 'hi' ? 'इन्वेंटरी आइटम संपादित करें' : 'Edit Inventory Item'}</h3>
+              <p className="inv-modal-sub">
+                {language === 'hi'
+                  ? 'आइटम कोड और ऐतिहासिक वित्तीय रिकॉर्ड अपरिवर्तित रहते हैं।'
+                  : 'Item code, historical stock movements, purchase orders, and invoices are preserved.'}
+              </p>
+            </div>
+            <button type="button" className="inv-modal-close" aria-label={tr('Cancel')} onClick={() => { if (!invEditBusy) { setInvEditItem(null); setInvEditForm(null) } }}>
+              <X size={16} />
+            </button>
+          </div>
+
+          <form onSubmit={saveGeneralInventoryEdit}>
+            <div className="inv-form-grid">
+              <div className="inv-field">
+                <label htmlFor="inv-edit-code">{language === 'hi' ? 'आइटम कोड (अपरिवर्तनीय)' : 'Item Code (Immutable)'}</label>
+                <input id="inv-edit-code" className="inv-input" value={invEditForm.code} disabled readOnly />
+              </div>
+              <div className="inv-field">
+                <label htmlFor="inv-edit-name">{language === 'hi' ? 'आइटम का नाम *' : 'Item Name *'}</label>
+                <input id="inv-edit-name" className="inv-input" required value={invEditForm.name} onChange={(e) => setInvEditForm({ ...invEditForm, name: e.target.value })} />
+              </div>
+              <div className="inv-field">
+                <label htmlFor="inv-edit-category">{language === 'hi' ? 'श्रेणी' : 'Category'}</label>
+                <input id="inv-edit-category" className="inv-input" value={invEditForm.category} onChange={(e) => setInvEditForm({ ...invEditForm, category: e.target.value })} />
+              </div>
+              <div className="inv-field">
+                <label htmlFor="inv-edit-unit">{language === 'hi' ? 'माप की इकाई *' : 'Unit of Measurement *'}</label>
+                <input id="inv-edit-unit" className="inv-input" required value={invEditForm.unit} onChange={(e) => setInvEditForm({ ...invEditForm, unit: e.target.value })} />
+              </div>
+              <div className="inv-field">
+                <label htmlFor="inv-edit-supplier">{language === 'hi' ? 'आपूर्तिकर्ता' : 'Supplier'}</label>
+                <select id="inv-edit-supplier" className="inv-select" value={invEditForm.supplier} onChange={(e) => setInvEditForm({ ...invEditForm, supplier: e.target.value })}>
+                  <option value="">{language === 'hi' ? 'कोई आपूर्तिकर्ता नहीं' : 'No supplier linked'}</option>
+                  {invSuppliers.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+                </select>
+              </div>
+              <div className="inv-field">
+                <label htmlFor="inv-edit-location">{language === 'hi' ? 'भंडारण स्थान' : 'Storage Location'}</label>
+                <input id="inv-edit-location" className="inv-input" value={invEditForm.storageLocation} onChange={(e) => setInvEditForm({ ...invEditForm, storageLocation: e.target.value })} placeholder={language === 'hi' ? 'जैसे रैक A-12' : 'e.g., Rack A-12 / Central Store'} />
+              </div>
+              <div className="inv-field">
+                <label htmlFor="inv-edit-purchase">{language === 'hi' ? 'क्रय मूल्य' : 'Purchase Price'}</label>
+                <input id="inv-edit-purchase" className="inv-input" type="number" min="0" step="0.01" value={invEditForm.purchasePrice} onChange={(e) => setInvEditForm({ ...invEditForm, purchasePrice: e.target.value })} />
+              </div>
+              <div className="inv-field">
+                <label htmlFor="inv-edit-selling">{language === 'hi' ? 'विक्रय मूल्य' : 'Selling Price'}</label>
+                <input id="inv-edit-selling" className="inv-input" type="number" min="0" step="0.01" value={invEditForm.sellingPrice} onChange={(e) => setInvEditForm({ ...invEditForm, sellingPrice: e.target.value })} />
+              </div>
+              <div className="inv-field">
+                <label htmlFor="inv-edit-reorder">{language === 'hi' ? 'रीऑर्डर स्तर' : 'Reorder Level'}</label>
+                <input id="inv-edit-reorder" className="inv-input" type="number" min="0" step="1" value={invEditForm.reorderLevel} onChange={(e) => setInvEditForm({ ...invEditForm, reorderLevel: e.target.value })} />
+              </div>
+              <div className="inv-field">
+                <label htmlFor="inv-edit-status">{language === 'hi' ? 'स्थिति' : 'Status'}</label>
+                <select id="inv-edit-status" className="inv-select" value={invEditForm.isActive ? 'active' : 'inactive'} onChange={(e) => setInvEditForm({ ...invEditForm, isActive: e.target.value === 'active' })}>
+                  <option value="active">{tr('Active')}</option>
+                  <option value="inactive">{tr('Inactive')}</option>
+                </select>
+              </div>
+              <div className="inv-field full">
+                <label htmlFor="inv-edit-desc">{language === 'hi' ? 'विवरण' : 'Description'}</label>
+                <textarea id="inv-edit-desc" className="inv-textarea" value={invEditForm.description} onChange={(e) => setInvEditForm({ ...invEditForm, description: e.target.value })} />
+              </div>
+            </div>
+
+            <div className="inv-stock-box">
+              <h4>{language === 'hi' ? 'स्टॉक मात्रा (केवल ऑडिट समायोजन द्वारा)' : 'Stock Quantity (Audit-Tracked Adjustment Only)'}</h4>
+              <p className="inv-stock-hint">
+                {language === 'hi'
+                  ? 'स्टॉक मात्रा सीधे बदली नहीं जा सकती। परिवर्तन के लिए अनिवार्य कारण के साथ स्टॉक समायोजन दर्ज करें।'
+                  : 'Stock quantity cannot be overwritten directly. Use an audited stock adjustment with a mandatory reason.'}
+              </p>
+              <div className="inv-stock-chips">
+                {(invEditItem.stock || []).length > 0
+                  ? invEditItem.stock.map((s) => (
+                      <span className="inv-stock-chip" key={s._id || s.warehouse?._id}>
+                        {s.warehouse?.name || tr('Warehouse')}: {formatNumber(s.quantity, language)}
+                      </span>
+                    ))
+                  : <span className="inv-stock-chip">{tr('No stock')}</span>}
+              </div>
+              <div className="inv-form-grid">
+                <div className="inv-field">
+                  <label htmlFor="inv-adj-wh">{language === 'hi' ? 'गोदाम' : 'Warehouse'}</label>
+                  <select id="inv-adj-wh" className="inv-select" value={invAdjForm.warehouse} onChange={(e) => setInvAdjForm({ ...invAdjForm, warehouse: e.target.value })}>
+                    <option value="">{tr('Select warehouse')}</option>
+                    {invWarehouses.map((w) => <option key={w._id} value={w._id}>{w.name}</option>)}
+                  </select>
+                </div>
+                <div className="inv-field">
+                  <label htmlFor="inv-adj-delta">{language === 'hi' ? 'मात्रा परिवर्तन (+/-)' : 'Quantity Delta (+/-)'}</label>
+                  <input id="inv-adj-delta" className="inv-input" type="number" step="1" placeholder="e.g. 5 or -2" value={invAdjForm.quantityDelta} onChange={(e) => setInvAdjForm({ ...invAdjForm, quantityDelta: e.target.value })} />
+                </div>
+                <div className="inv-field full">
+                  <label htmlFor="inv-adj-reason">{language === 'hi' ? 'समायोजन कारण (अनिवार्य)' : 'Adjustment Reason (Mandatory)'}</label>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <input id="inv-adj-reason" className="inv-input" style={{ flex: '1 1 220px' }} placeholder={language === 'hi' ? 'भौतिक गणना मिलान / क्षति सुधार' : 'Physical count reconciliation / correction'} value={invAdjForm.reason} onChange={(e) => setInvAdjForm({ ...invAdjForm, reason: e.target.value })} />
+                    <button type="button" className="btn-secondary" disabled={invAdjBusy || invEditBusy} onClick={submitInlineStockAdjustment}>
+                      {invAdjBusy ? tr('Saving…') : (language === 'hi' ? 'स्टॉक समायोजित करें' : 'Adjust Stock')}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {invEditError && <div className="inv-modal-error" role="alert">{invEditError}</div>}
+
+            <div className="inv-modal-footer">
+              <button type="button" className="btn-secondary" disabled={invEditBusy} onClick={() => { setInvEditItem(null); setInvEditForm(null) }}>
+                {tr('Cancel')}
+              </button>
+              <button type="submit" className="primary-btn" disabled={invEditBusy}>
+                {invEditBusy ? tr('Saving…') : (language === 'hi' ? 'परिवर्तन सहेजें' : 'Save Changes')}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    )}
   </section>
 }
 
