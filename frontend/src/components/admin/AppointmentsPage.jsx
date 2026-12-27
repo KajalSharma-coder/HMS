@@ -95,10 +95,12 @@ export default function AppointmentsPage({
   const [savingRx, setSavingRx] = useState(false)
   const [patientPrescriptions, setPatientPrescriptions] = useState([])
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (overrideFilters = null, overridePage = null) => {
     setLoading(true)
     try {
-      const params = { ...Object.fromEntries(Object.entries(filters).filter(([, v]) => v)), page, limit: 20 }
+      const activeFilters = overrideFilters || filters
+      const activePage = overridePage ?? page
+      const params = { ...Object.fromEntries(Object.entries(activeFilters).filter(([, v]) => v)), page: activePage, limit: 20 }
       const [appointmentRes, docRes, deptRes] = await Promise.all([
         api.get('/appointments', { params }),
         user?.role === 'doctor' ? Promise.resolve(null) : api.get('/doctors', { params: { limit: 100 } }),
@@ -305,16 +307,40 @@ export default function AppointmentsPage({
       const { data } = await api.post('/appointments', payload)
       const created = data?.data?.appointment
       const tokenNote = created?.tokenNumber ? ` (${t('Token')} #${created.tokenNumber})` : ''
-      toast.success(`${manual.appointmentType === 'walk_in' ? t('Walk-in appointment queued') : t('Appointment booked')}${tokenNote}`)
+      const successLabel = `${manual.appointmentType === 'walk_in' ? t('Walk-in appointment queued') : t('Appointment booked')}${tokenNote}`
+      if (created?.appointmentId) {
+        toast.success((toastItem) => (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+            <span>{successLabel}</span>
+            <button
+              type="button"
+              className="text-link"
+              style={{ fontWeight: 700, textDecoration: 'underline', background: 'transparent', border: 0, cursor: 'pointer', padding: 0 }}
+              onClick={() => {
+                toast.dismiss(toastItem.id)
+                void openAppointmentDetails(created)
+              }}
+            >
+              {t('View appointment')}
+            </button>
+          </span>
+        ), { duration: 6000 })
+      } else {
+        toast.success(successLabel)
+      }
       setManualOpen(false)
       setManual({ patientId: '', doctorId: '', date: todayIso, slotStart: '', appointmentType: 'scheduled', autoCheckIn: false })
       setManualDept('')
       setSelectedPatient(null)
       setPatientQuery('')
       setSlotsData(null)
+      const clearedFilters = { search: '', doctor: '', department: '', date: '', status: '', queueStatus: '' }
       setPage(1)
-      setFilters({ search: '', doctor: '', department: '', date: '', status: '', queueStatus: '' })
-      await load()
+      setFilters(clearedFilters)
+      if (created?._id) {
+        setItems((prev) => [created, ...prev.filter((row) => String(row._id) !== String(created._id))].slice(0, 20))
+      }
+      await load(clearedFilters, 1)
     } catch (error) {
       const msg = error.response?.data?.message || t('Could not book appointment')
       setManualError(msg)

@@ -253,5 +253,54 @@ describe('Hospital Admin & Receptionist Manual Booking Workflow', { concurrency:
     const count = await Appointment.countDocuments({ hospital: hospitalA._id, doctor: doctorA._id, slotStart: '11:00', slotReserved: true })
     assert.equal(count, 1)
   })
+
+  test('5. Newly created appointment appears on page 1 above older/future appointments, older remain on page 2, and tenant isolation holds', async () => {
+    // Seed 22 older/future-dated appointments so page size (20) would hide the new booking under old sort order
+    const seedDate = new Date(Date.now() + 10 * 86400_000)
+    const bulk = Array.from({ length: 22 }, (_, i) => ({
+      appointmentId: `${prefix}-SEED-${i + 1}`,
+      hospital: hospitalA._id,
+      patient: patient1._id,
+      doctor: doctorA._id,
+      department: deptA._id,
+      appointmentDate: seedDate,
+      slotStart: '09:00',
+      durationMinutes: 30,
+      consultationFee: 500,
+      tokenNumber: i + 1,
+      appointmentType: 'scheduled',
+      bookingStatus: 'confirmed',
+      slotReserved: false,
+      createdAt: new Date(Date.now() - 60_000 * (i + 1)),
+    }))
+    await Appointment.insertMany(bulk)
+
+    const newRes = await call('/appointments', {
+      as: receptionistUser,
+      method: 'POST',
+      body: { patientId: patient1.patientId, doctorId: doctorA.doctorId, date: futureDate, slotStart: '11:30', appointmentType: 'scheduled' },
+    })
+    assert.equal(newRes.status, 201)
+    const createdId = newRes.data.data.appointment.appointmentId
+
+    // Page 1 must return the newly created appointment first
+    const page1 = await call('/appointments?page=1&limit=20', { as: adminUser })
+    assert.equal(page1.status, 200)
+    assert.equal(page1.data.data.appointments[0].appointmentId, createdId)
+
+    // Page 2 must still return older appointments
+    const page2 = await call('/appointments?page=2&limit=20', { as: adminUser })
+    assert.equal(page2.status, 200)
+    assert.ok(page2.data.data.appointments.length >= 1)
+
+    // Cross-hospital admin cannot view Hospital A's appointment
+    const adminB = await User.create({ name: `${prefix} AdminB`, email: `${prefix.toLowerCase()}-admb@example.com`, password: 'Password@123', role: 'hospital_admin', hospital: hospitalB._id, status: 'active' })
+    try {
+      const cross = await call(`/appointments/${createdId}`, { as: adminB })
+      assert.equal(cross.status, 404)
+    } finally {
+      await User.deleteOne({ _id: adminB._id })
+    }
+  })
 })
 
