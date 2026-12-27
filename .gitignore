@@ -19,3 +19,4 @@ DEMO_ACCOUNTS.md
 
 .private_exports/
 .private_backups/
+.mongo-tools/

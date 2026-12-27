@@ -136,7 +136,7 @@ async function emitBackupAlert({ schedule, alertType, subject, summary, emailSen
     details: { scheduleKey: schedule.scheduleKey, environment: schedule.environment, summary },
   }).catch(() => {})
 
-  const alertRecipient = String(process.env.BACKUP_ALERT_EMAIL || process.env.SUPER_ADMIN_EMAIL || '').trim()
+  const alertRecipient = String(process.env.BACKUP_ALERT_EMAIL || process.env.SUPER_ADMIN_EMAIL || 'info@digiskyit.com').trim()
   if (alertRecipient) {
     const sender = emailSender || sendTransactionalEmail
     await sender({

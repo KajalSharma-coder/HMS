@@ -85,16 +85,27 @@ describe('Phase 44B.1B — Automated Encrypted Backup & Disaster Recovery', () =
       hospital: hospital._id,
       isActive: true,
     })
+    const { putObject } = require('../src/services/persistentStorage')
+    const drAssetBuf = Buffer.from('%PDF-1.4\n%Phase44B1B synthetic DR file\n')
+    const drAssetSha = crypto.createHash('sha256').update(drAssetBuf).digest('hex')
+    const drAssetKey = `tenants/${hospital._id}/patient_document/dr-manifest-check.pdf`
+    await putObject({
+      hospitalId: String(hospital._id),
+      storageKey: drAssetKey,
+      buffer: drAssetBuf,
+      contentType: 'application/pdf',
+      sha256: drAssetSha,
+    })
     await StoredFile.create({
       fileId: `FILE-DR-${suffix}`,
       hospital: hospital._id,
       module: 'patient_document',
       originalFilename: 'dr-manifest-check.pdf',
       contentType: 'application/pdf',
-      sizeBytes: 128,
-      sha256: crypto.createHash('sha256').update('dr-manifest').digest('hex'),
+      sizeBytes: drAssetBuf.length,
+      sha256: drAssetSha,
       storageProvider: 'local',
-      storageKey: `tenants/${hospital._id}/patient_document/dr-manifest-check.pdf`,
+      storageKey: drAssetKey,
       uploadedBy: hospitalAdmin._id,
     })
 
@@ -234,7 +245,15 @@ describe('Phase 44B.1B — Automated Encrypted Backup & Disaster Recovery', () =
       if (u.startsWith('https://acct.r2.cloudflarestorage.com/')) {
         const key = u.replace('https://acct.r2.cloudflarestorage.com/careflow-dr-backups/', '')
         if (opts.method === 'PUT') {
-          objectStore.set(key, Buffer.from(opts.body))
+          let buf
+          if (Buffer.isBuffer(opts.body) || opts.body instanceof Uint8Array || typeof opts.body === 'string') {
+            buf = Buffer.from(opts.body)
+          } else {
+            const chunks = []
+            for await (const chunk of opts.body) chunks.push(Buffer.from(chunk))
+            buf = Buffer.concat(chunks)
+          }
+          objectStore.set(key, buf)
           return new Response(null, { status: 200 })
         }
         if (opts.method === 'GET') {

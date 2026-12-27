@@ -31,7 +31,7 @@ const { resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
 const { toSafeCsv, toSafeXlsx, toSafePdf, sha256Hex, getEncryptionStatus } = require('../services/backupCrypto')
-const { executeBackupJob, verifyBackupRestore, detectMongoTool, getBackupS3Config, resolveBackupStorageMode } = require('../services/backupExecutor')
+const { executeBackupJob, verifyBackupRestore, detectMongoTool, getMongoToolInfo, getBackupS3Config, resolveBackupStorageMode } = require('../services/backupExecutor')
 const {
   resolveActiveBackupEnvironment,
   isValidTimeZone,
@@ -277,8 +277,10 @@ router.get('/dr-status', requireRoles('super_admin'), async (req, res, next) => 
       BackupSchedule.find({}).sort({ environment: 1 }).lean(),
       verifyBackupIndexes(),
     ])
-    const mongodumpPath = detectMongoTool('mongodump')
-    const mongorestorePath = detectMongoTool('mongorestore')
+    const mongodumpInfo = getMongoToolInfo('mongodump')
+    const mongorestoreInfo = getMongoToolInfo('mongorestore')
+    const mongodumpPath = mongodumpInfo.path
+    const mongorestorePath = mongorestoreInfo.path
     const storageStatus = getStorageStatus()
     const backupS3 = getBackupS3Config()
     const encryptionStatus = getEncryptionStatus()
@@ -290,6 +292,9 @@ router.get('/dr-status', requireRoles('super_admin'), async (req, res, next) => 
       backupStorageError = err.message
     }
     const missedBackupAlert = detectMissedBackup(activeSchedule)
+    const configuredReady = Boolean((backupS3.configured || storageStatus.s3Configured) && encryptionStatus.configured && mongodumpPath && mongorestorePath)
+    const testedReady = Boolean(latestRestore && latestRestore.status === 'verified')
+    const alertEmail = String(process.env.BACKUP_ALERT_EMAIL || process.env.SUPER_ADMIN_EMAIL || 'info@digiskyit.com').trim()
 
     return res.json({
       success: true,
@@ -307,15 +312,33 @@ router.get('/dr-status', requireRoles('super_admin'), async (req, res, next) => 
         rpoMinutes: latestVerified?.completedAt ? Math.round((Date.now() - new Date(latestVerified.completedAt).getTime()) / 60_000) : null,
         lastRtoMs: latestRestore?.durationMs || null,
         assetBackupCoverage: latestVerified?.assetBackupCoverage || 'metadata_manifest_only',
-        objectContentBackupNote: 'MongoDB encrypted archives include StoredFile metadata manifests; S3/R2 medical object binaries require bucket versioning / cross-region replication.',
+        objectContentBackupNote: 'MongoDB encrypted archives include StoredFile metadata manifests, and active StoredFile binary objects are archived into a separate encrypted, checksummed object bundle when storage is reachable; Atlas PITR snapshots remain recommended for multi-collection point-in-time recovery.',
+        consistencyModel: {
+          method: 'logical_mongodump',
+          oplogCombinedWithDb: false,
+          pointInTimeRecovery: false,
+          atlasPitrRecommended: true,
+        },
+        readinessSummary: {
+          configuredReady,
+          testedReady,
+          lastTestedAt: latestRestore?.createdAt || null,
+          rpoTargetMinutes: Number(activeSchedule.rpoTargetMinutes || 1440),
+          rtoTargetMinutes: Number(activeSchedule.rtoTargetMinutes || 60),
+          alertEmail,
+        },
         runtimeCapabilities: {
           mongodumpAvailable: Boolean(mongodumpPath),
+          mongodumpVersion: mongodumpInfo.version || '',
           mongorestoreAvailable: Boolean(mongorestorePath),
+          mongorestoreVersion: mongorestoreInfo.version || '',
           persistentStorageConfigured: Boolean(backupS3.configured || storageStatus.s3Configured),
           dedicatedBackupBucketConfigured: Boolean(backupS3.dedicated && backupS3.configured),
           backupStorageProvider: backupStorageMode?.provider || 'unavailable',
           backupStorageError,
           encryptionConfigured: encryptionStatus.configured,
+          encryptionKeyId: encryptionStatus.keyId || '',
+          encryptionKeyringCount: encryptionStatus.keyringCount || 0,
           encryptionVersion: encryptionStatus.version,
           schedulerTokenConfigured: Boolean(String(process.env.BACKUP_SCHEDULER_TOKEN || '').trim().length >= 24),
           unattendedSchedulingReady: Boolean((backupS3.configured || storageStatus.s3Configured) && encryptionStatus.configured && mongodumpPath),
@@ -596,7 +619,33 @@ router.post('/restore-requests', requireRoles('super_admin'), async (req, res, n
       reason: String(b.reason).slice(0, 1000), maintenanceWindow: String(b.maintenanceWindow || '').slice(0, 200),
       status: 'pending_approval', requestedBy: req.user._id,
     })
+    await recordAudit(req, { action: 'backup.restore_request.create', resource: 'RestoreRequest', resourceId: String(rr._id), details: { requestId, targetEnvironment: b.targetEnvironment } })
     return res.status(201).json({ success: true, data: { restoreRequest: rr } })
+  } catch (err) { return next(err) }
+})
+
+router.patch('/restore-requests/:id', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid restore request ID' })
+    const decision = String(req.body?.status || '').trim()
+    if (!['approved', 'rejected'].includes(decision)) {
+      return res.status(400).json({ success: false, message: 'Status must be approved or rejected' })
+    }
+    const rr = await RestoreRequest.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          status: decision,
+          approvedBy: req.user._id,
+          approvedAt: new Date(),
+          decisionNotes: String(req.body?.decisionNotes || '').slice(0, 500),
+        },
+      },
+      { returnDocument: 'after' }
+    ).populate('backupJob', 'backupId environment status')
+    if (!rr) return res.status(404).json({ success: false, message: 'Restore request not found' })
+    await recordAudit(req, { action: `backup.restore_request.${decision}`, resource: 'RestoreRequest', resourceId: String(rr._id), details: { requestId: rr.requestId, targetEnvironment: rr.targetEnvironment } })
+    return res.json({ success: true, data: { restoreRequest: rr } })
   } catch (err) { return next(err) }
 })
 

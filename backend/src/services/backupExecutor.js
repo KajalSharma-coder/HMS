@@ -2,16 +2,32 @@ const crypto = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { execFileSync } = require('node:child_process')
+const { Readable } = require('node:stream')
+const { pipeline } = require('node:stream/promises')
+const { execFileSync, spawn } = require('node:child_process')
+const zlib = require('node:zlib')
 const mongoose = require('mongoose')
 const { BackupJob, RestoreVerification } = require('../models/Backup')
-const { encryptBuffer, decryptBuffer, sha256Hex } = require('./backupCrypto')
+const {
+  encryptFileToFile,
+  decryptFileToFile,
+  sha256File,
+  sha256Hex,
+  buildZipArchive,
+} = require('./backupCrypto')
 const { nextIdentifier } = require('./sequence')
-const { isCloudRuntime, getS3Config, buildS3Url, signRequestHeaders } = require('./persistentStorage')
+const { isCloudRuntime, getS3Config, getObjectStream, buildS3Url, signRequestHeaders } = require('./persistentStorage')
 
 const DEFAULT_BACKUP_DIR = process.env.BACKUP_LOCAL_DIR
   ? path.resolve(process.env.BACKUP_LOCAL_DIR)
   : path.resolve(__dirname, '../../../.private_backups')
+
+const REPO_ROOT = path.resolve(__dirname, '../../..')
+
+function resolveTimeoutMs(envName, fallbackMs) {
+  const n = Number(process.env[envName] || 0)
+  return Number.isFinite(n) && n >= 1000 ? Math.floor(n) : fallbackMs
+}
 
 function getBackupS3Config() {
   const dedicatedBucket = String(process.env.BACKUP_S3_BUCKET || '').trim()
@@ -92,84 +108,186 @@ function resolveBackupStorageMode() {
   return { provider: 'local_operator', s3 }
 }
 
-async function uploadBackupArchive({ mode, environment, fileName, buffer, sha256, backupDir }) {
+async function uploadBackupFile({ mode, environment, fileName, filePath, sha256, sizeBytes, backupDir }) {
   if (mode.provider === 's3_private' || mode.provider === 'r2_private') {
     const storageKey = `backups/${environment}/${fileName}`
     const { host, canonicalUri, url } = buildS3Url(mode.s3, storageKey)
     const headers = signRequestHeaders(mode.s3, 'PUT', canonicalUri, host, sha256, {
       'content-type': 'application/octet-stream',
-      'content-length': String(buffer.length),
+      'content-length': String(sizeBytes),
     })
-    const resp = await fetch(url, { method: 'PUT', headers, body: buffer, signal: AbortSignal.timeout(30000) })
-    if (!resp.ok) {
-      throw Object.assign(new Error(`Backup object storage upload failed (HTTP ${resp.status})`), { status: 502, code: 'BACKUP_UPLOAD_FAILED' })
+    const uploadTimeoutMs = resolveTimeoutMs('BACKUP_UPLOAD_TIMEOUT_MS', 180_000)
+    const bodyStream = fs.createReadStream(filePath)
+    try {
+      const resp = await fetch(url, {
+        method: 'PUT',
+        headers,
+        body: bodyStream,
+        duplex: 'half',
+        signal: AbortSignal.timeout(uploadTimeoutMs),
+      })
+      if (!resp.ok) {
+        throw Object.assign(new Error(`Backup object storage upload failed (HTTP ${resp.status})`), { status: 502, code: 'BACKUP_UPLOAD_FAILED' })
+      }
+      return { storageProvider: mode.provider, storageBucket: mode.s3.bucket, storageRef: storageKey }
+    } finally {
+      bodyStream.destroy()
     }
-    return { storageProvider: mode.provider, storageBucket: mode.s3.bucket, storageRef: storageKey }
   }
 
   const safeDir = path.resolve(backupDir)
   fs.mkdirSync(safeDir, { recursive: true })
   const encPath = path.resolve(safeDir, fileName)
-  fs.writeFileSync(encPath, buffer)
-  const diskHash = sha256Hex(fs.readFileSync(encPath))
+  fs.copyFileSync(filePath, encPath)
+  const diskHash = await sha256File(encPath)
   if (diskHash !== sha256) {
     throw Object.assign(new Error('Encrypted archive post-write SHA-256 verification failed'), { status: 500 })
   }
   return { storageProvider: 'local_operator', storageBucket: '', storageRef: fileName }
 }
 
-async function downloadBackupArchive(job, { backupDir = DEFAULT_BACKUP_DIR } = {}) {
-  if (job.storageProvider === 's3_private' || job.storageProvider === 'r2_private') {
+async function downloadBackupToFile({ storageProvider, storageRef }, destPath, { backupDir = DEFAULT_BACKUP_DIR } = {}) {
+  if (storageProvider === 's3_private' || storageProvider === 'r2_private') {
     const s3 = getBackupS3Config()
     if (!s3.configured) {
       throw Object.assign(new Error('Backup S3/R2 storage credentials are not configured to read this archive'), { status: 503, code: 'BACKUP_STORAGE_NOT_CONFIGURED' })
     }
-    const { host, canonicalUri, url } = buildS3Url(s3, job.storageRef)
+    const { host, canonicalUri, url } = buildS3Url(s3, storageRef)
     const headers = signRequestHeaders(s3, 'GET', canonicalUri, host, 'UNSIGNED-PAYLOAD')
-    const resp = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(30000) })
+    const downloadTimeoutMs = resolveTimeoutMs('BACKUP_DOWNLOAD_TIMEOUT_MS', 180_000)
+    const resp = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(downloadTimeoutMs) })
     if (resp.status === 404) throw Object.assign(new Error('Encrypted backup archive not found in object storage'), { status: 404 })
     if (!resp.ok) throw Object.assign(new Error(`Backup object storage read failed (HTTP ${resp.status})`), { status: 502 })
-    return Buffer.from(await resp.arrayBuffer())
+    if (!resp.body) throw Object.assign(new Error('Backup object storage returned empty body'), { status: 502 })
+    await pipeline(Readable.fromWeb(resp.body), fs.createWriteStream(destPath))
+    return destPath
   }
 
   const safeDir = path.resolve(backupDir)
-  const encPath = path.resolve(safeDir, path.basename(job.storageRef))
+  const encPath = path.resolve(safeDir, path.basename(storageRef))
   if (!encPath.startsWith(safeDir + path.sep) || !fs.existsSync(encPath)) {
     throw Object.assign(new Error('Encrypted backup archive file not found'), { status: 404 })
   }
-  return fs.readFileSync(encPath)
+  fs.copyFileSync(encPath, destPath)
+  return destPath
 }
 
-async function deleteBackupArchive(job, { backupDir = DEFAULT_BACKUP_DIR } = {}) {
-  if (!job?.storageRef) return false
-  if (job.storageProvider === 's3_private' || job.storageProvider === 'r2_private') {
+async function deleteObjectRef(storageProvider, storageRef, backupDir) {
+  if (!storageRef) return false
+  if (storageProvider === 's3_private' || storageProvider === 'r2_private') {
     const s3 = getBackupS3Config()
     if (!s3.configured) return false
-    const { host, canonicalUri, url } = buildS3Url(s3, job.storageRef)
+    const { host, canonicalUri, url } = buildS3Url(s3, storageRef)
     const headers = signRequestHeaders(s3, 'DELETE', canonicalUri, host, sha256Hex(''))
     const resp = await fetch(url, { method: 'DELETE', headers, signal: AbortSignal.timeout(15000) })
     return resp.ok || resp.status === 404
   }
   const safeDir = path.resolve(backupDir)
-  const encPath = path.resolve(safeDir, path.basename(job.storageRef))
+  const encPath = path.resolve(safeDir, path.basename(storageRef))
   if (encPath.startsWith(safeDir + path.sep) && fs.existsSync(encPath)) {
     fs.unlinkSync(encPath)
   }
   return true
 }
 
-function detectMongoTool(toolName) {
+async function deleteBackupArchive(job, { backupDir = DEFAULT_BACKUP_DIR } = {}) {
+  if (!job?.storageRef) return false
+  const mainDeleted = await deleteObjectRef(job.storageProvider, job.storageRef, backupDir)
+  if (job.assetArchiveRef) {
+    await deleteObjectRef(job.storageProvider, job.assetArchiveRef, backupDir).catch(() => {})
+  }
+  return mainDeleted
+}
+
+function getMongoToolInfo(toolName) {
+  const exe = process.platform === 'win32' ? `${toolName}.exe` : toolName
+  const envBinDir = String(process.env.MONGO_TOOLS_BIN_DIR || '').trim()
   const candidates = [
+    envBinDir ? path.join(envBinDir, exe) : null,
+    path.join(REPO_ROOT, '.mongo-tools', 'bin', exe),
     `C:\\Program Files\\MongoDB\\Tools\\100\\bin\\${toolName}.exe`,
     toolName,
-  ]
+  ].filter(Boolean)
+
   for (const bin of candidates) {
     try {
-      execFileSync(bin, ['--version'], { timeout: 3000, stdio: 'ignore' })
-      return bin
+      const out = execFileSync(bin, ['--version'], { timeout: 3000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+      const firstLine = String(out || '').split(/\r?\n/)[0]?.trim() || ''
+      return { available: true, path: bin, version: firstLine }
     } catch { /* try next */ }
   }
-  return null
+  return { available: false, path: null, version: '' }
+}
+
+function detectMongoTool(toolName) {
+  return getMongoToolInfo(toolName).path
+}
+
+function runChildProcess(bin, args, { timeoutMs = 300_000, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    let stderr = ''
+    let settled = false
+
+    const finish = (err) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (signal) signal.removeEventListener('abort', onAbort)
+      if (err) reject(err)
+      else resolve()
+    }
+
+    const killChild = (reason) => {
+      try { child.kill('SIGTERM') } catch { /* ignore */ }
+      setTimeout(() => {
+        try { if (!child.killed) child.kill('SIGKILL') } catch { /* ignore */ }
+      }, 3000).unref?.()
+      finish(reason)
+    }
+
+    const onAbort = () => killChild(Object.assign(new Error('Backup process aborted'), { status: 499, code: 'BACKUP_ABORTED' }))
+    if (signal) {
+      if (signal.aborted) return onAbort()
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+
+    const timer = setTimeout(() => {
+      killChild(Object.assign(new Error(`${path.basename(bin)} timed out after ${timeoutMs}ms`), { status: 504, code: 'BACKUP_TOOL_TIMEOUT' }))
+    }, timeoutMs)
+    timer.unref?.()
+
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString('utf8')).slice(-4000)
+    })
+    child.on('error', (err) => finish(err))
+    child.on('close', (code) => {
+      const safeErr = stderr.replace(/(mongodb(?:\+srv)?:\/\/)([^:@\s]+):([^@\s]+)@/gi, '$1***:***@').trim().slice(-600)
+      if (code === 0) finish(null)
+      else finish(Object.assign(new Error(`${path.basename(bin)} exited with code ${code}: ${safeErr}`), { status: 500 }))
+    })
+  })
+}
+
+function parseZipArchive(zipBuf) {
+  const entries = new Map()
+  let offset = 0
+  while (offset + 30 <= zipBuf.length) {
+    const sig = zipBuf.readUInt32LE(offset)
+    if (sig !== 0x04034b50) break
+    const compMethod = zipBuf.readUInt16LE(offset + 8)
+    const compSize = zipBuf.readUInt32LE(offset + 18)
+    const nameLen = zipBuf.readUInt16LE(offset + 26)
+    const extraLen = zipBuf.readUInt16LE(offset + 28)
+    const nameStart = offset + 30
+    const dataStart = nameStart + nameLen + extraLen
+    const name = zipBuf.subarray(nameStart, nameStart + nameLen).toString('utf8')
+    const compData = zipBuf.subarray(dataStart, dataStart + compSize)
+    const data = compMethod === 8 ? zlib.inflateRawSync(compData) : compData
+    entries.set(name, data)
+    offset = dataStart + compSize
+  }
+  return entries
 }
 
 function assertIsolatedRestoreDb(dbName) {
@@ -181,6 +299,12 @@ function assertIsolatedRestoreDb(dbName) {
   }
 }
 
+function writeMongoConfigFile(filePath, uri) {
+  const escaped = String(uri).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  fs.writeFileSync(filePath, `uri: "${escaped}"\n`, { mode: 0o600 })
+  return filePath
+}
+
 function resolveBaseMongoUri() {
   const clientUrl = mongoose.connection?.client?.s?.url
   const uri = String(clientUrl || process.env.MONGODB_URI || '').trim()
@@ -190,7 +314,117 @@ function resolveBaseMongoUri() {
   return parsed.toString()
 }
 
-async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, lockTtlMs = 5 * 60_000, backupDir = DEFAULT_BACKUP_DIR, sourceDbOverride = '' } = {}) {
+async function collectAndBackupStoredAssets({ conn, job, fenceId, storageMode, backupDir, tempFiles }) {
+  const storedFiles = await conn.db.collection('storedfiles').find({ status: 'active' }).toArray()
+  if (storedFiles.length === 0) {
+    return {
+      assetManifest: [{ kind: 'stored_files', count: 0, missingCount: 0, note: 'No active StoredFile binary objects present' }],
+      assetBackupCoverage: 'full_object_archive',
+      storedFileManifestCount: 0,
+      assetArchiveRef: '',
+      assetArchiveSha256: '',
+      assetArchiveSizeBytes: 0,
+      assetEncryptionKeyId: '',
+    }
+  }
+
+  const zipEntries = []
+  const objectManifest = []
+  let missingCount = 0
+
+  for (const sf of storedFiles) {
+    const safeName = path.basename(String(sf.originalFilename || 'asset.bin')).replace(/[^a-zA-Z0-9._-]/g, '_')
+    const entryName = `objects/${sf.fileId}_${safeName}`
+    try {
+      const obj = await getObjectStream({
+        hospitalId: sf.hospital,
+        storageKey: sf.storageKey,
+        storageProvider: sf.storageProvider,
+        expectedSha256: sf.sha256,
+      })
+      if (!obj || !obj.buffer) {
+        missingCount += 1
+        objectManifest.push({
+          kind: 'stored_file_object',
+          fileId: sf.fileId,
+          hospital: String(sf.hospital),
+          module: sf.module,
+          storageKey: sf.storageKey,
+          sha256: sf.sha256,
+          sizeBytes: sf.sizeBytes,
+          status: 'missing',
+        })
+        continue
+      }
+      zipEntries.push({ name: entryName, data: obj.buffer })
+      objectManifest.push({
+        kind: 'stored_file_object',
+        fileId: sf.fileId,
+        hospital: String(sf.hospital),
+        module: sf.module,
+        storageKey: sf.storageKey,
+        sha256: sf.sha256,
+        sizeBytes: obj.buffer.length,
+        status: 'backed_up',
+      })
+    } catch {
+      missingCount += 1
+      objectManifest.push({
+        kind: 'stored_file_object',
+        fileId: sf.fileId,
+        hospital: String(sf.hospital),
+        module: sf.module,
+        storageKey: sf.storageKey,
+        sha256: sf.sha256,
+        sizeBytes: sf.sizeBytes,
+        status: 'missing',
+      })
+    }
+  }
+
+  const summary = {
+    kind: 'stored_files',
+    count: storedFiles.length,
+    missingCount,
+    note: missingCount === 0
+      ? `All ${storedFiles.length} active StoredFile binary objects archived & encrypted`
+      : `${storedFiles.length - missingCount}/${storedFiles.length} active StoredFile binary objects archived (${missingCount} missing in source storage)`,
+  }
+  zipEntries.unshift({
+    name: 'manifest.json',
+    data: JSON.stringify({ backupId: job.backupId, environment: job.environment, generatedAt: new Date().toISOString(), objects: objectManifest }, null, 2),
+  })
+
+  const tempAssetZip = path.join(os.tmpdir(), `cf_assets_${job.backupId}_${fenceId}_${Date.now()}.zip`)
+  const tempAssetEnc = path.join(os.tmpdir(), `cf_assets_${job.backupId}_${fenceId}_${Date.now()}.zip.cfbk`)
+  tempFiles.push(tempAssetZip, tempAssetEnc)
+
+  const zipBuf = buildZipArchive(zipEntries)
+  fs.writeFileSync(tempAssetZip, zipBuf)
+  const enc = await encryptFileToFile(tempAssetZip, tempAssetEnc)
+  const assetFileName = `${job.backupId}.${fenceId}.assets.zip.cfbk`
+  const uploaded = await uploadBackupFile({
+    mode: storageMode,
+    environment: job.environment,
+    fileName: assetFileName,
+    filePath: tempAssetEnc,
+    sha256: enc.sha256,
+    sizeBytes: enc.sizeBytes,
+    backupDir,
+  })
+
+  return {
+    assetManifest: [summary, ...objectManifest],
+    assetBackupCoverage: missingCount === 0 ? 'full_object_archive' : 'partial_object_archive',
+    storedFileManifestCount: storedFiles.length,
+    assetArchiveRef: uploaded.storageRef,
+    assetArchiveSha256: enc.sha256,
+    assetArchiveSizeBytes: enc.sizeBytes,
+    assetEncryptionKeyId: enc.keyId,
+  }
+}
+
+async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, lockTtlMs = 5 * 60_000, backupDir = DEFAULT_BACKUP_DIR, sourceDbOverride = '', signal } = {}) {
   const storageMode = resolveBackupStorageMode()
   const mongodump = detectMongoTool('mongodump')
   if (!mongodump) {
@@ -202,7 +436,6 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
   const existing = await BackupJob.findById(jobId).lean()
   if (!existing) throw Object.assign(new Error('Backup job not found'), { status: 404 })
 
-  // Enforce environment-level concurrency lock (ignoring expired stale locks)
   const otherRunning = await BackupJob.findOne({
     _id: { $ne: existing._id },
     environment: existing.environment,
@@ -213,7 +446,6 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
     throw Object.assign(new Error(`Another backup job (${otherRunning.backupId}) is currently running for ${existing.environment}`), { status: 409 })
   }
 
-  // Atomic claim supporting both 'requested' and stale-worker recovery ('running' with expired lockUntil)
   const lockUntil = new Date(now.getTime() + lockTtlMs)
   const fenceId = crypto.randomUUID().slice(0, 8)
   const fencedOwner = `${workerId}:${fenceId}`
@@ -244,6 +476,9 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
   const baseUri = resolveBaseMongoUri()
 
   const tempPlain = path.join(os.tmpdir(), `cf_bkp_${job.backupId}_${fenceId}_${Date.now()}.archive.gz`)
+  const tempEnc = path.join(os.tmpdir(), `cf_bkp_${job.backupId}_${fenceId}_${Date.now()}.archive.gz.cfbk`)
+  const tempCfg = path.join(os.tmpdir(), `cf_bkp_cfg_${job.backupId}_${fenceId}_${Date.now()}.yaml`)
+  const tempFiles = [tempPlain, tempEnc, tempCfg]
   const encFileName = `${job.backupId}.${fenceId}.archive.gz.cfbk`
 
   let conn = null
@@ -257,41 +492,51 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
   if (typeof leaseTimer.unref === 'function') leaseTimer.unref()
 
   try {
-    execFileSync(mongodump, [`--uri=${baseUri}`, `--db=${targetDb}`, '--gzip', `--archive=${tempPlain}`], { timeout: 60_000, stdio: 'pipe' })
-    const plainBuf = fs.readFileSync(tempPlain)
-    if (!plainBuf || plainBuf.length === 0) {
+    const dumpTimeoutMs = resolveTimeoutMs('BACKUP_DUMP_TIMEOUT_MS', 300_000)
+    writeMongoConfigFile(tempCfg, baseUri)
+    // Note: Never combine --db with --oplog; pass credentials via --config (0600) instead of argv --uri.
+    await runChildProcess(mongodump, [`--config=${tempCfg}`, `--db=${targetDb}`, '--gzip', `--archive=${tempPlain}`], {
+      timeoutMs: dumpTimeoutMs,
+      signal,
+    })
+
+    const plainStat = fs.existsSync(tempPlain) ? fs.statSync(tempPlain) : null
+    if (!plainStat || plainStat.size === 0) {
       throw Object.assign(new Error('mongodump produced an empty archive'), { status: 500 })
     }
 
-    const enc = encryptBuffer(plainBuf)
-    const uploaded = await uploadBackupArchive({
+    const enc = await encryptFileToFile(tempPlain, tempEnc)
+    const uploaded = await uploadBackupFile({
       mode: storageMode,
       environment: job.environment,
       fileName: encFileName,
-      buffer: enc.buffer,
+      filePath: tempEnc,
       sha256: enc.sha256,
+      sizeBytes: enc.sizeBytes,
       backupDir,
     })
 
-    // Collect collection manifest & StoredFile asset manifest from source DB
     const dbUri = new URL(baseUri)
     dbUri.pathname = `/${targetDb}`
     conn = await mongoose.createConnection(dbUri.toString()).asPromise()
     const cols = await conn.db.listCollections({}, { nameOnly: true }).toArray()
     const manifest = []
-    let storedFileManifestCount = 0
     for (const col of cols) {
       const [docCount, idxs] = await Promise.all([
         conn.db.collection(col.name).countDocuments(),
         conn.db.collection(col.name).indexes(),
       ])
       manifest.push({ name: col.name, documentCount: docCount, indexCount: idxs.length })
-      if (col.name === 'storedfiles') storedFileManifestCount = docCount
     }
 
-    const assetManifest = [
-      { kind: 'stored_files', count: storedFileManifestCount, note: 'StoredFile metadata records included in encrypted MongoDB archive' },
-    ]
+    const assetResult = await collectAndBackupStoredAssets({
+      conn,
+      job,
+      fenceId,
+      storageMode,
+      backupDir,
+      tempFiles,
+    })
     const durationMs = Date.now() - startedMs
 
     const finalized = await BackupJob.findOneAndUpdate(
@@ -307,9 +552,13 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
           storageBucket: uploaded.storageBucket,
           storageRef: uploaded.storageRef,
           collectionManifest: manifest,
-          assetManifest,
-          assetBackupCoverage: 'metadata_manifest_only',
-          storedFileManifestCount,
+          assetManifest: assetResult.assetManifest,
+          assetBackupCoverage: assetResult.assetBackupCoverage,
+          storedFileManifestCount: assetResult.storedFileManifestCount,
+          assetArchiveRef: assetResult.assetArchiveRef,
+          assetArchiveSha256: assetResult.assetArchiveSha256,
+          assetArchiveSizeBytes: assetResult.assetArchiveSizeBytes,
+          assetEncryptionKeyId: assetResult.assetEncryptionKeyId,
           durationMs,
           verificationStatus: 'verified',
           verifiedAt: new Date(),
@@ -335,12 +584,14 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
     throw err
   } finally {
     clearInterval(leaseTimer)
-    if (fs.existsSync(tempPlain)) fs.rmSync(tempPlain, { force: true })
+    for (const f of tempFiles) {
+      if (f && fs.existsSync(f)) fs.rmSync(f, { force: true })
+    }
     if (conn) await conn.close().catch(() => {})
   }
 }
 
-async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_DIR, sourceDbOverride = '' } = {}) {
+async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_DIR, sourceDbOverride = '', signal } = {}) {
   const mongorestore = detectMongoTool('mongorestore')
   if (!mongorestore) {
     throw Object.assign(new Error('mongorestore binary is not available on this host'), { status: 503, code: 'MONGORESTORE_UNAVAILABLE' })
@@ -352,33 +603,42 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     throw Object.assign(new Error('Cannot verify restore for metadata-only or unencrypted backup job'), { status: 409, code: 'METADATA_ONLY_BACKUP' })
   }
 
-  const packedBuf = await downloadBackupArchive(job, { backupDir })
-  if (sha256Hex(packedBuf) !== job.sha256) {
-    throw Object.assign(new Error('Backup archive SHA-256 mismatch; refusing to restore'), { status: 409, code: 'BACKUP_TAMPERED' })
-  }
-
-  // Authenticate & decrypt BEFORE writing any plaintext temp file!
-  const plainBuf = decryptBuffer(packedBuf)
-
-  const restoreDb = `careflow_hms_restorecheck_${job.backupId.replace(/[^a-zA-Z0-9_]/g, '_')}_${Date.now()}`
+  const safeBackupSlug = job.backupId.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 22)
+  const restoreDb = `careflow_hms_restorecheck_${safeBackupSlug}_${Date.now()}`
   assertIsolatedRestoreDb(restoreDb)
 
+  const tempEnc = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz.cfbk`)
   const tempPlain = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz`)
+  const tempCfg = path.join(os.tmpdir(), `cf_rst_cfg_${job.backupId}_${Date.now()}.yaml`)
+  const tempAssetEnc = path.join(os.tmpdir(), `cf_rst_assets_${job.backupId}_${Date.now()}.zip.cfbk`)
+  const tempAssetZip = path.join(os.tmpdir(), `cf_rst_assets_${job.backupId}_${Date.now()}.zip`)
+  const isolatedAssetDir = path.join(os.tmpdir(), `cf_rst_assets_dir_${job.backupId}_${Date.now()}`)
+  const tempFiles = [tempEnc, tempPlain, tempCfg, tempAssetEnc, tempAssetZip]
+
   const baseUri = resolveBaseMongoUri()
   const sourceDb = sourceDbOverride || job.databaseName
   let dstConn = null
   const startedMs = Date.now()
 
   try {
-    fs.writeFileSync(tempPlain, plainBuf)
-    execFileSync(mongorestore, [
-      `--uri=${baseUri}`,
+    await downloadBackupToFile({ storageProvider: job.storageProvider, storageRef: job.storageRef }, tempEnc, { backupDir })
+    if ((await sha256File(tempEnc)) !== job.sha256) {
+      throw Object.assign(new Error('Backup archive SHA-256 mismatch; refusing to restore'), { status: 409, code: 'BACKUP_TAMPERED' })
+    }
+
+    // Authenticate & decrypt BEFORE writing plaintext temp archive
+    await decryptFileToFile(tempEnc, tempPlain, { keyId: job.encryptionKeyId })
+
+    const restoreTimeoutMs = resolveTimeoutMs('BACKUP_RESTORE_TIMEOUT_MS', 300_000)
+    writeMongoConfigFile(tempCfg, baseUri)
+    await runChildProcess(mongorestore, [
+      `--config=${tempCfg}`,
       '--gzip',
       `--archive=${tempPlain}`,
       `--nsFrom=${sourceDb}.*`,
       `--nsTo=${restoreDb}.*`,
       '--drop',
-    ], { timeout: 60_000, stdio: 'pipe' })
+    ], { timeoutMs: restoreTimeoutMs, signal })
 
     const dstUri = new URL(baseUri)
     dstUri.pathname = `/${restoreDb}`
@@ -398,23 +658,57 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
       if (dstIdxs.length < Number(col.indexCount || 0)) indexesMatch = false
     }
 
+    // Isolated binary asset verification
+    let sourceAssetCount = 0
+    let restoredAssetCount = 0
+    const missingObjects = (job.assetManifest || []).filter((a) => a.kind === 'stored_file_object' && a.status === 'missing')
+    let assetsMatch = job.assetBackupCoverage !== 'partial_object_archive' && job.assetBackupCoverage !== 'none' && missingObjects.length === 0
+    if (job.assetArchiveRef && job.assetArchiveSha256) {
+      await downloadBackupToFile({ storageProvider: job.storageProvider, storageRef: job.assetArchiveRef }, tempAssetEnc, { backupDir })
+      if ((await sha256File(tempAssetEnc)) !== job.assetArchiveSha256) {
+        throw Object.assign(new Error('Backup asset archive SHA-256 mismatch; refusing to restore'), { status: 409, code: 'BACKUP_TAMPERED' })
+      }
+      await decryptFileToFile(tempAssetEnc, tempAssetZip, { keyId: job.assetEncryptionKeyId || job.encryptionKeyId })
+      const entries = parseZipArchive(fs.readFileSync(tempAssetZip))
+      fs.mkdirSync(isolatedAssetDir, { recursive: true })
+      const backedObjects = (job.assetManifest || []).filter((a) => a.kind === 'stored_file_object' && a.status === 'backed_up')
+      sourceAssetCount = backedObjects.length + missingObjects.length
+      for (const [entryName, data] of entries.entries()) {
+        if (!entryName.startsWith('objects/')) continue
+        const targetPath = path.resolve(isolatedAssetDir, path.basename(entryName))
+        if (!targetPath.startsWith(isolatedAssetDir + path.sep)) continue
+        fs.writeFileSync(targetPath, data)
+        const expected = backedObjects.find((o) => entryName.startsWith(`objects/${o.fileId}_`))
+        if (expected && sha256Hex(data) === expected.sha256) {
+          restoredAssetCount += 1
+        } else {
+          assetsMatch = false
+        }
+      }
+      if (restoredAssetCount !== sourceAssetCount) assetsMatch = false
+    }
+
     const durationMs = Date.now() - startedMs
     const verificationId = await nextIdentifier('RVF')
+    const allMatched = collectionCountsMatch && indexesMatch && assetsMatch
     const verification = await RestoreVerification.create({
       verificationId,
       backupJob: job._id,
       targetDatabase: restoreDb,
-      status: collectionCountsMatch && indexesMatch ? 'verified' : 'failed',
+      status: allMatched ? 'verified' : 'failed',
       sourceDocCount,
       restoredDocCount,
       collectionCountsMatch,
       indexesMatch,
+      sourceAssetCount,
+      restoredAssetCount,
+      assetsMatch,
       durationMs,
-      notes: `Isolated restore drill into ${restoreDb} (${restoredDocCount}/${sourceDocCount} docs, ${durationMs}ms)`,
+      notes: `Isolated restore drill into ${restoreDb} (${restoredDocCount}/${sourceDocCount} docs, ${restoredAssetCount}/${sourceAssetCount} binary assets, ${durationMs}ms)`,
       verifiedBy: actorId,
     })
 
-    if (collectionCountsMatch && indexesMatch) {
+    if (allMatched) {
       job.restoreVerificationStatus = 'verified'
       job.lastRestoreVerifiedAt = new Date()
       job.status = 'restore_verified'
@@ -422,7 +716,10 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     }
     return { verification: verification.toObject(), job: job.toObject(), durationMs }
   } finally {
-    if (fs.existsSync(tempPlain)) fs.rmSync(tempPlain, { force: true })
+    for (const f of tempFiles) {
+      if (f && fs.existsSync(f)) fs.rmSync(f, { force: true })
+    }
+    if (fs.existsSync(isolatedAssetDir)) fs.rmSync(isolatedAssetDir, { recursive: true, force: true })
     if (dstConn) {
       await dstConn.dropDatabase().catch(() => {})
       await dstConn.close().catch(() => {})
@@ -437,6 +734,7 @@ module.exports = {
   getBackupS3Config,
   resolveBackupStorageMode,
   detectMongoTool,
+  getMongoToolInfo,
   assertIsolatedRestoreDb,
   DEFAULT_BACKUP_DIR,
 }
