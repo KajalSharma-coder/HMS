@@ -702,13 +702,75 @@
 .pub-signature {
   background: linear-gradient(155deg, var(--pub-navy) 0%, var(--pub-ocean) 100%);
   color: var(--pub-ivory);
-  padding: 92px 0;
+  padding: 84px 0 92px;
   position: relative;
+  overflow: hidden;
+}
+
+.pub-signature-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  align-items: center;
+  gap: 40px;
+  margin-bottom: 44px;
 }
 
 .pub-signature-head {
-  max-width: 660px;
-  margin-bottom: 48px;
+  max-width: 640px;
+  margin-bottom: 0;
+}
+
+.pub-signature-visual {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  min-height: 320px;
+}
+
+.pub-signature-glow {
+  position: absolute;
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(28, 154, 146, 0.28) 0%, rgba(16, 185, 129, 0.12) 45%, transparent 72%);
+  filter: blur(18px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.pub-signature-doctor-img {
+  position: relative;
+  z-index: 1;
+  height: clamp(320px, 28vw, 376px);
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+@media (max-width: 960px) {
+  .pub-signature-top {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    margin-bottom: 36px;
+  }
+
+  .pub-signature-visual {
+    min-height: 260px;
+  }
+}
+
+@media (max-width: 640px) {
+  .pub-signature-doctor-img {
+    height: auto;
+    max-height: 290px;
+  }
+
+  .pub-signature-glow {
+    width: 240px;
+    height: 240px;
+  }
 }
 
 .pub-signature-head h2 {

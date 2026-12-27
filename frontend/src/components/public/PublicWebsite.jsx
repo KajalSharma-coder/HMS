@@ -587,14 +587,28 @@ function HomePage({ lang, nav, isAuthenticated }) {
 
       <section className="pub-signature">
         <div className="pub-container">
-          <div className="pub-signature-head">
-            <span className="pub-kicker dark">{lang === 'hi' ? 'अंतःसंबद्ध कार्यप्रवाह' : 'Connected Care Ecosystem'}</span>
-            <h2>{lang === 'hi' ? 'हर विभाग। एक जुड़ा हुआ सिस्टम।' : 'Every Department. One Connected System.'}</h2>
-            <p>
-              {lang === 'hi'
-                ? 'अस्पताल-आधारित डेटा अलगाव और भूमिका-आधारित नियंत्रण के साथ प्रत्येक चरण स्वचालित रूप से समन्वित रहता है।'
-                : 'Each clinical and administrative handoff stays synchronized under strict per-hospital tenant isolation.'}
-            </p>
+          <div className="pub-signature-top">
+            <div className="pub-signature-head">
+              <span className="pub-kicker dark">{lang === 'hi' ? 'अंतःसंबद्ध कार्यप्रवाह' : 'Connected Care Ecosystem'}</span>
+              <h2>{lang === 'hi' ? 'हर विभाग। एक जुड़ा हुआ सिस्टम।' : 'Every Department. One Connected System.'}</h2>
+              <p>
+                {lang === 'hi'
+                  ? 'अस्पताल-आधारित डेटा अलगाव और भूमिका-आधारित नियंत्रण के साथ प्रत्येक चरण स्वचालित रूप से समन्वित रहता है।'
+                  : 'Each clinical and administrative handoff stays synchronized under strict per-hospital tenant isolation.'}
+              </p>
+            </div>
+            <div className="pub-signature-visual">
+              <div className="pub-signature-glow" aria-hidden="true" />
+              <img
+                src="/images/careflow-connected-care-doctor.webp"
+                alt={lang === 'hi' ? 'केयरफ्लो एचएमएस कनेक्टेड केयर चिकित्सक' : 'Careflow HMS Connected Care Physician'}
+                width={1000}
+                height={750}
+                loading="lazy"
+                decoding="async"
+                className="pub-signature-doctor-img"
+              />
+            </div>
           </div>
           <div className="pub-signature-rail">
             {flow.map((label, idx) => (
