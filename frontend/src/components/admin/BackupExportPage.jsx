@@ -206,6 +206,8 @@ export default function BackupExportPage() {
   const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
   const [runningBackup, setRunningBackup] = useState(false)
+  const [verifyingJobId, setVerifyingJobId] = useState('')
+  const [restoreFeedback, setRestoreFeedback] = useState(null)
   const [dr, setDr] = useState(null)
   const [jobs, setJobs] = useState([])
   const [restoreRequests, setRestoreRequests] = useState([])
@@ -373,15 +375,26 @@ export default function BackupExportPage() {
   }
 
   const handleVerifyRestore = async (job) => {
+    if (!job || verifyingJobId || saving) return
     setRestoreConfirmJob(null)
+    setVerifyingJobId(job._id)
+    setRestoreFeedback(null)
     setSaving(true)
     try {
       const res = await api.post(`/backup/jobs/${job._id}/verify-restore`)
-      toast.success(`Restore verified (${res.data?.data?.verification?.restoredDocCount ?? 0} docs)`)
+      const rv = res.data?.data?.verification || {}
+      const msg = lang === 'hi'
+        ? `${job.backupId} का रिस्टोर सत्यापन पूर्ण (${rv.verificationId || 'RVF'}: ${rv.restoredDocCount ?? 0} दस्तावेज़, ${rv.durationMs ?? 0} ms)`
+        : `Restore verified for ${job.backupId} (${rv.verificationId || 'RVF'}: ${rv.restoredDocCount ?? 0} docs, ${rv.restoredAssetCount ?? 0} files, ${rv.durationMs ?? 0} ms)`
+      setRestoreFeedback({ type: 'success', message: msg })
+      toast.success(msg)
       await loadAll()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Restore verification failed')
+      const msg = err.response?.data?.message || err.message || 'Restore verification failed'
+      setRestoreFeedback({ type: 'danger', message: msg })
+      toast.error(msg)
     } finally {
+      setVerifyingJobId('')
       setSaving(false)
     }
   }
@@ -784,6 +797,22 @@ export default function BackupExportPage() {
 
       {isSuper && tab === 'jobs' && (
         <div className="bkp-card">
+          {verifyingJobId && (
+            <div className="bkp-alert info" role="status" style={{ marginBottom: 14 }}>
+              <RefreshCw size={16} style={{ flexShrink: 0 }} />
+              <span>
+                {lang === 'hi'
+                  ? 'आइसोलेटेड रिस्टोर सत्यापन चल रहा है (आर्काइव डाउनलोड, डिक्रिप्ट और सत्यापन)... कृपया प्रतीक्षा करें।'
+                  : 'Running isolated restore verification (downloading, verifying SHA-256, decrypting, and restoring to temporary database)...'}
+              </span>
+            </div>
+          )}
+          {restoreFeedback && !verifyingJobId && (
+            <div className={`bkp-alert ${restoreFeedback.type === 'danger' ? 'danger' : 'info'}`} role={restoreFeedback.type === 'danger' ? 'alert' : 'status'} style={{ marginBottom: 14 }}>
+              {restoreFeedback.type === 'danger' ? <AlertTriangle size={16} style={{ flexShrink: 0 }} /> : <CheckCircle2 size={16} style={{ flexShrink: 0 }} />}
+              <span>{restoreFeedback.message}</span>
+            </div>
+          )}
           <div className="bkp-card-header">
             <h3>{L.tabJobs} ({filteredJobs.length})</h3>
             <div className="bkp-toolbar">
@@ -869,8 +898,13 @@ export default function BackupExportPage() {
                           <Eye size={12} /> {L.details}
                         </button>
                         {['integrity_verified', 'restore_verified'].includes(j.status) && (
-                          <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" disabled={saving} onClick={() => setRestoreConfirmJob(j)}>
-                            {L.verifyRestore}
+                          <button
+                            type="button"
+                            className="bkp-btn bkp-btn-secondary bkp-btn-sm"
+                            disabled={saving || Boolean(verifyingJobId)}
+                            onClick={() => setRestoreConfirmJob(j)}
+                          >
+                            {verifyingJobId === j._id ? (lang === 'hi' ? 'सत्यापन जारी...' : 'Verifying...') : L.verifyRestore}
                           </button>
                         )}
                         {!j.protected && !j.legalHold && j.status !== 'deleted' && (
@@ -1156,21 +1190,23 @@ export default function BackupExportPage() {
       )}
 
       <ConfirmDialog
-        open={Boolean(restoreConfirmJob)}
+        isOpen={Boolean(restoreConfirmJob)}
         title="Verify Restore Drill?"
         message={restoreConfirmJob ? `Run an isolated non-destructive restore verification for backup ${restoreConfirmJob.backupId}? Production and staging data will not be overwritten.` : ''}
         confirmLabel="Verify Restore"
+        loading={Boolean(verifyingJobId)}
         onConfirm={() => restoreConfirmJob && handleVerifyRestore(restoreConfirmJob)}
-        onCancel={() => setRestoreConfirmJob(null)}
+        onClose={() => !verifyingJobId && setRestoreConfirmJob(null)}
       />
 
       <ConfirmDialog
-        open={Boolean(deleteConfirmJob)}
+        isOpen={Boolean(deleteConfirmJob)}
         title="Delete Backup Archive?"
         message={deleteConfirmJob ? `Mark backup ${deleteConfirmJob.backupId} as deleted? Protected backups, legal holds, and the last recoverable backup cannot be deleted.` : ''}
         confirmLabel="Delete Backup"
+        loading={saving}
         onConfirm={() => deleteConfirmJob && handleDeleteJob(deleteConfirmJob)}
-        onCancel={() => setDeleteConfirmJob(null)}
+        onClose={() => !saving && setDeleteConfirmJob(null)}
       />
     </div>
   )

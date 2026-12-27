@@ -591,36 +591,48 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
   }
 }
 
+const activeRestoreJobs = new Set()
+
 async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_DIR, sourceDbOverride = '', signal } = {}) {
-  const mongorestore = detectMongoTool('mongorestore')
-  if (!mongorestore) {
-    throw Object.assign(new Error('mongorestore binary is not available on this host'), { status: 503, code: 'MONGORESTORE_UNAVAILABLE' })
+  const jobKey = String(jobId || '')
+  if (activeRestoreJobs.has(jobKey)) {
+    throw Object.assign(new Error('Restore verification is already running for this backup job'), { status: 409, code: 'RESTORE_ALREADY_RUNNING' })
   }
-
-  const job = await BackupJob.findById(jobId)
-  if (!job) throw Object.assign(new Error('Backup job not found'), { status: 404 })
-  if (!job.encrypted || !job.sha256 || !job.sizeBytes || !job.storageRef) {
-    throw Object.assign(new Error('Cannot verify restore for metadata-only or unencrypted backup job'), { status: 409, code: 'METADATA_ONLY_BACKUP' })
-  }
-
-  const safeBackupSlug = job.backupId.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 22)
-  const restoreDb = `careflow_hms_restorecheck_${safeBackupSlug}_${Date.now()}`
-  assertIsolatedRestoreDb(restoreDb)
-
-  const tempEnc = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz.cfbk`)
-  const tempPlain = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz`)
-  const tempCfg = path.join(os.tmpdir(), `cf_rst_cfg_${job.backupId}_${Date.now()}.yaml`)
-  const tempAssetEnc = path.join(os.tmpdir(), `cf_rst_assets_${job.backupId}_${Date.now()}.zip.cfbk`)
-  const tempAssetZip = path.join(os.tmpdir(), `cf_rst_assets_${job.backupId}_${Date.now()}.zip`)
-  const isolatedAssetDir = path.join(os.tmpdir(), `cf_rst_assets_dir_${job.backupId}_${Date.now()}`)
-  const tempFiles = [tempEnc, tempPlain, tempCfg, tempAssetEnc, tempAssetZip]
-
-  const baseUri = resolveBaseMongoUri()
-  const sourceDb = sourceDbOverride || job.databaseName
+  activeRestoreJobs.add(jobKey)
+  let restoreDb = ''
+  let tempFiles = []
+  let isolatedAssetDir = ''
   let dstConn = null
-  const startedMs = Date.now()
-
   try {
+    const mongorestore = detectMongoTool('mongorestore')
+    if (!mongorestore) {
+      throw Object.assign(new Error('mongorestore binary is not available on this host'), { status: 503, code: 'MONGORESTORE_UNAVAILABLE' })
+    }
+
+    const job = await BackupJob.findById(jobId)
+    if (!job) throw Object.assign(new Error('Backup job not found'), { status: 404 })
+    if (['deleted', 'failed', 'running', 'requested'].includes(job.status)) {
+      throw Object.assign(new Error(`Backup job ${job.backupId} cannot be verified in status '${job.status}'`), { status: 409, code: 'INVALID_BACKUP_STATUS' })
+    }
+    if (!job.encrypted || !job.sha256 || !job.sizeBytes || !job.storageRef) {
+      throw Object.assign(new Error('Cannot verify restore for metadata-only or unencrypted backup job'), { status: 409, code: 'METADATA_ONLY_BACKUP' })
+    }
+
+    const safeBackupSlug = job.backupId.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 22)
+    restoreDb = `careflow_hms_restorecheck_${safeBackupSlug}_${Date.now()}`
+    assertIsolatedRestoreDb(restoreDb)
+
+    const tempEnc = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz.cfbk`)
+    const tempPlain = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz`)
+    const tempCfg = path.join(os.tmpdir(), `cf_rst_cfg_${job.backupId}_${Date.now()}.yaml`)
+    const tempAssetEnc = path.join(os.tmpdir(), `cf_rst_assets_${job.backupId}_${Date.now()}.zip.cfbk`)
+    const tempAssetZip = path.join(os.tmpdir(), `cf_rst_assets_${job.backupId}_${Date.now()}.zip`)
+    isolatedAssetDir = path.join(os.tmpdir(), `cf_rst_assets_dir_${job.backupId}_${Date.now()}`)
+    tempFiles = [tempEnc, tempPlain, tempCfg, tempAssetEnc, tempAssetZip]
+
+    const baseUri = resolveBaseMongoUri()
+    const sourceDb = sourceDbOverride || job.databaseName
+    const startedMs = Date.now()
     await downloadBackupToFile({ storageProvider: job.storageProvider, storageRef: job.storageRef }, tempEnc, { backupDir })
     if ((await sha256File(tempEnc)) !== job.sha256) {
       throw Object.assign(new Error('Backup archive SHA-256 mismatch; refusing to restore'), { status: 409, code: 'BACKUP_TAMPERED' })
@@ -716,10 +728,11 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     }
     return { verification: verification.toObject(), job: job.toObject(), durationMs }
   } finally {
+    activeRestoreJobs.delete(jobKey)
     for (const f of tempFiles) {
       if (f && fs.existsSync(f)) fs.rmSync(f, { force: true })
     }
-    if (fs.existsSync(isolatedAssetDir)) fs.rmSync(isolatedAssetDir, { recursive: true, force: true })
+    if (isolatedAssetDir && fs.existsSync(isolatedAssetDir)) fs.rmSync(isolatedAssetDir, { recursive: true, force: true })
     if (dstConn) {
       await dstConn.dropDatabase().catch(() => {})
       await dstConn.close().catch(() => {})

@@ -186,6 +186,13 @@ describe('Phase 58B — Backup & DR Production Hardening', () => {
     assert.equal(drill.verification.assetsMatch, true)
     assert.ok(drill.verification.restoredAssetCount >= 1)
 
+    // Concurrent restore verification for the same backup job is rejected with 409
+    const [rConc1, rConc2] = await Promise.all([
+      verifyBackupRestore(job._id, { actorId: superAdmin._id, backupDir: tempBackupDir, sourceDbOverride: dbName }).then(() => 200).catch((e) => e.status || 500),
+      verifyBackupRestore(job._id, { actorId: superAdmin._id, backupDir: tempBackupDir, sourceDbOverride: dbName }).then(() => 200).catch((e) => e.status || 500),
+    ])
+    assert.deepEqual([rConc1, rConc2].sort(), [200, 409])
+
     // Protected backup cannot be deleted via API
     const token = signJwt(superAdmin)
     const delRes = await fetch(`${baseUrl}/backup/jobs/${job._id}`, {
