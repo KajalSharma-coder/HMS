@@ -6,14 +6,20 @@
  *   node scripts/install-mongo-tools.mjs           # installs only if INSTALL_MONGO_TOOLS=true or --force
  *   node scripts/install-mongo-tools.mjs --force   # always installs if missing
  */
-const crypto = require('node:crypto')
-const fs = require('node:fs')
-const path = require('node:path')
-const { execFileSync } = require('node:child_process')
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
 
 const TOOLS_VERSION = '100.10.0'
 const REPO_ROOT = path.resolve(__dirname, '..')
-const BIN_DIR = path.join(REPO_ROOT, '.mongo-tools', 'bin')
+const BIN_DIR = process.env.MONGO_TOOLS_BIN_DIR
+  ? path.resolve(process.env.MONGO_TOOLS_BIN_DIR)
+  : path.join(REPO_ROOT, '.mongo-tools', 'bin')
 
 const DOWNLOADS = {
   'linux-x64': {
@@ -28,10 +34,13 @@ const DOWNLOADS = {
   },
 }
 
-function hasBinary(name) {
-  const exe = process.platform === 'win32' ? `${name}.exe` : name
+function hasBinary(name, isWin = process.platform === 'win32') {
+  const exe = isWin ? `${name}.exe` : name
   const local = path.join(BIN_DIR, exe)
   if (fs.existsSync(local)) return local
+  if (process.env.MONGO_TOOLS_PLATFORM && process.env.MONGO_TOOLS_PLATFORM !== `${process.platform}-${process.arch}`) {
+    return null
+  }
   try {
     execFileSync(name, ['--version'], { stdio: 'ignore', timeout: 3000 })
     return name
@@ -48,14 +57,15 @@ async function main() {
     return
   }
 
-  const dumpBin = hasBinary('mongodump')
-  const restoreBin = hasBinary('mongorestore')
+  const targetKey = String(process.env.MONGO_TOOLS_PLATFORM || `${process.platform}-${process.arch}`).trim()
+  const isWinTarget = targetKey.startsWith('win32')
+  const dumpBin = hasBinary('mongodump', isWinTarget)
+  const restoreBin = hasBinary('mongorestore', isWinTarget)
   if (dumpBin && restoreBin) {
     console.log(`[mongo-tools] Already available: ${dumpBin}, ${restoreBin}`)
     return
   }
 
-  const targetKey = `${process.platform}-${process.arch}`
   const spec = DOWNLOADS[targetKey]
   if (!spec) {
     console.warn(`[mongo-tools] Unsupported platform ${targetKey}; install mongodb-database-tools ${TOOLS_VERSION} manually.`)
@@ -63,7 +73,7 @@ async function main() {
   }
 
   fs.mkdirSync(BIN_DIR, { recursive: true })
-  const tmpDir = fs.mkdtempSync(path.join(REPO_ROOT, '.mongo-tools', 'tmp-'))
+  const tmpDir = fs.mkdtempSync(path.join(path.dirname(BIN_DIR), 'tmp-'))
   const archivePath = path.join(tmpDir, `tools.${spec.ext}`)
 
   try {
@@ -94,12 +104,12 @@ async function main() {
     if (!extractedRoot) throw new Error('Extracted tools directory not found')
     const srcBinDir = path.join(tmpDir, extractedRoot, 'bin')
     for (const tool of ['mongodump', 'mongorestore']) {
-      const file = process.platform === 'win32' ? `${tool}.exe` : tool
+      const file = isWinTarget ? `${tool}.exe` : tool
       const src = path.join(srcBinDir, file)
       const dst = path.join(BIN_DIR, file)
       if (fs.existsSync(src)) {
         fs.copyFileSync(src, dst)
-        if (process.platform !== 'win32') fs.chmodSync(dst, 0o755)
+        if (!isWinTarget && process.platform !== 'win32') fs.chmodSync(dst, 0o755)
       }
     }
     console.log(`[mongo-tools] Installed pinned ${TOOLS_VERSION} binaries into ${BIN_DIR}`)
