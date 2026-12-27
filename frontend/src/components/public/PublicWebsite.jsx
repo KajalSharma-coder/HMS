@@ -395,45 +395,34 @@ const HERO_SLIDES = {
 function HeroSlider({ lang, nav, isAuthenticated }) {
   const slides = HERO_SLIDES[lang] || HERO_SLIDES.en
   const [active, setActive] = useState(0)
-  const [loadedIndices, setLoadedIndices] = useState(() => new Set([0]))
+  const [loadedIndices, setLoadedIndices] = useState(() => new Set([0, 1]))
   const [paused, setPaused] = useState(false)
-  const [hovered, setHovered] = useState(false)
-  const [focused, setFocused] = useState(false)
-  const [reducedMotion, setReducedMotion] = useState(() => (
-    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  ))
   const touchStartX = useRef(null)
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return undefined
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const onChange = (e) => setReducedMotion(e.matches)
-    mq.addEventListener?.('change', onChange)
-    return () => mq.removeEventListener?.('change', onChange)
-  }, [])
 
   const goTo = (index) => {
     const next = (index + slides.length) % slides.length
     setActive(next)
-    setLoadedIndices((prev) => {
-      if (prev.has(next)) return prev
-      const copy = new Set(prev)
-      copy.add(next)
-      return copy
-    })
   }
 
   useEffect(() => {
-    if (paused || hovered || focused || reducedMotion) return undefined
+    const preloadNext = (active + 1) % slides.length
+    // oxlint-disable-next-line react/set-state-in-effect
+    setLoadedIndices((prev) => {
+      if (prev.has(active) && prev.has(preloadNext)) return prev
+      const copy = new Set(prev)
+      copy.add(active)
+      copy.add(preloadNext)
+      return copy
+    })
+  }, [active, slides.length])
+
+  useEffect(() => {
+    if (paused) return undefined
     const timer = setInterval(() => {
-      setActive((prev) => {
-        const next = (prev + 1) % slides.length
-        setLoadedIndices((s) => (s.has(next) ? s : new Set(s).add(next)))
-        return next
-      })
+      setActive((prev) => (prev + 1) % slides.length)
     }, 5000)
     return () => clearInterval(timer)
-  }, [paused, hovered, focused, reducedMotion, slides.length])
+  }, [paused, slides.length])
 
   const handleTouchStart = (e) => {
     touchStartX.current = e.touches?.[0]?.clientX ?? null
@@ -454,12 +443,6 @@ function HeroSlider({ lang, nav, isAuthenticated }) {
       className="pub-hero-slider"
       aria-roledescription="carousel"
       aria-label={lang === 'hi' ? 'केयरफ्लो एचएमएस मुख्य विशेषताएं' : 'Careflow HMS Highlights'}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false)
-      }}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       data-testid="hero-slider"
