@@ -59,8 +59,18 @@ export default function AppointmentsPage({
   const [selected, setSelected] = useState(null)
   const [page, setPage] = useState(1)
   const [pagination, setPagination] = useState({ pages: 1, total: 0 })
-  const [manual, setManual] = useState({ patientId: '', doctorId: '', date: todayIso, slotStart: '09:00', appointmentType: 'scheduled', autoCheckIn: false })
+  const [manual, setManual] = useState({ patientId: '', doctorId: '', date: todayIso, slotStart: '', appointmentType: 'scheduled', autoCheckIn: false })
   const [manualOpen, setManualOpen] = useState(Boolean(initialOpenCreate))
+  const [manualDept, setManualDept] = useState('')
+  const [patientQuery, setPatientQuery] = useState('')
+  const [patientResults, setPatientResults] = useState([])
+  const [patientSearching, setPatientSearching] = useState(false)
+  const [patientMenuOpen, setPatientMenuOpen] = useState(false)
+  const [selectedPatient, setSelectedPatient] = useState(null)
+  const [slotsData, setSlotsData] = useState(null)
+  const [loadingSlots, setLoadingSlots] = useState(false)
+  const [submittingManual, setSubmittingManual] = useState(false)
+  const [manualError, setManualError] = useState('')
   const [reschedule, setReschedule] = useState({ date: '', slotStart: '' })
   const [rescheduleOpen, setRescheduleOpen] = useState(false)
   const [clinical, setClinical] = useState(blankClinical)
@@ -222,16 +232,95 @@ export default function AppointmentsPage({
     }
   }
 
+  useEffect(() => {
+    if (!manualOpen || selectedPatient) return undefined
+    let active = true
+    const timer = setTimeout(async () => {
+      setPatientSearching(true)
+      try {
+        const { data } = await api.get('/patients', {
+          params: { ...(patientQuery.trim() ? { search: patientQuery.trim() } : {}), status: 'active', limit: 12 },
+        })
+        if (active) setPatientResults(data?.data?.patients || [])
+      } catch {
+        if (active) setPatientResults([])
+      } finally {
+        if (active) setPatientSearching(false)
+      }
+    }, 220)
+    return () => { active = false; clearTimeout(timer) }
+  }, [manualOpen, patientQuery, selectedPatient])
+
+  useEffect(() => {
+    if (!manualOpen || !manual.doctorId || !manual.date) {
+      setSlotsData(null)
+      return undefined
+    }
+    let active = true
+    setLoadingSlots(true)
+    api.get('/appointments/slots', { params: { doctorId: manual.doctorId, date: manual.date } })
+      .then(({ data }) => {
+        if (!active) return
+        const payload = data?.data || null
+        setSlotsData(payload)
+        if (manual.appointmentType === 'scheduled') {
+          const availableSlots = (payload?.slots || []).filter((s) => s.available)
+          setManual((prev) => {
+            if (availableSlots.some((s) => s.slotStart === prev.slotStart)) return prev
+            return { ...prev, slotStart: availableSlots[0]?.slotStart || '' }
+          })
+        }
+      })
+      .catch(() => {
+        if (active) setSlotsData(null)
+      })
+      .finally(() => {
+        if (active) setLoadingSlots(false)
+      })
+    return () => { active = false }
+  }, [manualOpen, manual.doctorId, manual.date, manual.appointmentType])
+
   async function createManual(event) {
     event.preventDefault()
+    if (submittingManual) return
+    setManualError('')
+    if (!manual.patientId) {
+      const msg = t('Please select a patient from the search list')
+      setManualError(msg)
+      toast.error(msg)
+      return
+    }
+    if (manual.appointmentType === 'scheduled' && !manual.slotStart) {
+      const msg = t('Please select an available time slot')
+      setManualError(msg)
+      toast.error(msg)
+      return
+    }
+    setSubmittingManual(true)
     try {
-      await api.post('/appointments', manual)
-      toast.success(manual.appointmentType === 'walk_in' ? t('Walk-in appointment queued') : t('Appointment booked'))
+      const payload = {
+        ...manual,
+        ...(manual.appointmentType === 'walk_in' && !manual.slotStart ? { slotStart: new Date().toTimeString().slice(0, 5) } : {}),
+      }
+      const { data } = await api.post('/appointments', payload)
+      const created = data?.data?.appointment
+      const tokenNote = created?.tokenNumber ? ` (${t('Token')} #${created.tokenNumber})` : ''
+      toast.success(`${manual.appointmentType === 'walk_in' ? t('Walk-in appointment queued') : t('Appointment booked')}${tokenNote}`)
       setManualOpen(false)
-      setManual({ patientId: '', doctorId: '', date: todayIso, slotStart: '09:00', appointmentType: 'scheduled', autoCheckIn: false })
+      setManual({ patientId: '', doctorId: '', date: todayIso, slotStart: '', appointmentType: 'scheduled', autoCheckIn: false })
+      setManualDept('')
+      setSelectedPatient(null)
+      setPatientQuery('')
+      setSlotsData(null)
+      setPage(1)
+      setFilters({ search: '', doctor: '', department: '', date: '', status: '', queueStatus: '' })
       await load()
     } catch (error) {
-      toast.error(error.response?.data?.message || t('Could not book appointment'))
+      const msg = error.response?.data?.message || t('Could not book appointment')
+      setManualError(msg)
+      toast.error(msg)
+    } finally {
+      setSubmittingManual(false)
     }
   }
 
@@ -421,23 +510,215 @@ export default function AppointmentsPage({
       </div>
 
       {manualOpen && (
-        <form className="panel appointment-filters" onSubmit={createManual}>
-          <input required pattern="HMS-[0-9]{4}-[0-9]{6}" placeholder={t('Patient ID')} value={manual.patientId} onChange={(e) => setManual({ ...manual, patientId: e.target.value.toUpperCase() })} />
-          <select required value={manual.doctorId} onChange={(e) => setManual({ ...manual, doctorId: e.target.value })}>
-            <option value="">{t('Select doctor')}</option>
-            {doctors.filter((d) => d.isActive).map((d) => <option key={d._id} value={d.doctorId}>{d.fullName}</option>)}
-          </select>
-          <select aria-label={t('Visit type')} value={manual.appointmentType} onChange={(e) => setManual({ ...manual, appointmentType: e.target.value, autoCheckIn: e.target.value === 'walk_in' })}>
-            <option value="scheduled">{t('Scheduled')}</option>
-            <option value="walk_in">{t('Walk-in')}</option>
-          </select>
-          <input required type="date" min={todayIso} value={manual.date} onChange={(e) => setManual({ ...manual, date: e.target.value })} />
-          <input required type="time" value={manual.slotStart} onChange={(e) => setManual({ ...manual, slotStart: e.target.value })} />
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-            <input type="checkbox" checked={manual.autoCheckIn} onChange={(e) => setManual({ ...manual, autoCheckIn: e.target.checked })} />
-            {t('Check in now')}
-          </label>
-          <button className="primary-btn">{t('Book appointment')}</button>
+        <form className="panel manual-booking-card" onSubmit={createManual}>
+          <div className="manual-booking-head">
+            <h2>{t('New manual booking')}</h2>
+            <button type="button" className="btn-secondary" onClick={() => { setManualOpen(false); setManualError('') }}>{t('Cancel')}</button>
+          </div>
+
+          {manualError && <p className="manual-booking-error" role="alert">{manualError}</p>}
+
+          <div className="manual-booking-grid">
+            <div className="manual-field manual-field-wide">
+              <label>{t('Patient')}</label>
+              {selectedPatient ? (
+                <div className="patient-selected-chip">
+                  <div>
+                    <strong>{selectedPatient.fullName}</strong>
+                    <small>{selectedPatient.patientId}{selectedPatient.mobile ? ` · ${selectedPatient.mobile}` : ''}</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      setSelectedPatient(null)
+                      setManual((prev) => ({ ...prev, patientId: '' }))
+                      setPatientQuery('')
+                      setPatientMenuOpen(true)
+                    }}
+                  >
+                    {t('Change patient')}
+                  </button>
+                </div>
+              ) : (
+                <div className="patient-picker">
+                  <input
+                    type="text"
+                    placeholder={t('Search patient by name, ID or mobile')}
+                    value={patientQuery}
+                    onFocus={() => setPatientMenuOpen(true)}
+                    onChange={(e) => { setPatientQuery(e.target.value); setPatientMenuOpen(true); setManualError('') }}
+                    aria-label={t('Search patient by name, ID or mobile')}
+                  />
+                  {patientMenuOpen && (
+                    <div className="patient-picker-menu" role="listbox">
+                      {patientSearching ? (
+                        <div className="patient-picker-empty">{t('Searching patients…')}</div>
+                      ) : patientResults.length ? (
+                        patientResults.map((p) => (
+                          <button
+                            key={p._id}
+                            type="button"
+                            className="patient-picker-option"
+                            onClick={() => {
+                              setSelectedPatient(p)
+                              setManual((prev) => ({ ...prev, patientId: p.patientId }))
+                              setPatientMenuOpen(false)
+                              setManualError('')
+                            }}
+                          >
+                            <strong>{p.fullName}</strong>
+                            <small>{p.patientId}{p.mobile ? ` · ${p.mobile}` : ''}</small>
+                          </button>
+                        ))
+                      ) : (
+                        <div className="patient-picker-empty">{t('No matching patients found')}</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="manual-field">
+              <label htmlFor="manual-dept">{t('Department')}</label>
+              <select
+                id="manual-dept"
+                value={manualDept}
+                onChange={(e) => {
+                  const nextDept = e.target.value
+                  setManualDept(nextDept)
+                  setManual((prev) => ({ ...prev, doctorId: '', slotStart: '' }))
+                  setSlotsData(null)
+                }}
+              >
+                <option value="">{t('All departments')}</option>
+                {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
+              </select>
+            </div>
+
+            <div className="manual-field">
+              <label htmlFor="manual-doctor">{t('Doctor')}</label>
+              <select
+                id="manual-doctor"
+                required
+                value={manual.doctorId}
+                onChange={(e) => {
+                  setManual((prev) => ({ ...prev, doctorId: e.target.value, slotStart: '' }))
+                  setManualError('')
+                }}
+              >
+                <option value="">{t('Select doctor')}</option>
+                {doctors
+                  .filter((d) => d.isActive && (!manualDept || String(d.department?._id || d.department) === manualDept))
+                  .map((d) => <option key={d._id} value={d.doctorId}>{d.fullName}{d.department?.name ? ` (${d.department.name})` : ''}</option>)}
+              </select>
+            </div>
+
+            <div className="manual-field">
+              <label htmlFor="manual-type">{t('Visit type')}</label>
+              <select
+                id="manual-type"
+                aria-label={t('Visit type')}
+                value={manual.appointmentType}
+                onChange={(e) => {
+                  const nextType = e.target.value
+                  setManual((prev) => ({
+                    ...prev,
+                    appointmentType: nextType,
+                    autoCheckIn: nextType === 'walk_in',
+                    slotStart: nextType === 'walk_in' ? (prev.slotStart || new Date().toTimeString().slice(0, 5)) : '',
+                  }))
+                  setManualError('')
+                }}
+              >
+                <option value="scheduled">{t('Scheduled')}</option>
+                <option value="walk_in">{t('Walk-in')}</option>
+              </select>
+            </div>
+
+            <div className="manual-field">
+              <label htmlFor="manual-date">{t('Visit date')}</label>
+              <input
+                id="manual-date"
+                required
+                type="date"
+                min={todayIso}
+                value={manual.date}
+                onChange={(e) => {
+                  setManual((prev) => ({ ...prev, date: e.target.value, slotStart: prev.appointmentType === 'walk_in' ? prev.slotStart : '' }))
+                  setManualError('')
+                }}
+              />
+            </div>
+
+            {manual.appointmentType === 'walk_in' && (
+              <div className="manual-field">
+                <label htmlFor="manual-walkin-time">{t('Walk-in time')}</label>
+                <input
+                  id="manual-walkin-time"
+                  required
+                  type="time"
+                  value={manual.slotStart}
+                  onChange={(e) => setManual((prev) => ({ ...prev, slotStart: e.target.value }))}
+                />
+              </div>
+            )}
+          </div>
+
+          {manual.doctorId && (
+            <div className="manual-slots-section">
+              <div className="manual-slots-meta">
+                <span>
+                  {slotsData?.doctor
+                    ? `${slotsData.doctor.department?.name || ''} · ${slotsData.doctor.availableFrom || '—'}–${slotsData.doctor.availableTo || '—'} · ${t('Fee')}: ₹${slotsData.doctor.consultationFees ?? 0}`
+                    : ''}
+                </span>
+              </div>
+              {manual.appointmentType === 'scheduled' && (
+                <>
+                  <label className="manual-slots-label">{t('Available time slots')}</label>
+                  {loadingSlots ? (
+                    <p className="manual-slots-note">{t('Loading slots…')}</p>
+                  ) : slotsData?.onLeave ? (
+                    <p className="manual-slots-warn">{t('Doctor is on leave on this date')}</p>
+                  ) : slotsData && !slotsData.workingDay ? (
+                    <p className="manual-slots-warn">{t('Doctor does not consult on this weekday')}</p>
+                  ) : (slotsData?.slots || []).some((s) => s.available) ? (
+                    <div className="slot-picker-grid">
+                      {slotsData.slots.map((s) => (
+                        <button
+                          key={s.slotStart}
+                          type="button"
+                          disabled={!s.available}
+                          className={`slot-chip ${manual.slotStart === s.slotStart ? 'is-selected' : ''}`}
+                          onClick={() => { setManual((prev) => ({ ...prev, slotStart: s.slotStart })); setManualError('') }}
+                        >
+                          {s.slotStart}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="manual-slots-warn">{t('No scheduled slots available for this date')}</p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="manual-booking-footer">
+            <label className="manual-checkin-toggle">
+              <input
+                type="checkbox"
+                checked={manual.autoCheckIn}
+                onChange={(e) => setManual((prev) => ({ ...prev, autoCheckIn: e.target.checked }))}
+              />
+              {t('Check in now')}
+            </label>
+            <button className="primary-btn" disabled={submittingManual}>
+              {submittingManual ? t('Booking…') : t('Book appointment')}
+            </button>
+          </div>
         </form>
       )}
 

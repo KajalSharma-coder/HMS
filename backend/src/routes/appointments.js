@@ -21,23 +21,34 @@ function scoped(req) {
   return filter
 }
 function populate(query) { return query.populate('patient', 'patientId fullName mobile gender age allergies').populate('doctor', 'doctorId fullName').populate('department', 'name').populate('hospital', 'name') }
-router.post('/', requirePermission('appointments:create'), [body('patientId').isString().trim().matches(/^HMS-\d{4}-\d{6}$/i), body('doctorId').isString().trim().isLength({ min: 4, max: 40 }), body('date').matches(/^\d{4}-\d{2}-\d{2}$/), body('slotStart').matches(/^([01]\d|2[0-3]):[0-5]\d$/), body('appointmentType').optional().isIn(['scheduled', 'walk_in']), body('autoCheckIn').optional().isBoolean()], async (req, res, next) => {
+router.post('/', requirePermission('appointments:create'), [body('patientId').isString().trim().matches(/^HMS-\d{4}-\d{6}$/i), body('doctorId').isString().trim().isLength({ min: 4, max: 40 }), body('date').matches(/^\d{4}-\d{2}-\d{2}$/), body('slotStart').optional({ values: 'falsy' }).matches(/^([01]\d|2[0-3]):[0-5]\d$/), body('appointmentType').optional().isIn(['scheduled', 'walk_in']), body('autoCheckIn').optional().isBoolean()], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Choose a patient, doctor, date, and time' })
-    const hospital = hospitalFilter(req, req.body.hospital); const patient = await Patient.findOne({ patientId: req.body.patientId.toUpperCase(), ...hospital }).select('_id patientId fullName')
+    const appointmentType = req.body.appointmentType === 'walk_in' ? 'walk_in' : 'scheduled'
+    const nowIstTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()).replace(/^24:/, '00:')
+    const slotStart = req.body.slotStart || (appointmentType === 'walk_in' ? nowIstTime : '')
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(slotStart)) return res.status(400).json({ success: false, message: 'Choose a valid appointment time' })
+    const hospital = hospitalFilter(req, req.body.hospital); const patient = await Patient.findOne({ patientId: req.body.patientId.toUpperCase(), ...hospital, isActive: true }).select('_id patientId fullName arrivalSource arrivalSourceDetails billingCategory')
     const doctor = await Doctor.findOne({ $or: [{ doctorId: req.body.doctorId.toUpperCase() }, ...(mongoose.isValidObjectId(req.body.doctorId) ? [{ _id: req.body.doctorId }] : [])], ...hospital, isActive: true }).populate({ path: 'department', match: { isActive: true } })
     if (req.user.role === 'doctor' && String(doctor?._id) !== String(req.user.doctorProfileId)) return res.status(403).json({ success: false, message: 'Doctors may only book appointments for their own schedule' })
     if (!patient || !doctor?.department) return res.status(404).json({ success: false, message: 'Patient or available doctor not found' })
-    const appointmentType = req.body.appointmentType === 'walk_in' ? 'walk_in' : 'scheduled'
     const autoCheckIn = appointmentType === 'walk_in' ? req.body.autoCheckIn !== false : Boolean(req.body.autoCheckIn)
-    const date = new Date(`${req.body.date}T00:00:00+05:30`); const instant = new Date(`${req.body.date}T${req.body.slotStart}:00+05:30`); const duration = doctor.appointmentDurationMinutes || 30
+    const date = new Date(`${req.body.date}T00:00:00+05:30`); const instant = new Date(`${req.body.date}T${slotStart}:00+05:30`); const duration = doctor.appointmentDurationMinutes || 30
     const day = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'Asia/Kolkata' }).format(date)
     const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
-    const slot = Number(req.body.slotStart.slice(0,2))*60+Number(req.body.slotStart.slice(3)); const from = doctor.availableFrom ? Number(doctor.availableFrom.slice(0,2))*60+Number(doctor.availableFrom.slice(3)) : -1; const to = doctor.availableTo ? Number(doctor.availableTo.slice(0,2))*60+Number(doctor.availableTo.slice(3)) : -1
+    const slot = Number(slotStart.slice(0,2))*60+Number(slotStart.slice(3)); const from = doctor.availableFrom ? Number(doctor.availableFrom.slice(0,2))*60+Number(doctor.availableFrom.slice(3)) : -1; const to = doctor.availableTo ? Number(doctor.availableTo.slice(0,2))*60+Number(doctor.availableTo.slice(3)) : -1
     if (appointmentType === 'scheduled') {
-      if (instant <= new Date() || !doctor.availableDays.includes(day) || doctor.leaveDates.includes(req.body.date) || slot < from || slot + duration > to || (slot-from)%duration || doctor.blockedSlots.some((row) => row.date === req.body.date && row.slotStart === req.body.slotStart)) return res.status(400).json({ success: false, message: 'Doctor is unavailable at that time' })
+      if (instant <= new Date() || !doctor.availableDays.includes(day) || doctor.leaveDates.includes(req.body.date) || slot < from || slot + duration > to || (slot-from)%duration || doctor.blockedSlots.some((row) => row.date === req.body.date && row.slotStart === slotStart)) return res.status(400).json({ success: false, message: 'Doctor is unavailable at that time' })
     } else if (req.body.date < todayKey || doctor.leaveDates.includes(req.body.date)) {
       return res.status(400).json({ success: false, message: 'Doctor is unavailable on that date' })
+    }
+    const existingPatientBookings = await Appointment.find({ hospital: doctor.hospital, doctor: doctor._id, patient: patient._id, appointmentDate: date, bookingStatus: { $in: ['pending', 'confirmed'] } }).select('slotStart durationMinutes appointmentType queueStatus').lean()
+    if (appointmentType === 'walk_in') {
+      if (existingPatientBookings.some((b) => b.appointmentType === 'walk_in' && [null, 'waiting', 'called', 'in_consultation'].includes(b.queueStatus || null))) {
+        return res.status(409).json({ success: false, message: 'Patient already has an active walk-in appointment in this doctor’s queue today' })
+      }
+    } else if (existingPatientBookings.some((b) => { const [h,m]=String(b.slotStart||'00:00').split(':').map(Number); const start=h*60+m; return slot < start+(b.durationMinutes||30) && slot+duration > start })) {
+      return res.status(409).json({ success: false, message: 'Patient already has an active appointment with this doctor at that time' })
     }
     const occupied = await Appointment.find({ hospital: doctor.hospital, doctor: doctor._id, appointmentDate: date, slotReserved: true }).select('slotStart durationMinutes').lean()
     const slotTaken = occupied.some((row) => { const [h,m]=row.slotStart.split(':').map(Number); const start=h*60+m; return slot < start+(row.durationMinutes||30) && slot+duration > start })
@@ -50,7 +61,7 @@ router.post('/', requirePermission('appointments:create'), [body('patientId').is
       doctor: doctor._id,
       department: doctor.department._id,
       appointmentDate: date,
-      slotStart: req.body.slotStart,
+      slotStart,
       durationMinutes: duration,
       consultationFee: doctor.consultationFees,
       tokenNumber,
@@ -70,9 +81,10 @@ router.post('/', requirePermission('appointments:create'), [body('patientId').is
       chronicConditions: Array.isArray(req.body.chronicConditions) ? req.body.chronicConditions.map(c => String(c).trim()).filter(Boolean).slice(0, 40) : [],
       conditionalDetails: (req.body.conditionalDetails && typeof req.body.conditionalDetails === 'object' && !Array.isArray(req.body.conditionalDetails)) ? req.body.conditionalDetails : {},
     })
+    await appointment.populate([{ path: 'patient', select: 'patientId fullName mobile gender age allergies' }, { path: 'doctor', select: 'doctorId fullName' }, { path: 'department', select: 'name' }])
     await recordAudit(req, { action: appointmentType === 'walk_in' ? 'appointment.walk_in_book' : 'appointment.manual_book', hospital: doctor.hospital, resource: 'Appointment', resourceId: appointment._id })
     if (doctor.user) {
-      void notifyStaff({ hospitalId: doctor.hospital, recipientUser: doctor.user, serviceType: 'appointment', referenceId: appointment.appointmentId, title: `${appointmentType === 'walk_in' ? 'Walk-in' : 'New'} appointment (${appointment.appointmentId})`, message: `${patient.fullName} (${patient.patientId}) · Token #${tokenNumber} at ${req.body.slotStart}`, patientName: patient.fullName, patientId: patient.patientId, doctorName: doctor.fullName, serviceStatus: autoCheckIn ? 'waiting' : 'confirmed', nextAction: autoCheckIn ? 'Start consultation' : 'Review schedule', targetNav: 'Appointments', targetTab: 'Appointments' })
+      void notifyStaff({ hospitalId: doctor.hospital, recipientUser: doctor.user, serviceType: 'appointment', referenceId: appointment.appointmentId, title: `${appointmentType === 'walk_in' ? 'Walk-in' : 'New'} appointment (${appointment.appointmentId})`, message: `${patient.fullName} (${patient.patientId}) · Token #${tokenNumber} at ${slotStart}`, patientName: patient.fullName, patientId: patient.patientId, doctorName: doctor.fullName, serviceStatus: autoCheckIn ? 'waiting' : 'confirmed', nextAction: autoCheckIn ? 'Start consultation' : 'Review schedule', targetNav: 'Appointments', targetTab: 'Appointments' })
     }
     return res.status(201).json({ success: true, data: { appointment } })
   } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'That appointment time is already booked' }); return next(error) }
@@ -130,6 +142,63 @@ router.get('/patient/:patientId/history', requirePermission('appointments:view')
       hasVerifiedReport: (b.reportRevisions || []).some(r => r.status === 'verified'),
     }))
     return res.json({ success: true, data: { patient, visits, prescriptions, labReports: verifiedLabReports } })
+  } catch (error) { return next(error) }
+})
+router.get('/slots', requirePermission('appointments:view'), [query('doctorId').isString().trim().isLength({ min: 4, max: 40 }), query('date').matches(/^\d{4}-\d{2}-\d{2}$/)], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Select a valid doctor and date' })
+    const hospital = hospitalFilter(req, req.query.hospital)
+    const doctor = await Doctor.findOne({ $or: [{ doctorId: String(req.query.doctorId).toUpperCase() }, ...(mongoose.isValidObjectId(req.query.doctorId) ? [{ _id: req.query.doctorId }] : [])], ...hospital, isActive: true }).populate({ path: 'department', match: { isActive: true }, select: 'name' }).lean()
+    if (!doctor || !doctor.department) return res.status(404).json({ success: false, message: 'Available doctor not found' })
+    const dateStr = String(req.query.date)
+    const date = new Date(`${dateStr}T00:00:00+05:30`)
+    const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'Asia/Kolkata' }).format(date)
+    const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    const workingDay = Array.isArray(doctor.availableDays) && doctor.availableDays.includes(weekday)
+    const onLeave = Array.isArray(doctor.leaveDates) && doctor.leaveDates.includes(dateStr)
+    const availableForWalkIn = dateStr >= todayKey && !onLeave
+    const duration = Number(doctor.appointmentDurationMinutes || 30)
+    const from = doctor.availableFrom ? Number(doctor.availableFrom.slice(0, 2)) * 60 + Number(doctor.availableFrom.slice(3)) : -1
+    const to = doctor.availableTo ? Number(doctor.availableTo.slice(0, 2)) * 60 + Number(doctor.availableTo.slice(3)) : -1
+    const occupied = await Appointment.find({ hospital: doctor.hospital, doctor: doctor._id, appointmentDate: date, slotReserved: true }).select('slotStart durationMinutes').lean()
+    const now = new Date()
+    const slots = []
+    if (workingDay && !onLeave && from >= 0 && to > from && duration > 0) {
+      for (let m = from; m + duration <= to; m += duration) {
+        const slotStart = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+        const instant = new Date(`${dateStr}T${slotStart}:00+05:30`)
+        const isPast = instant <= now
+        const isBlocked = (doctor.blockedSlots || []).some((b) => b.date === dateStr && b.slotStart === slotStart)
+        const isBooked = occupied.some((row) => {
+          const [rh, rm] = String(row.slotStart || '00:00').split(':').map(Number)
+          const rStart = rh * 60 + rm
+          return m < rStart + (row.durationMinutes || 30) && m + duration > rStart
+        })
+        const reason = isPast ? 'past' : isBlocked ? 'blocked' : isBooked ? 'booked' : ''
+        slots.push({ slotStart, available: !reason, reason })
+      }
+    }
+    return res.json({
+      success: true,
+      data: {
+        doctor: {
+          doctorId: doctor.doctorId,
+          fullName: doctor.fullName,
+          department: doctor.department,
+          consultationFees: doctor.consultationFees,
+          appointmentDurationMinutes: duration,
+          availableDays: doctor.availableDays || [],
+          availableFrom: doctor.availableFrom || '',
+          availableTo: doctor.availableTo || '',
+        },
+        date: dateStr,
+        weekday,
+        workingDay,
+        onLeave,
+        availableForWalkIn,
+        slots,
+      },
+    })
   } catch (error) { return next(error) }
 })
 router.get('/:id', requirePermission('appointments:view'), async (req, res, next) => {
