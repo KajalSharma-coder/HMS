@@ -25,3 +25,4 @@ Export endpoints enforce `resolveHospital(req, ...)` and filter strictly by `{ h
 - `requireBackupIndexes` returns `503 BACKUP_INDEXES_NOT_READY` on any write if any of the 7 required unique indexes (`backupId_1`, `idempotencyKey_1`, `scheduleKey_1`, `verificationId_1`, `requestId_1`, `exportId_1`, `downloadToken_1`) is missing.
 - `DELETE /api/v1/backup/jobs/:id` returns `409` if `protected: true`, `legalHold: true`, or if deleting the job would remove the last `integrity_verified` / `restore_verified` backup for that environment.
 - Restore requests enter `pending_approval`; no one-click production overwrite endpoint exists.
+

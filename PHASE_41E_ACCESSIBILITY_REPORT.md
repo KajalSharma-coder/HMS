@@ -23,3 +23,4 @@
 
 - Automated frontend suite (`npm.cmd test --workspace=frontend`): **13/13 passed** (including contrast and i18n coverage tests).
 - Manual screen-reader audit (NVDA/VoiceOver) and automated Playwright axe-core scan were not run in this recovery pass; recommended before commercial GA.
+

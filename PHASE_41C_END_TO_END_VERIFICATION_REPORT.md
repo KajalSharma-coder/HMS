@@ -28,3 +28,4 @@
 - **Meta WhatsApp:** Business verification remains under review; automation code preserved inactive for live sending.
 - **Razorpay:** Preserved in Test Mode (`payments.unit.test.js` passing).
 - **Google OAuth:** Previously revoked Gmail credentials remain inactive.
+

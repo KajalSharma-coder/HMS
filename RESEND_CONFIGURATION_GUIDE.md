@@ -56,3 +56,4 @@ If you ever need to switch back to Gmail API:
 3. Send a single test email or register a synthetic test patient using an authorized test email address, and verify:
    - Email arrives from `Careflow HMS <noreply@notify.digiskyit.com>` with `Reply-To: support@digiskyit.com`.
    - Status transitions `sent` → `delivered` via `POST /api/v1/notifications/webhooks/resend`.
+

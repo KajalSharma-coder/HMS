@@ -31,3 +31,4 @@
 | Production Dependency Audit | `npm.cmd audit --omit=dev` | **0 vulnerabilities** |
 | Ledger Index Migration (`hmsP7`) | `migrateLedgerIndex41c.js` (`--dry-run`, `--apply`, `--rollback`, `--apply`) | **Verified** |
 | Playwright Authenticated E2E | `verify_41c_playwright.mjs` (Admin login, Staff Directory, Accounts `To` date + Reset, HR tabs, 3 viewports) | **7/7 passed** (`0` pageErrors, `0` overflow) |
+

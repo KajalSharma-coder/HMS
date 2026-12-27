@@ -20,3 +20,4 @@ Because cloud `autoIndex` is disabled (`autoIndex: false`):
 ## 4. Rollback Procedure
 1. **Application Rollback:** Redeploy the previous verified Git commit on the hosting platform; verify `/api/v1/health/ready` returns `200`.
 2. **Database Rollback (Controlled):** Pause application writes, take a pre-rollback snapshot, restore from the latest `restore_verified` encrypted `.cfbk` archive into a clean target or `careflow_hms_restorecheck_*` first, verify counts/indexes, and then cut over.
+

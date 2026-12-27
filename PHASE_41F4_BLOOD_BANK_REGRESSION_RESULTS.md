@@ -32,3 +32,4 @@
 
 ## 3. Clinical & External Disclaimer
 Passing software tests does **not** establish clinical transfusion safety or regulatory compliance. Hospital Blood Bank licensing, regulatory inspection, SOP approval, and legal billing policy review are required before real patient use.
+

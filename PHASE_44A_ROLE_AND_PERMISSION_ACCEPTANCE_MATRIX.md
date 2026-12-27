@@ -11,3 +11,4 @@
 | **Accountant** | `accountant` | Accounts dashboard, invoices, ledger, refunds, insurance reconciliation | Blocked from `roles:create` (`403`), clinical diagnosis, platform backup (`403`) | VERIFIED |
 | **Custom Roles** | `CustomRole` | Explicit `PERMISSIONS` subset; `canGrant()` prevents privilege escalation | Scoped `export:*` + `patients:view` blocked from `ledger_entries` (`403`) | VERIFIED |
 | **Patient Portal** | `PatientPortal` | QR entry, registration OTP, password login, My Care, Razorpay Test checkout | Tenant-scoped (`portalToken`); internal insurance queries/notes hidden | VERIFIED |
+

@@ -23,3 +23,4 @@ Tested `48` combinations (`1920×1080`, `1366×768`, `1280×800`, `768×1024`, `
 | **Notifications UI** | **P3** | `NotificationManagement.jsx:35-43`, `SystemStatusPanel.jsx:214` | Comma-separated variables input strips trailing comma; missing filter UI & `notifications:manage` guard on Retry/Resend; `SystemStatusPanel` hardcodes WhatsApp/SMS disabled. |
 | **Super Admin** | **P2** | `HospitalsPage.jsx:82,132`, `AdministratorsPage.jsx:184`, `CustomizationPage.jsx:25` | `HospitalsPage` pager permanently disabled & module modal doesn't refresh list; `CustomizationPage` Save/Publish no-op for `super_admin`; `AdministratorsPage` hides suspended hospital in edit dropdown. |
 | **Bundle Performance** | **P3** | `frontend/dist/assets/` | `index-*.js` (`428.99 kB` / `92.54 kB` gzip) and `vendor-charts-*.js` (`449.10 kB` / `127.19 kB` gzip) are large; 51 lint warnings (`react/set-state-in-effect`, `exhaustive-deps`). |
+

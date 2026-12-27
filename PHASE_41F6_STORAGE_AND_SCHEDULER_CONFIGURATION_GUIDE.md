@@ -10,3 +10,4 @@
 2. Configure environment variables (`RADIOLOGY_S3_BUCKET` / `BACKUP_S3_*`, `BACKUP_ENCRYPTION_KEY`).
 3. Verify `GET /api/v1/backup/dr-status` reports `persistentStorageConfigured: true`, `encryptionConfigured: true`, and `unattendedSchedulingReady: true`.
 4. Only then enable `BackupSchedule` and execute a full cloud-to-isolated-DB restore drill before production sign-off.
+

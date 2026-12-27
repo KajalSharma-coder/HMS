@@ -26,3 +26,4 @@
 4. **Initial Hospital Configuration:** Hospital Admin logs in, rotates temporary password, and configures branding, departments, doctors, staff, wards/beds, test catalogs, and payment/notification settings.
 5. **UAT & Staff Training:** Run synthetic acceptance walkthrough (`PHASE_48_USER_ACCEPTANCE_TESTING.md`) and role-based staff training (`PHASE_48_STAFF_TRAINING_GUIDE.md`).
 6. **Client Handover Sign-Off:** Complete `PHASE_48_CLIENT_HANDOVER_PACKAGE.md` before clinical go-live.
+

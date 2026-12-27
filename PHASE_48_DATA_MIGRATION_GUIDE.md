@@ -30,3 +30,4 @@ Before entering master data into the Admin UI, collect client data in standardiz
 - **Pharmacy Medicines (`medicines.csv`):** `medicineCode,genericName,brandName,form,strength,batchNumber,expiryDateYYYYMMDD,quantity,mrpInr`
 
 **Validation Rules Before Entry:** Check for duplicate codes/emails, valid ISO dates (`YYYY-MM-DD`), non-negative INR amounts, and valid role names (`doctor`, `receptionist`, `accountant`, `lab_staff`, `pharmacist`, `ward_manager`, `inventory_manager`, `hr_manager`, `nursing_staff`).
+

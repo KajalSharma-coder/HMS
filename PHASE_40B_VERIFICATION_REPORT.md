@@ -48,3 +48,4 @@
 - **Full `npm test --workspace=backend` Suite:** Local `.env` does not configure dedicated Atlas replica-set `HMS_TEST_MONGODB_URI` credentials required by `backend/test/guard.js` for the remaining multi-document transaction integration suites.
 - **Live Individual Operational Email Inbox Spot-Checks:** Automated verification of appointment, lab, admission/discharge, billing, and HR emails used mocked/outbox transport to avoid consuming the 100/day Resend free-plan allowance.
 - **Gmail OAuth Token Revocation:** Any previously exposed Gmail OAuth refresh tokens should still be revoked manually in Google Account Permissions (`https://myaccount.google.com/permissions`).
+

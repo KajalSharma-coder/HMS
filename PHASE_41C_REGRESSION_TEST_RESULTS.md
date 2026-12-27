@@ -42,3 +42,4 @@ Result: **6 passed, 0 failed** (`CF-AUDIT-001` through `CF-AUDIT-006`)
 | Production Build | `npm.cmd run build` | **Succeeded** (`vite build` in 5.03s) |
 | Production Dependency Audit | `npm.cmd audit --omit=dev` | **0 vulnerabilities** |
 | Playwright Authenticated E2E | `verify_41c_playwright.mjs` (against built `dist/` + `hmsP7`) | **7/7 checks passed** (`0` pageErrors, `0` `/users/undefined` requests, `0` overflow across `1440×900`, `768×1024`, `390×844`) |
+

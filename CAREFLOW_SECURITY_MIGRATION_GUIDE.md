@@ -23,3 +23,4 @@ All Phase 41B changes are designed for zero-downtime deployment to Render Stagin
 ### 4. Global NoSQL/Prototype-Pollution Sanitizer (`CF-AUDIT-006`)
 - **Behavior Change:** Requests containing keys starting with `$` or matching `__proto__`, `constructor`, or `prototype` in `req.query`, `req.params`, or JSON `req.body` are rejected with HTTP `400`.
 - **Webhook Safety:** Raw `Buffer` bodies on webhook endpoints are skipped by the JSON sanitizer.
+

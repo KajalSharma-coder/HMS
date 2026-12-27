@@ -34,3 +34,4 @@
 ## 2. Role-Based UI Coverage Summary
 - **Verified in Playwright (Phases 43–48):** Public Landing & Pricing (`360px`–`1920px`), Super Admin (`Overview`, `Subscriptions & Billing`, `AMC & Hosting`, `Backup & DR`), Hospital Admin (`Dashboard`, `My Subscription`, `System Status`), Doctor Dashboard, Patient Portal (`390px` & `1440px`), and authenticated entry for `receptionist`, `accountant`, `lab_staff`, `pharmacist`, `nursing_staff` with `overflow: false`.
 - **Remaining Deep-Modal Walkthroughs:** Full interactive form submissions for `ward_manager`, `inventory_manager`, and `hr_manager` UI screens should be exercised during live client UAT training sessions.
+

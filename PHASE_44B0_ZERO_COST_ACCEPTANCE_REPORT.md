@@ -22,3 +22,4 @@ Phase 44B.0 completes all zero-cost software, security, integration, accessibili
 - **Production Build (`vite build`):** Succeeded (`5.26s`).
 - **Production Dependency Audit (`npm audit --omit=dev`):** **0 vulnerabilities** (`info: 0, low: 0, moderate: 0, high: 0, critical: 0`).
 - **Authenticated Playwright + `@axe-core/playwright` (10 scenarios):** **0 critical/serious violations**, **0 tablet/mobile overflow** across all 10 scenarios; **9/10 scenarios with 0 total violations** (`Hospital Admin Data Exports` retains 1 `moderate:heading-order` from `<h3>` inside `BackupExportPage`).
+

@@ -12,3 +12,4 @@
   - [ ] Complete Razorpay Live KYC & live webhook verification.
   - [ ] Complete Meta Business verification for WhatsApp live delivery.
   - [ ] Obtain Blood Centre regulatory license & clinical SOP sign-off before enabling Blood Bank `clinicalActivationEnabled`.
+

@@ -18,6 +18,7 @@ const Hospital = require('../models/Hospital')
 const Refund = require('../models/Refund')
 const { nextCounter } = require('./sequence')
 const { notifyEvent } = require('./notifications')
+const { notifyPatientPaymentCaptured, notifyPatientRefundCompleted } = require('./paymentNotifications')
 const { notifyStaff } = require('./staffNotifications')
 
 const models = { appointment: Appointment, test_booking: TestBooking, admission: Admission, revisit: Revisit, discharge: DischargeRequest, pharmacy_sale: DispensingEvent, radiology: RadiologyRequest, surgery: SurgeryCase, blood_bank: BloodBankRequest, patient_bill: PatientBill }
@@ -504,8 +505,9 @@ async function capture(payment, gatewayPaymentId, method, source = 'verification
   const captured = await Payment.findById(payment._id)
   if (captured?.status === 'captured') {
     const invoice=await generateInvoice(captured)
-    void notifyEvent({hospitalId:captured.hospital,patientId:captured.patient,eventType:'payment_success',idempotencyKey:`payment:${captured._id}:success`,variables:{amount:`${captured.currency} ${(captured.amountPaise/100).toFixed(2)}`,serviceName:captured.description,invoiceNumber:invoice?.invoiceNumber||captured.paymentId||'N/A'}})
-    if(invoice)void notifyEvent({hospitalId:captured.hospital,patientId:captured.patient,eventType:'invoice_available',idempotencyKey:`invoice:${invoice._id}:available`,variables:{invoiceNumber:invoice.invoiceNumber,portalLink:`${process.env.FRONTEND_URL||''}/portal`}})
+    const bill=captured.serviceType==='patient_bill'?await PatientBill.findById(captured.serviceReference).lean():null
+    void notifyPatientPaymentCaptured({payment:captured,invoice,bill})
+    if(invoice)void notifyEvent({hospitalId:captured.hospital,patientId:captured.patient,eventType:'invoice_available',idempotencyKey:`invoice:${invoice._id}:available`,variables:{invoiceNumber:invoice.invoiceNumber,amount:`${captured.currency} ${(captured.amountPaise/100).toFixed(2)}`,portalLink:`${process.env.FRONTEND_URL||''}/portal`}})
     void notifyStaff({hospitalId:captured.hospital,targetRoles:['accountant','hospital_admin'],requiredPermission:'accounts:view',serviceType:'payment',referenceId:captured.paymentId,title:`Payment received (${captured.paymentId})`,message:`${captured.currency} ${(captured.amountPaise/100).toFixed(2)} captured for ${captured.description}`,serviceStatus:'completed',paymentStatus:'captured',nextAction:'Review ledger & receipt',targetNav:'Accounts',targetTab:'Transactions'})
   }
   return captured
@@ -581,6 +583,6 @@ async function finalizeRefund(refund, gatewayRefundId, source = 'webhook') {
       }
     }
   }) } finally { await session.endSession() }
-  const completed=await Refund.findById(refund._id);if(completed?.status==='processed'){const payment=await Payment.findById(completed.payment).select('hospital patient');if(payment){const invoice=await Invoice.findOne({payment:payment._id}).select('invoiceNumber').lean();void notifyEvent({hospitalId:payment.hospital,patientId:payment.patient,eventType:'refund_completed',idempotencyKey:`refund:${completed._id}:completed`,variables:{amount:`INR ${(completed.amountPaise/100).toFixed(2)}`,invoiceNumber:invoice?.invoiceNumber||completed.refundId||'N/A'}})}}return completed
+  const completed=await Refund.findById(refund._id);if(completed?.status==='processed'){const payment=await Payment.findById(completed.payment).lean();if(payment){const [invoice,bill]=await Promise.all([Invoice.findOne({payment:payment._id}).lean(),payment.serviceType==='patient_bill'?PatientBill.findById(payment.serviceReference).lean():null]);void notifyPatientRefundCompleted({refund:completed,payment,invoice,bill})}}return completed
 }
 module.exports = { quote, paise, maskKeyId, isLiveEnvironmentAllowed, resolveModeCredentials, resolveGatewayConfig, gatewayConfigured, createGatewayOrder, validCheckoutSignature, capture, generateInvoice, finalizeRefund, reconcilePatientBill, computeBillBreakdown, INSURER_PAYER_CATEGORIES }

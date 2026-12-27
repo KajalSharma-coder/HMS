@@ -62,12 +62,68 @@ const NAV_LABELS = {
   },
 }
 
+const DEFAULT_INQUIRY_FORM = {
+  hospitalName: '',
+  contactName: '',
+  email: '',
+  phone: '',
+  city: '',
+  estimatedDoctors: 15,
+  estimatedBeds: 50,
+  selectedPlan: 'Custom Enterprise',
+  preferredBillingCycle: 'monthly',
+  preferredLicensingModel: 'custom_enterprise',
+  sourceSection: 'website',
+  requirements: '',
+  website: '',
+}
+
 export default function PublicWebsite({ page = 'home' }) {
   const { isAuthenticated } = useAuth()
   const { config, setLanguage } = useCustomization()
   const lang = config?.language === 'hi' ? 'hi' : 'en'
   const nav = NAV_LABELS[lang]
   const [menuOpen, setMenuOpen] = useState(false)
+  const [inquiryOpen, setInquiryOpen] = useState(false)
+  const [inquirySent, setInquirySent] = useState('')
+  const [inquiryError, setInquiryError] = useState('')
+  const [inquiryBusy, setInquiryBusy] = useState(false)
+  const [inquiryForm, setInquiryForm] = useState(DEFAULT_INQUIRY_FORM)
+
+  const openSalesEnquiry = (preset = {}) => {
+    setInquirySent('')
+    setInquiryError('')
+    setInquiryForm({
+      ...DEFAULT_INQUIRY_FORM,
+      ...preset,
+      website: '',
+    })
+    setInquiryOpen(true)
+  }
+
+  const submitInquiry = async (e) => {
+    e.preventDefault()
+    if (inquiryBusy) return
+    setInquiryBusy(true)
+    setInquiryError('')
+    try {
+      const res = await api.post('/public/saas/inquiries', {
+        ...inquiryForm,
+        language: lang,
+      })
+      setInquirySent(res.data?.data?.inquiryNumber || 'Submitted')
+    } catch (err) {
+      setInquirySent('')
+      setInquiryError(
+        err?.response?.data?.message ||
+          (lang === 'hi'
+            ? 'पूछताछ सबमिट नहीं हो सकी। कृपया सभी आवश्यक विवरण जांचें।'
+            : 'Could not submit enquiry. Please check all required fields and try again.'),
+      )
+    } finally {
+      setInquiryBusy(false)
+    }
+  }
 
   const toggleLanguage = () => setLanguage(lang === 'hi' ? 'en' : 'hi')
 
@@ -112,13 +168,13 @@ export default function PublicWebsite({ page = 'home' }) {
       </header>
 
       <main className="pub-main">
-        {page === 'home' && <HomePage lang={lang} nav={nav} isAuthenticated={isAuthenticated} />}
+        {page === 'home' && <HomePage lang={lang} nav={nav} isAuthenticated={isAuthenticated} onOpenEnquiry={openSalesEnquiry} />}
         {page === 'privacy' && <PrivacyPolicyPage lang={lang} />}
         {page === 'terms' && <TermsOfServicePage lang={lang} />}
         {page === 'refund' && <RefundPolicyPage lang={lang} />}
-        {page === 'contact' && <ContactPage lang={lang} />}
+        {page === 'contact' && <ContactPage lang={lang} onOpenEnquiry={openSalesEnquiry} />}
         {page === 'about' && <AboutPage lang={lang} />}
-        {page === 'services' && <ServicesPage lang={lang} />}
+        {page === 'services' && <ServicesPage lang={lang} onOpenEnquiry={openSalesEnquiry} />}
         {page === 'onboarding' && (
           <Suspense fallback={<div className="pub-container" style={{ padding: '48px 20px' }}>Loading registration wizard...</div>}>
             <HospitalOnboardingWizard />
@@ -176,6 +232,85 @@ export default function PublicWebsite({ page = 'home' }) {
           </span>
         </div>
       </footer>
+      {inquiryOpen && (
+        <div className="pub-inquiry-backdrop" role="dialog" aria-modal="true" aria-label={lang === 'hi' ? 'बिक्री और कोटेशन पूछताछ' : 'Request Quotation / Contact Sales'}>
+          <div className="pub-inquiry-modal">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h3 style={{ margin: 0 }}>{lang === 'hi' ? 'बिक्री टीम से संपर्क / कोटेशन अनुरोध' : 'Request Quotation / Contact Sales'}</h3>
+              <button type="button" className="pub-btn-secondary" style={{ padding: '6px 10px' }} onClick={() => setInquiryOpen(false)} aria-label="Close"><X size={16} /></button>
+            </div>
+            {inquirySent ? (
+              <div style={{ padding: '16px 0' }}>
+                <p><strong>{lang === 'hi' ? `पूछताछ सफलतापूर्वक प्राप्त हुई (${inquirySent})` : `Enquiry Received (${inquirySent})`}</strong></p>
+                <p>
+                  {lang === 'hi'
+                    ? 'DIGISKY की कमर्शियल टीम जल्द ही आपसे संपर्क करेगी। आपके ईमेल पर एक पुष्टिकरण संदेश भेजा गया है।'
+                    : 'Our commercial team at DIGISKY has received your enquiry and will respond shortly. An acknowledgement email has been sent to your email address.'}
+                </p>
+                <button type="button" className="pub-btn-primary" onClick={() => setInquiryOpen(false)}>{lang === 'hi' ? 'पूर्ण' : 'Done'}</button>
+              </div>
+            ) : (
+              <form onSubmit={submitInquiry} style={{ display: 'grid', gap: 12 }}>
+                <div style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, overflow: 'hidden' }} aria-hidden="true">
+                  <label>Website
+                    <input tabIndex={-1} autoComplete="off" value={inquiryForm.website} onChange={(e) => setInquiryForm({ ...inquiryForm, website: e.target.value })} />
+                  </label>
+                </div>
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'अस्पताल / संगठन का नाम *' : 'Hospital / Organization Name *'}
+                  <input className="onb-input" required value={inquiryForm.hospitalName} onChange={(e) => setInquiryForm({ ...inquiryForm, hospitalName: e.target.value })} />
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'संपर्क व्यक्ति *' : 'Contact Person *'}
+                    <input className="onb-input" required value={inquiryForm.contactName} onChange={(e) => setInquiryForm({ ...inquiryForm, contactName: e.target.value })} />
+                  </label>
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'शहर / स्थान' : 'City / Location'}
+                    <input className="onb-input" value={inquiryForm.city} onChange={(e) => setInquiryForm({ ...inquiryForm, city: e.target.value })} placeholder={lang === 'hi' ? 'जैसे जयपुर' : 'e.g., Jaipur'} />
+                  </label>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'ईमेल पता *' : 'Email *'}
+                    <input className="onb-input" type="email" required value={inquiryForm.email} onChange={(e) => setInquiryForm({ ...inquiryForm, email: e.target.value })} />
+                  </label>
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'मोबाइल / फोन *' : 'Mobile / Phone *'}
+                    <input className="onb-input" required value={inquiryForm.phone} onChange={(e) => setInquiryForm({ ...inquiryForm, phone: e.target.value })} />
+                  </label>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'चयनित प्लान' : 'Selected Plan'}
+                    <input className="onb-input" value={inquiryForm.selectedPlan} onChange={(e) => setInquiryForm({ ...inquiryForm, selectedPlan: e.target.value })} />
+                  </label>
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'पसंदीदा बिलिंग चक्र' : 'Preferred Billing Cycle'}
+                    <select className="onb-select" value={inquiryForm.preferredBillingCycle} onChange={(e) => setInquiryForm({ ...inquiryForm, preferredBillingCycle: e.target.value })}>
+                      <option value="monthly">{lang === 'hi' ? 'मासिक (Monthly)' : 'Monthly'}</option>
+                      <option value="quarterly">{lang === 'hi' ? 'त्रैमासिक (Quarterly)' : 'Quarterly'}</option>
+                      <option value="yearly">{lang === 'hi' ? 'वार्षिक (Yearly)' : 'Yearly'}</option>
+                      <option value="one_time">{lang === 'hi' ? 'एकमुश्त / लाइफटाइम' : 'One-Time / Lifetime'}</option>
+                      <option value="custom">{lang === 'hi' ? 'कस्टम एंटरप्राइज' : 'Custom Enterprise'}</option>
+                    </select>
+                  </label>
+                </div>
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'लाइसेंसिंग मॉडल' : 'Preferred Licensing Model'}
+                  <select className="onb-select" value={inquiryForm.preferredLicensingModel} onChange={(e) => setInquiryForm({ ...inquiryForm, preferredLicensingModel: e.target.value })}>
+                    <option value="lifetime_perpetual">Lifetime / Perpetual Software License</option>
+                    <option value="custom_enterprise">Custom Enterprise Agreement</option>
+                    <option value="fixed_term">Fixed-Term Custom License</option>
+                    <option value="yearly_subscription">Yearly Subscription</option>
+                    <option value="monthly_subscription">Monthly Subscription</option>
+                  </select>
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'आवश्यकताएं / संदेश' : 'Requirements / Message'}
+                  <input className="onb-input" value={inquiryForm.requirements} onChange={(e) => setInquiryForm({ ...inquiryForm, requirements: e.target.value })} placeholder={lang === 'hi' ? 'डॉक्टर, बेड, मॉड्यूल, होस्टिंग या AMC आवश्यकता...' : 'Doctors, beds, modules, hosting or AMC preference...'} />
+                </label>
+                {inquiryError && <p style={{ color: '#b91c1c', margin: 0, fontSize: 13 }}>{inquiryError}</p>}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+                  <button type="button" className="pub-btn-secondary" onClick={() => setInquiryOpen(false)}>{lang === 'hi' ? 'रद्द करें' : 'Cancel'}</button>
+                  <button type="submit" className="pub-btn-primary" disabled={inquiryBusy}>{inquiryBusy ? (lang === 'hi' ? 'भेजा जा रहा है...' : 'Submitting...') : (lang === 'hi' ? 'पूछताछ भेजें' : 'Submit Enquiry')}</button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -548,7 +683,7 @@ function HeroSlider({ lang, nav, isAuthenticated }) {
   )
 }
 
-function HomePage({ lang, nav, isAuthenticated }) {
+function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
   const pillars = PILLARS[lang]
   const flow = CONNECTED_FLOW[lang]
 
@@ -674,6 +809,18 @@ function HomePage({ lang, nav, isAuthenticated }) {
             <Link to="/services" className="pub-btn-secondary">
               <span>{nav.services}</span>
             </Link>
+            <button
+              type="button"
+              className="pub-btn-secondary"
+              onClick={() => onOpenEnquiry({
+                selectedPlan: 'General Enquiry',
+                preferredBillingCycle: 'custom',
+                preferredLicensingModel: 'custom_enterprise',
+                sourceSection: 'homepage_contact_sales',
+              })}
+            >
+              <span>{lang === 'hi' ? 'बिक्री से संपर्क करें' : 'Contact Sales'}</span>
+            </button>
             <Link to="/contact" className="pub-btn-ghost">
               <span>{nav.contact}</span>
             </Link>
@@ -882,7 +1029,7 @@ function RefundPolicyPage({ lang }) {
   )
 }
 
-function ContactPage({ lang }) {
+function ContactPage({ lang, onOpenEnquiry }) {
   return (
     <div className="pub-container">
       <article className="pub-doc">
@@ -915,6 +1062,20 @@ function ContactPage({ lang }) {
                 ? '23, प्रथम तल, गजानंद क्लॉथ्स मार्केट, श्योपुर रोड, प्रताप नगर, जयपुर, राजस्थान – 302033, भारत'
                 : '23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India'}
             </p>
+            <div style={{ marginTop: 14 }}>
+              <button
+                type="button"
+                className="pub-btn-primary"
+                onClick={() => onOpenEnquiry({
+                  selectedPlan: 'General Enquiry',
+                  preferredBillingCycle: 'custom',
+                  preferredLicensingModel: 'custom_enterprise',
+                  sourceSection: 'contact_page',
+                })}
+              >
+                {lang === 'hi' ? 'बिक्री / कोटेशन अनुरोध भेजें' : 'Contact Sales / Request Quotation'}
+              </button>
+            </div>
           </div>
 
           <div className="pub-card">
@@ -1002,13 +1163,12 @@ const OPTIONAL_INTEGRATIONS = [
   'Razorpay Patient & SaaS Checkout (requires authorized merchant keys)',
 ]
 
-function ServicesPage({ lang }) {
+function ServicesPage({ lang, onOpenEnquiry }) {
   const cards = HOME_MODULES[lang]
   const [plans, setPlans] = useState([])
   const [plansLoading, setPlansLoading] = useState(true)
   const [plansError, setPlansError] = useState('')
   const [cycle, setCycle] = useState('monthly')
-  const [inquiryOpen, setInquiryOpen] = useState(false)
   const [tutorialOpen, setTutorialOpen] = useState(false)
   const [tutorialLang, setTutorialLang] = useState(lang === 'hi' ? 'hi' : 'en')
   const tutorialVideoRef = useRef(null)
@@ -1032,20 +1192,6 @@ function ServicesPage({ lang }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [tutorialOpen])
-  const [inquirySent, setInquirySent] = useState('')
-  const [inquiryBusy, setInquiryBusy] = useState(false)
-  const [inquiryForm, setInquiryForm] = useState({
-    hospitalName: '',
-    contactName: '',
-    email: '',
-    phone: '',
-    city: '',
-    estimatedDoctors: 15,
-    estimatedBeds: 50,
-    preferredLicensingModel: 'lifetime_perpetual',
-    requirements: '',
-  })
-
   const loadPlans = () => {
     setPlansLoading(true)
     setPlansError('')
@@ -1058,19 +1204,6 @@ function ServicesPage({ lang }) {
   useEffect(() => {
     loadPlans()
   }, [])
-
-  const submitInquiry = async (e) => {
-    e.preventDefault()
-    setInquiryBusy(true)
-    try {
-      const res = await api.post('/public/saas/inquiries', inquiryForm)
-      setInquirySent(res.data?.data?.inquiryNumber || 'Submitted')
-    } catch {
-      setInquirySent('ERROR')
-    } finally {
-      setInquiryBusy(false)
-    }
-  }
 
   return (
     <>
@@ -1128,7 +1261,16 @@ function ServicesPage({ lang }) {
                   Self-service public plans are not currently listed on this deployment. Contact DIGISKY at info@digiskyit.com or +91 9119115813 for tailored SaaS subscriptions, lifetime licenses, or enterprise onboarding.
                 </p>
               </div>
-              <button type="button" className="pub-btn-primary" onClick={() => { setInquirySent(''); setInquiryOpen(true) }}>
+              <button
+                type="button"
+                className="pub-btn-primary"
+                onClick={() => onOpenEnquiry({
+                  selectedPlan: 'Custom Enterprise',
+                  preferredBillingCycle: 'custom',
+                  preferredLicensingModel: 'custom_enterprise',
+                  sourceSection: 'pricing_custom_fallback',
+                })}
+              >
                 Request Quotation
               </button>
             </div>
@@ -1193,7 +1335,16 @@ function ServicesPage({ lang }) {
                           type="button"
                           className={p.allowDirectPurchase ? 'pub-btn-secondary' : 'pub-btn-primary'}
                           style={{ flex: p.allowDirectPurchase ? undefined : 1, justifyContent: 'center' }}
-                          onClick={() => { setInquirySent(''); setInquiryOpen(true) }}
+                          onClick={() => onOpenEnquiry({
+                            selectedPlan: p.name,
+                            preferredBillingCycle: activeCycle,
+                            preferredLicensingModel: isOneTime
+                              ? 'lifetime_perpetual'
+                              : activeCycle === 'yearly'
+                                ? 'yearly_subscription'
+                                : 'monthly_subscription',
+                            sourceSection: `pricing_${String(p.planCode || p.name).toLowerCase()}`,
+                          })}
                         >
                           {isOneTime ? 'Request Quotation' : 'Contact Sales'}
                         </button>
@@ -1223,7 +1374,17 @@ function ServicesPage({ lang }) {
                     <li><Check size={15} color="#14b8a6" /> <span>Optional AMC &amp; Cloud Hosting</span></li>
                   </ul>
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 'auto', paddingTop: 8 }}>
-                    <button type="button" className="pub-btn-primary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => { setInquirySent(''); setInquiryOpen(true) }}>
+                    <button
+                      type="button"
+                      className="pub-btn-primary"
+                      style={{ flex: 1, justifyContent: 'center' }}
+                      onClick={() => onOpenEnquiry({
+                        selectedPlan: 'Lifetime Software License',
+                        preferredBillingCycle: 'one_time',
+                        preferredLicensingModel: 'lifetime_perpetual',
+                        sourceSection: 'pricing_lifetime',
+                      })}
+                    >
                       Request Quotation
                     </button>
                   </div>
@@ -1239,7 +1400,16 @@ function ServicesPage({ lang }) {
                 Need a fixed-term agreement, custom multi-hospital deployment, installment schedule, or optional Annual Maintenance Contract (AMC) &amp; managed cloud hosting? Request a tailored commercial quotation.
               </p>
             </div>
-            <button type="button" className="pub-btn-primary" onClick={() => { setInquirySent(''); setInquiryOpen(true) }}>
+            <button
+              type="button"
+              className="pub-btn-primary"
+              onClick={() => onOpenEnquiry({
+                selectedPlan: 'Custom Enterprise',
+                preferredBillingCycle: 'custom',
+                preferredLicensingModel: 'custom_enterprise',
+                sourceSection: 'enterprise_banner',
+              })}
+            >
               Request Quotation / Contact Sales
             </button>
           </div>
@@ -1307,56 +1477,6 @@ function ServicesPage({ lang }) {
           )}
         </div>
       </section>
-
-      {inquiryOpen && (
-        <div className="pub-inquiry-backdrop" role="dialog" aria-modal="true" aria-label="Request Enterprise Quotation">
-          <div className="pub-inquiry-modal">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h3 style={{ margin: 0 }}>Request Quotation / Enterprise Sales</h3>
-              <button type="button" className="pub-btn-secondary" style={{ padding: '6px 10px' }} onClick={() => setInquiryOpen(false)}><X size={16} /></button>
-            </div>
-            {inquirySent && inquirySent !== 'ERROR' ? (
-              <div style={{ padding: '16px 0' }}>
-                <p><strong>Quotation Inquiry Received ({inquirySent})</strong></p>
-                <p>Our commercial team at DIGISKY will review your hospital requirements and share a formal quotation.</p>
-                <button type="button" className="pub-btn-primary" onClick={() => setInquiryOpen(false)}>Done</button>
-              </div>
-            ) : (
-              <form onSubmit={submitInquiry} style={{ display: 'grid', gap: 12 }}>
-                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Hospital / Group Name *
-                  <input className="onb-input" required value={inquiryForm.hospitalName} onChange={(e) => setInquiryForm({ ...inquiryForm, hospitalName: e.target.value })} />
-                </label>
-                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Contact Person *
-                  <input className="onb-input" required value={inquiryForm.contactName} onChange={(e) => setInquiryForm({ ...inquiryForm, contactName: e.target.value })} />
-                </label>
-                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Email *
-                  <input className="onb-input" type="email" required value={inquiryForm.email} onChange={(e) => setInquiryForm({ ...inquiryForm, email: e.target.value })} />
-                </label>
-                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Phone *
-                  <input className="onb-input" required value={inquiryForm.phone} onChange={(e) => setInquiryForm({ ...inquiryForm, phone: e.target.value })} />
-                </label>
-                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Preferred Licensing Model
-                  <select className="onb-select" value={inquiryForm.preferredLicensingModel} onChange={(e) => setInquiryForm({ ...inquiryForm, preferredLicensingModel: e.target.value })}>
-                    <option value="lifetime_perpetual">Lifetime / Perpetual Software License</option>
-                    <option value="custom_enterprise">Custom Enterprise Agreement</option>
-                    <option value="fixed_term">Fixed-Term Custom License</option>
-                    <option value="yearly_subscription">Yearly Subscription</option>
-                    <option value="monthly_subscription">Monthly Subscription</option>
-                  </select>
-                </label>
-                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Requirements / Notes
-                  <input className="onb-input" value={inquiryForm.requirements} onChange={(e) => setInquiryForm({ ...inquiryForm, requirements: e.target.value })} placeholder="Doctors, beds, modules, hosting or AMC preference..." />
-                </label>
-                {inquirySent === 'ERROR' && <p style={{ color: '#b91c1c', margin: 0, fontSize: 13 }}>Could not submit inquiry. Please check all required fields.</p>}
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
-                  <button type="button" className="pub-btn-secondary" onClick={() => setInquiryOpen(false)}>Cancel</button>
-                  <button type="submit" className="pub-btn-primary" disabled={inquiryBusy}>{inquiryBusy ? 'Submitting...' : 'Submit Inquiry'}</button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
 
       {tutorialOpen && (
         <div

@@ -25,3 +25,4 @@
 - **Frontend unit, i18n & RBAC matrix tests** (`npm.cmd test --workspace=frontend`): **`13 / 13 PASSED`** (`6.18s`).
 - **Frontend lint** (`npm.cmd run lint`): **`0 errors, 54 warnings`** (`15.7s`, 91 files).
 - **Frontend production build** (`npm.cmd run build`): **`0 errors`** (`6.38s`, 2949 modules; new lazy chunk `EmergencyPage-Bd-RdPk8.js`: `25.20 kB` raw / `5.83 kB` gzip).
+

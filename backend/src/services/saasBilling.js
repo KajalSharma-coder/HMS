@@ -15,6 +15,7 @@ const Bed = require('../models/Bed')
 const StoredFile = require('../models/StoredFile')
 const { nextCounter } = require('./sequence')
 const { createTextPdf } = require('../utils/pdf')
+const { notifySaasPaymentCaptured } = require('./paymentNotifications')
 
 function maskKey(keyId) {
   const s = String(keyId || '').trim()
@@ -554,6 +555,21 @@ async function finalizeSaasPaymentCapture(saasPayment, gatewayPaymentId, method 
     })
   } finally {
     await session.endSession()
+  }
+  if (capturedDoc?.status === 'captured') {
+    const [saasInvoice, subscription, agreement, serviceAgreement] = await Promise.all([
+      capturedDoc.saasInvoice ? SaasInvoice.findById(capturedDoc.saasInvoice).lean() : null,
+      capturedDoc.subscription ? HospitalSubscription.findById(capturedDoc.subscription).lean() : null,
+      capturedDoc.agreement ? SaasAgreement.findById(capturedDoc.agreement).lean() : null,
+      capturedDoc.serviceAgreement ? SaasServiceAgreement.findById(capturedDoc.serviceAgreement).lean() : null,
+    ])
+    void notifySaasPaymentCaptured({
+      saasPayment: capturedDoc,
+      saasInvoice,
+      subscription,
+      agreement,
+      serviceAgreement,
+    })
   }
   return capturedDoc || SaasPayment.findById(saasPayment._id)
 }

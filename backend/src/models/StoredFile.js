@@ -44,3 +44,4 @@ storedFileSchema.index({ hospital: 1, patient: 1, status: 1 })
 storedFileSchema.index({ hospital: 1, status: 1, sizeBytes: 1 })
 
 module.exports = mongoose.models.StoredFile || mongoose.model('StoredFile', storedFileSchema)
+

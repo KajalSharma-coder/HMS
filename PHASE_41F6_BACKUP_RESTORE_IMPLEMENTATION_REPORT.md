@@ -18,3 +18,4 @@ Phase 41F.6 implements the **Backup, Restore, Disaster Recovery (DR), and Tenant
 - **Backend Regression:** **200/200** tests passing across **50** files on isolated `hmsP7` (`careflow_hms_phase7_test`), including `phase41f6.backup.test.js` (**5/5**, featuring a real `mongodump` -> `AES-256-GCM` encrypt -> SHA-256 & tamper rejection -> decrypt -> isolated `mongorestore` drill: `3` synthetic patients + unique index `patientCode_1` + `2` synthetic visits restored with `0` failures).
 - **Frontend & Build:** **13/13** frontend tests, **0** lint errors (`oxlint`), Vite production build succeeded.
 - **Playwright + `@axe-core/playwright`:** Verified `super_admin`, `hospital_admin`, `accountant`, and `receptionist` on `/dashboard` with **0** critical/serious accessibility violations and **0** mobile horizontal overflow (`390×844`).
+

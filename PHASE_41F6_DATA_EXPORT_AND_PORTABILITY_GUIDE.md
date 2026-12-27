@@ -9,3 +9,4 @@ Authorized hospital users (`export:view`, `export:create`, `export:download`) ca
 - **Secret Exclusion:** `DATASET_SPECS` explicitly selects only non-secret fields; `passwordHash`, JWTs, OTP hashes, and API keys are never exported.
 - **CSV Formula Injection Protection:** `sanitizeSpreadsheetCell()` prefixes any cell starting with `=`, `+`, `-`, `@`, `\t`, or `\r` with `'`.
 - **Integrity & Expiry:** Each export records `sha256` and `expiresAt` (24h). Downloads verify tenant ownership (`404` cross-tenant), expiry (`410`), and SHA-256 checksum (`500` on mismatch), and send `X-Content-Type-Options: nosniff` + `Cache-Control: private, no-store`.
+

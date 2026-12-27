@@ -20,6 +20,7 @@ const {
   hashPassword,
 } = require('../services/saasCommercial')
 const { sendEmailOtp } = require('../services/notificationProviders')
+const { deliverSalesEnquiryEmails } = require('../services/salesEnquiryEmail')
 
 const router = Router()
 
@@ -122,36 +123,86 @@ router.post('/quote', publicReadLimiter, async (req, res, next) => {
 })
 
 // ── Enterprise / Custom Quotation Inquiry ────────────────────────────────────
+const stripHtml = (val) => String(val || '').replace(/<[^>]*>/g, '').trim()
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+
 router.post('/inquiries', publicWriteLimiter, async (req, res, next) => {
   try {
     const b = req.body || {}
-    const hospitalName = String(b.hospitalName || '').trim()
-    const contactName = String(b.contactName || '').trim()
-    const email = String(b.email || '').trim().toLowerCase()
-    const phone = String(b.phone || '').trim()
+    if (String(b.website || b.honeypot || '').trim()) {
+      return res.status(400).json({ success: false, message: 'Invalid enquiry submission' })
+    }
+
+    const hospitalName = stripHtml(b.hospitalName)
+    const contactName = stripHtml(b.contactName)
+    const email = stripHtml(b.email).toLowerCase()
+    const phone = stripHtml(b.phone)
     if (!hospitalName || !contactName || !email || !phone) {
       return res.status(400).json({ success: false, message: 'Hospital name, contact name, email, and phone are required' })
     }
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid email address' })
+    }
+    const phoneDigits = phone.replace(/\D/g, '')
+    if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid mobile or phone number' })
+    }
+
+    const preferredLicensingModel = ['monthly_subscription', 'yearly_subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'].includes(b.preferredLicensingModel)
+      ? b.preferredLicensingModel
+      : 'custom_enterprise'
+    const preferredBillingCycle = ['monthly', 'quarterly', 'yearly', 'one_time', 'custom', ''].includes(String(b.preferredBillingCycle || '').trim())
+      ? String(b.preferredBillingCycle || '').trim()
+      : 'custom'
+    const selectedPlan = stripHtml(b.selectedPlan).slice(0, 120) || 'Custom Enterprise'
+    const sourceSection = stripHtml(b.sourceSection).slice(0, 80)
+    const language = b.language === 'hi' ? 'hi' : 'en'
+
+    const fiveMinsAgo = new Date(Date.now() - 5 * 60 * 1000)
+    const duplicate = await EnterpriseInquiry.findOne({
+      email: email.slice(0, 254),
+      selectedPlan,
+      createdAt: { $gte: fiveMinsAgo },
+    }).lean()
+    if (duplicate && String(duplicate.hospitalName || '').toLowerCase() === hospitalName.slice(0, 140).toLowerCase()) {
+      return res.status(409).json({
+        success: false,
+        message: 'A similar enquiry was already submitted recently. Please wait a few minutes before submitting again.',
+        data: { inquiryNumber: duplicate.inquiryNumber },
+      })
+    }
+
     const inquiry = await EnterpriseInquiry.create({
       inquiryNumber: await nextIdentifier('INQ'),
       hospitalName: hospitalName.slice(0, 140),
       contactName: contactName.slice(0, 120),
       email: email.slice(0, 254),
       phone: phone.slice(0, 24),
-      city: String(b.city || '').trim().slice(0, 80),
-      state: String(b.state || '').trim().slice(0, 80),
-      estimatedDoctors: Math.max(0, Number(b.estimatedDoctors || 0)),
-      estimatedBeds: Math.max(0, Number(b.estimatedBeds || 0)),
-      preferredLicensingModel: ['monthly_subscription', 'yearly_subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'].includes(b.preferredLicensingModel)
-        ? b.preferredLicensingModel
-        : 'custom_enterprise',
-      requirements: String(b.requirements || '').trim().slice(0, 2000),
+      city: stripHtml(b.city).slice(0, 80),
+      state: stripHtml(b.state).slice(0, 80),
+      estimatedDoctors: Math.max(0, Number(b.estimatedDoctors || 0) || 0),
+      estimatedBeds: Math.max(0, Number(b.estimatedBeds || 0) || 0),
+      preferredLicensingModel,
+      selectedPlan,
+      preferredBillingCycle,
+      sourceSection,
+      language,
+      requirements: stripHtml(b.requirements).slice(0, 2000),
     })
+
+    const updatedInquiry = await deliverSalesEnquiryEmails(inquiry)
+
     return res.status(201).json({
       success: true,
       data: {
         inquiryNumber: inquiry.inquiryNumber,
         status: inquiry.status,
+        selectedPlan: inquiry.selectedPlan,
+        preferredBillingCycle: inquiry.preferredBillingCycle,
+        emailDelivery: {
+          salesStatus: updatedInquiry?.emailDelivery?.salesStatus || 'pending',
+          ackStatus: updatedInquiry?.emailDelivery?.ackStatus || 'pending',
+        },
       },
     })
   } catch (err) {

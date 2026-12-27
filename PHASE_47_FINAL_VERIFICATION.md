@@ -38,3 +38,4 @@
 3. Complete Google OAuth `gmail.send` verification if enabling `EMAIL_PROVIDER=gmail_api` (Resend `notify.digiskyit.com` is primary).
 4. Complete Meta Business / App Review for Embedded Signup & live WhatsApp before enabling `WHATSAPP_DELIVERY_MODE=live`.
 5. Enable `RAZORPAY_LIVE_ENABLED=true` / `DIGISKY_RAZORPAY_LIVE_ENABLED=true` only after live keys, webhook secrets, and hospital merchant routing are verified in production.
+

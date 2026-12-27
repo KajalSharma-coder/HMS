@@ -1,4 +1,6 @@
 require('dotenv').config()
+delete process.env.RAZORPAY_KEY_ID
+delete process.env.RAZORPAY_KEY_SECRET
 const { describe, test, before, after } = require('node:test')
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')

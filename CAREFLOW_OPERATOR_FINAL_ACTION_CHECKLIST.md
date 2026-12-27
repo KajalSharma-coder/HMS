@@ -14,3 +14,4 @@
 5. **DR & Clinical Governance Sign-Off:**
    - Run an isolated cloud-to-`careflow_hms_restorecheck_*` restore drill via `staging-backup-drill.ps1` before enabling `BackupSchedule`.
    - Keep Blood Bank `clinicalActivationEnabled` and `emergencyReleaseEnabled` disabled until Blood Centre licensing and clinical SOP acceptance are signed.
+

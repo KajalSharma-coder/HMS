@@ -17,3 +17,4 @@
 - API keys (`RAZORPAY_*_KEY_SECRET`) and webhook secrets (`RAZORPAY_*_WEBHOOK_SECRET`) are never returned in any API response or UI component.
 - Test and live webhook signatures are strictly isolated by `Payment.gatewayMode`.
 - All 9 offline payment modes remain operational and isolated from gateway settlement state.
+

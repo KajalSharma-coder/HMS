@@ -26,3 +26,4 @@ All settings below are strictly **tenant-scoped** (`hospital: <hospitalId>`).
 - [ ] **Payment Methods & Razorpay:** Accepted modes (Cash, UPI, Card, Netbanking, Bank Transfer, Cheque, Insurance, Wallet, Razorpay) and per-hospital Razorpay `Test Mode` / `Live Mode` settings configured (`PaymentSettingsPage`).
 - [ ] **Notifications & WhatsApp:** Email/WhatsApp categories enabled, patient consent policy verified, and hospital-specific WhatsApp Business Account connected & verified (`NotificationManagement`).
 - [ ] **HR & Duty Roster:** Shifts, duty rosters, and leave policies configured (`HrOperationsPage`).
+

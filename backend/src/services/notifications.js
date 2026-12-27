@@ -30,6 +30,8 @@ const allowedVariables = new Set([
   'patientName', 'patientId', 'hospitalName', 'doctorName', 'appointmentDate',
   'appointmentTime', 'tokenNumber', 'invoiceNumber', 'amount', 'portalLink',
   'serviceName', 'status', 'date', 'time', 'staffName', 'employeeId',
+  'payerName', 'billNumber', 'paymentReference', 'paymentMode', 'outstandingBalance',
+  'subscriptionValidity', 'nextRenewalDate', 'refundAmount',
 ])
 
 const eventCategory = {
@@ -56,6 +58,9 @@ const eventCategory = {
   discharge_completed: 'discharge',
   discharge_documents_available: 'discharge',
   payment_success: 'payments',
+  partial_payment_received: 'payments',
+  subscription_renewal_success: 'payments',
+  license_purchase_success: 'payments',
   payment_failed: 'payments',
   refund_initiated: 'payments',
   refund_completed: 'payments',
@@ -222,6 +227,7 @@ async function enqueueNotification({
   attachmentFilename = '',
   attachmentMimeType = '',
   requireVerifiedWhatsApp = false,
+  allowDefaultTemplate = false,
 }) {
   const category = eventCategory[eventType]
   if (!category || !idempotencyKey) return null
@@ -232,15 +238,15 @@ async function enqueueNotification({
 
   const patient = patientId
     ? await Patient.findOne({ _id: patientId, hospital: hospitalId, isActive: true })
-        .select('fullName patientId mobile whatsappNumber whatsappCountryCode whatsappVerified whatsappOptOut preferredLanguage email')
-        .lean()
+      .select('fullName patientId mobile whatsappNumber whatsappCountryCode whatsappVerified whatsappOptOut preferredLanguage email')
+      .lean()
     : null
   if (patientId && !patient) return null
 
   const staffUser = staffUserId
     ? await User.findOne({ _id: staffUserId, hospital: hospitalId, isActive: true })
-        .select('name employeeId mobile whatsappNumber whatsappCountryCode whatsappVerified whatsappOptOut preferredLanguage email')
-        .lean()
+      .select('name employeeId mobile whatsappNumber whatsappCountryCode whatsappVerified whatsappOptOut preferredLanguage email')
+      .lean()
     : null
   if (staffUserId && !staffUser) return null
 
@@ -335,7 +341,7 @@ async function enqueueNotification({
       }).lean()
       if (template) break
     }
-    if (!template && channel === 'email' && process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT) {
+    if (!template && channel === 'email' && (allowDefaultTemplate || (process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT))) {
       template = getDefaultEmailTemplate(eventType, preferredLanguage)
     }
     if (!template && channel === 'whatsapp') {
@@ -496,9 +502,9 @@ async function providerSend(notification) {
   if (notification.provider === 'msg91') {
     const templateId = template?.msg91TemplateId || process.env.MSG91_TEMPLATE_ID
     const variables = {}
-    ;(template?.variables || []).forEach((_name, index) => {
-      variables[`VAR${index + 1}`] = notification.templateParameters[index]
-    })
+      ; (template?.variables || []).forEach((_name, index) => {
+        variables[`VAR${index + 1}`] = notification.templateParameters[index]
+      })
     return sendMsg91Flow({
       mobile: notification.recipientPhone,
       templateId,

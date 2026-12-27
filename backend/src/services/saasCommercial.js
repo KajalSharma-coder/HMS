@@ -15,6 +15,7 @@ const User = require('../models/User')
 const { nextIdentifier, nextCounter } = require('./sequence')
 const { getSellerIdentity, resolveDigiskyCredentials, addBillingPeriod } = require('./saasBilling')
 const { sendEmailMessage } = require('./notificationProviders')
+const { notifySaasPaymentCaptured } = require('./paymentNotifications')
 
 function isProdEnvironment() {
   return process.env.NODE_ENV === 'production' && String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase() === 'production'
@@ -508,6 +509,7 @@ async function provisionHospitalFromOnboarding(sessionId, { paymentDoc = null, s
       settings: {
         modules: buildModuleMap(plan.enabledModules),
         branding: { displayName: claimed.hospitalInfo.name },
+        notifications: { enabled: true, emailEnabled: true, whatsappEnabled: false, categories: { payments: true } },
       },
     })
 
@@ -630,6 +632,14 @@ async function provisionHospitalFromOnboarding(sessionId, { paymentDoc = null, s
         { _id: paymentDoc._id },
         { $set: { hospital: hospital._id, subscription: sub._id, saasInvoice: invoice._id } }
       )
+      const linkedPayment = await SaasPayment.findById(paymentDoc._id).lean()
+      if (linkedPayment?.status === 'captured') {
+        void notifySaasPaymentCaptured({
+          saasPayment: linkedPayment,
+          saasInvoice: invoice.toObject?.() || invoice,
+          subscription: sub.toObject?.() || sub,
+        })
+      }
     }
 
     await SaasLifecycleEvent.create({

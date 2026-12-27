@@ -31,3 +31,4 @@ After `mongorestore` completes, verify collection document counts and indexes be
 2. Pause application writes and background workers.
 3. Take a fresh pre-restore safety backup.
 4. Decrypt & restore using verified archive; run readiness check (`/api/v1/health/ready`) and smoke tests before resuming traffic.
+

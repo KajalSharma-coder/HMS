@@ -29,3 +29,4 @@
 - **Insurance/TPA:** Policy verification, pre-auth, claim submission, and settlement allocation.
 - **HR / Inventory:** Duty rosters, attendance check-in/out, leave approval, and stock transfers.
 - **Exports:** Generating authorized CSV/XLSX/PDF/JSON exports.
+

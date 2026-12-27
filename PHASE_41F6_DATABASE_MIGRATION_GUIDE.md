@@ -18,3 +18,4 @@ Run manually in an authorized PowerShell session where `$stagingUri` is set (nev
 .\staging-module-indexes.ps1 -Module backup -Mode Apply
 ```
 Verify exit code `0` and `0` missing/mismatched indexes before using `/api/v1/backup/*` on staging.
+

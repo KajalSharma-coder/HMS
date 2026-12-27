@@ -98,3 +98,4 @@
 - **P2 (Incomplete Functionality / Reliability / Consistency):** `13` issues (`CF-AUDIT-018` to `CF-AUDIT-030`)
 - **P3 (UI/UX, Validation & Optimization):** `8` issues (`CF-AUDIT-031` to `CF-AUDIT-038`)
 - **Total Identified Issues:** `38` (documented in detail in `CAREFLOW_BUG_AND_GAP_REGISTER.md`).
+

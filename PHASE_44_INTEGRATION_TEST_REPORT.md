@@ -22,3 +22,4 @@
 
 - **Local Integration & Mocked Gateway Tests:** All 263 backend tests and 8 Playwright checks executed against the isolated `hmsP7` replica set using synthetic tenant/patient data and mocked Razorpay/WhatsApp/SMTP adapters.
 - **External Services (Not Exercised in Automated Run):** Live Razorpay Live Mode, live Meta WhatsApp delivery, Resend live email delivery, and Cloudflare R2 / S3 object storage remain externally gated by environment configuration.
+

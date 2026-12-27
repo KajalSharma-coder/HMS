@@ -39,3 +39,4 @@
 ## 5. Motion Preferences
 
 `@media (prefers-reduced-motion: reduce)` collapses animation and transition durations across the app for motion-sensitive users.
+

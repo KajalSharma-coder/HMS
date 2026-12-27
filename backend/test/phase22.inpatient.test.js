@@ -288,10 +288,11 @@ describe('Phase 22 Nursing, Inpatient Care, Admission, Discharge & Billing Recon
     const refreshedDis = await DischargeRequest.findById(dis._id)
     assert.equal(refreshedDis.billing.pharmacyCharges, 0)
 
-    // Doctor approves & finalizes clinical discharge documentation -> Hospital Admin completes discharge WITH pending room balance
+    // Doctor approves & finalizes clinical discharge documentation -> Hospital Admin completes discharge WITH pending room balance via authorized billing override
+    await Hospital.updateOne({ _id: hospital._id }, { $set: { 'settings.allowBillingOverride': true } })
     await api(`/discharges/${dis.dischargeId}/doctor-approval`, 'PATCH', { decision: 'approved', dischargeInstructions: 'Hydrate well', followUpRecommendations: 'Review in 7 days' }, doctorCookie)
     await api(`/discharges/${dis.dischargeId}/documentation`, 'PATCH', { documentsComplete: true, treatmentsSummary: 'IV fluids & Ceftriaxone', conditionAtDischarge: 'Stable', medicationInstructions: 'Complete oral course', isFinalizedSummary: true }, doctorCookie)
-    const completeRes = await api(`/discharges/${dis.dischargeId}/complete`, 'PATCH', {}, adminCookie)
+    const completeRes = await api(`/discharges/${dis.dischargeId}/complete`, 'PATCH', { billingOverrideReason: 'Authorized clinical discharge with pending room balance' }, adminCookie)
     assert.equal(completeRes.status, 200)
 
     // Bed released atomically & pending care tasks closed

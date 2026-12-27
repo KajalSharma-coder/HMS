@@ -43,3 +43,4 @@
 ## 10. Patient Portal (`patient`)
 - Sign in via Patient ID or registered email + password (no OTP needed for routine login).
 - Book appointments, view prescriptions, download lab/radiology reports, pay invoices online, and view digital QR card.
+

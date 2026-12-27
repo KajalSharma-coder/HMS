@@ -70,10 +70,10 @@ describe('Phase 20 Laboratory & Doctor-to-Lab-to-Patient integration', { concurr
 
     const qr = await api(`/hospitals/${hospital._id}/qr`)
     slug = new URL((await qr.json()).data.url).pathname.split('/').pop()
-    const reg = await api(`/public/hospitals/${slug}/patients`, 'POST', { fullName: 'Phase 20 Patient', age: 36, gender: 'male', mobile: '9876500099' }, null)
-    const regBody = await reg.json()
-    portalToken = regBody.data.accessToken
-    patient = await Patient.findOne({ patientId: regBody.data.patientId, hospital: hospital._id })
+    const reg = await api('/patients', 'POST', { fullName: 'Phase 20 Patient', age: 36, gender: 'male', mobile: '9876500099' }, adminCookie)
+    assert.equal(reg.status, 201)
+    patient = await Patient.findOne({ patientId: (await reg.json()).data.patient.patientId, hospital: hospital._id })
+    portalToken = jwt.sign({ sub: String(patient._id), hospital: String(hospital._id), authVersion: patient.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '20m', issuer: 'careflow-hms', audience: 'hms-patient-portal' })
 
     appointment = await Appointment.create({
       appointmentId: `APT-P20-${stamp}`,

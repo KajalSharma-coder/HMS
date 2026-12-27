@@ -1,4 +1,6 @@
 require('dotenv').config()
+delete process.env.RAZORPAY_KEY_ID
+delete process.env.RAZORPAY_KEY_SECRET
 const { describe, test, before, after } = require('node:test')
 const assert = require('node:assert/strict')
 const jwt = require('jsonwebtoken')
@@ -123,11 +125,14 @@ describe('Phase 25 Hospital-Wide Integrated OPD, IPD, Financial & Security Audit
   })
 
   test('1. Complete same-patient OPD journey: QR registration -> appointment -> payment -> check-in -> consultation -> lab & pharmacy -> My Care -> free revisit', async () => {
-    // 1. Patient registers on QR portal
-    const reg = await api(`/public/hospitals/${slugA}/patients`, 'POST', { fullName: 'OPD Integrated Patient', age: 30, gender: 'female', mobile: '9825000011', email: 'opd25@example.test' }, undefined)
+    // 1. Staff registers patient on hospital roster (legacy unverified endpoint returns 403)
+    const legacyReg = await api(`/public/hospitals/${slugA}/patients`, 'POST', { fullName: 'Blocked', age: 30, gender: 'female', mobile: '9825000010' }, undefined)
+    assert.equal(legacyReg.status, 403)
+    const reg = await api('/patients', 'POST', { fullName: 'OPD Integrated Patient', age: 30, gender: 'female', mobile: '9825000011', email: 'opd25@example.test' }, recCookie)
     assert.equal(reg.status, 201)
-    const { patientId, accessToken } = (await reg.json()).data
-    const ptDoc = await Patient.findOne({ hospital: hospA._id, patientId }).lean()
+    const ptDoc = (await reg.json()).data.patient
+    const patientId = ptDoc.patientId
+    const accessToken = jwt.sign({ sub: String(ptDoc._id), hospital: String(hospA._id), authVersion: ptDoc.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '20m', issuer: 'careflow-hms', audience: 'hms-patient-portal' })
 
     // 2. Patient books appointment & completes simulated payment
     const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10)
@@ -182,10 +187,11 @@ describe('Phase 25 Hospital-Wide Integrated OPD, IPD, Financial & Security Audit
   })
 
   test('2. Complete same-patient IPD journey with concrete ₹1,000 - ₹400 - ₹100 = ₹500 pharmacy reconciliation & atomic discharge', async () => {
-    const reg = await api(`/public/hospitals/${slugA}/patients`, 'POST', { fullName: 'IPD Integrated Patient', age: 48, gender: 'male', mobile: '9825000022', email: 'ipd25@example.test' }, undefined)
+    const reg = await api('/patients', 'POST', { fullName: 'IPD Integrated Patient', age: 48, gender: 'male', mobile: '9825000022', email: 'ipd25@example.test' }, recCookie)
     assert.equal(reg.status, 201)
-    const { patientId, accessToken } = (await reg.json()).data
-    const ptDoc = await Patient.findOne({ hospital: hospA._id, patientId }).lean()
+    const ptDoc = (await reg.json()).data.patient
+    const patientId = ptDoc.patientId
+    const accessToken = jwt.sign({ sub: String(ptDoc._id), hospital: String(hospA._id), authVersion: ptDoc.authVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '20m', issuer: 'careflow-hms', audience: 'hms-patient-portal' })
 
     // 1. Ward Manager creates emergency admission -> Doctor approves -> Ward admits -> Deposit ₹500 captured
     const admReq = await api('/admissions/manual', 'POST', { patientId, preferredCategory: 'general_ward', reason: 'Acute abdominal pain', isEmergency: true, assignedDoctor: String(doctor._id), bed: String(bed._id) }, wardCookie)
@@ -221,9 +227,10 @@ describe('Phase 25 Hospital-Wide Integrated OPD, IPD, Financial & Security Audit
     assert.equal(disReq.status, 201)
     const dis = (await disReq.json()).data.discharge
     assert.equal(dis.billing.pharmacyCharges, 500)
+    await Hospital.updateOne({ _id: hospA._id }, { $set: { 'settings.allowBillingOverride': true } })
     await api(`/discharges/${dis.dischargeId}/doctor-approval`, 'PATCH', { decision: 'approved', dischargeInstructions: 'Rest' }, docCookie)
     await api(`/discharges/${dis.dischargeId}/documentation`, 'PATCH', { documentsComplete: true, treatmentsSummary: 'Supportive care', conditionAtDischarge: 'Stable', isFinalizedSummary: true }, docCookie)
-    assert.equal((await api(`/discharges/${dis.dischargeId}/complete`, 'PATCH', {}, adminCookie)).status, 200)
+    assert.equal((await api(`/discharges/${dis.dischargeId}/complete`, 'PATCH', { billingOverrideReason: 'Authorized clinical discharge with pending balance' }, adminCookie)).status, 200)
 
     const releasedBed = await Bed.findById(bed._id).lean()
     assert.equal(releasedBed.status, 'available')

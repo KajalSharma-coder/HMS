@@ -35,3 +35,4 @@
 - Meta WhatsApp approval & Razorpay live activation.
 - Staging index creation via `.\staging-module-indexes.ps1 -Module ot` (operator-executed; zero automatic cloud mutations).
 - Hospital clinical, surgical safety checklist, consent, legal & commercial acceptance.
+

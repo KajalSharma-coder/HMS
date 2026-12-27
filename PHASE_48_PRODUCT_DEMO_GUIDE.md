@@ -14,3 +14,4 @@
 ## Features Gated During Demo
 - **Live Razorpay & Live Meta WhatsApp:** Remain in Test / Disabled mode unless explicitly authorized.
 - **Blood Bank Clinical Operations:** Remain gated behind `BLOODBANK_ENFORCE_CLINICAL_GATE` pending hospital licensing.
+

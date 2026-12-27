@@ -26,3 +26,4 @@ Phase 44A completed system-wide integration verification, security hardening, Un
 3. **Backup Stale-Worker Fencing (`backend/src/services/backupExecutor.js`):** Added UUID lease-fenced `lockOwner` conditional updates so an expired worker cannot overwrite a newer worker's state (`STALE_WORKER_FENCED`).
 4. **Hindi Devanagari & INR PDF Support (`backend/src/services/backupCrypto.js`, `backend/assets/fonts/`):** Bundled SIL OFL-1.1 `NotoSans-Regular.ttf` and `NotoSansDevanagari-Regular.ttf` with `pdfkit` mixed-script text shaping (`मरीज`, `जयपुर`, `₹`) verified via `pdf-parse`.
 5. **Emergency & Public Accessibility (`EmergencyPage.jsx`, `PublicWebsite.jsx`):** Fixed `aria-required-children` (`role="tab"` + `aria-selected`), `select-name` (`aria-label` on filters), and `label-content-name-mismatch` on the public language toggle.
+

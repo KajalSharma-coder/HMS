@@ -14,3 +14,4 @@
 | **Accounts & Billing** | Yes | Yes | Yes | Test Mode | **Yes** (Razorpay Live KYC & webhook) | Financial acceptance | **NO-GO for online payments** until Razorpay Live |
 | **Backup, DR & Data Exports** | Yes | Yes | Yes (`PW+axe 0`) | Yes (16/16 indexes) | **Yes** (`S3/R2` & unattended scheduler deferred) | Operator DR drill sign-off | **NO-GO for unattended cloud DR** until `S3/R2` + scheduler enabled |
 | **WhatsApp Notifications** | Yes | Yes | Yes (mock) | Pending Meta | **Yes** (Meta Business verification) | Opt-in/consent SOP | **OPTIONAL (DISABLED)** — Resend email active |
+

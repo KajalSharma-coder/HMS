@@ -29,3 +29,4 @@
 - **Bulk CSV Import:** No automated bulk CSV/XLSX import API exists; master data is entered via validated Admin UI forms (`PHASE_48_DATA_MIGRATION_GUIDE.md`).
 - **Live External Providers:** Live Razorpay (`rzp_live_*`), Live Meta WhatsApp, Google OAuth `gmail.send` verification, and Blood Bank clinical activation remain gated/mocked until operator approvals.
 - **Deep Interactive UI for Specialized Roles:** `ward_manager`, `inventory_manager`, and `hr_manager` UI modals were verified via backend API tests and should be walked through during live client UAT.
+

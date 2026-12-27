@@ -48,3 +48,4 @@
    node backend/src/scripts/reconcileHosting43e.js --apply --allow-cloud
    ```
 3. Verify `AMC-2026-000005` displays `Next Renewal: 24 Jan 2027` and `SPAY-2026-000006` matches Razorpay Test Dashboard (`INR 28,320`).
+

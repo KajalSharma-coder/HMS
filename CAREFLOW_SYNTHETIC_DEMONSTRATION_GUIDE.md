@@ -11,3 +11,4 @@
 3. **Lab, Radiology, OT & Insurance (Manual Mode):** Demonstrate sample tracking, Radiology reporting, OT theatre scheduling, and manual Insurance claim/settlement reconciliation.
 4. **Accounts & Razorpay Test Mode:** Demonstrate invoice generation, 9 payment modes, and Razorpay Test Mode checkout (`rzp_test_*`).
 5. **Data Exports & Backup DR Status:** Demonstrate CSV, XLSX, Unicode Hindi+INR PDF (`NotoSansDevanagari`), and JSON exports under `Data Exports`, and `Backup & DR` capability status as `super_admin`.
+

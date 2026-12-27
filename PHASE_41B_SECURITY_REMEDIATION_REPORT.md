@@ -59,3 +59,4 @@ All six P0 critical security and data integrity findings identified in Phase 41A
 - **Fix Applied:**
   - Added a global request sanitizer middleware in `backend/src/app.js` (after `express.json`, skipping `Buffer` bodies from signed raw webhooks) that recursively inspects `req.query`, `req.params`, and `req.body` via `Object.getOwnPropertyNames` and rejects `$`-prefixed keys or `__proto__`/`constructor`/`prototype` with HTTP `400`.
   - Replaced `...req.body` spreads with explicit field allowlists in `accounts.js` (`Expense.create`), `patients.js` (`Patient.create`), `tests.js` (`MedicalTest.create`), `operations.js` (`Medicine`, `Supplier`, `Warehouse`, `InventoryItem`), and `generalInventory.js` (`InventoryItem`).
+

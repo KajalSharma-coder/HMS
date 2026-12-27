@@ -15,3 +15,4 @@ Run `npm run config:check` (or `node scripts/check-prod-config.mjs --strict`) to
 | `RAZORPAY_KEY_ID` / `_SECRET` / `_WEBHOOK_SECRET` | `rzp_live_*` + live webhook secret | Mandatory for Online Payments | Currently Test Mode (`rzp_test_*`) |
 | `META_WHATSAPP_*` | Verified Business API token & templates | Optional | Disabled pending Meta Business verification |
 | `BLOOD_BANK_CLINICAL_ACTIVATION` | `false` by default | Regulatory Gate | Enable only after Blood Centre license & SOP sign-off |
+

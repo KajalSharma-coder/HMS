@@ -15,3 +15,4 @@ Any bit flip, truncation, or wrong key causes `decryptBuffer()` to throw `BACKUP
 - **`BACKUP_ENCRYPTION_KEY_ID`:** Optional operator label (defaults to first 12 hex chars of SHA-256 of the key).
 - **Fail-Closed:** Missing or malformed `BACKUP_ENCRYPTION_KEY` throws HTTP `503` (`BACKUP_ENCRYPTION_KEY_MISSING` / `BACKUP_ENCRYPTION_KEY_INVALID`). No fallback or hardcoded key exists.
 - **Key Storage:** Store `BACKUP_ENCRYPTION_KEY` in a separate password manager / KMS secret store from the database host and backup archive destination. Never commit `.env` or keys to Git.
+

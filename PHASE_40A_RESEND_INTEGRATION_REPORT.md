@@ -40,3 +40,4 @@ Resend (`https://api.resend.com/emails`) has been integrated as a centralized, c
 2. Add the Resend webhook endpoint `https://hms-1ddd.onrender.com/api/v1/notifications/webhooks/resend` in Resend Dashboard.
 3. Revoke any previously exposed Gmail OAuth refresh tokens separately in Google Account Permissions.
 4. Send one authorized test email in staging to confirm live inbox receipt and webhook `delivered` transition.
+

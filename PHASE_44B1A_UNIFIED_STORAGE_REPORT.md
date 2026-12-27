@@ -45,3 +45,4 @@ node backend/src/scripts/migrateFilesToPersistentStorage.js --apply --allow-clou
 node backend/src/scripts/migrateFilesToPersistentStorage.js --rollback --allow-cloud
 ```
 Legacy source files (`BrandingAsset` documents) are preserved and never deleted automatically.
+

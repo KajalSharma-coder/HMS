@@ -106,10 +106,34 @@ const enterpriseInquirySchema = new Schema({
     enum: ['monthly_subscription', 'yearly_subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'],
     default: 'custom_enterprise',
   },
+  selectedPlan: { type: String, trim: true, maxlength: 120, default: '' },
+  preferredBillingCycle: {
+    type: String,
+    enum: ['', 'monthly', 'quarterly', 'yearly', 'one_time', 'custom'],
+    default: '',
+  },
+  sourceSection: { type: String, trim: true, maxlength: 80, default: '' },
+  language: { type: String, enum: ['en', 'hi'], default: 'en' },
   requirements: { type: String, trim: true, maxlength: 2000, default: '' },
+  emailDelivery: {
+    salesStatus: { type: String, enum: ['pending', 'sent', 'failed'], default: 'pending' },
+    salesAttempts: { type: Number, default: 0 },
+    salesProvider: { type: String, default: '' },
+    salesMessageId: { type: String, default: '' },
+    salesError: { type: String, default: '' },
+    salesSentAt: { type: Date, default: null },
+    ackStatus: { type: String, enum: ['pending', 'sent', 'failed'], default: 'pending' },
+    ackAttempts: { type: Number, default: 0 },
+    ackMessageId: { type: String, default: '' },
+    ackError: { type: String, default: '' },
+    ackSentAt: { type: Date, default: null },
+    lastAttemptAt: { type: Date, default: null },
+  },
   status: { type: String, enum: ['new', 'contacted', 'quoted', 'converted', 'closed'], default: 'new', index: true },
   linkedQuotation: { type: Schema.Types.ObjectId, ref: 'SaasQuotation', default: null },
 }, { timestamps: true })
+enterpriseInquirySchema.index({ email: 1, createdAt: -1 })
+enterpriseInquirySchema.index({ 'emailDelivery.salesStatus': 1, createdAt: -1 })
 
 const saasQuotationSchema = new Schema({
   quotationNumber: { type: String, required: true, unique: true, immutable: true },

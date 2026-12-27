@@ -50,3 +50,4 @@ function enforceSubscriptionEntitlement({ featureModule = '', limitKey = '' } = 
 }
 
 module.exports = { enforceSubscriptionEntitlement }
+

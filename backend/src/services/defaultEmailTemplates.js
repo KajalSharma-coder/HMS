@@ -97,14 +97,50 @@ const DEFAULT_EMAIL_TEMPLATES = {
   },
   payment_success: {
     essential: true,
-    variables: ['hospitalName', 'patientName', 'amount', 'serviceName', 'portalLink'],
+    variables: ['hospitalName', 'payerName', 'amount', 'serviceName', 'billNumber', 'paymentReference', 'paymentMode', 'outstandingBalance', 'date', 'portalLink'],
     en: {
-      subject: '{{hospitalName}} — Payment Receipt ({{amount}})',
-      body: 'Hello {{patientName}}, we received your payment of {{amount}} for {{serviceName}} at {{hospitalName}}. Sign in to your Patient Portal to view your receipt: {{portalLink}}',
+      subject: '{{hospitalName}} — Payment Receipt {{billNumber}} ({{amount}})',
+      body: 'Hello {{payerName}}, we received your payment of {{amount}} via {{paymentMode}} for {{serviceName}} ({{billNumber}}) on {{date}} (Ref: {{paymentReference}}). Outstanding balance: {{outstandingBalance}}. Download receipt: {{portalLink}}',
     },
     hi: {
-      subject: '{{hospitalName}} — भुगतान रसीद ({{amount}})',
-      body: 'नमस्ते {{patientName}}, {{hospitalName}} में {{serviceName}} के लिए आपका {{amount}} का भुगतान प्राप्त हो गया है। अपनी रसीद देखने के लिए रोगी पोर्टल में साइन इन करें: {{portalLink}}',
+      subject: '{{hospitalName}} — भुगतान रसीद {{billNumber}} ({{amount}})',
+      body: 'नमस्ते {{payerName}}, {{hospitalName}} में {{serviceName}} ({{billNumber}}) के लिए {{date}} को {{paymentMode}} द्वारा {{amount}} का भुगतान प्राप्त हुआ (संदर्भ: {{paymentReference}})। शेष राशि: {{outstandingBalance}}। रसीद डाउनलोड करें: {{portalLink}}',
+    },
+  },
+  partial_payment_received: {
+    essential: true,
+    variables: ['hospitalName', 'payerName', 'amount', 'serviceName', 'billNumber', 'paymentReference', 'paymentMode', 'outstandingBalance', 'date', 'portalLink'],
+    en: {
+      subject: '{{hospitalName}} — Partial Payment Received {{billNumber}} ({{amount}})',
+      body: 'Hello {{payerName}}, a partial payment of {{amount}} via {{paymentMode}} was received for {{serviceName}} ({{billNumber}}) on {{date}} (Ref: {{paymentReference}}). Remaining balance due: {{outstandingBalance}}. View receipt & pay balance: {{portalLink}}',
+    },
+    hi: {
+      subject: '{{hospitalName}} — आंशिक भुगतान प्राप्त {{billNumber}} ({{amount}})',
+      body: 'नमस्ते {{payerName}}, {{hospitalName}} में {{serviceName}} ({{billNumber}}) के लिए {{date}} को {{paymentMode}} द्वारा {{amount}} का आंशिक भुगतान प्राप्त हुआ (संदर्भ: {{paymentReference}})। शेष बकाया राशि: {{outstandingBalance}}। रसीद देखें: {{portalLink}}',
+    },
+  },
+  subscription_renewal_success: {
+    essential: true,
+    variables: ['hospitalName', 'payerName', 'amount', 'serviceName', 'invoiceNumber', 'paymentReference', 'paymentMode', 'subscriptionValidity', 'nextRenewalDate', 'portalLink'],
+    en: {
+      subject: 'Careflow HMS — Subscription Payment Confirmed ({{invoiceNumber}})',
+      body: 'Hello {{payerName}}, payment of {{amount}} via {{paymentMode}} for {{hospitalName}} ({{serviceName}}, Invoice: {{invoiceNumber}}, Ref: {{paymentReference}}) is confirmed. Validity: {{subscriptionValidity}}. Next renewal: {{nextRenewalDate}}. Download invoice: {{portalLink}}',
+    },
+    hi: {
+      subject: 'Careflow HMS — सदस्यता भुगतान की पुष्टि ({{invoiceNumber}})',
+      body: 'नमस्ते {{payerName}}, {{hospitalName}} ({{serviceName}}, चालान: {{invoiceNumber}}, संदर्भ: {{paymentReference}}) के लिए {{paymentMode}} द्वारा {{amount}} का भुगतान सफल रहा। वैधता: {{subscriptionValidity}}। अगली नवीनीकरण तिथि: {{nextRenewalDate}}। चालान देखें: {{portalLink}}',
+    },
+  },
+  license_purchase_success: {
+    essential: true,
+    variables: ['hospitalName', 'payerName', 'amount', 'serviceName', 'invoiceNumber', 'paymentReference', 'paymentMode', 'subscriptionValidity', 'portalLink'],
+    en: {
+      subject: 'Careflow HMS — License & Service Payment Confirmed ({{invoiceNumber}})',
+      body: 'Hello {{payerName}}, your payment of {{amount}} via {{paymentMode}} for {{hospitalName}} ({{serviceName}}, Invoice: {{invoiceNumber}}, Ref: {{paymentReference}}) has been verified. Entitlement: {{subscriptionValidity}}. View receipt: {{portalLink}}',
+    },
+    hi: {
+      subject: 'Careflow HMS — लाइसेंस व सेवा भुगतान की पुष्टि ({{invoiceNumber}})',
+      body: 'नमस्ते {{payerName}}, {{hospitalName}} ({{serviceName}}, चालान: {{invoiceNumber}}, संदर्भ: {{paymentReference}}) के लिए {{paymentMode}} द्वारा {{amount}} का भुगतान सत्यापित हो गया है। वैधता: {{subscriptionValidity}}। रसीद देखें: {{portalLink}}',
     },
   },
   payment_failed: {
@@ -145,14 +181,14 @@ const DEFAULT_EMAIL_TEMPLATES = {
   },
   refund_completed: {
     essential: true,
-    variables: ['hospitalName', 'patientName', 'amount'],
+    variables: ['hospitalName', 'payerName', 'amount', 'invoiceNumber', 'paymentReference', 'outstandingBalance', 'date'],
     en: {
       subject: '{{hospitalName}} — Refund Processed ({{amount}})',
-      body: 'Hello {{patientName}}, your refund of {{amount}} from {{hospitalName}} has been processed.',
+      body: 'Hello {{payerName}}, your refund of {{amount}} (Receipt: {{invoiceNumber}}, Ref: {{paymentReference}}) from {{hospitalName}} was processed on {{date}}. Updated balance: {{outstandingBalance}}.',
     },
     hi: {
       subject: '{{hospitalName}} — रिफंड पूरा हुआ ({{amount}})',
-      body: 'नमस्ते {{patientName}}, {{hospitalName}} से आपका {{amount}} का रिफंड पूरा हो गया है।',
+      body: 'नमस्ते {{payerName}}, {{hospitalName}} से आपका {{amount}} का रिफंड (रसीद: {{invoiceNumber}}, संदर्भ: {{paymentReference}}) {{date}} को पूरा हो गया है। अद्यतन शेष राशि: {{outstandingBalance}}।',
     },
   },
   test_booking_confirmation: {

@@ -15,3 +15,4 @@
 ## 3. Authorized Data Exports, Offboarding & Retention
 - **Hospital Offboarding:** Suspend tenant access (`isActive: false`), generate authorized hospital-scoped exports (`CSV`, `XLSX`, `PDF`, `JSON` via `Backup & DR → Data Exports`), and retain clinical/financial audit trails per statutory medical-record retention laws and contractual terms.
 - **Legal Hold:** Active `legalHold` flags block automated backup archive pruning.
+

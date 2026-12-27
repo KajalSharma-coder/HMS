@@ -148,3 +148,4 @@ test('2, 3 & 4. Genuine Promise.all concurrent patient payment capture (₹6k) v
     assert.equal(capAfter.status, 'captured')
   }
 })
+

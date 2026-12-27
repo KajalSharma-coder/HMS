@@ -14,3 +14,4 @@
 | **Monitoring & Alerts** | **Yes** | Uptime probe on `/api/v1/health/ready`, error alerting, and backup failure alerts | Early detection of DB disconnects, email bounces, or failed backups |
 | **Razorpay Live Merchant** | **Yes** (for online payments) | Live KYC + live webhook secret | Required to accept real INR payments |
 | **Meta WhatsApp Business** | Optional | Verified Meta Business + approved Utility templates | Resend email covers mandatory OTPs & receipts if WhatsApp stays disabled |
+

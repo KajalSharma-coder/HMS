@@ -28,3 +28,4 @@
 
 ## 3. External & Legal Disclaimer
 External insurer/TPA/government-scheme API integrations are NOT configured (`manual_mode_no_external_api_configured`). Financial, legal, and payer contract review is required before live claims submission or commercial operation.
+

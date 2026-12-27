@@ -22,6 +22,7 @@ const {
 const { protect, requireRoles } = require('../middleware/auth')
 const { nextIdentifier, nextCounter } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
+const { retryFailedSalesEnquiryEmails } = require('../services/salesEnquiryEmail')
 const {
   buildPlanSnapshot,
   validateHospitalName,
@@ -60,6 +61,7 @@ const {
   createSaasServiceAgreementPdf,
   createSaasPaymentReceiptPdf,
 } = require('../services/saasBilling')
+const { notifySaasPaymentCaptured, notifySaasRefundCompleted } = require('../services/paymentNotifications')
 
 const router = Router()
 
@@ -332,6 +334,8 @@ router.post('/webhook', async (req, res) => {
         )
         if (finalized) {
           await applySaasRefundReconciliation(sp, refEntity.amount)
+          const inv = sp.saasInvoice ? await SaasInvoice.findById(sp.saasInvoice).lean() : null
+          void notifySaasRefundCompleted({ saasRefund: finalized, saasPayment: sp, saasInvoice: inv })
         }
       }
     }
@@ -850,6 +854,8 @@ router.post('/refunds/:id/approve', requireRoles('super_admin'), async (req, res
       refund.gatewayRefundId = refund.gatewayRefundId || `off_rfd_${refund.saasRefundId}`
       await applySaasRefundReconciliation(sp, refund.amountPaise)
       await refund.save()
+      const inv = sp.saasInvoice ? await SaasInvoice.findById(sp.saasInvoice).lean() : null
+      void notifySaasRefundCompleted({ saasRefund: refund, saasPayment: sp, saasInvoice: inv })
       return res.json({ success: true, data: { refund } })
     }
 
@@ -878,6 +884,10 @@ router.post('/refunds/:id/approve', requireRoles('super_admin'), async (req, res
       await applySaasRefundReconciliation(sp, refund.amountPaise)
     }
     await refund.save()
+    if (refund.status === 'processed') {
+      const inv = sp.saasInvoice ? await SaasInvoice.findById(sp.saasInvoice).lean() : null
+      void notifySaasRefundCompleted({ saasRefund: refund, saasPayment: sp, saasInvoice: inv })
+    }
     return res.json({ success: true, data: { refund } })
   } catch (err) { return next(err) }
 })
@@ -965,6 +975,26 @@ router.patch('/inquiries/:id', requireRoles('super_admin'), async (req, res, nex
     const inquiry = await EnterpriseInquiry.findByIdAndUpdate(req.params.id, { $set: { status } }, { returnDocument: 'after' })
     if (!inquiry) return res.status(404).json({ success: false, message: 'Inquiry not found' })
     return res.json({ success: true, data: { inquiry } })
+  } catch (err) { return next(err) }
+})
+
+router.post('/inquiries/:id/retry-email', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid inquiry ID' })
+    const existing = await EnterpriseInquiry.findById(req.params.id)
+    if (!existing) return res.status(404).json({ success: false, message: 'Inquiry not found' })
+    const updated = await retryFailedSalesEnquiryEmails(existing)
+    await recordAudit(req, {
+      action: 'saas.inquiry.retry_email',
+      resource: 'EnterpriseInquiry',
+      resourceId: String(existing._id),
+      details: {
+        inquiryNumber: existing.inquiryNumber,
+        salesStatus: updated?.emailDelivery?.salesStatus,
+        ackStatus: updated?.emailDelivery?.ackStatus,
+      },
+    })
+    return res.json({ success: true, data: { inquiry: updated } })
   } catch (err) { return next(err) }
 })
 
@@ -1724,6 +1754,9 @@ router.post('/agreements/:id/record-payment', requireRoles('super_admin'), async
       resultAgreement = agr
     })
 
+    if (resultPayment?.status === 'captured') {
+      void notifySaasPaymentCaptured({ saasPayment: resultPayment, agreement: resultAgreement })
+    }
     return res.status(201).json({ success: true, data: { payment: resultPayment, agreement: resultAgreement } })
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate offline payment referenceNumber' })
@@ -1772,6 +1805,9 @@ router.post('/agreements/:id/payments/:paymentId/verify', requireRoles('super_ad
       updatedPayment = sp
       updatedAgreement = agr
     })
+    if (updatedPayment?.status === 'captured') {
+      void notifySaasPaymentCaptured({ saasPayment: updatedPayment, agreement: updatedAgreement })
+    }
     return res.json({ success: true, data: { payment: updatedPayment, agreement: updatedAgreement } })
   } catch (err) {
     if (err.status) return res.status(err.status).json({ success: false, message: err.message })
@@ -2082,6 +2118,10 @@ router.post('/service-agreements/:id/record-payment', requireRoles('super_admin'
       }
       resultSa = sa
     })
+    if (resultPayment?.status === 'captured') {
+      const inv = resultPayment.saasInvoice ? await SaasInvoice.findById(resultPayment.saasInvoice).lean() : null
+      void notifySaasPaymentCaptured({ saasPayment: resultPayment, saasInvoice: inv, serviceAgreement: resultSa })
+    }
     return res.status(201).json({ success: true, data: { payment: resultPayment, serviceAgreement: resultSa } })
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ success: false, message: 'Duplicate offline payment referenceNumber' })
@@ -2131,6 +2171,10 @@ router.post('/service-agreements/:id/payments/:paymentId/verify', requireRoles('
       updatedPayment = sp
       updatedSa = sa
     })
+    if (updatedPayment?.status === 'captured') {
+      const inv = updatedPayment.saasInvoice ? await SaasInvoice.findById(updatedPayment.saasInvoice).lean() : null
+      void notifySaasPaymentCaptured({ saasPayment: updatedPayment, saasInvoice: inv, serviceAgreement: updatedSa })
+    }
     return res.json({ success: true, data: { payment: updatedPayment, serviceAgreement: updatedSa } })
   } catch (err) {
     if (err.status) return res.status(err.status).json({ success: false, message: err.message })
