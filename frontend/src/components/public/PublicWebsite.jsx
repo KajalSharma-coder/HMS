@@ -307,32 +307,40 @@ const HERO_SLIDES = {
   en: [
     {
       image: '/slider/slide-1-hospital-management.webp',
+      objectPosition: '62% 24%',
+      alt: 'Hospital administrators reviewing live appointments, patient visits, and bed occupancy on the Careflow HMS Hospital Dashboard',
       title: 'Smart Hospital Management',
-      desc: 'Unify OPD, IPD, appointments, pharmacy, and multi-branch hospital operations on one secure enterprise platform.',
+      desc: 'Monitor daily appointments, patient visits, bed occupancy, and department operations from one unified hospital dashboard.',
       primaryTo: null, // uses auth-aware login/dashboard
       secondaryLabel: 'Explore Plans',
       secondaryTo: '/services',
     },
     {
       image: '/slider/slide-2-patient-management.webp',
+      objectPosition: '66% 24%',
+      alt: 'Patient scanning the reception Patient QR stand to register and log in to the mobile Careflow Patient Portal',
       title: 'Digital Patient Management',
-      desc: 'Streamline patient registration, QR portal access, digital prescriptions, lab reports, and real-time care tracking.',
+      desc: 'Enable instant reception QR check-in, mobile Patient Portal registration, digital prescriptions, and real-time visit tracking.',
       primaryTo: null,
       secondaryLabel: 'View Services',
       secondaryTo: '/services',
     },
     {
       image: '/slider/slide-3-clinical-management.webp',
+      objectPosition: '64% 22%',
+      alt: 'Doctor and nurse reviewing digital clinical records, diagnosis, prescriptions, and lab results with a patient',
       title: 'Complete Clinical Management',
-      desc: 'Empower doctors and nursing teams with integrated EMR, emergency care, OT scheduling, radiology, and blood bank workflows.',
+      desc: 'Connect doctor consultations, digital clinical records, e-prescriptions, and verified lab reports in one synchronized EMR workflow.',
       primaryTo: null,
       secondaryLabel: 'About Careflow',
       secondaryTo: '/about',
     },
     {
       image: '/slider/slide-4-hospital-billing.webp',
+      objectPosition: '66% 22%',
+      alt: 'Hospital billing desk processing an itemized patient bill with patient and insurer split payment settlement',
       title: 'Simplified Hospital Billing',
-      desc: 'Automate itemized patient bills, TPA and insurance split settlements, GST receipts, and immutable accounting ledgers.',
+      desc: 'Automate itemized patient bills, patient and insurer split settlements, card/UPI payments, and instant printed receipts.',
       primaryLabel: 'View Pricing & Plans',
       primaryTo: '/services',
       secondaryLabel: 'Contact Sales',
@@ -342,32 +350,40 @@ const HERO_SLIDES = {
   hi: [
     {
       image: '/slider/slide-1-hospital-management.webp',
+      objectPosition: '62% 24%',
+      alt: 'केयरफ्लो एचएमएस हॉस्पिटल डैशबोर्ड पर अपॉइंटमेंट, रोगी विज़िट और बेड ऑक्यूपेंसी की समीक्षा करते अस्पताल प्रशासक',
       title: 'स्मार्ट अस्पताल प्रबंधन',
-      desc: 'एक ही सुरक्षित एंटरप्राइज़ प्लेटफॉर्म पर ओपीडी, आईपीडी, अपॉइंटमेंट, फार्मेसी और मल्टी-ब्रांच अस्पताल संचालन को एकीकृत करें।',
+      desc: 'एक एकीकृत हॉस्पिटल डैशबोर्ड से दैनिक अपॉइंटमेंट, रोगी विज़िट, बेड ऑक्यूपेंसी और सभी विभागों का संचालन प्रबंधित करें।',
       primaryTo: null,
       secondaryLabel: 'प्लान देखें',
       secondaryTo: '/services',
     },
     {
       image: '/slider/slide-2-patient-management.webp',
+      objectPosition: '66% 24%',
+      alt: 'रिसेप्शन पर Patient QR स्टैंड स्कैन करके मोबाइल पेशेंट पोर्टल पर पंजीकरण और लॉगिन करते मरीज़',
       title: 'डिजिटल रोगी प्रबंधन',
-      desc: 'रोगी पंजीकरण, क्यूआर पोर्टल एक्सेस, डिजिटल प्रिस्क्रिप्शन, लैब रिपोर्ट और रीयल-टाइम केयर ट्रैकिंग को सहज बनाएं।',
+      desc: 'रिसेप्शन पर त्वरित QR स्कैनिंग, मोबाइल पेशेंट पोर्टल पंजीकरण, डिजिटल प्रिस्क्रिप्शन और रीयल-टाइम देखभाल ट्रैकिंग सक्षम करें।',
       primaryTo: null,
       secondaryLabel: 'सेवाएं देखें',
       secondaryTo: '/services',
     },
     {
       image: '/slider/slide-3-clinical-management.webp',
+      objectPosition: '64% 22%',
+      alt: 'मरीज़ के साथ डिजिटल क्लिनिकल रिकॉर्ड, निदान, प्रिस्क्रिप्शन और लैब परिणाम की समीक्षा करते डॉक्टर और नर्स',
       title: 'संपूर्ण क्लिनिकल प्रबंधन',
-      desc: 'एकीकृत ईएमआर, आपातकालीन देखभाल, ओटी शेड्यूलिंग, रेडियोलॉजी और ब्लड बैंक वर्कफ़्लो के साथ डॉक्टरों और नर्सिंग टीमों को सशक्त बनाएं।',
+      desc: 'डॉक्टर परामर्श, डिजिटल क्लिनिकल रिकॉर्ड, ई-प्रिस्क्रिप्शन और सत्यापित लैब रिपोर्ट को एक समन्वित ईएमआर वर्कफ़्लो में जोड़ें।',
       primaryTo: null,
       secondaryLabel: 'हमारे बारे में',
       secondaryTo: '/about',
     },
     {
       image: '/slider/slide-4-hospital-billing.webp',
+      objectPosition: '66% 22%',
+      alt: 'आइटमाइज़्ड रोगी बिल, मरीज़ व बीमा विभाजन भुगतान और रसीद प्रक्रिया संभालती अस्पताल बिलिंग टीम',
       title: 'सरल अस्पताल बिलिंग',
-      desc: 'बिना किसी त्रुटि के आइटमाइज़्ड रोगी बिल, टीपीए व बीमा विभाजन भुगतान, जीएसटी रसीदें और सटीक लेखा बही स्वचालित करें।',
+      desc: 'आइटमाइज़्ड रोगी बिल, मरीज़ व बीमा विभाजन भुगतान, कार्ड/यूपीआई संग्रह और त्वरित भुगतान रसीदें स्वचालित करें।',
       primaryLabel: 'प्लान और मूल्य देखें',
       primaryTo: '/services',
       secondaryLabel: 'संपर्क करें',
@@ -462,8 +478,9 @@ function HeroSlider({ lang, nav, isAuthenticated }) {
               {shouldLoad && (
                 <img
                   src={slide.image}
-                  alt={slide.title}
-                  className="pub-slide-img"
+                  alt={slide.alt || slide.title}
+                  className={`pub-slide-img pub-slide-pos-${idx + 1}`}
+                  style={{ '--slide-focus': slide.objectPosition || '64% 24%' }}
                   loading={idx === 0 ? 'eager' : 'lazy'}
                   fetchPriority={idx === 0 ? 'high' : 'auto'}
                   decoding="async"
