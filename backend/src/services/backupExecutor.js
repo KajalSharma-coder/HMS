@@ -223,6 +223,24 @@ function detectMongoTool(toolName) {
   return getMongoToolInfo(toolName).path
 }
 
+function redactMongoCredentials(text) {
+  return String(text || '').replace(/(mongodb(?:\+srv)?:\/\/)([^:@\s]+):([^@\s]+)@/gi, '$1***:***@')
+}
+
+function extractConciseToolError(fullStderr) {
+  const redacted = redactMongoCredentials(fullStderr).trim()
+  if (!redacted) return ''
+  const lines = redacted.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  const errorLines = lines.filter(
+    (l) => !/\b0 document\(s\) failed to restore\b/i.test(l)
+      && /\b(Failed|AtlasError|error|not authorized|Unauthorized|InvalidNamespace|NamespaceNotFound|quota|exceeded|too many|cannot|refused|timeout)\b/i.test(l)
+  )
+  if (errorLines.length > 0) {
+    return errorLines.slice(-4).join(' | ').slice(0, 480)
+  }
+  return lines.slice(-4).join(' | ').slice(-480)
+}
+
 function runChildProcess(bin, args, { timeoutMs = 300_000, signal } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -258,13 +276,21 @@ function runChildProcess(bin, args, { timeoutMs = 300_000, signal } = {}) {
     timer.unref?.()
 
     child.stderr.on('data', (chunk) => {
-      stderr = (stderr + chunk.toString('utf8')).slice(-4000)
+      stderr = (stderr + chunk.toString('utf8')).slice(-16000)
     })
     child.on('error', (err) => finish(err))
     child.on('close', (code) => {
-      const safeErr = stderr.replace(/(mongodb(?:\+srv)?:\/\/)([^:@\s]+):([^@\s]+)@/gi, '$1***:***@').trim().slice(-600)
+      const fullRedacted = redactMongoCredentials(stderr).trim()
       if (code === 0) finish(null)
-      else finish(Object.assign(new Error(`${path.basename(bin)} exited with code ${code}: ${safeErr}`), { status: 500 }))
+      else {
+        console.error('[backupExecutor] tool_failed', {
+          tool: path.basename(bin),
+          exitCode: code,
+          stderr: fullRedacted,
+        })
+        const concise = extractConciseToolError(fullRedacted)
+        finish(Object.assign(new Error(`${path.basename(bin)} exited with code ${code}: ${concise}`), { status: 500 }))
+      }
     })
   })
 }
@@ -316,11 +342,10 @@ function generateIsolatedRestoreDbName() {
 }
 
 function sanitizeRestoreError(message) {
-  return String(message || 'Restore verification failed')
-    .replace(/(mongodb(?:\+srv)?:\/\/)([^:@\s]+):([^@\s]+)@/gi, '$1***:***@')
+  return redactMongoCredentials(message || 'Restore verification failed')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 300)
+    .slice(0, 500)
 }
 
 function writeMongoConfigFile(filePath, uri) {
@@ -648,7 +673,7 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     const baseUri = resolveBaseMongoUri()
     const existingDbs = new Set()
     if (mongoose.connection?.readyState === 1 && mongoose.connection?.db) {
-      const listed = await mongoose.connection.db.admin().listDatabases({ nameOnly: true })
+      const listed = await mongoose.connection.db.admin().listDatabases({ nameOnly: true }).catch(() => ({ databases: [] }))
       for (const d of listed.databases || []) existingDbs.add(d.name)
     }
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -814,5 +839,6 @@ module.exports = {
   getMongoToolInfo,
   assertIsolatedRestoreDb,
   generateIsolatedRestoreDbName,
+  extractConciseToolError,
   DEFAULT_BACKUP_DIR,
 }

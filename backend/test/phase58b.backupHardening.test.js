@@ -34,7 +34,7 @@ const {
   resolveEncryptionKeyring,
   getEncryptionStatus,
 } = require('../src/services/backupCrypto')
-const { executeBackupJob, verifyBackupRestore, detectMongoTool, assertIsolatedRestoreDb, generateIsolatedRestoreDbName } = require('../src/services/backupExecutor')
+const { executeBackupJob, verifyBackupRestore, detectMongoTool, assertIsolatedRestoreDb, generateIsolatedRestoreDbName, extractConciseToolError } = require('../src/services/backupExecutor')
 const { emitBackupAlert } = require('../src/services/backupScheduler')
 const { putObject } = require('../src/services/persistentStorage')
 
@@ -308,5 +308,17 @@ describe('Phase 58B — Backup & DR Production Hardening', () => {
     assert.ok(failedRvf)
     assert.ok(Buffer.byteLength(failedRvf.targetDatabase, 'utf8') <= 38)
     assert.match(failedRvf.notes, /not found/i)
+
+    // Extract actual Failed/AtlasError line instead of ordinary progress lines, while redacting credentials
+    const sampleStderr = [
+      '2026-12-27T23:50:00.000+0530\treading metadata for `db.col1` from "archive"',
+      '2026-12-27T23:50:01.000+0530\trestoring indexes for collection `db.col1` from metadata',
+      '2026-12-27T23:50:02.000+0530\tFailed: mongodb+srv://admin:SuperSecret123@cluster.mongodb.net/ careflow_hms_restorecheck_4a258d44903e.col1: error creating collection: (AtlasError) not authorized on careflow_hms_restorecheck_4a258d44903e',
+      '2026-12-27T23:50:02.001+0530\t0 document(s) restored successfully. 0 document(s) failed to restore.',
+    ].join('\n')
+    const concise = extractConciseToolError(sampleStderr)
+    assert.match(concise, /Failed:.*AtlasError/)
+    assert.ok(!concise.includes('SuperSecret123'))
+    assert.ok(!concise.includes('reading metadata'))
   })
 })
