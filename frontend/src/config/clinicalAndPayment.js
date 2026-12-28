@@ -1,3 +1,5 @@
+import { translate } from '../i18n/messages'
+
 export const VISIT_TYPES = [
   { value: 'general_illness', label: 'General Illness', labelHi: 'सामान्य बीमारी' },
   { value: 'accident', label: 'Accident', labelHi: 'दुर्घटना' },
@@ -30,12 +32,16 @@ export const PAYMENT_MODES = [
 export function paymentModeLabel(mode, lang = 'en') {
   const found = PAYMENT_MODES.find((m) => m.value === mode)
   if (!found) return mode || '-'
-  return lang === 'hi' ? found.labelHi : found.label
+  const translated = translate(lang, found.label)
+  if (lang === 'hi' && translated === found.label) return found.labelHi
+  return translated
 }
 
 export function visitTypeLabel(type, lang = 'en') {
   const found = VISIT_TYPES.find((v) => v.value === type)
   if (!found) return type || '-'
-  return lang === 'hi' ? found.labelHi : found.label
+  const translated = translate(lang, found.label)
+  if (lang === 'hi' && translated === found.label) return found.labelHi
+  return translated
 }
 

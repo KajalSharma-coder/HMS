@@ -13,7 +13,7 @@ const patientSchema = new mongoose.Schema({
   whatsappVerified: { type: Boolean, default: false },
   whatsappVerifiedAt: { type: Date, default: null },
   whatsappOptOut: { type: Boolean, default: false },
-  preferredLanguage: { type: String, enum: ['en', 'hi'], default: 'en' },
+  preferredLanguage: { type: String, enum: ['en', 'hi', 'mr', 'gu', 'te'], default: 'en' },
   alternateMobile: { type: String, trim: true, maxlength: 24, default: '' },
   email: { type: String, trim: true, lowercase: true, maxlength: 254, default: '' },
   address: { type: String, trim: true, maxlength: 500, default: '' },

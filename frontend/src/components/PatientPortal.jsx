@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import api from '../services/api'
 import { getPortalMessages } from '../i18n/portal'
+import { portalText } from '../i18n/portalInlineI18n'
 import { loadLanguagePreference, saveLanguagePreference, formatCurrency, formatDateTime, formatNumber, translate } from '../i18n/messages'
 import { themes } from '../customization/presets'
 import { readableText } from '../customization/colors'
@@ -14,6 +15,7 @@ import { PushNotificationsControl } from './PushNotificationsControl'
 import { PreviousHistoryButton, PreviousHistoryDrawer } from './ui/PreviousHistoryPanel'
 import { unsubscribeCurrentDevice } from '../utils/webPush'
 import CareflowAiAssistant from './common/CareflowAiAssistant'
+import LanguageSelector from './common/LanguageSelector'
 import './PatientPortal.css'
 
 const lifecycleServices = [
@@ -68,7 +70,7 @@ function formatLifecycleStatus(status, language) {
 
 function formatPortalPaymentStatus(status, language) {
   if (status === 'not_required') {
-    return language === 'hi' ? 'भुगतान आवश्यक नहीं' : 'Not required'
+    return translate(language, 'Not required')
   }
   return translate(language, status || 'pending')
 }
@@ -182,7 +184,7 @@ export default function PatientPortal() {
   const [portalGatewayStatus, setPortalGatewayStatus] = useState(null)
   const onlinePaymentsAllowed = !portalGatewayStatus || Boolean(portalGatewayStatus.enabled)
   const gatewayBlockedNotice = portalGatewayStatus && !portalGatewayStatus.enabled
-    ? (portalGatewayStatus.message || (lang === 'hi' ? 'इस अस्पताल के लिए ऑनलाइन भुगतान अस्थायी रूप से बंद हैं। कृपया अस्पताल काउंटर पर भुगतान करें।' : 'Online payments are currently disabled or suspended for this hospital. Please pay at the hospital counter.'))
+    ? (portalGatewayStatus.message || (portalText(lang, 'Online payments are currently disabled or suspended for this hospital. Please pay at the hospital counter.', 'इस अस्पताल के लिए ऑनलाइन भुगतान अस्थायी रूप से बंद हैं। कृपया अस्पताल काउंटर पर भुगतान करें।')))
     : ''
   const [activeDischargeBilling, setActiveDischargeBilling] = useState(null)
   const [notificationPrefs, setNotificationPrefs] = useState({
@@ -247,7 +249,7 @@ export default function PatientPortal() {
       sessionStorage.removeItem(`hms_portal_token_${slug}`)
       sessionStorage.removeItem(`hms_portal_patient_${slug}`)
       setMessageTone('error')
-      setMessage(lang === 'hi' ? 'आपका सत्र समाप्त हो गया। कृपया फिर सत्यापित करें।' : 'Your session expired. Please verify again.')
+      setMessage(portalText(lang, 'Your session expired. Please verify again.', 'आपका सत्र समाप्त हो गया। कृपया फिर सत्यापित करें।'))
       setStep('auth')
     }
     window.addEventListener('patient-portal-session-expired', expired)
@@ -530,7 +532,7 @@ export default function PatientPortal() {
           : row
       )
     )
-    setMessage(lang === 'hi' ? 'भुगतान की पुष्टि हो गई। आपकी रसीद तैयार है।' : 'Payment confirmed. Your receipt is ready.')
+    setMessage(portalText(lang, 'Payment confirmed. Your receipt is ready.', 'भुगतान की पुष्टि हो गई। आपकी रसीद तैयार है।'))
   }
 
   async function runSimulatedOutcome(outcome) {
@@ -546,10 +548,10 @@ export default function PatientPortal() {
         applyCapturedPayment(serviceType, serviceReference, order, statusRes.data.data.invoice)
       } else if (outcome === 'failed') {
         setPaymentResult({ status: 'failed', paymentId: order.paymentId })
-        setMessage(lang === 'hi' ? 'भुगतान विफल रहा। आप सुरक्षित रूप से पुनः प्रयास कर सकते हैं।' : 'Payment failed. You can safely retry.')
+        setMessage(portalText(lang, 'Payment failed. You can safely retry.', 'भुगतान विफल रहा। आप सुरक्षित रूप से पुनः प्रयास कर सकते हैं।'))
       } else {
         setPaymentResult({ status: 'cancelled', paymentId: order.paymentId })
-        setMessage(lang === 'hi' ? 'भुगतान रद्द किया गया। आप बाद में भुगतान कर सकते हैं।' : 'Payment dismissed. You can retry anytime.')
+        setMessage(portalText(lang, 'Payment dismissed. You can retry anytime.', 'भुगतान रद्द किया गया। आप बाद में भुगतान कर सकते हैं।'))
       }
       setSimCheckout(null)
     } catch (e) {
@@ -729,23 +731,23 @@ export default function PatientPortal() {
     if (existing) {
       if (!String(form.identifier || form.patientId || '').trim() || !String(form.password || '').trim()) {
         setMessageTone('error')
-        setMessage(lang === 'hi' ? 'रोगी ID या ईमेल और पासवर्ड दर्ज करें।' : 'Enter your Patient ID or registered email and password.')
+        setMessage(portalText(lang, 'Enter your Patient ID or registered email and password.', 'रोगी ID या ईमेल और पासवर्ड दर्ज करें।'))
         return
       }
     } else {
       if (calculatedRegistrationAge === null) {
         setMessageTone('error')
-        setMessage(lang === 'hi' ? 'कृपया वैध जन्मतिथि दर्ज करें।' : 'Please enter a valid date of birth.')
+        setMessage(portalText(lang, 'Please enter a valid date of birth.', 'कृपया वैध जन्मतिथि दर्ज करें।'))
         return
       }
       if (!form.password || form.password.length < 8) {
         setMessageTone('error')
-        setMessage(lang === 'hi' ? 'पासवर्ड कम से कम 8 अक्षरों का होना चाहिए।' : 'Password must be at least 8 characters.')
+        setMessage(portalText(lang, 'Password must be at least 8 characters.', 'पासवर्ड कम से कम 8 अक्षरों का होना चाहिए।'))
         return
       }
       if (form.password !== form.confirmPassword) {
         setMessageTone('error')
-        setMessage(lang === 'hi' ? 'पासवर्ड मेल नहीं खाते।' : 'Passwords do not match.')
+        setMessage(portalText(lang, 'Passwords do not match.', 'पासवर्ड मेल नहीं खाते।'))
         return
       }
     }
@@ -817,7 +819,7 @@ export default function PatientPortal() {
     if (busy) return
     if (pwResetNew.length < 8) {
       setMessageTone('error')
-      setMessage(lang === 'hi' ? 'नया पासवर्ड कम से कम 8 अक्षरों का होना चाहिए।' : 'New password must be at least 8 characters.')
+      setMessage(portalText(lang, 'New password must be at least 8 characters.', 'नया पासवर्ड कम से कम 8 अक्षरों का होना चाहिए।'))
       return
     }
     setBusy(true)
@@ -947,7 +949,7 @@ export default function PatientPortal() {
       const ids = data.data.patientIds || []
       setRecoveredIds(ids)
       setMessageTone('success')
-      setMessage(ids.length ? (lang === 'hi' ? 'आपकी रोगी ID नीचे दी गई है।' : 'Your Patient ID is shown below.') : (lang === 'hi' ? 'कोई रोगी ID नहीं मिली।' : 'No Patient ID found.'))
+      setMessage(ids.length ? (portalText(lang, 'Your Patient ID is shown below.', 'आपकी रोगी ID नीचे दी गई है।')) : (portalText(lang, 'No Patient ID found.', 'कोई रोगी ID नहीं मिली।')))
     } catch (e) {
       setMessageTone('error')
       setMessage(errorMessage(e, lang, t))
@@ -977,7 +979,7 @@ export default function PatientPortal() {
     try {
       const { data } = await api.post(`/public/hospitals/${slug}/appointments/${appointmentReference}/cancel`, {}, { headers: { Authorization: `Bearer ${token}` } })
       setMyAppointments((rows) => rows.map((row) => (row.appointmentId === data.data.appointmentId ? { ...row, bookingStatus: 'cancelled', slotReserved: false } : row)))
-      setMessage(`${data.data.appointmentId}: ${lang === 'hi' ? 'रद्द कर दिया गया' : 'cancelled'}`)
+      setMessage(`${data.data.appointmentId}: ${portalText(lang, 'cancelled', 'रद्द कर दिया गया')}`)
     } catch (e) {
       setMessage(errorMessage(e, lang, t))
     } finally {
@@ -991,7 +993,7 @@ export default function PatientPortal() {
     try {
       const { data } = await api.post(`/public/hospitals/${slug}/my-admissions/${admissionId}/cancel`, {}, { headers: { Authorization: `Bearer ${token}` } })
       setMyAdmissions((rows) => rows.map((row) => (row.admissionId === data.data.admissionId ? { ...row, status: 'cancelled' } : row)))
-      setMessage(lang === 'hi' ? 'भर्ती अनुरोध रद्द किया गया' : 'Admission request cancelled')
+      setMessage(portalText(lang, 'Admission request cancelled', 'भर्ती अनुरोध रद्द किया गया'))
     } catch (e) {
       setMessage(errorMessage(e, lang, t))
     } finally {
@@ -1154,9 +1156,7 @@ export default function PatientPortal() {
       <header className="portal-header">
         {hospital.logoUrl && !logoBroken ? <img src={hospital.logoUrl} alt="" onError={() => setLogoBroken(true)} /> : <span className="portal-logo"><Activity /></span>}
         <strong>{hospital.name}</strong>
-        <button className="portal-language" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}>
-          <Languages size={17} />{lang === 'en' ? 'हिन्दी' : 'English'}
-        </button>
+        <LanguageSelector value={lang} onChange={setLang} variant="portal" />
         {token && (
           <button
             type="button"
@@ -1169,8 +1169,8 @@ export default function PatientPortal() {
           </button>
         )}
         {token && (
-          <button className="portal-logout" onClick={() => setLogoutConfirmOpen(true)} aria-label={lang === 'hi' ? 'लॉग आउट' : 'Log out'}>
-            <LogOut size={16} /><span>{lang === 'hi' ? 'लॉग आउट' : 'Log out'}</span>
+          <button className="portal-logout" onClick={() => setLogoutConfirmOpen(true)} aria-label={portalText(lang, 'Log out', 'लॉग आउट')}>
+            <LogOut size={16} /><span>{portalText(lang, 'Log out', 'लॉग आउट')}</span>
           </button>
         )}
       </header>
@@ -1190,23 +1190,23 @@ export default function PatientPortal() {
             <form className="portal-form" onSubmit={submitAuth}>
               {existing ? (
                 <>
-                  <label>{lang === 'hi' ? 'रोगी ID या पंजीकृत ईमेल' : 'Patient ID or registered email'}<input required placeholder="HMS-2026-000001 or you@example.com" value={form.identifier || ''} onChange={(e) => setForm({ ...form, identifier: e.target.value })} /></label>
-                  <label>{lang === 'hi' ? 'पासवर्ड' : 'Password'}<input required type="password" placeholder="Enter your password" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
+                  <label>{portalText(lang, 'Patient ID or registered email', 'रोगी ID या पंजीकृत ईमेल')}<input required placeholder="HMS-2026-000001 or you@example.com" value={form.identifier || ''} onChange={(e) => setForm({ ...form, identifier: e.target.value })} /></label>
+                  <label>{portalText(lang, 'Password', 'पासवर्ड')}<input required type="password" placeholder="Enter your password" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
                 </>
               ) : (
                 <>
                   <label>{t.name}<input required minLength={2} value={form.fullName || ''} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></label>
                   <label>{t.mobile}<input required type="tel" value={form.mobile || ''} onChange={(e) => setForm({ ...form, mobile: e.target.value })} /></label>
-                  <label>{lang === 'hi' ? 'ईमेल पता (OTP सत्यापन के लिए)' : 'Email address (verified via OTP)'}<input required type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-                  <label>{lang === 'hi' ? 'पासवर्ड बनाएं (न्यूनतम 8 अक्षर)' : 'Create password (min 8 characters)'}<input required type="password" minLength={8} value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
-                  <label>{lang === 'hi' ? 'पासवर्ड की पुष्टि करें' : 'Confirm password'}<input required type="password" minLength={8} value={form.confirmPassword || ''} onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })} /></label>
+                  <label>{portalText(lang, 'Email address (verified via OTP)', 'ईमेल पता (OTP सत्यापन के लिए)')}<input required type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+                  <label>{portalText(lang, 'Create password (min 8 characters)', 'पासवर्ड बनाएं (न्यूनतम 8 अक्षर)')}<input required type="password" minLength={8} value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
+                  <label>{portalText(lang, 'Confirm password', 'पासवर्ड की पुष्टि करें')}<input required type="password" minLength={8} value={form.confirmPassword || ''} onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })} /></label>
                   <label>{t.dob}<input required type="date" max={hospital.today || undefined} value={form.dateOfBirth || ''} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></label>
                   {calculatedRegistrationAge !== null && (
                     <small className="portal-hint">{lang === 'hi' ? `गणित उम्र: ${calculatedRegistrationAge} वर्ष` : `Calculated age: ${calculatedRegistrationAge} years`}</small>
                   )}
                   <label>{t.gender}
                     <select required value={form.gender || ''} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
-                      <option value="">{lang === 'hi' ? 'लिंग चुनें' : 'Select gender'}</option>
+                      <option value="">{portalText(lang, 'Select gender', 'लिंग चुनें')}</option>
                       <option value="female">{t.female}</option>
                       <option value="male">{t.male}</option>
                       <option value="other">{t.other}</option>
@@ -1221,15 +1221,15 @@ export default function PatientPortal() {
                 </small>
               )}
               <button className="portal-cta" disabled={busy || rateLimitCooldown > 0}>
-                <ShieldCheck size={16} /> {busy ? t.loading : existing ? (lang === 'hi' ? 'साइन इन करें' : 'Sign in') : (lang === 'hi' ? 'ईमेल सत्यापित करें और पंजीकरण करें' : 'Verify Email & Register')}
+                <ShieldCheck size={16} /> {busy ? t.loading : existing ? (portalText(lang, 'Sign in', 'साइन इन करें')) : (portalText(lang, 'Verify Email & Register', 'ईमेल सत्यापित करें और पंजीकरण करें'))}
               </button>
               {existing && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                   <button type="button" className="portal-receipt-link" onClick={() => { setStep('patient-forgot-password'); setPwResetIdentifier(form.identifier || ''); setPwResetSent(false); setMessage('') }}>
-                    {lang === 'hi' ? 'पासवर्ड भूल गए / सेट करें?' : 'Forgot / Set Password?'}
+                    {portalText(lang, 'Forgot / Set Password?', 'पासवर्ड भूल गए / सेट करें?')}
                   </button>
                   <button type="button" className="portal-receipt-link" onClick={() => { setStep('recover-id'); setMessage(''); setRecoveryChallenge(''); setRecoveryCode(''); setRecoveredIds([]) }}>
-                    {lang === 'hi' ? 'रोगी ID भूल गए?' : 'Forgot Patient ID?'}
+                    {portalText(lang, 'Forgot Patient ID?', 'रोगी ID भूल गए?')}
                   </button>
                 </div>
               )}
@@ -1292,19 +1292,19 @@ export default function PatientPortal() {
       {!token && step === 'patient-forgot-password' && (
         <section className="portal-flow">
           <button type="button" className="portal-back" onClick={() => { setStep('auth'); setMessage('') }}>← {t.back}</button>
-          <h2>{lang === 'hi' ? 'पासवर्ड रीसेट / सेट करें' : 'Reset or Set Password'}</h2>
+          <h2>{portalText(lang, 'Reset or Set Password', 'पासवर्ड रीसेट / सेट करें')}</h2>
           {!pwResetSent ? (
             <form className="portal-form" onSubmit={requestPatientPasswordReset}>
-              <label>{lang === 'hi' ? 'रोगी ID या पंजीकृत ईमेल' : 'Patient ID or registered email'}<input required value={pwResetIdentifier} onChange={(e) => setPwResetIdentifier(e.target.value)} placeholder="HMS-2026-000001" /></label>
+              <label>{portalText(lang, 'Patient ID or registered email', 'रोगी ID या पंजीकृत ईमेल')}<input required value={pwResetIdentifier} onChange={(e) => setPwResetIdentifier(e.target.value)} placeholder="HMS-2026-000001" /></label>
               {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="alert">{message}</p>}
-              <button className="portal-cta" disabled={busy}>{busy ? t.loading : (lang === 'hi' ? 'पंजीकृत ईमेल पर कोड भेजें' : 'Send verification code to registered email')}</button>
+              <button className="portal-cta" disabled={busy}>{busy ? t.loading : (portalText(lang, 'Send verification code to registered email', 'पंजीकृत ईमेल पर कोड भेजें'))}</button>
             </form>
           ) : (
             <form className="portal-form" onSubmit={completePatientPasswordReset}>
-              <label>{lang === 'hi' ? '6-अंकीय सत्यापन कोड' : '6-digit verification code'}<input required inputMode="numeric" pattern="\d{6}" value={pwResetCode} onChange={(e) => setPwResetCode(e.target.value)} placeholder="123456" /></label>
-              <label>{lang === 'hi' ? 'नया पासवर्ड (न्यूनतम 8 अक्षर)' : 'New password (min 8 characters)'}<input required type="password" minLength={8} value={pwResetNew} onChange={(e) => setPwResetNew(e.target.value)} /></label>
+              <label>{portalText(lang, '6-digit verification code', '6-अंकीय सत्यापन कोड')}<input required inputMode="numeric" pattern="\d{6}" value={pwResetCode} onChange={(e) => setPwResetCode(e.target.value)} placeholder="123456" /></label>
+              <label>{portalText(lang, 'New password (min 8 characters)', 'नया पासवर्ड (न्यूनतम 8 अक्षर)')}<input required type="password" minLength={8} value={pwResetNew} onChange={(e) => setPwResetNew(e.target.value)} /></label>
               {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="alert">{message}</p>}
-              <button className="portal-cta" disabled={busy}>{busy ? t.loading : (lang === 'hi' ? 'पासवर्ड अपडेट करें' : 'Update password')}</button>
+              <button className="portal-cta" disabled={busy}>{busy ? t.loading : (portalText(lang, 'Update password', 'पासवर्ड अपडेट करें'))}</button>
             </form>
           )}
         </section>
@@ -1312,18 +1312,18 @@ export default function PatientPortal() {
 
       {!token && step === 'recover-id' && (
         <section className="portal-flow">
-          <button className="portal-back" onClick={() => { setStep('auth'); setMessage('') }}><ArrowLeft size={16} />{lang === 'hi' ? 'वापस' : 'Back'}</button>
-          <h2>{lang === 'hi' ? 'रोगी ID पुनः प्राप्त करें' : 'Recover Patient ID'}</h2>
+          <button className="portal-back" onClick={() => { setStep('auth'); setMessage('') }}><ArrowLeft size={16} />{portalText(lang, 'Back', 'वापस')}</button>
+          <h2>{portalText(lang, 'Recover Patient ID', 'रोगी ID पुनः प्राप्त करें')}</h2>
           {!recoveryChallenge ? (
             <form className="portal-form" onSubmit={requestRecoveryOtp}>
               <label>{t.mobile}<input required type="tel" placeholder="9876543210" value={recoveryForm.mobile} onChange={(e) => setRecoveryForm({ ...recoveryForm, mobile: e.target.value })} /></label>
-              <label>{lang === 'hi' ? 'पंजीकृत ईमेल' : 'Registered email'}<input required type="email" value={recoveryForm.email} onChange={(e) => setRecoveryForm({ ...recoveryForm, email: e.target.value })} /></label>
+              <label>{portalText(lang, 'Registered email', 'पंजीकृत ईमेल')}<input required type="email" value={recoveryForm.email} onChange={(e) => setRecoveryForm({ ...recoveryForm, email: e.target.value })} /></label>
               {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="alert">{message}</p>}
-              <button className="portal-cta" disabled={busy || rateLimitCooldown > 0}>{busy ? t.loading : (lang === 'hi' ? 'सत्यापन कोड भेजें' : 'Send verification code')}</button>
+              <button className="portal-cta" disabled={busy || rateLimitCooldown > 0}>{busy ? t.loading : (portalText(lang, 'Send verification code', 'सत्यापन कोड भेजें'))}</button>
             </form>
           ) : (
             <form className="portal-form" onSubmit={verifyRecoveryOtp}>
-              <label>{lang === 'hi' ? 'एक बार का कोड' : 'One-time code'}<input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={recoveryCode} onChange={(e) => setRecoveryCode(e.target.value.replace(/\D/g, '').slice(0, 6))} required /></label>
+              <label>{portalText(lang, 'One-time code', 'एक बार का कोड')}<input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={recoveryCode} onChange={(e) => setRecoveryCode(e.target.value.replace(/\D/g, '').slice(0, 6))} required /></label>
               {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="status">{message}</p>}
               {recoveredIds.length > 0 && (
                 <div className="portal-registered-id" role="status">
@@ -1331,13 +1331,13 @@ export default function PatientPortal() {
                     <div key={id}>
                       <span>{t.patientId}: <b>{id}</b></span>
                       <button type="button" onClick={() => { setForm({ ...form, identifier: id, patientId: id, mobile: recoveryForm.mobile }); setExisting(true); setStep('auth'); setMessage('') }}>
-                        {lang === 'hi' ? 'इस ID से साइन इन करें' : 'Use to sign in'}
+                        {portalText(lang, 'Use to sign in', 'इस ID से साइन इन करें')}
                       </button>
                     </div>
                   ))}
                 </div>
               )}
-              <button className="portal-cta" disabled={busy || recoveryCode.length !== 6}>{busy ? t.loading : (lang === 'hi' ? 'सत्यापित करें' : 'Verify code')}</button>
+              <button className="portal-cta" disabled={busy || recoveryCode.length !== 6}>{busy ? t.loading : (portalText(lang, 'Verify code', 'सत्यापित करें'))}</button>
             </form>
           )}
         </section>
@@ -1345,17 +1345,17 @@ export default function PatientPortal() {
 
       {step === 'patient-otp' && (
         <section className="portal-flow">
-          <button className="portal-back" onClick={() => setStep('auth')}><ArrowLeft size={16} />{lang === 'hi' ? 'वापस' : 'Back'}</button>
-          <h2>{lang === 'hi' ? 'सत्यापन कोड दर्ज करें' : 'Verify your code'}</h2>
+          <button className="portal-back" onClick={() => setStep('auth')}><ArrowLeft size={16} />{portalText(lang, 'Back', 'वापस')}</button>
+          <h2>{portalText(lang, 'Verify your code', 'सत्यापन कोड दर्ज करें')}</h2>
           <form className="portal-form" onSubmit={verifyPatientOtp}>
             <label>
-              {lang === 'hi' ? 'एक बार का कोड' : 'One-time code'}
+              {portalText(lang, 'One-time code', 'एक बार का कोड')}
               <input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={otpCode} onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))} required />
             </label>
             {message && <p className={`portal-message${messageTone === 'success' ? ' is-success' : ''}`} role="status">{message}</p>}
-            <button className="portal-cta" disabled={busy || otpCode.length !== 6}>{busy ? t.loading : (lang === 'hi' ? 'सत्यापित करें' : 'Verify code')}</button>
+            <button className="portal-cta" disabled={busy || otpCode.length !== 6}>{busy ? t.loading : (portalText(lang, 'Verify code', 'सत्यापित करें'))}</button>
             <button type="button" className="portal-receipt-link" onClick={resendPatientOtp} disabled={busy || resendCooldown > 0}>
-              {resendCooldown > 0 ? `${lang === 'hi' ? 'पुनः भेजें' : 'Resend code'} (${resendCooldown}s)` : (lang === 'hi' ? 'कोड फिर भेजें' : 'Resend code')}
+              {resendCooldown > 0 ? `${portalText(lang, 'Resend code', 'पुनः भेजें')} (${resendCooldown}s)` : (portalText(lang, 'Resend code', 'कोड फिर भेजें'))}
             </button>
           </form>
         </section>
@@ -1363,9 +1363,9 @@ export default function PatientPortal() {
 
       {token && registeredId && (
         <aside className="portal-registered-id" role="status">
-          <strong>{lang === 'hi' ? 'पंजीकरण पूरा हुआ। Patient ID सुरक्षित रखें।' : 'Registration complete. Save your Patient ID.'}</strong>
+          <strong>{portalText(lang, 'Registration complete. Save your Patient ID.', 'पंजीकरण पूरा हुआ। Patient ID सुरक्षित रखें।')}</strong>
           <span>{t.patientId}: <b>{registeredId}</b></span>
-          <button type="button" onClick={() => navigator.clipboard?.writeText(registeredId)}><Copy size={15} />{lang === 'hi' ? 'ID कॉपी करें' : 'Copy ID'}</button>
+          <button type="button" onClick={() => navigator.clipboard?.writeText(registeredId)}><Copy size={15} />{portalText(lang, 'Copy ID', 'ID कॉपी करें')}</button>
         </aside>
       )}
 
@@ -1373,13 +1373,13 @@ export default function PatientPortal() {
         <>
           <section className="portal-patient-banner">
             <div>
-              <small>{lang === 'hi' ? 'सत्यापित मरीज़' : 'Verified patient'}</small>
+              <small>{portalText(lang, 'Verified patient', 'सत्यापित मरीज़')}</small>
               <strong>{dashboard.patient?.fullName || portalPatient?.fullName || t.patient}</strong>
               <span>{t.patientId}: <b>{patientId}</b></span>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <button type="button" className="btn-secondary" onClick={() => navigator.clipboard?.writeText(patientId)}>
-                <Copy size={14} /> {lang === 'hi' ? 'ID कॉपी करें' : 'Copy ID'}
+                <Copy size={14} /> {portalText(lang, 'Copy ID', 'ID कॉपी करें')}
               </button>
               <PreviousHistoryButton
                 languageOverride={lang}
@@ -1397,7 +1397,7 @@ export default function PatientPortal() {
             <section className="portal-upcoming-card" onClick={() => setStep('my-care')}>
               <Calendar size={18} />
               <div>
-                <small>{lang === 'hi' ? 'आगामी अपॉइंटमेंट' : 'Upcoming appointment'}</small>
+                <small>{portalText(lang, 'Upcoming appointment', 'आगामी अपॉइंटमेंट')}</small>
                 <strong>{dashboard.upcomingAppointment.doctor?.fullName} · {formatPortalDate(dashboard.upcomingAppointment.appointmentDate)} · {dashboard.upcomingAppointment.slotStart}</strong>
                 <span>{t.appointmentId}: {dashboard.upcomingAppointment.appointmentId} · {t.token}: {dashboard.upcomingAppointment.tokenNumber}</span>
               </div>
@@ -1407,7 +1407,7 @@ export default function PatientPortal() {
           {dashboard.notifications?.length > 0 && (
             <section className="portal-notif-strip" onClick={() => setStep('profile')}>
               <Bell size={16} />
-              <span>{lang === 'hi' ? 'नवीनतम सूचना' : 'Latest update'}: {notificationHistoryLabel(dashboard.notifications[0].eventType, lang)} ({notificationHistoryLabel(dashboard.notifications[0].status, lang)})</span>
+              <span>{portalText(lang, 'Latest update', 'नवीनतम सूचना')}: {notificationHistoryLabel(dashboard.notifications[0].eventType, lang)} ({notificationHistoryLabel(dashboard.notifications[0].status, lang)})</span>
             </section>
           )}
 
@@ -1426,7 +1426,7 @@ export default function PatientPortal() {
                 </button>
               ))}
             <button className="portal-service primary" onClick={() => openService('my-care')}>
-              <span>🗂️</span><b>{lang === 'hi' ? 'मेरी देखभाल' : 'My Care'}</b><small>{t.requests}</small>
+              <span>🗂️</span><b>{portalText(lang, 'My Care', 'मेरी देखभाल')}</b><small>{t.requests}</small>
             </button>
           </div>
 
@@ -1500,11 +1500,11 @@ export default function PatientPortal() {
                 <div className="portal-doctor-info">
                   <h3>{d.fullName}</h3>
                   <p>{d.specialization} · {d.department?.name}</p>
-                  <small>{d.qualification} · {formatPortalNumber(d.experience)} {lang === 'hi' ? 'वर्ष अनुभव' : 'years experience'}</small>
+                  <small>{d.qualification} · {formatPortalNumber(d.experience)} {portalText(lang, 'years experience', 'वर्ष अनुभव')}</small>
                   <small>{t.fee}: {formatAmount(d.consultationFees)}</small>
                   <small>{d.availableDays?.join(', ')} · {d.availableFrom}–{d.availableTo}</small>
-                  {d.publicMobile && <small>{lang === 'hi' ? 'फोन' : 'Phone'}: {d.publicMobile}</small>}
-                  {d.publicEmail && <small>{lang === 'hi' ? 'ईमेल' : 'Email'}: {d.publicEmail}</small>}
+                  {d.publicMobile && <small>{portalText(lang, 'Phone', 'फोन')}: {d.publicMobile}</small>}
+                  {d.publicEmail && <small>{portalText(lang, 'Email', 'ईमेल')}: {d.publicEmail}</small>}
                 </div>
                 <button onClick={() => { setDoctor(d); setStep('schedule') }}>{t.book}</button>
               </article>
@@ -1562,7 +1562,7 @@ export default function PatientPortal() {
                     {test.preparationInstructions && <small>{t.preparation}: {test.preparationInstructions}</small>}
                   </span>
                   <span className="portal-test-price">
-                    {Number(test.price) === 0 ? (lang === 'hi' ? 'निःशुल्क' : 'Free') : formatAmount(test.price)}
+                    {Number(test.price) === 0 ? (portalText(lang, 'Free', 'निःशुल्क')) : formatAmount(test.price)}
                   </span>
                 </label>
               )
@@ -1594,13 +1594,13 @@ export default function PatientPortal() {
                   className="portal-test-clear"
                   onClick={() => { setTestCodes([]); setSelectedTestDetails([]) }}
                 >
-                  {lang === 'hi' ? 'साफ़ करें' : 'Clear'}
+                  {portalText(lang, 'Clear', 'साफ़ करें')}
                 </button>
               )}
             </div>
           </div>
           {message && <p className="portal-message">{message}</p>}
-          <button className="portal-cta" disabled={!testCodes.length || !date || !slot} onClick={() => setStep('test-confirm')}>{lang === 'hi' ? 'बुकिंग जारी रखें' : 'Continue Booking'}</button>
+          <button className="portal-cta" disabled={!testCodes.length || !date || !slot} onClick={() => setStep('test-confirm')}>{portalText(lang, 'Continue Booking', 'बुकिंग जारी रखें')}</button>
         </section>
       )}
 
@@ -1621,13 +1621,13 @@ export default function PatientPortal() {
               <select required value={admissionForm.preferredCategory} onChange={(e) => setAdmissionForm({ ...admissionForm, preferredCategory: e.target.value })}>
                 {roomCategories.map(({ category, minimumDailyCharge, availableBeds, labelHi, label }) => (
                   <option key={category} value={category} disabled={!availableBeds}>
-                    {(lang === 'hi' && labelHi ? labelHi : translate(lang, ({ general_ward: 'General Ward', private_room: 'Private Room', vip_room: 'VIP Room', icu: 'ICU' })[category] || label || category))} · {formatAmount(minimumDailyCharge)} / day · {availableBeds} {lang === 'hi' ? 'बिस्तर उपलब्ध' : 'beds available'}
+                    {(lang === 'hi' && labelHi ? labelHi : translate(lang, ({ general_ward: 'General Ward', private_room: 'Private Room', vip_room: 'VIP Room', icu: 'ICU' })[category] || label || category))} · {formatAmount(minimumDailyCharge)} / day · {availableBeds} {portalText(lang, 'beds available', 'बिस्तर उपलब्ध')}
                   </option>
                 ))}
               </select>
-              <small>{lang === 'hi' ? 'कमरे का चयन केवल प्राथमिकता है; अस्पताल उपलब्धता और चिकित्सकीय आवश्यकता के अनुसार आवंटित करेगा।' : 'Room choice is a preference; the hospital allocates based on availability and clinical need.'}</small>
+              <small>{portalText(lang, 'Room choice is a preference; the hospital allocates based on availability and clinical need.', 'कमरे का चयन केवल प्राथमिकता है; अस्पताल उपलब्धता और चिकित्सकीय आवश्यकता के अनुसार आवंटित करेगा।')}</small>
             </label>
-            {admissionForm.preferredCategory === 'icu' && <p className="portal-message">{lang === 'hi' ? 'ICU भर्ती के लिए चिकित्सकीय स्वीकृति आवश्यक है।' : 'ICU admission requires clinical approval.'}</p>}
+            {admissionForm.preferredCategory === 'icu' && <p className="portal-message">{portalText(lang, 'ICU admission requires clinical approval.', 'ICU भर्ती के लिए चिकित्सकीय स्वीकृति आवश्यक है।')}</p>}
             <label>{t.reason}<textarea required minLength="5" maxLength="1000" value={admissionForm.reason} onChange={(e) => setAdmissionForm({ ...admissionForm, reason: e.target.value })} /></label>
             <label>{t.diagnosis}<textarea maxLength="2000" value={admissionForm.diagnosis} onChange={(e) => setAdmissionForm({ ...admissionForm, diagnosis: e.target.value })} /></label>
             <label>{t.guardian}<input required minLength="2" value={admissionForm.guardianName} onChange={(e) => setAdmissionForm({ ...admissionForm, guardianName: e.target.value })} /></label>
@@ -1661,21 +1661,21 @@ export default function PatientPortal() {
                   <span className="portal-badge is-teal">{formatLifecycleStatus(dischargeBillingData.admission.status, lang)}</span>
                 </div>
                 <div className="portal-meta-grid">
-                  <div><small>{lang === 'hi' ? 'भर्ती तिथि' : 'Admission date'}</small><span>{formatPortalDate(dischargeBillingData.admission.admissionDate)}</span></div>
-                  <div><small>{lang === 'hi' ? 'वार्ड / बिस्तर' : 'Ward & Bed'}</small><span>{dischargeBillingData.admission.ward} {dischargeBillingData.admission.bedNumber ? `· ${dischargeBillingData.admission.bedNumber}` : ''}</span></div>
-                  <div><small>{lang === 'hi' ? 'नियुक्त डॉक्टर' : 'Assigned doctor'}</small><span>{dischargeBillingData.admission.doctor || '—'}</span></div>
-                  <div><small>{lang === 'hi' ? 'भर्ती कारण' : 'Admission reason'}</small><span>{dischargeBillingData.admission.reason || '—'}</span></div>
+                  <div><small>{portalText(lang, 'Admission date', 'भर्ती तिथि')}</small><span>{formatPortalDate(dischargeBillingData.admission.admissionDate)}</span></div>
+                  <div><small>{portalText(lang, 'Ward & Bed', 'वार्ड / बिस्तर')}</small><span>{dischargeBillingData.admission.ward} {dischargeBillingData.admission.bedNumber ? `· ${dischargeBillingData.admission.bedNumber}` : ''}</span></div>
+                  <div><small>{portalText(lang, 'Assigned doctor', 'नियुक्त डॉक्टर')}</small><span>{dischargeBillingData.admission.doctor || '—'}</span></div>
+                  <div><small>{portalText(lang, 'Admission reason', 'भर्ती कारण')}</small><span>{dischargeBillingData.admission.reason || '—'}</span></div>
                 </div>
               </div>
 
               {dischargeBillingData.clearances && (
                 <div className="portal-ticket">
-                  <strong>{lang === 'hi' ? 'लंबित सेवाएं और स्वीकृतियां' : 'Pending Services & Clearances'}</strong>
+                  <strong>{portalText(lang, 'Pending Services & Clearances', 'लंबित सेवाएं और स्वीकृतियां')}</strong>
                   <div className="portal-meta-grid">
-                    <div><small>{lang === 'hi' ? 'डॉक्टर क्लिनिकल स्वीकृति' : 'Doctor clinical clearance'}</small><span>{formatLifecycleStatus(dischargeBillingData.clearances.doctorClearance, lang)}</span></div>
-                    <div><small>{lang === 'hi' ? 'लंबित लैब टेस्ट' : 'Pending lab tests'}</small><span>{dischargeBillingData.clearances.pendingLabTests}</span></div>
-                    <div><small>{lang === 'hi' ? 'बकाया फार्मेसी बिल' : 'Unpaid pharmacy bills'}</small><span>{dischargeBillingData.clearances.unpaidPharmacyCount}</span></div>
-                    <div><small>{lang === 'hi' ? 'डिस्चार्ज दस्तावेज़' : 'Discharge documents'}</small><span>{dischargeBillingData.clearances.documentsComplete ? (lang === 'hi' ? 'पूर्ण' : 'Complete') : (lang === 'hi' ? 'प्रक्रिया में' : 'Pending')}</span></div>
+                    <div><small>{portalText(lang, 'Doctor clinical clearance', 'डॉक्टर क्लिनिकल स्वीकृति')}</small><span>{formatLifecycleStatus(dischargeBillingData.clearances.doctorClearance, lang)}</span></div>
+                    <div><small>{portalText(lang, 'Pending lab tests', 'लंबित लैब टेस्ट')}</small><span>{dischargeBillingData.clearances.pendingLabTests}</span></div>
+                    <div><small>{portalText(lang, 'Unpaid pharmacy bills', 'बकाया फार्मेसी बिल')}</small><span>{dischargeBillingData.clearances.unpaidPharmacyCount}</span></div>
+                    <div><small>{portalText(lang, 'Discharge documents', 'डिस्चार्ज दस्तावेज़')}</small><span>{dischargeBillingData.clearances.documentsComplete ? (portalText(lang, 'Complete', 'पूर्ण')) : (portalText(lang, 'Pending', 'प्रक्रिया में'))}</span></div>
                   </div>
                 </div>
               )}
@@ -1683,19 +1683,19 @@ export default function PatientPortal() {
               {dischargeBillingData.billing && (
                 <div className="portal-ticket">
                   <div className="portal-card-head">
-                    <strong>{lang === 'hi' ? 'बिलिंग विवरण' : 'Billing Summary'}</strong>
+                    <strong>{portalText(lang, 'Billing Summary', 'बिलिंग विवरण')}</strong>
                     <span className="portal-badge">{formatLifecycleStatus(dischargeBillingData.billing.paymentStatus, lang)}</span>
                   </div>
                   <div className="portal-billing-rows">
-                    <div><span>{lang === 'hi' ? `कक्ष एवं बिस्तर शुल्क (${dischargeBillingData.billing.occupiedDays} दिन)` : `Room & bed charges (${dischargeBillingData.billing.occupiedDays} days)`}</span><b>{formatAmount(dischargeBillingData.billing.roomCharges)}</b></div>
-                    <div><span>{lang === 'hi' ? 'परामर्श शुल्क' : 'Consultation charges'}</span><b>{formatAmount(dischargeBillingData.billing.consultationCharges)}</b></div>
-                    <div><span>{lang === 'hi' ? 'प्रयोगशाला शुल्क' : 'Laboratory charges'}</span><b>{formatAmount(dischargeBillingData.billing.testCharges)}</b></div>
-                    <div><span>{lang === 'hi' ? 'फार्मेसी शुल्क' : 'Pharmacy charges'}</span><b>{formatAmount(dischargeBillingData.billing.pharmacyCharges || 0)}</b></div>
-                    {Number(dischargeBillingData.billing.otherCharges) > 0 && <div><span>{lang === 'hi' ? 'अन्य शुल्क' : 'Other charges'}</span><b>{formatAmount(dischargeBillingData.billing.otherCharges)}</b></div>}
-                    {Number(dischargeBillingData.billing.discounts) > 0 && <div><span>{lang === 'hi' ? 'छूट / समायोजन' : 'Discounts / adjustments'}</span><b>-{formatAmount(dischargeBillingData.billing.discounts)}</b></div>}
+                    <div><span>{portalText(lang, 'Room & bed charges', 'कक्ष एवं बिस्तर शुल्क')} ({dischargeBillingData.billing.occupiedDays} {portalText(lang, 'days', 'दिन')})</span><b>{formatAmount(dischargeBillingData.billing.roomCharges)}</b></div>
+                    <div><span>{portalText(lang, 'Consultation charges', 'परामर्श शुल्क')}</span><b>{formatAmount(dischargeBillingData.billing.consultationCharges)}</b></div>
+                    <div><span>{portalText(lang, 'Laboratory charges', 'प्रयोगशाला शुल्क')}</span><b>{formatAmount(dischargeBillingData.billing.testCharges)}</b></div>
+                    <div><span>{portalText(lang, 'Pharmacy charges', 'फार्मेसी शुल्क')}</span><b>{formatAmount(dischargeBillingData.billing.pharmacyCharges || 0)}</b></div>
+                    {Number(dischargeBillingData.billing.otherCharges) > 0 && <div><span>{portalText(lang, 'Other charges', 'अन्य शुल्क')}</span><b>{formatAmount(dischargeBillingData.billing.otherCharges)}</b></div>}
+                    {Number(dischargeBillingData.billing.discounts) > 0 && <div><span>{portalText(lang, 'Discounts / adjustments', 'छूट / समायोजन')}</span><b>-{formatAmount(dischargeBillingData.billing.discounts)}</b></div>}
                     <div className="is-total"><span>{t.total}</span><b>{formatAmount(dischargeBillingData.billing.totalAmount)}</b></div>
-                    <div><span>{lang === 'hi' ? 'पूर्व भुगतान' : 'Previous payments'}</span><b>{formatAmount(dischargeBillingData.billing.amountPaid)}</b></div>
-                    <div className="is-pending"><span>{lang === 'hi' ? 'बकाया राशि' : 'Outstanding balance'}</span><b>{formatAmount(dischargeBillingData.billing.pendingAmount)}</b></div>
+                    <div><span>{portalText(lang, 'Previous payments', 'पूर्व भुगतान')}</span><b>{formatAmount(dischargeBillingData.billing.amountPaid)}</b></div>
+                    <div className="is-pending"><span>{portalText(lang, 'Outstanding balance', 'बकाया राशि')}</span><b>{formatAmount(dischargeBillingData.billing.pendingAmount)}</b></div>
                   </div>
                   {(dischargeBillingData.verifiedPayments || []).length > 0 && (
                     <div className="portal-receipt-list">
@@ -1714,7 +1714,7 @@ export default function PatientPortal() {
                       disabled={busy}
                       onClick={() => startPayment('discharge', dischargeBillingData.dischargeRequest.dischargeId)}
                     >
-                      <CreditCard size={16} /> {lang === 'hi' ? 'बकाया राशि का भुगतान करें' : 'Pay Outstanding Balance'} ({formatAmount(dischargeBillingData.billing.pendingAmount)})
+                      <CreditCard size={16} /> {portalText(lang, 'Pay Outstanding Balance', 'बकाया राशि का भुगतान करें')} ({formatAmount(dischargeBillingData.billing.pendingAmount)})
                     </button>
                   )}
                   {Number(dischargeBillingData.billing.pendingAmount) > 0 && !onlinePaymentsAllowed && (
@@ -1726,32 +1726,32 @@ export default function PatientPortal() {
               {dischargeBillingData.dischargeRequest ? (
                 <div className="portal-ticket">
                   <div className="portal-card-head">
-                    <strong>{lang === 'hi' ? 'डिस्चार्ज प्रगति' : 'Discharge Progress'}: {dischargeBillingData.dischargeRequest.dischargeId}</strong>
+                    <strong>{portalText(lang, 'Discharge Progress', 'डिस्चार्ज प्रगति')}: {dischargeBillingData.dischargeRequest.dischargeId}</strong>
                     <span className="portal-badge is-amber">{formatLifecycleStatus(dischargeBillingData.dischargeRequest.status, lang)}</span>
                   </div>
                   <ol className="portal-progress-tracker">
                     {[
-                      { label: lang === 'hi' ? '1. अनुरोध सबमिट किया गया' : '1. Request submitted', done: true },
-                      { label: lang === 'hi' ? '2. डॉक्टर समीक्षा और क्लिनिकल स्वीकृति' : '2. Doctor review & clinical clearance', done: dischargeBillingData.dischargeRequest.doctorApproval === 'approved' || ['approved', 'completed'].includes(dischargeBillingData.dischargeRequest.status) },
-                      { label: lang === 'hi' ? '3. नर्सिंग एवं विभागीय स्वीकृतियां' : '3. Nursing & department clearances', done: ['approved', 'completed'].includes(dischargeBillingData.dischargeRequest.status) || (dischargeBillingData.clearances?.pendingLabTests === 0 && dischargeBillingData.clearances?.unpaidPharmacyCount === 0 && dischargeBillingData.dischargeRequest.doctorApproval === 'approved') },
-                      { label: lang === 'hi' ? '4. अंतिम बिलिंग और भुगतान समीक्षा' : '4. Final billing & payment review', done: dischargeBillingData.billing?.paymentStatus === 'paid' || dischargeBillingData.dischargeRequest.status === 'completed' },
-                      { label: lang === 'hi' ? '5. अधिकृत डिस्चार्ज पूर्ण' : '5. Authorized discharge completion', done: dischargeBillingData.dischargeRequest.status === 'completed' },
-                      { label: lang === 'hi' ? '6. डिस्चार्ज दस्तावेज़ उपलब्ध' : '6. Discharge documents available', done: dischargeBillingData.dischargeRequest.status === 'completed' },
+                      { label: portalText(lang, '1. Request submitted', '1. अनुरोध सबमिट किया गया'), done: true },
+                      { label: portalText(lang, '2. Doctor review & clinical clearance', '2. डॉक्टर समीक्षा और क्लिनिकल स्वीकृति'), done: dischargeBillingData.dischargeRequest.doctorApproval === 'approved' || ['approved', 'completed'].includes(dischargeBillingData.dischargeRequest.status) },
+                      { label: portalText(lang, '3. Nursing & department clearances', '3. नर्सिंग एवं विभागीय स्वीकृतियां'), done: ['approved', 'completed'].includes(dischargeBillingData.dischargeRequest.status) || (dischargeBillingData.clearances?.pendingLabTests === 0 && dischargeBillingData.clearances?.unpaidPharmacyCount === 0 && dischargeBillingData.dischargeRequest.doctorApproval === 'approved') },
+                      { label: portalText(lang, '4. Final billing & payment review', '4. अंतिम बिलिंग और भुगतान समीक्षा'), done: dischargeBillingData.billing?.paymentStatus === 'paid' || dischargeBillingData.dischargeRequest.status === 'completed' },
+                      { label: portalText(lang, '5. Authorized discharge completion', '5. अधिकृत डिस्चार्ज पूर्ण'), done: dischargeBillingData.dischargeRequest.status === 'completed' },
+                      { label: portalText(lang, '6. Discharge documents available', '6. डिस्चार्ज दस्तावेज़ उपलब्ध'), done: dischargeBillingData.dischargeRequest.status === 'completed' },
                     ].map((st) => (
                       <li key={st.label} className={st.done ? 'done' : ''}>{st.label}</li>
                     ))}
                   </ol>
-                  <small>{lang === 'hi' ? 'केवल अधिकृत अस्पताल कर्मचारी ही डिस्चार्ज को स्वीकृत और पूर्ण कर सकते हैं।' : 'Only authorized hospital personnel may approve and finalize discharge.'}</small>
+                  <small>{portalText(lang, 'Only authorized hospital personnel may approve and finalize discharge.', 'केवल अधिकृत अस्पताल कर्मचारी ही डिस्चार्ज को स्वीकृत और पूर्ण कर सकते हैं।')}</small>
                 </div>
               ) : (
                 <form className="portal-form portal-ticket" onSubmit={requestDischarge}>
-                  <strong>{lang === 'hi' ? 'डिस्चार्ज का अनुरोध करें' : 'Request Discharge'}</strong>
+                  <strong>{portalText(lang, 'Request Discharge', 'डिस्चार्ज का अनुरोध करें')}</strong>
                   <label>
-                    {lang === 'hi' ? 'डिस्चार्ज अनुरोध का कारण' : 'Reason for discharge request'}
+                    {portalText(lang, 'Reason for discharge request', 'डिस्चार्ज अनुरोध का कारण')}
                     <textarea required minLength={3} maxLength={1000} value={dischargeForm.reason} onChange={(e) => setDischargeForm({ ...dischargeForm, reason: e.target.value })} />
                   </label>
                   <label>
-                    {lang === 'hi' ? 'अतिरिक्त टिप्पणियाँ (वैकल्पिक)' : 'Additional notes (optional)'}
+                    {portalText(lang, 'Additional notes (optional)', 'अतिरिक्त टिप्पणियाँ (वैकल्पिक)')}
                     <textarea maxLength={2000} value={dischargeForm.notes} onChange={(e) => setDischargeForm({ ...dischargeForm, notes: e.target.value })} />
                   </label>
                   {message && <p className="portal-message">{message}</p>}
@@ -1763,14 +1763,14 @@ export default function PatientPortal() {
 
           {!dischargeLoading && !dischargeBillingData?.admission && !myDischarges.length && !myAdmissions.length && (
             <div className="portal-ticket">
-              <p>{lang === 'hi' ? 'अभी कोई सक्रिय भर्ती या पिछला डिस्चार्ज रिकॉर्ड उपलब्ध नहीं है।' : 'No active admission or discharge records found yet.'}</p>
+              <p>{portalText(lang, 'No active admission or discharge records found yet.', 'अभी कोई सक्रिय भर्ती या पिछला डिस्चार्ज रिकॉर्ड उपलब्ध नहीं है।')}</p>
               <button className="portal-cta" onClick={() => setStep('my-care')}>{t.requests}</button>
             </div>
           )}
 
           {!dischargeLoading && (myDischarges.length > 0 || myAdmissions.length > 0) && (
             <div className="portal-discharge-history">
-              <h3>{lang === 'hi' ? 'पिछली भर्तियाँ और डिस्चार्ज इतिहास' : 'Previous Admissions & Completed Discharges'}</h3>
+              <h3>{portalText(lang, 'Previous Admissions & Completed Discharges', 'पिछली भर्तियाँ और डिस्चार्ज इतिहास')}</h3>
               {myDischarges.map((d) => (
                 <article className="portal-ticket" key={d.dischargeId}>
                   <div className="portal-card-head">
@@ -1778,20 +1778,20 @@ export default function PatientPortal() {
                     <span className={`portal-badge ${d.status === 'completed' ? 'is-teal' : 'is-amber'}`}>{formatLifecycleStatus(d.status, lang)}</span>
                   </div>
                   <span>
-                    {d.admission?.admissionDate ? `${lang === 'hi' ? 'भर्ती' : 'Admitted'}: ${formatPortalDate(d.admission.admissionDate)}` : ''}
-                    {d.dischargedAt ? ` · ${lang === 'hi' ? 'डिस्चार्ज' : 'Discharged'}: ${formatPortalDate(d.dischargedAt)}` : ''}
+                    {d.admission?.admissionDate ? `${portalText(lang, 'Admitted', 'भर्ती')}: ${formatPortalDate(d.admission.admissionDate)}` : ''}
+                    {d.dischargedAt ? ` · ${portalText(lang, 'Discharged', 'डिस्चार्ज')}: ${formatPortalDate(d.dischargedAt)}` : ''}
                   </span>
-                  {d.doctor?.fullName && <span>{lang === 'hi' ? 'डॉक्टर' : 'Doctor'}: {d.doctor.fullName}</span>}
-                  {d.billing && <span>{t.total}: {formatAmount(d.billing.totalAmount)} · {lang === 'hi' ? 'भुगतान' : 'Paid'}: {formatAmount(d.billing.amountPaid)}</span>}
+                  {d.doctor?.fullName && <span>{portalText(lang, 'Doctor', 'डॉक्टर')}: {d.doctor.fullName}</span>}
+                  {d.billing && <span>{t.total}: {formatAmount(d.billing.totalAmount)} · {portalText(lang, 'Paid', 'भुगतान')}: {formatAmount(d.billing.amountPaid)}</span>}
                   <div className="portal-card-actions">
                     {d.summaryAvailable && (
                       <button type="button" className="portal-btn-outline" onClick={() => downloadDischargeSummary(d.dischargeId)}>
-                        {lang === 'hi' ? 'डिस्चार्ज सारांश PDF' : 'Discharge Summary PDF'}
+                        {portalText(lang, 'Discharge Summary PDF', 'डिस्चार्ज सारांश PDF')}
                       </button>
                     )}
                     {d.receipt?._id && (
                       <button type="button" className="portal-btn-outline" onClick={() => downloadReceipt(d.receipt._id)}>
-                        <Download size={14} /> {lang === 'hi' ? 'अंतिम चालान' : 'Final Invoice'}
+                        <Download size={14} /> {portalText(lang, 'Final Invoice', 'अंतिम चालान')}
                       </button>
                     )}
                     <button
@@ -1799,16 +1799,16 @@ export default function PatientPortal() {
                       className="portal-btn-outline"
                       onClick={() => setExpandedDischargeId((prev) => prev === d.dischargeId ? '' : d.dischargeId)}
                     >
-                      {expandedDischargeId === d.dischargeId ? (lang === 'hi' ? 'विवरण छुपाएं' : 'Hide Details') : (lang === 'hi' ? 'विवरण देखें' : 'View Details')}
+                      {expandedDischargeId === d.dischargeId ? (portalText(lang, 'Hide Details', 'विवरण छुपाएं')) : (portalText(lang, 'View Details', 'विवरण देखें'))}
                     </button>
                   </div>
                   {expandedDischargeId === d.dischargeId && (
                     <div className="portal-discharge-details">
-                      {d.conditionAtDischarge && <div><b>{lang === 'hi' ? 'डिस्चार्ज के समय स्थिति' : 'Condition at discharge'}:</b> {d.conditionAtDischarge}</div>}
-                      {d.treatmentsSummary && <div><b>{lang === 'hi' ? 'उपचार सारांश' : 'Treatments summary'}:</b> {d.treatmentsSummary}</div>}
-                      {d.medicationInstructions && <div><b>{lang === 'hi' ? 'दवा निर्देश' : 'Medication instructions'}:</b> {d.medicationInstructions}</div>}
-                      {d.followUpRecommendations && <div><b>{lang === 'hi' ? 'फॉलो-अप निर्देश' : 'Follow-up instructions'}:</b> {d.followUpRecommendations}</div>}
-                      {d.dischargeInstructions && <div><b>{lang === 'hi' ? 'डिस्चार्ज निर्देश' : 'Discharge instructions'}:</b> {d.dischargeInstructions}</div>}
+                      {d.conditionAtDischarge && <div><b>{portalText(lang, 'Condition at discharge', 'डिस्चार्ज के समय स्थिति')}:</b> {d.conditionAtDischarge}</div>}
+                      {d.treatmentsSummary && <div><b>{portalText(lang, 'Treatments summary', 'उपचार सारांश')}:</b> {d.treatmentsSummary}</div>}
+                      {d.medicationInstructions && <div><b>{portalText(lang, 'Medication instructions', 'दवा निर्देश')}:</b> {d.medicationInstructions}</div>}
+                      {d.followUpRecommendations && <div><b>{portalText(lang, 'Follow-up instructions', 'फॉलो-अप निर्देश')}:</b> {d.followUpRecommendations}</div>}
+                      {d.dischargeInstructions && <div><b>{portalText(lang, 'Discharge instructions', 'डिस्चार्ज निर्देश')}:</b> {d.dischargeInstructions}</div>}
                     </div>
                   )}
                 </article>
@@ -1836,9 +1836,7 @@ export default function PatientPortal() {
           ) : (eligibility.consultations || []).length > 0 ? (
             <>
               <p className="portal-hint-muted">
-                {lang === 'hi'
-                  ? `मूल परामर्श के ${eligibility.freePeriodDays} दिनों के भीतर पुनः परामर्श निःशुल्क है। नीचे से परामर्श चुनें:`
-                  : `Revisits within ${eligibility.freePeriodDays} days of the original consultation are covered under hospital revisit policy. Select a completed consultation:`}
+                {portalText(lang, 'Select a completed consultation for revisit within', 'निःशुल्क रीविज़िट अवधि के भीतर परामर्श चुनें:')} {eligibility.freePeriodDays} {portalText(lang, 'days', 'दिन')}
               </p>
               <div className="portal-revisit-list">
                 {eligibility.consultations.map((c) => {
@@ -1856,9 +1854,9 @@ export default function PatientPortal() {
                           {c.eligible ? t.free : formatAmount(c.applicableFee)}
                         </span>
                       </div>
-                      {c.diagnosis && <p className="portal-revisit-note"><b>{lang === 'hi' ? 'निदान' : 'Summary'}:</b> {c.diagnosis}{c.treatmentDetails ? ` — ${c.treatmentDetails}` : ''}</p>}
+                      {c.diagnosis && <p className="portal-revisit-note"><b>{portalText(lang, 'Summary', 'निदान')}:</b> {c.diagnosis}{c.treatmentDetails ? ` — ${c.treatmentDetails}` : ''}</p>}
                       {(c.followUpDate || c.followUpInstructions) && (
-                        <p className="portal-revisit-note"><b>{lang === 'hi' ? 'फॉलो-अप' : 'Follow-up'}:</b> {c.followUpDate ? `${formatPortalDate(c.followUpDate)} ` : ''}{c.followUpInstructions}</p>
+                        <p className="portal-revisit-note"><b>{portalText(lang, 'Follow-up', 'फॉलो-अप')}:</b> {c.followUpDate ? `${formatPortalDate(c.followUpDate)} ` : ''}{c.followUpInstructions}</p>
                       )}
                       <div className="portal-card-actions">
                         <button
@@ -1871,7 +1869,7 @@ export default function PatientPortal() {
                             setSlot('')
                           }}
                         >
-                          {isSelected ? (lang === 'hi' ? 'चयनित' : 'Selected') : (lang === 'hi' ? 'रीविज़िट बुक करें' : 'Book Revisit')}
+                          {isSelected ? (portalText(lang, 'Selected', 'चयनित')) : (portalText(lang, 'Book Revisit', 'रीविज़िट बुक करें'))}
                         </button>
                       </div>
                     </article>
@@ -1881,14 +1879,12 @@ export default function PatientPortal() {
 
               {selectedConsultation && (
                 <div className="portal-ticket portal-revisit-booking-box">
-                  <strong>{lang === 'hi' ? 'चयनित परामर्श' : 'Selected Consultation'}: {selectedConsultation.appointmentId}</strong>
+                  <strong>{portalText(lang, 'Selected Consultation', 'चयनित परामर्श')}: {selectedConsultation.appointmentId}</strong>
                   <span>{selectedConsultation.doctor} · {formatPortalDate(selectedConsultation.date)}</span>
-                  <span>{lang === 'hi' ? 'लागू शुल्क' : 'Applicable revisit fee'}: <b>{eligibility.eligible ? t.free : formatAmount(eligibility.applicableFee)}</b></span>
+                  <span>{portalText(lang, 'Applicable revisit fee', 'लागू शुल्क')}: <b>{eligibility.eligible ? t.free : formatAmount(eligibility.applicableFee)}</b></span>
                   {!selectedConsultation.doctorAvailable && (
                     <p className="portal-message">
-                      {lang === 'hi'
-                        ? 'मूल डॉक्टर वर्तमान में उपलब्ध नहीं हैं। कृपया नीचे उपलब्ध वैकल्पिक डॉक्टर चुनें।'
-                        : 'The original doctor is currently unavailable. Please select an available alternative doctor below.'}
+                      {portalText(lang, 'The original doctor is currently unavailable. Please select an available alternative doctor below.', 'मूल डॉक्टर वर्तमान में उपलब्ध नहीं हैं। कृपया नीचे उपलब्ध वैकल्पिक डॉक्टर चुनें।')}
                     </p>
                   )}
                   <label>{t.chooseDoctor}
@@ -1898,8 +1894,8 @@ export default function PatientPortal() {
                     </select>
                   </label>
                   <label>{t.choose}<input type="date" min={today} max={portalLastDate} value={date} onChange={(e) => { setDate(e.target.value); setSlot('') }} /></label>
-                  <label>{lang === 'hi' ? 'पुनः परामर्श का कारण' : 'Reason for revisit'}
-                    <input maxLength={500} placeholder={lang === 'hi' ? 'लक्षण या फॉलो-अप विवरण लिखें' : 'Enter symptoms or follow-up reason'} value={revisitReason} onChange={(e) => setRevisitReason(e.target.value)} />
+                  <label>{portalText(lang, 'Reason for revisit', 'पुनः परामर्श का कारण')}
+                    <input maxLength={500} placeholder={portalText(lang, 'Enter symptoms or follow-up reason', 'लक्षण या फॉलो-अप विवरण लिखें')} value={revisitReason} onChange={(e) => setRevisitReason(e.target.value)} />
                   </label>
                   {doctor && date && (
                     <>
@@ -1927,7 +1923,7 @@ export default function PatientPortal() {
 
           {myRevisits.length > 0 && (
             <div className="portal-discharge-history">
-              <h3>{lang === 'hi' ? 'पिछली रीविज़िट बुकिंग' : 'Previous Revisit Appointments'}</h3>
+              <h3>{portalText(lang, 'Previous Revisit Appointments', 'पिछली रीविज़िट बुकिंग')}</h3>
               {myRevisits.map((r) => (
                 <article className="portal-ticket" key={r.revisitId}>
                   <div className="portal-card-head">
@@ -1954,7 +1950,7 @@ export default function PatientPortal() {
           )}
           {hospital?.paymentMode !== 'live' && (!portalGatewayStatus || portalGatewayStatus.enabled) && (
             <p className="portal-message">
-              {lang === 'hi' ? 'टेस्ट मोड: कोई वास्तविक धनराशि नहीं काटी जाएगी।' : 'Test Mode: Razorpay sandbox checkout is active. No real money will be charged.'}
+              {portalText(lang, 'Test Mode: Razorpay sandbox checkout is active. No real money will be charged.', 'टेस्ट मोड: कोई वास्तविक धनराशि नहीं काटी जाएगी।')}
             </p>
           )}
           {message && <p className="portal-message">{message}</p>}
@@ -1990,12 +1986,12 @@ export default function PatientPortal() {
                 <PushNotificationsControl mode="patient" slug={slug} authHeaders={{ Authorization: `Bearer ${token}` }} lang={lang} />
               </div>
               <form className="portal-form portal-communications-form" onSubmit={saveNotificationPreferences}>
-                <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.email)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, email: e.target.checked })} />{lang === 'hi' ? 'ईमेल सूचनाएं' : 'Email notifications'}</label>
+                <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.email)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, email: e.target.checked })} />{portalText(lang, 'Email notifications', 'ईमेल सूचनाएं')}</label>
                 <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.whatsapp)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsapp: e.target.checked, whatsappOptOut: e.target.checked ? false : notificationPrefs.whatsappOptOut })} />{t.whatsappNotifications}</label>
-                <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.whatsappOptOut)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsappOptOut: e.target.checked, whatsapp: e.target.checked ? false : notificationPrefs.whatsapp })} />{lang === 'hi' ? 'WhatsApp संदेशों से ऑप्ट-आउट करें' : 'Opt out of WhatsApp messages'}</label>
+                <label className="portal-consent-row"><input type="checkbox" checked={Boolean(notificationPrefs.whatsappOptOut)} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsappOptOut: e.target.checked, whatsapp: e.target.checked ? false : notificationPrefs.whatsapp })} />{portalText(lang, 'Opt out of WhatsApp messages', 'WhatsApp संदेशों से ऑप्ट-आउट करें')}</label>
                 <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: 8 }}>
-                  <label>{lang === 'hi' ? 'देश कोड' : 'Country code'}<input value={notificationPrefs.whatsappCountryCode || '+91'} maxLength={8} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsappCountryCode: e.target.value })} placeholder="+91" /></label>
-                  <label>{lang === 'hi' ? 'WhatsApp नंबर (वैकल्पिक)' : 'WhatsApp number (optional)'}<input type="tel" value={notificationPrefs.whatsappNumber || ''} maxLength={24} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsappNumber: e.target.value })} placeholder={lang === 'hi' ? 'पंजीकृत मोबाइल जैसा' : 'Same as registered mobile'} /></label>
+                  <label>{portalText(lang, 'Country code', 'देश कोड')}<input value={notificationPrefs.whatsappCountryCode || '+91'} maxLength={8} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsappCountryCode: e.target.value })} placeholder="+91" /></label>
+                  <label>{portalText(lang, 'WhatsApp number (optional)', 'WhatsApp नंबर (वैकल्पिक)')}<input type="tel" value={notificationPrefs.whatsappNumber || ''} maxLength={24} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, whatsappNumber: e.target.value })} placeholder={portalText(lang, 'Same as registered mobile', 'पंजीकृत मोबाइल जैसा')} /></label>
                 </div>
                 <label>{t.language}<select value={notificationPrefs.language || 'en'} onChange={(e) => setNotificationPrefs({ ...notificationPrefs, language: e.target.value })}><option value="en">{t.english}</option><option value="hi">{t.hindi}</option></select></label>
                 <h3>{t.optionalCategories}</h3>
@@ -2040,15 +2036,15 @@ export default function PatientPortal() {
                   <span>{t.appointmentId}: {a.appointmentId} · {t.token}: {a.tokenNumber}</span>
                   <span>{t.consultationFee}: {formatAmount(a.doctor?.consultationFees)}</span>
                   <span>{t.bookingStatus}: {translate(lang, a.bookingStatus)} · {t.paymentStatus}: {translate(lang, payment?.status || a.paymentStatus)}</span>
-                  {a.queueStatus && <span>{lang === 'hi' ? 'कतार स्थिति' : 'Queue'}: {translate(lang, a.queueStatus)}</span>}
-                  {a.diagnosis && <span>{lang === 'hi' ? 'निदान' : 'Diagnosis'}: {a.diagnosis}</span>}
-                  {a.followUpDate && <span>{lang === 'hi' ? 'अगली विज़िट' : 'Follow-up'}: {formatPortalDate(a.followUpDate)}</span>}
-                  {a.followUpInstructions && <span>{lang === 'hi' ? 'निर्देश' : 'Instructions'}: {a.followUpInstructions}</span>}
+                  {a.queueStatus && <span>{portalText(lang, 'Queue', 'कतार स्थिति')}: {translate(lang, a.queueStatus)}</span>}
+                  {a.diagnosis && <span>{portalText(lang, 'Diagnosis', 'निदान')}: {a.diagnosis}</span>}
+                  {a.followUpDate && <span>{portalText(lang, 'Follow-up', 'अगली विज़िट')}: {formatPortalDate(a.followUpDate)}</span>}
+                  {a.followUpInstructions && <span>{portalText(lang, 'Instructions', 'निर्देश')}: {a.followUpInstructions}</span>}
                   {Array.isArray(a.recommendedTests) && a.recommendedTests.length > 0 && (
-                    <span>{lang === 'hi' ? 'सुझाए गए टेस्ट' : 'Recommended tests'}: {a.recommendedTests.join(', ')}</span>
+                    <span>{portalText(lang, 'Recommended tests', 'सुझाए गए टेस्ट')}: {a.recommendedTests.join(', ')}</span>
                   )}
                   {a.admissionRecommended && (
-                    <span>{lang === 'hi' ? 'भर्ती अनुशंसा' : 'Admission recommended'}{a.admissionRecommendationRef ? ` (${a.admissionRecommendationRef})` : ''}</span>
+                    <span>{portalText(lang, 'Admission recommended', 'भर्ती अनुशंसा')}{a.admissionRecommendationRef ? ` (${a.admissionRecommendationRef})` : ''}</span>
                   )}
                   {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
                   {a.bookingStatus !== 'cancelled' && a.paymentStatus !== 'paid' && payment?.status !== 'authorized' && onlinePaymentsAllowed && (
@@ -2064,16 +2060,16 @@ export default function PatientPortal() {
 
           <div className="portal-care-group">
             <div className="portal-care-group-head">
-              <h3>{lang === 'hi' ? 'प्रिस्क्रिप्शन' : 'Prescriptions'}</h3>
+              <h3>{portalText(lang, 'Prescriptions', 'प्रिस्क्रिप्शन')}</h3>
               <span className="portal-care-count">{myPrescriptions.length}</span>
             </div>
             {myPrescriptions.length ? myPrescriptions.map((rx) => (
               <article className="portal-ticket" key={rx._id}>
-                <strong>{rx.consultationReference || (lang === 'hi' ? 'परामर्श प्रिस्क्रिप्शन' : 'Consultation Prescription')} · {rx.doctor?.fullName || ''}</strong>
+                <strong>{rx.consultationReference || (portalText(lang, 'Consultation Prescription', 'परामर्श प्रिस्क्रिप्शन'))} · {rx.doctor?.fullName || ''}</strong>
                 <span>{formatPortalDate(rx.finalizedAt || rx.createdAt)} · {lang === 'hi' ? `संस्करण ${rx.revisionNumber || 1}` : `Rev ${rx.revisionNumber || 1}`}</span>
                 {(rx.items || []).map((it, idx) => (
                   <span key={idx}>
-                    {it.medicineName}{it.strength ? ` (${it.strength})` : ''} · {it.dosage}{it.frequency ? ` · ${it.frequency}` : ''}{it.duration ? ` · ${it.duration}` : ''} ({lang === 'hi' ? 'मात्रा' : 'Qty'}: {it.quantity}{it.remainingQuantity !== undefined ? ` · ${lang === 'hi' ? 'शेष' : 'Remaining'}: ${it.remainingQuantity}` : ''}){it.instructions ? ` — ${it.instructions}` : ''}
+                    {it.medicineName}{it.strength ? ` (${it.strength})` : ''} · {it.dosage}{it.frequency ? ` · ${it.frequency}` : ''}{it.duration ? ` · ${it.duration}` : ''} ({portalText(lang, 'Qty', 'मात्रा')}: {it.quantity}{it.remainingQuantity !== undefined ? ` · ${portalText(lang, 'Remaining', 'शेष')}: ${it.remainingQuantity}` : ''}){it.instructions ? ` — ${it.instructions}` : ''}
                   </span>
                 ))}
                 {(rx.dispensings || []).map((d) => {
@@ -2084,14 +2080,14 @@ export default function PatientPortal() {
                       {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
                       {d.paymentStatus !== 'paid' && payment?.status !== 'authorized' && onlinePaymentsAllowed && (
                         <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('pharmacy_sale', d.receiptNumber)}>
-                          <CreditCard size={13} />{lang === 'hi' ? 'बिल भुगतान करें' : 'Pay pharmacy bill'}
+                          <CreditCard size={13} />{portalText(lang, 'Pay pharmacy bill', 'बिल भुगतान करें')}
                         </button>
                       )}
                     </div>
                   )
                 })}
               </article>
-            )) : <p className="portal-care-empty">{lang === 'hi' ? 'कोई अंतिम प्रिस्क्रिप्शन उपलब्ध नहीं है।' : 'No finalized prescriptions available yet.'}</p>}
+            )) : <p className="portal-care-empty">{portalText(lang, 'No finalized prescriptions available yet.', 'कोई अंतिम प्रिस्क्रिप्शन उपलब्ध नहीं है।')}</p>}
           </div>
 
           <div className="portal-care-group">
@@ -2106,7 +2102,7 @@ export default function PatientPortal() {
                   <strong>{t.testBookingId}: {b.bookingId}{b.sampleId ? ` · ${b.sampleId}` : ''}</strong>
                   <span>{b.items.map((i) => i.name).join(' · ')}</span>
                   {b.items.some((i) => i.preparationInstructions) && (
-                    <span>{lang === 'hi' ? 'तैयारी निर्देश' : 'Preparation'}: {b.items.map((i) => i.preparationInstructions).filter(Boolean).join('; ')}</span>
+                    <span>{portalText(lang, 'Preparation', 'तैयारी निर्देश')}: {b.items.map((i) => i.preparationInstructions).filter(Boolean).join('; ')}</span>
                   )}
                   <span>{formatPortalDate(b.preferredDate)} · {b.slotStart}</span>
                   <span>{t.testFees}: {formatAmount(b.totalAmount)}</span>
@@ -2154,13 +2150,13 @@ export default function PatientPortal() {
               <article className="portal-ticket" key={a.admissionId}>
                 <strong>{t.admissionRequest}: {a.admissionId}</strong>
                 <span>{t.roomCategory}: {translate(lang, ({ general_ward: 'General Ward', private_room: 'Private Room', vip_room: 'VIP Room', icu: 'ICU' })[a.preferredCategory] || a.preferredCategory)} · {t.status}: {formatLifecycleStatus(a.status, lang)}</span>
-                {a.bed?.bedNumber && <span>{lang === 'hi' ? 'आवंटित बिस्तर' : 'Allocated bed'}: {a.bed.bedNumber}</span>}
-                <span>{lang === 'hi' ? 'स्वीकृति' : 'Approval'}: {a.requiresDoctorApproval && !a.doctorApprovedAt ? (lang === 'hi' ? 'चिकित्सकीय स्वीकृति लंबित' : 'Clinical approval pending') : formatLifecycleStatus(a.status, lang)}</span>
+                {a.bed?.bedNumber && <span>{portalText(lang, 'Allocated bed', 'आवंटित बिस्तर')}: {a.bed.bedNumber}</span>}
+                <span>{portalText(lang, 'Approval', 'स्वीकृति')}: {a.requiresDoctorApproval && !a.doctorApprovedAt ? (portalText(lang, 'Clinical approval pending', 'चिकित्सकीय स्वीकृति लंबित')) : formatLifecycleStatus(a.status, lang)}</span>
                 <span>{t.paymentStatus}: {translate(lang, a.paymentStatus || 'pending')}</span>
                 {a.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(a.receipt._id)}><Download size={13} />{t.receipt}</button>}
                 {a.status === 'requested' && a.paymentAvailable && a.paymentStatus !== 'paid' && onlinePaymentsAllowed && (
                   <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('admission', a.admissionId)}>
-                    <CreditCard size={13} />{a.paymentStatus === 'failed' || a.paymentStatus === 'cancelled' ? t.retryPayment : (lang === 'hi' ? 'भर्ती अग्रिम भुगतान' : 'Pay admission advance')}
+                    <CreditCard size={13} />{a.paymentStatus === 'failed' || a.paymentStatus === 'cancelled' ? t.retryPayment : (portalText(lang, 'Pay admission advance', 'भर्ती अग्रिम भुगतान'))}
                   </button>
                 )}
                 {['requested', 'under_review'].includes(a.status) && a.paymentStatus !== 'paid' && <button className="portal-receipt-link" disabled={busy} onClick={() => cancelAdmission(a.admissionId)}>{t.cancel}</button>}
@@ -2171,14 +2167,14 @@ export default function PatientPortal() {
           {activeDischargeBilling?.billing && (
             <div className="portal-care-group">
               <article className="portal-ticket" style={{ margin: 0 }}>
-                <strong>{lang === 'hi' ? 'वर्तमान भर्ती का बिल' : 'Active admission billing'} · {activeDischargeBilling.admissionId}</strong>
+                <strong>{portalText(lang, 'Active admission billing', 'वर्तमान भर्ती का बिल')} · {activeDischargeBilling.admissionId}</strong>
                 <div className="portal-discharge-bill">
-                  <span>{lang === 'hi' ? 'कमरा शुल्क' : 'Room charges'}: {formatAmount(activeDischargeBilling.billing.roomCharges)}</span>
-                  <span>{lang === 'hi' ? 'जाँच शुल्क' : 'Test charges'}: {formatAmount(activeDischargeBilling.billing.testCharges)}</span>
-                  <span>{lang === 'hi' ? 'परामर्श शुल्क' : 'Consultation charges'}: {formatAmount(activeDischargeBilling.billing.consultationCharges)}</span>
-                  <span>{lang === 'hi' ? 'छूट / समायोजन' : 'Adjustments'}: -{formatAmount(activeDischargeBilling.billing.discounts)}</span>
+                  <span>{portalText(lang, 'Room charges', 'कमरा शुल्क')}: {formatAmount(activeDischargeBilling.billing.roomCharges)}</span>
+                  <span>{portalText(lang, 'Test charges', 'जाँच शुल्क')}: {formatAmount(activeDischargeBilling.billing.testCharges)}</span>
+                  <span>{portalText(lang, 'Consultation charges', 'परामर्श शुल्क')}: {formatAmount(activeDischargeBilling.billing.consultationCharges)}</span>
+                  <span>{portalText(lang, 'Adjustments', 'छूट / समायोजन')}: -{formatAmount(activeDischargeBilling.billing.discounts)}</span>
                   <strong>{t.total}: {formatAmount(activeDischargeBilling.billing.totalAmount)}</strong>
-                  <span>{lang === 'hi' ? 'सत्यापित भुगतान' : 'Verified deposits'}: {formatAmount(activeDischargeBilling.billing.amountPaid)}</span>
+                  <span>{portalText(lang, 'Verified deposits', 'सत्यापित भुगतान')}: {formatAmount(activeDischargeBilling.billing.amountPaid)}</span>
                   <strong>{t.outstanding}: {formatAmount(activeDischargeBilling.billing.pendingAmount)}</strong>
                 </div>
                 {activeDischargeBilling.verifiedPayments?.map((payment) => (
@@ -2199,16 +2195,16 @@ export default function PatientPortal() {
             {myDischarges.length ? myDischarges.map((d) => (
               <article className="portal-ticket" key={d.dischargeId}>
                 <strong>{t.discharge}: {d.dischargeId} · {d.admission?.admissionId}</strong>
-                <span>{lang === 'hi' ? 'चिकित्सकीय स्वीकृति' : 'Clinical clearance'}: {formatLifecycleStatus(d.doctorApproval, lang)} · {lang === 'hi' ? 'डिस्चार्ज स्थिति' : 'Discharge status'}: {formatLifecycleStatus(d.status, lang)}</span>
+                <span>{portalText(lang, 'Clinical clearance', 'चिकित्सकीय स्वीकृति')}: {formatLifecycleStatus(d.doctorApproval, lang)} · {portalText(lang, 'Discharge status', 'डिस्चार्ज स्थिति')}: {formatLifecycleStatus(d.status, lang)}</span>
                 <span>{t.paymentStatus}: {formatPortalPaymentStatus(d.billing?.paymentStatus, lang)}</span>
                 <div className="portal-discharge-bill">
-                  <span>{lang === 'hi' ? 'कमरा शुल्क' : 'Room charges'}: {formatAmount(d.billing?.roomCharges || 0)}</span>
-                  <span>{lang === 'hi' ? 'जाँच शुल्क' : 'Test charges'}: {formatAmount(d.billing?.testCharges || 0)}</span>
-                  <span>{lang === 'hi' ? 'परामर्श शुल्क' : 'Consultation charges'}: {formatAmount(d.billing?.consultationCharges || 0)}</span>
-                  <span>{lang === 'hi' ? 'अन्य शुल्क' : 'Other charges'}: {formatAmount(d.billing?.otherCharges || 0)}</span>
-                  <span>{lang === 'hi' ? 'छूट / समायोजन' : 'Adjustments'}: -{formatAmount(d.billing?.discounts || 0)}</span>
+                  <span>{portalText(lang, 'Room charges', 'कमरा शुल्क')}: {formatAmount(d.billing?.roomCharges || 0)}</span>
+                  <span>{portalText(lang, 'Test charges', 'जाँच शुल्क')}: {formatAmount(d.billing?.testCharges || 0)}</span>
+                  <span>{portalText(lang, 'Consultation charges', 'परामर्श शुल्क')}: {formatAmount(d.billing?.consultationCharges || 0)}</span>
+                  <span>{portalText(lang, 'Other charges', 'अन्य शुल्क')}: {formatAmount(d.billing?.otherCharges || 0)}</span>
+                  <span>{portalText(lang, 'Adjustments', 'छूट / समायोजन')}: -{formatAmount(d.billing?.discounts || 0)}</span>
                   <strong>{t.total}: {formatAmount(d.billing?.totalAmount || 0)}</strong>
-                  <span>{lang === 'hi' ? 'सत्यापित भुगतान' : 'Verified payments'}: {formatAmount(d.billing?.amountPaid || 0)}</span>
+                  <span>{portalText(lang, 'Verified payments', 'सत्यापित भुगतान')}: {formatAmount(d.billing?.amountPaid || 0)}</span>
                   <strong>{t.outstanding}: {formatAmount(d.billing?.pendingAmount || 0)}</strong>
                 </div>
                 {d.verifiedPayments?.map((payment) => (
@@ -2218,7 +2214,7 @@ export default function PatientPortal() {
                   </span>
                 ))}
                 {d.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(d.receipt._id)}><Download size={13} />{t.receipt} {d.receipt.invoiceNumber}</button>}
-                {d.summaryAvailable && <button className="portal-receipt-link" onClick={() => downloadDischargeSummary(d.dischargeId)}><Download size={13} />{lang === 'hi' ? 'डिस्चार्ज सारांश' : 'Discharge summary'}</button>}
+                {d.summaryAvailable && <button className="portal-receipt-link" onClick={() => downloadDischargeSummary(d.dischargeId)}><Download size={13} />{portalText(lang, 'Discharge summary', 'डिस्चार्ज सारांश')}</button>}
                 {Number(d.billing?.pendingAmount) > 0 && ['requested', 'approved'].includes(d.status) && onlinePaymentsAllowed && (
                   <button className="portal-receipt-link" onClick={() => startPayment('discharge', d.dischargeId)}>
                     <CreditCard size={13} />{t.payOutstanding || 'Pay outstanding bill'}
@@ -2236,9 +2232,9 @@ export default function PatientPortal() {
           <h2>{t.requestSent}</h2>
           <div className="portal-ticket">
             {lifecycleResult.bookingId && <strong>{t.testBookingId}: {lifecycleResult.bookingId}</strong>}
-            {lifecycleResult.admissionId && <strong>{lang === 'hi' ? 'भर्ती' : 'Admission'}: {lifecycleResult.admissionId}</strong>}
-            {lifecycleResult.admissionId && <span>{t.status}: {formatLifecycleStatus(lifecycleResult.status, lang)}{lifecycleResult.requiresDoctorApproval ? ' · ' + (lang === 'hi' ? 'चिकित्सकीय स्वीकृति आवश्यक' : 'Clinical approval required') : ''}</span>}
-            {lifecycleResult.estimatedChargesPaise > 0 && <span>{lang === 'hi' ? 'अनुमानित दैनिक शुल्क' : 'Estimated daily charge'}: {formatAmount(lifecycleResult.estimatedChargesPaise / 100)}</span>}
+            {lifecycleResult.admissionId && <strong>{portalText(lang, 'Admission', 'भर्ती')}: {lifecycleResult.admissionId}</strong>}
+            {lifecycleResult.admissionId && <span>{t.status}: {formatLifecycleStatus(lifecycleResult.status, lang)}{lifecycleResult.requiresDoctorApproval ? ' · ' + (portalText(lang, 'Clinical approval required', 'चिकित्सकीय स्वीकृति आवश्यक')) : ''}</span>}
+            {lifecycleResult.estimatedChargesPaise > 0 && <span>{portalText(lang, 'Estimated daily charge', 'अनुमानित दैनिक शुल्क')}: {formatAmount(lifecycleResult.estimatedChargesPaise / 100)}</span>}
             {lifecycleResult.revisitId && (
               <>
                 <strong>Revisit: {lifecycleResult.revisitId}</strong>
@@ -2255,7 +2251,7 @@ export default function PatientPortal() {
           {!onlinePaymentsAllowed && <p className="portal-message" role="status">{gatewayBlockedNotice}</p>}
           {message && <p className="portal-message">{message}</p>}
           {lifecycleResult.bookingId && paymentResult?.status !== 'captured' && onlinePaymentsAllowed && <button className="portal-cta" disabled={busy} onClick={() => startPayment('test_booking', lifecycleResult.bookingId)}><CreditCard size={16} /> {t.payTests}</button>}
-          {lifecycleResult.admissionId && lifecycleResult.paymentAvailable && paymentResult?.status !== 'captured' && onlinePaymentsAllowed && <button className="portal-cta" disabled={busy} onClick={() => startPayment('admission', lifecycleResult.admissionId)}><CreditCard size={16} /> {lang === 'hi' ? 'भर्ती का अग्रिम भुगतान करें' : 'Pay admission advance'}</button>}
+          {lifecycleResult.admissionId && lifecycleResult.paymentAvailable && paymentResult?.status !== 'captured' && onlinePaymentsAllowed && <button className="portal-cta" disabled={busy} onClick={() => startPayment('admission', lifecycleResult.admissionId)}><CreditCard size={16} /> {portalText(lang, 'Pay admission advance', 'भर्ती का अग्रिम भुगतान करें')}</button>}
           {lifecycleResult.revisitId && Number(lifecycleResult.applicableFee) > 0 && paymentResult?.status !== 'captured' && onlinePaymentsAllowed && <button className="portal-cta" disabled={busy} onClick={() => startPayment('revisit', lifecycleResult.revisitId)}><CreditCard size={16} /> Pay revisit fee</button>}
           {paymentResult && (
             <div className={`portal-payment-state ${paymentResult.status}`}>
@@ -2344,13 +2340,13 @@ export default function PatientPortal() {
             <strong>{formatAmount(simCheckout.order.amount / 100)}</strong>
             <div className="portal-sim-actions">
               <button type="button" className="portal-cta" disabled={busy} onClick={() => runSimulatedOutcome('captured')}>
-                {lang === 'hi' ? 'भुगतान सफल करें (Test)' : 'Simulate Payment Success'}
+                {portalText(lang, 'Simulate Payment Success', 'भुगतान सफल करें (Test)')}
               </button>
               <button type="button" className="btn-secondary" disabled={busy} onClick={() => runSimulatedOutcome('failed')}>
-                {lang === 'hi' ? 'भुगतान विफलता जांचें' : 'Simulate Failure'}
+                {portalText(lang, 'Simulate Failure', 'भुगतान विफलता जांचें')}
               </button>
               <button type="button" className="portal-back" disabled={busy} onClick={() => runSimulatedOutcome('cancelled')}>
-                {lang === 'hi' ? 'रद्द करें / बाद में भुगतान करें' : 'Dismiss / Pay Later'}
+                {portalText(lang, 'Dismiss / Pay Later', 'रद्द करें / बाद में भुगतान करें')}
               </button>
             </div>
           </div>
@@ -2360,30 +2356,30 @@ export default function PatientPortal() {
       {token && (
         <nav className="portal-bottom-nav" aria-label="Patient navigation">
           <button type="button" className={step === 'home' ? 'active' : ''} onClick={() => setStep('home')}>
-            <Home size={19} /><span>{lang === 'hi' ? 'होम' : 'Home'}</span>
+            <Home size={19} /><span>{portalText(lang, 'Home', 'होम')}</span>
           </button>
           <button type="button" className={step === 'my-care' ? 'active' : ''} onClick={() => setStep('my-care')}>
-            <FolderHeart size={19} /><span>{lang === 'hi' ? 'मेरी देखभाल' : 'My Care'}</span>
+            <FolderHeart size={19} /><span>{portalText(lang, 'My Care', 'मेरी देखभाल')}</span>
           </button>
           <button type="button" className={step === 'payments' ? 'active' : ''} onClick={() => setStep('payments')}>
-            <CreditCard size={19} /><span>{lang === 'hi' ? 'भुगतान' : 'Payments'}</span>
+            <CreditCard size={19} /><span>{portalText(lang, 'Payments', 'भुगतान')}</span>
           </button>
           <button type="button" className={step === 'profile' || step === 'communications' ? 'active' : ''} onClick={() => setStep('profile')}>
-            <User size={19} /><span>{lang === 'hi' ? 'प्रोफ़ाइल' : 'Profile'}</span>
+            <User size={19} /><span>{portalText(lang, 'Profile', 'प्रोफ़ाइल')}</span>
           </button>
         </nav>
       )}
       {logoutConfirmOpen && (
         <div className="portal-sim-scrim" role="dialog" aria-modal="true" aria-labelledby="portal-logout-title">
           <div className="portal-sim-modal">
-            <h3 id="portal-logout-title">{lang === 'hi' ? 'पेशेंट पोर्टल से लॉग आउट करें?' : 'Log out of patient portal?'}</h3>
-            <p>{lang === 'hi' ? 'अपनी देखभाल और रिकॉर्ड देखने के लिए आपको दोबारा अपने पेशेंट ID या ईमेल और पासवर्ड से साइन इन करना होगा।' : 'You will need to sign in again with your Patient ID or email and password to access your care records.'}</p>
+            <h3 id="portal-logout-title">{portalText(lang, 'Log out of patient portal?', 'पेशेंट पोर्टल से लॉग आउट करें?')}</h3>
+            <p>{portalText(lang, 'You will need to sign in again with your Patient ID or email and password to access your care records.', 'अपनी देखभाल और रिकॉर्ड देखने के लिए आपको दोबारा अपने पेशेंट ID या ईमेल और पासवर्ड से साइन इन करना होगा।')}</p>
             <div className="portal-logout-actions">
               <button type="button" className="portal-btn-cancel" onClick={() => setLogoutConfirmOpen(false)}>
-                {lang === 'hi' ? 'रद्द करें' : 'Cancel'}
+                {portalText(lang, 'Cancel', 'रद्द करें')}
               </button>
               <button type="button" className="portal-btn-confirm-logout" onClick={() => { setLogoutConfirmOpen(false); logout() }}>
-                <LogOut size={15} /><span>{lang === 'hi' ? 'लॉग आउट करें' : 'Log out'}</span>
+                <LogOut size={15} /><span>{portalText(lang, 'Log out', 'लॉग आउट करें')}</span>
               </button>
             </div>
           </div>
@@ -2391,10 +2387,10 @@ export default function PatientPortal() {
       )}
       <footer style={{ maxWidth: 1040, margin: '24px auto 0', padding: '14px 16px 0', borderTop: '1px solid var(--portal-border, #e2e8f0)', display: 'flex', flexWrap: 'wrap', gap: '8px 14px', justifyContent: 'center', fontSize: 12, color: 'var(--portal-text-secondary, #64748b)' }}>
         <span>Careflow HMS</span>
-        <a href="/privacy-policy" style={{ color: 'inherit' }}>{lang === 'hi' ? 'गोपनीयता नीति' : 'Privacy Policy'}</a>
-        <a href="/terms-of-service" style={{ color: 'inherit' }}>{lang === 'hi' ? 'सेवा की शर्तें' : 'Terms of Service'}</a>
-        <a href="/refund-policy" style={{ color: 'inherit' }}>{lang === 'hi' ? 'रिफंड नीति' : 'Refund Policy'}</a>
-        <a href="/contact" style={{ color: 'inherit' }}>{lang === 'hi' ? 'संपर्क' : 'Contact & Support'}</a>
+        <a href="/privacy-policy" style={{ color: 'inherit' }}>{portalText(lang, 'Privacy Policy', 'गोपनीयता नीति')}</a>
+        <a href="/terms-of-service" style={{ color: 'inherit' }}>{portalText(lang, 'Terms of Service', 'सेवा की शर्तें')}</a>
+        <a href="/refund-policy" style={{ color: 'inherit' }}>{portalText(lang, 'Refund Policy', 'रिफंड नीति')}</a>
+        <a href="/contact" style={{ color: 'inherit' }}>{portalText(lang, 'Contact & Support', 'संपर्क')}</a>
       </footer>
       <CareflowAiAssistant
         portalSlug={slug}

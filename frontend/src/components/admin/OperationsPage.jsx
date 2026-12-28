@@ -19,7 +19,7 @@ const pharmacyError = (error, fallback) => {
   const insufficient = String(message).match(/^Insufficient unexpired stock for (.+)$/)
   if (insufficient) return tr('Insufficient unexpired stock for {medicineName}', { medicineName: insufficient[1] })
   const localized = tr(String(message))
-  return document.documentElement.lang === 'hi' && localized === String(message) ? tr(fallback) : localized
+  return document.documentElement.lang && document.documentElement.lang !== 'en' && localized === String(message) ? tr(fallback) : localized
 }
 
 const endpoint = {

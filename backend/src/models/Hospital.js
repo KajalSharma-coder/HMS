@@ -3,7 +3,7 @@ const crypto = require('node:crypto')
 const portalAppearanceSchema = new mongoose.Schema({
   theme: { type: String, maxlength: 40, default: undefined },
   layout: { type: String, maxlength: 40, default: undefined },
-  defaultLanguage: { type: String, enum: ['en', 'hi'], default: undefined },
+  defaultLanguage: { type: String, enum: ['en', 'hi', 'mr', 'gu', 'te'], default: undefined },
 }, { _id: false })
 const appearancePortalSchema = new mongoose.Schema({
   draft: { type: portalAppearanceSchema, default: undefined },

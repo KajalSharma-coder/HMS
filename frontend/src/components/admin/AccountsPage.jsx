@@ -40,7 +40,10 @@ const PAYER_CATEGORY_OPTIONS = [
 ]
 function paymentModeLabel(mode, language = 'en') {
   const m = PAYMENT_MODES.find((x) => x.value === mode)
-  if (m) return language === 'hi' ? m.labelHi : m.label
+  if (m) {
+    const tLabel = translate(language, m.label)
+    return language === 'hi' && tLabel === m.label ? m.labelHi : tLabel
+  }
   const extra = { razorpay: 'Razorpay', mock: 'Simulated Test', simulated_test: 'Simulated Test', card: 'Card' }
   return extra[mode] || (mode ? mode.replace(/_/g, ' ') : '—')
 }
@@ -79,7 +82,7 @@ const statusLabels = { created: 'Created', pending: 'Pending', authorized: 'Auth
 const accountsError = (error, fallback) => {
   const message = String(error?.response?.data?.message || error?.message || fallback)
   const translated = tr(message)
-  return document.documentElement.lang === 'hi' && translated === message ? tr(fallback) : translated
+  return document.documentElement.lang && document.documentElement.lang !== 'en' && translated === message ? tr(fallback) : translated
 }
 const AccountsCharts = lazy(() => import('./AccountsCharts'))
 const headings = { dashboard: 'Accounts dashboard', outstanding: 'Outstanding bills', bills: 'Patient bills', transactions: 'Transactions', invoices: 'Invoices', refunds: 'Refund management', expenses: 'Expenses', reconciliation: 'Reconciliation', reports: 'Financial reports', ledger: 'Accounting ledger' }

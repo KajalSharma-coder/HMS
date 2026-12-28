@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { defaultLayout, defaultTheme, themes, layouts } from './presets'
 import { CustomizationContext } from './customization-context'
 import api from '../services/api'
-import { translate, loadLanguagePreference, saveLanguagePreference } from '../i18n/messages'
+import { translate, loadLanguagePreference, saveLanguagePreference, isSupportedLanguage } from '../i18n/messages'
 import { readCustomizationPreference, writeCustomizationPreference } from './preferences'
 import { readableText } from './colors'
 
@@ -27,8 +27,8 @@ export function CustomizationProvider({ children, scope = 'platform', managed = 
       setAvailableThemes(result.availableThemes || result.appearance?.availableThemes || themes.map((item) => item.id))
       setAvailableLayouts(result.availableLayouts || result.appearance?.availableLayouts || layouts.map((item) => item.id))
       const appearance = result.appearance || {}
-      setDefaults({ theme: safeId(scope === 'platform' ? appearance.defaultTheme : result.defaults?.theme, themes, defaultTheme), layout: safeId(scope === 'platform' ? appearance.defaultLayout : result.defaults?.layout, layouts, defaultLayout), language: ['en','hi'].includes(scope === 'platform' ? appearance.defaultLanguage : result.defaults?.language) ? (scope === 'platform' ? appearance.defaultLanguage : result.defaults.language) : 'en' })
-      const serverLanguage = ['en','hi'].includes(scope === 'platform' ? appearance.defaultLanguage : appearance.language) ? (scope === 'platform' ? appearance.defaultLanguage : appearance.language) : 'en'
+      setDefaults({ theme: safeId(scope === 'platform' ? appearance.defaultTheme : result.defaults?.theme, themes, defaultTheme), layout: safeId(scope === 'platform' ? appearance.defaultLayout : result.defaults?.layout, layouts, defaultLayout), language: isSupportedLanguage(scope === 'platform' ? appearance.defaultLanguage : result.defaults?.language) ? (scope === 'platform' ? appearance.defaultLanguage : result.defaults.language) : 'en' })
+      const serverLanguage = isSupportedLanguage(scope === 'platform' ? appearance.defaultLanguage : appearance.language) ? (scope === 'platform' ? appearance.defaultLanguage : appearance.language) : 'en'
       let localLanguage = ''
       try { localLanguage = JSON.parse(localStorage.getItem(key) || '{}').language || '' } catch {}
       setConfig((old) => ({ ...old, theme: safeId(scope === 'platform' ? appearance.defaultTheme : appearance.theme, themes, defaultTheme), layout: safeId(scope === 'platform' ? appearance.defaultLayout : appearance.layout, layouts, defaultLayout), language: localLanguage || serverLanguage, defaultLanguage: serverLanguage }))
@@ -86,7 +86,7 @@ export function CustomizationProvider({ children, scope = 'platform', managed = 
   const setLayout = (id) => { const layoutId = safeId(id, layouts, defaultLayout); if (availableLayouts.includes(layoutId)) updateAppearance({ layout: layoutId }) }
   const setMode = (mode) => setConfig((old) => ({ ...old, mode: ['light', 'dark', 'system'].includes(mode) ? mode : 'light' }))
   const setLanguage = (language) => setConfig((old) => ({ ...old, language: saveLanguagePreference(localStorage, scope, language) }))
-  const setDefaultLanguage = (language) => updateAppearance({ defaultLanguage: ['en','hi'].includes(language) ? language : 'en' })
+  const setDefaultLanguage = (language) => updateAppearance({ defaultLanguage: isSupportedLanguage(language) ? language : 'en' })
   const setAvailablePresets = async (nextThemes, nextLayouts) => {
     if (scope !== 'platform' || !managed) return
     if (!nextThemes.length || !nextLayouts.length) return

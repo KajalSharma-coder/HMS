@@ -1,3 +1,20 @@
+import {
+  SUPPORTED_LANGUAGES,
+  SUPPORTED_LANGUAGE_CODES,
+  isSupportedLanguage,
+  localeForLanguage,
+  regionalMessages,
+  MEDICAL_LEGAL_REVIEW_KEYS,
+} from './regionalMessages.js'
+
+export {
+  SUPPORTED_LANGUAGES,
+  SUPPORTED_LANGUAGE_CODES,
+  isSupportedLanguage,
+  localeForLanguage,
+  MEDICAL_LEGAL_REVIEW_KEYS,
+}
+
 export const messages = {
   en: {
     'Workspace preferences': 'Workspace preferences', 'Appearance & language': 'Appearance & language', 'Choose a visual style and page arrangement for this workspace.': 'Choose a visual style and page arrangement for this workspace.', 'Restore defaults': 'Restore defaults', 'Color mode': 'Color mode', 'System preference': 'System preference', Light: 'Light', Dark: 'Dark', Language: 'Language', English: 'English', 'Hindi': 'Hindi', 'Theme gallery': 'Theme gallery', 'Layout presets': 'Layout presets', 'Apply theme': 'Apply theme', Applied: 'Applied', Default: 'Default', 'Hospital settings': 'Hospital settings', 'Hospital branding': 'Hospital branding', 'Manage the identity patients see in the portal.': 'Manage the identity patients see in the portal.', 'Display name': 'Display name', 'Contact email': 'Contact email', 'Contact phone': 'Contact phone', Address: 'Address', 'Primary color': 'Primary color', 'Secondary color': 'Secondary color', 'Portal welcome message': 'Portal welcome message', 'Choose image': 'Choose image', 'Save branding': 'Save branding', 'Saving…': 'Saving…', Dashboard: 'Dashboard', Hospitals: 'Hospitals', Patients: 'Patients', Appointments: 'Appointments', 'Medical Tests': 'Medical Tests', Admissions: 'Admissions', Revisits: 'Revisits', Discharges: 'Discharges', 'Accounts Dashboard': 'Accounts Dashboard', Transactions: 'Transactions', Invoices: 'Invoices', 'Refund Management': 'Refund Management', 'Financial Reports': 'Financial Reports', Pharmacy: 'Pharmacy', 'Medicine Directory': 'Medicine Directory', Dispensing: 'Dispensing', Suppliers: 'Suppliers', 'Purchase Orders': 'Purchase Orders', Warehouses: 'Warehouses', Inventory: 'Inventory', 'General Inventory': 'General Inventory', 'Stock Transfers': 'Stock Transfers', 'Hospital Analytics': 'Hospital Analytics', 'Audit Logs': 'Audit Logs', 'Accounting Ledger': 'Accounting Ledger', 'Payment Settings': 'Payment Settings', Notifications: 'Notifications', 'Notification Templates': 'Notification Templates', 'Notification Settings': 'Notification Settings', Doctors: 'Doctors', Departments: 'Departments', Staff: 'Staff', Settings: 'Settings', 'Hospital Branding': 'Hospital Branding', 'Welcome back': 'Welcome back', 'Sign in to continue to your workspace.': 'Sign in to continue to your workspace.', 'Email address': 'Email address', Password: 'Password', 'Sign in': 'Sign in', 'Signing in...': 'Signing in...', 'Could not load hospital branding.': 'Could not load hospital branding.', 'Hospital branding saved.': 'Hospital branding saved.', 'Choose a PNG or JPEG image under 2 MB.': 'Choose a PNG or JPEG image under 2 MB.', 'Loading branding settings…': 'Loading branding settings…', 'Preferences are saved for this hospital on this browser.': 'Preferences are saved for this hospital on this browser.', 'Platform preferences are saved on this browser.': 'Platform preferences are saved on this browser.', 'Server preferences could not be loaded. Using the safe local defaults.': 'Server preferences could not be loaded. Using the safe local defaults.', 'Could not save these settings. The previous server configuration is still active.': 'Could not save these settings. The previous server configuration is still active.', 'Could not update available presets.': 'Could not update available presets.',
@@ -303,20 +320,53 @@ Object.assign(messages.hi, {
 Object.assign(supplementalHi, { QR: '\u0915\u094d\u092f\u0942\u0906\u0930' })
 
 export function translate(language, key, values = {}) {
-  const catalog = language === 'hi' ? { ...messages.en, ...messages.hi, ...supplementalHi } : messages.en
-  const template = catalog[key] ?? (language === 'hi' ? messages.en[key] : undefined) ?? key
+  const safeLang = isSupportedLanguage(language) ? language : 'en'
+  const catalog =
+    safeLang === 'hi'
+      ? { ...messages.en, ...messages.hi, ...supplementalHi }
+      : safeLang === 'en'
+        ? messages.en
+        : { ...messages.en, ...(regionalMessages[safeLang] || {}) }
+  const template = catalog[key] ?? messages.en[key] ?? key
   return String(template).replace(/\{([a-zA-Z][\w]*)\}/g, (token, name) => Object.hasOwn(values, name) ? String(values[name]) : token)
 }
-export function missingTranslations(source = messages) { return Object.keys(source.en).filter((key) => !source.hi[key]) }
+export function missingTranslations(languageOrSource = messages, maybeSource = messages) {
+  if (typeof languageOrSource === 'string') {
+    const lang = languageOrSource
+    const src = maybeSource
+    if (lang === 'en') return []
+    const dict = lang === 'hi' ? { ...src.hi, ...supplementalHi } : (regionalMessages[lang] || {})
+    return Object.keys(src.en).filter((key) => !dict[key])
+  }
+  const src = languageOrSource
+  return Object.keys(src.en).filter((key) => !src.hi[key])
+}
 export function missingEnglishTranslations(source = messages) { return Object.keys(source.hi).filter((key) => !source.en[key]) }
 export function interpolationVariables(value) { return [...String(value).matchAll(/\{([a-zA-Z][\w]*)\}/g)].map((match) => match[1]).sort() }
-export function mismatchedInterpolationKeys(source = messages) { return Object.keys(source.en).filter((key) => source.hi[key] && JSON.stringify(interpolationVariables(source.en[key])) !== JSON.stringify(interpolationVariables(source.hi[key]))) }
-export function formatDate(value, language = 'en', options = { dateStyle: 'medium' }) { return new Intl.DateTimeFormat(language === 'hi' ? 'hi-IN-u-nu-deva' : 'en-IN', options).format(value instanceof Date ? value : new Date(value)) }
-export function formatNumber(value, language = 'en', options = {}) { return new Intl.NumberFormat(language === 'hi' ? 'hi-IN-u-nu-deva' : 'en-IN', options).format(value) }
+export function mismatchedInterpolationKeys(source = messages, language = 'hi') {
+  const dict = language === 'hi' ? source.hi : (regionalMessages[language] || {})
+  return Object.keys(source.en).filter((key) => dict[key] && JSON.stringify(interpolationVariables(source.en[key])) !== JSON.stringify(interpolationVariables(dict[key])))
+}
+export function translationCoverageReport(source = messages) {
+  const total = Object.keys(source.en).length
+  const report = { totalKeys: total, languages: {} }
+  for (const lang of SUPPORTED_LANGUAGE_CODES) {
+    const missing = missingTranslations(lang, source)
+    const translated = total - missing.length
+    report.languages[lang] = {
+      translated,
+      missingCount: missing.length,
+      coveragePercent: total ? Number(((translated / total) * 100).toFixed(1)) : 100,
+    }
+  }
+  return report
+}
+export function formatDate(value, language = 'en', options = { dateStyle: 'medium' }) { return new Intl.DateTimeFormat(localeForLanguage(language), options).format(value instanceof Date ? value : new Date(value)) }
+export function formatNumber(value, language = 'en', options = {}) { return new Intl.NumberFormat(localeForLanguage(language), options).format(value) }
 export function formatDateTime(value, language = 'en', timeZone = 'Asia/Kolkata', options = { dateStyle: 'medium', timeStyle: 'short' }) {
   const date = value instanceof Date ? value : new Date(value)
   if (Number.isNaN(date.getTime())) return '—'
-  const locale = language === 'hi' ? 'hi-IN-u-nu-deva' : 'en-IN'
+  const locale = localeForLanguage(language)
   try { return new Intl.DateTimeFormat(locale, { ...options, timeZone }).format(date) }
   catch { return new Intl.DateTimeFormat(locale, options).format(date) }
 }
@@ -327,10 +377,10 @@ export function formatPercent(value, language = 'en', options = {}) {
   return formatNumber(Number(value) / 100, language, { style: 'percent', maximumFractionDigits: 1, ...options })
 }
 export function languageStorageKey(scope) { return `hms-language:${scope}` }
-Object.assign(messages.en, { Portal: 'Portal', 'Admin Portal': 'Admin Portal', 'Patient Portal': 'Patient Portal', 'Save draft': 'Save draft', Publish: 'Publish', 'Search presets': 'Search presets' })
-Object.assign(messages.hi, { Portal: 'पोर्टल', 'Admin Portal': 'एडमिन पोर्टल', 'Patient Portal': 'पेशेंट पोर्टल', 'Save draft': 'मसौदा सहेजें', Publish: 'प्रकाशित करें', 'Search presets': 'प्रीसेट खोजें' })
-export function loadLanguagePreference(storage, scope, fallback = 'en') { const value = storage.getItem(languageStorageKey(scope)); return ['en', 'hi'].includes(value) ? value : (['en', 'hi'].includes(fallback) ? fallback : 'en') }
-export function saveLanguagePreference(storage, scope, language) { const value = ['en', 'hi'].includes(language) ? language : 'en'; storage.setItem(languageStorageKey(scope), value); return value }
+Object.assign(messages.en, { Portal: 'Portal', 'Admin Portal': 'Admin Portal', 'Patient Portal': 'Patient Portal', 'Save draft': 'Save draft', Publish: 'Publish', 'Search presets': 'Search presets', 'Previous History': 'Previous History' })
+Object.assign(messages.hi, { Portal: 'पोर्टल', 'Admin Portal': 'एडमिन पोर्टल', 'Patient Portal': 'पेशेंट पोर्टल', 'Save draft': 'मसौदा सहेजें', Publish: 'प्रकाशित करें', 'Search presets': 'प्रीसेट खोजें', 'Previous History': 'पिछला इतिहास' })
+export function loadLanguagePreference(storage, scope, fallback = 'en') { const value = storage.getItem(languageStorageKey(scope)); return isSupportedLanguage(value) ? value : (isSupportedLanguage(fallback) ? fallback : 'en') }
+export function saveLanguagePreference(storage, scope, language) { const value = isSupportedLanguage(language) ? language : 'en'; storage.setItem(languageStorageKey(scope), value); return value }
 Object.assign(messages.en, { 'Appointment booked': 'Appointment booked', 'Could not book appointment': 'Could not book appointment', 'Appointment rescheduled': 'Appointment rescheduled', 'Could not reschedule appointment': 'Could not reschedule appointment', 'Manual booking': 'Manual booking', 'Select doctor': 'Select doctor', 'Book appointment': 'Book appointment', 'Reschedule date': 'Reschedule date', 'Reschedule time': 'Reschedule time', 'Reschedule': 'Reschedule', 'Show phone number in Patient Portal': 'Show phone number in Patient Portal', 'Show email address in Patient Portal': 'Show email address in Patient Portal', 'Appointment duration (minutes)': 'Appointment duration (minutes)', 'Leave dates (one YYYY-MM-DD per line)': 'Leave dates (one YYYY-MM-DD per line)', 'Blocked slots (YYYY-MM-DD HH:MM per line)': 'Blocked slots (YYYY-MM-DD HH:MM per line)' })
 Object.assign(messages.hi, { 'Appointment booked': 'अपॉइंटमेंट बुक किया गया', 'Could not book appointment': 'अपॉइंटमेंट बुक नहीं हो सका', 'Appointment rescheduled': 'अपॉइंटमेंट का समय बदला गया', 'Could not reschedule appointment': 'अपॉइंटमेंट का समय नहीं बदल सका', 'Manual booking': 'मैनुअल बुकिंग', 'Select doctor': 'डॉक्टर चुनें', 'Book appointment': 'अपॉइंटमेंट बुक करें', 'Reschedule date': 'नई तारीख़', 'Reschedule time': 'नया समय', 'Reschedule': 'समय बदलें', 'Show phone number in Patient Portal': 'पेशेंट पोर्टल में फ़ोन नंबर दिखाएँ', 'Show email address in Patient Portal': 'पेशेंट पोर्टल में ईमेल दिखाएँ', 'Appointment duration (minutes)': 'अपॉइंटमेंट अवधि (मिनट)', 'Leave dates (one YYYY-MM-DD per line)': 'अवकाश की तारीख़ें (हर पंक्ति में YYYY-MM-DD)', 'Blocked slots (YYYY-MM-DD HH:MM per line)': 'अवरुद्ध स्लॉट (हर पंक्ति में YYYY-MM-DD HH:MM)' })
 Object.assign(messages.en, { 'Manual test booking': 'Manual test booking', 'Book an active catalog test for a hospital patient.': 'Book an active catalog test for a hospital patient.', 'Select medical tests': 'Select medical tests', 'Create test booking': 'Create test booking', 'Test booking created': 'Test booking created', 'Sample ID': 'Sample ID', 'Not collected': 'Not collected', 'Upload report PDF': 'Upload report PDF', 'Upload for approval': 'Upload for approval', 'Report revisions': 'Report revisions', 'Start processing': 'Start processing', 'Rejection reason': 'Rejection reason', 'Reject booking': 'Reject booking' })

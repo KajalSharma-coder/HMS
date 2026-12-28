@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Clock3, History, Search, X } from 'lucide-react'
 import api from '../../services/api'
 import { useCustomization } from '../../customization/useCustomization'
-import { formatDate } from '../../i18n/messages'
+import { formatDate, translate } from '../../i18n/messages'
 import { formatHistoryEventTitle, formatHistoryStatus, formatHistorySubtitle } from '../../config/historyLabels'
 
 const ROLE_HISTORY_TITLES = {
@@ -24,7 +24,6 @@ const ROLE_HISTORY_TITLES = {
 export function PreviousHistoryButton({ onClick, languageOverride = null, className = '' }) {
   const { language: ctxLanguage } = useCustomization()
   const lang = languageOverride || ctxLanguage
-  const isHi = lang === 'hi'
   return (
     <button
       type="button"
@@ -33,7 +32,7 @@ export function PreviousHistoryButton({ onClick, languageOverride = null, classN
       aria-haspopup="dialog"
     >
       <History size={15} aria-hidden="true" />
-      <span>{isHi ? 'पिछला इतिहास' : 'Previous History'}</span>
+      <span>{translate(lang, 'Previous History')}</span>
     </button>
   )
 }

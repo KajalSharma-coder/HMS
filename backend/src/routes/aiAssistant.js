@@ -67,6 +67,7 @@ router.post(
     body('slug').optional().isString().trim().isLength({ max: 100 }),
     body('hospitalId').optional().isString().trim().isLength({ max: 40 }),
     body('history').optional().isArray({ max: 12 }),
+    body('languageHint').optional().isIn(['en', 'hi', 'mr', 'gu', 'te']),
   ],
   async (req, res, next) => {
     try {
@@ -79,6 +80,7 @@ router.post(
         slug: req.body.slug || '',
         hospitalId: req.body.hospitalId || '',
         history: req.body.history || [],
+        languageHint: req.body.languageHint || '',
         isAuthenticatedPortal,
       })
       return res.status(result.status).json({ success: true, data: result.payload })

@@ -6,7 +6,7 @@ const schema = new mongoose.Schema({
   defaultLayout: { type: String, default: 'classic', maxlength: 40 },
   availableThemes: { type: [String], default: [] },
   availableLayouts: { type: [String], default: [] },
-  defaultLanguage: { type: String, enum: ['en', 'hi'], default: 'en' },
+  defaultLanguage: { type: String, enum: ['en', 'hi', 'mr', 'gu', 'te'], default: 'en' },
 }, { timestamps: true, versionKey: false })
 
 module.exports = mongoose.models.PlatformSettings || mongoose.model('PlatformSettings', schema)

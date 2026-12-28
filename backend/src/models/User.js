@@ -9,7 +9,7 @@ const userSchema = new mongoose.Schema({
   whatsappVerified: { type: Boolean, default: false },
   whatsappVerifiedAt: { type: Date, default: null },
   whatsappOptOut: { type: Boolean, default: false },
-  preferredLanguage: { type: String, enum: ['en', 'hi'], default: 'en' },
+  preferredLanguage: { type: String, enum: ['en', 'hi', 'mr', 'gu', 'te'], default: 'en' },
   jobTitle: { type: String, trim: true, maxlength: 100, default: '' },
   employeeId: { type: String, trim: true, uppercase: true, maxlength: 40, default: '' },
   department: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null, index: true },

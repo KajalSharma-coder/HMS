@@ -1,0 +1,55 @@
+.cf-lang-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cf-lang-select-wrap.is-dark {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #f8fafc;
+  border-radius: 999px;
+  height: 34px;
+}
+
+.cf-lang-select-wrap.is-portal {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: inherit;
+  border-radius: 999px;
+  height: 34px;
+}
+
+.cf-lang-icon {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.cf-lang-select {
+  appearance: auto;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  padding: 0 2px;
+  cursor: pointer;
+  outline: none;
+}
+
+.cf-lang-select-wrap.is-dark .cf-lang-select option,
+.cf-lang-select-wrap.is-portal .cf-lang-select option {
+  color: #0f172a;
+  background: #ffffff;
+}
+

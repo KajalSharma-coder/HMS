@@ -23,7 +23,7 @@ const schema = new mongoose.Schema(
       revisits: { type: Boolean, default: false },
       staff: { type: Boolean, default: true },
     },
-    language: { type: String, enum: ['en', 'hi'], default: 'en' },
+    language: { type: String, enum: ['en', 'hi', 'mr', 'gu', 'te'], default: 'en' },
     consentSource: { type: String, default: 'patient_portal' },
     consentedAt: { type: Date, default: null },
     updatedByPatientAt: { type: Date, default: null },

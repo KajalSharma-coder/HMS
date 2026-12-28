@@ -1,6 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import CareflowAiAssistant from '../common/CareflowAiAssistant'
+import LanguageSelector from '../common/LanguageSelector'
+import { isSupportedLanguage } from '../../i18n/messages'
+import { pickLang, PUBLIC_TEXT, PUBLIC_SLIDES_REGIONAL, PUBLIC_FLOW_REGIONAL } from './publicI18n'
 import {
   Activity,
   ArrowRight,
@@ -61,6 +64,39 @@ const NAV_LABELS = {
     login: 'स्टाफ और एडमिन लॉगिन',
     dashboard: 'डैशबोर्ड खोलें',
   },
+  mr: {
+    home: 'मुख्यपृष्ठ',
+    services: 'सेवा आणि दर',
+    about: 'आमच्याबद्दल',
+    contact: 'संपर्क',
+    privacy: 'गोपनीयता धोरण',
+    terms: 'सेवा अटी',
+    refund: 'रद्द करणे आणि परतावा धोरण',
+    login: 'स्टाफ आणि अ‍ॅडमिन लॉगिन',
+    dashboard: 'डॅशबोर्ड उघडा',
+  },
+  gu: {
+    home: 'હોમ',
+    services: 'સેવાઓ અને કિંમતો',
+    about: 'અમારા વિશે',
+    contact: 'સંપર્ક',
+    privacy: 'ગોપનીયતા નીતિ',
+    terms: 'સેવાની શરતો',
+    refund: 'રદ અને રિફંડ નીતિ',
+    login: 'સ્ટાફ અને એડમિન લોગિન',
+    dashboard: 'ડેશબોર્ડ ખોલો',
+  },
+  te: {
+    home: 'హోమ్',
+    services: 'సేవలు & ధరలు',
+    about: 'మా గురించి',
+    contact: 'సంప్రదించండి',
+    privacy: 'గోప్యతా విధానం',
+    terms: 'సేవా నిబంధనలు',
+    refund: 'రద్దు & రీఫండ్ విధానం',
+    login: 'సిబ్బంది & అడ్మిన్ లాగిన్',
+    dashboard: 'డ్యాష్‌బోర్డ్ తెరవండి',
+  },
 }
 
 const DEFAULT_INQUIRY_FORM = {
@@ -82,8 +118,8 @@ const DEFAULT_INQUIRY_FORM = {
 export default function PublicWebsite({ page = 'home' }) {
   const { isAuthenticated } = useAuth()
   const { config, setLanguage } = useCustomization()
-  const lang = config?.language === 'hi' ? 'hi' : 'en'
-  const nav = NAV_LABELS[lang]
+  const lang = isSupportedLanguage(config?.language) ? config.language : 'en'
+  const nav = NAV_LABELS[lang] || NAV_LABELS.en
   const [menuOpen, setMenuOpen] = useState(false)
   const [inquiryOpen, setInquiryOpen] = useState(false)
   const [inquirySent, setInquirySent] = useState('')
@@ -148,10 +184,7 @@ export default function PublicWebsite({ page = 'home' }) {
           </nav>
 
           <div className="pub-header-actions">
-            <button type="button" className="pub-lang-btn" onClick={toggleLanguage} title="Switch language">
-              <Languages size={14} />
-              <span>{lang === 'hi' ? 'EN' : 'हिन्दी'}</span>
-            </button>
+            <LanguageSelector value={lang} onChange={setLanguage} variant="dark" />
             <Link to={isAuthenticated ? '/dashboard' : '/login'} className="pub-login-btn">
               <span>{isAuthenticated ? nav.dashboard : nav.login}</span>
               <ChevronRight size={15} />
@@ -197,7 +230,7 @@ export default function PublicWebsite({ page = 'home' }) {
             </p>
           </div>
           <div>
-            <h3>{lang === 'hi' ? 'प्लेटफॉर्म' : 'Platform'}</h3>
+            <h3>{pickLang(lang, PUBLIC_TEXT.footerPlatform)}</h3>
             <ul className="pub-footer-links">
               <li><Link to="/">{nav.home}</Link></li>
               <li><Link to="/services">{nav.services}</Link></li>
@@ -206,16 +239,16 @@ export default function PublicWebsite({ page = 'home' }) {
             </ul>
           </div>
           <div>
-            <h3>{lang === 'hi' ? 'पहुंच और सहायता' : 'Access & Support'}</h3>
+            <h3>{pickLang(lang, PUBLIC_TEXT.footerAccess)}</h3>
             <ul className="pub-footer-links">
               <li><Link to="/login">{nav.login}</Link></li>
-              <li><Link to="/#portal-access">{lang === 'hi' ? 'QR पेशेंट पोर्टल' : 'QR Patient Portal'}</Link></li>
+              <li><Link to="/#portal-access">{pickLang(lang, PUBLIC_TEXT.qrPortalLabel)}</Link></li>
               <li><a href="mailto:support@digiskyit.com">support@digiskyit.com</a></li>
               <li><a href="tel:+919119115813">+91 9119115813</a></li>
             </ul>
           </div>
           <div>
-            <h3>{lang === 'hi' ? 'कानूनी और नीतियां' : 'Legal & Identity'}</h3>
+            <h3>{pickLang(lang, PUBLIC_TEXT.footerLegal)}</h3>
             <ul className="pub-footer-links">
               <li><Link to="/privacy-policy">{nav.privacy}</Link></li>
               <li><Link to="/terms-of-service">{nav.terms}</Link></li>
@@ -234,10 +267,10 @@ export default function PublicWebsite({ page = 'home' }) {
         </div>
       </footer>
       {inquiryOpen && (
-        <div className="pub-inquiry-backdrop" role="dialog" aria-modal="true" aria-label={lang === 'hi' ? 'बिक्री और कोटेशन पूछताछ' : 'Request Quotation / Contact Sales'}>
+        <div className="pub-inquiry-backdrop" role="dialog" aria-modal="true" aria-label={pickLang(lang, PUBLIC_TEXT.enquiryModalTitle)}>
           <div className="pub-inquiry-modal">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h3 style={{ margin: 0 }}>{lang === 'hi' ? 'बिक्री टीम से संपर्क / कोटेशन अनुरोध' : 'Request Quotation / Contact Sales'}</h3>
+              <h3 style={{ margin: 0 }}>{pickLang(lang, PUBLIC_TEXT.enquiryModalTitle)}</h3>
               <button type="button" className="pub-btn-secondary" style={{ padding: '6px 10px' }} onClick={() => setInquiryOpen(false)} aria-label="Close"><X size={16} /></button>
             </div>
             {inquirySent ? (
@@ -304,8 +337,8 @@ export default function PublicWebsite({ page = 'home' }) {
                 </label>
                 {inquiryError && <p style={{ color: '#b91c1c', margin: 0, fontSize: 13 }}>{inquiryError}</p>}
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
-                  <button type="button" className="pub-btn-secondary" onClick={() => setInquiryOpen(false)}>{lang === 'hi' ? 'रद्द करें' : 'Cancel'}</button>
-                  <button type="submit" className="pub-btn-primary" disabled={inquiryBusy}>{inquiryBusy ? (lang === 'hi' ? 'भेजा जा रहा है...' : 'Submitting...') : (lang === 'hi' ? 'पूछताछ भेजें' : 'Submit Enquiry')}</button>
+                  <button type="button" className="pub-btn-secondary" onClick={() => setInquiryOpen(false)}>{pickLang(lang, PUBLIC_TEXT.cancel)}</button>
+                  <button type="submit" className="pub-btn-primary" disabled={inquiryBusy}>{inquiryBusy ? pickLang(lang, PUBLIC_TEXT.submitting) : pickLang(lang, PUBLIC_TEXT.submitEnquiry)}</button>
                 </div>
               </form>
             )}
@@ -530,7 +563,7 @@ const HERO_SLIDES = {
 }
 
 function HeroSlider({ lang, nav, isAuthenticated }) {
-  const slides = HERO_SLIDES[lang] || HERO_SLIDES.en
+  const slides = PUBLIC_SLIDES_REGIONAL[lang] || HERO_SLIDES[lang] || HERO_SLIDES.en
   const [active, setActive] = useState(0)
   const [loadedIndices, setLoadedIndices] = useState(() => new Set([0, 1]))
   const [paused, setPaused] = useState(false)
@@ -686,8 +719,8 @@ function HeroSlider({ lang, nav, isAuthenticated }) {
 }
 
 function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
-  const pillars = PILLARS[lang]
-  const flow = CONNECTED_FLOW[lang]
+  const pillars = PILLARS[lang] || PILLARS.en
+  const flow = PUBLIC_FLOW_REGIONAL[lang] || CONNECTED_FLOW[lang] || CONNECTED_FLOW.en
 
   return (
     <>
@@ -696,13 +729,9 @@ function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
       <section className="pub-section pub-section-light">
         <div className="pub-container">
           <div className="pub-section-head">
-            <span className="pub-kicker">{lang === 'hi' ? 'मुख्य क्षमताएं' : 'Platform Architecture'}</span>
-            <h2>{lang === 'hi' ? 'चार स्तंभ। एक एकीकृत सिस्टम।' : 'Four Pillars. One Platform.'}</h2>
-            <p>
-              {lang === 'hi'
-                ? 'हर अस्पताल विभाग और रोगी सेवा को सरल, सुरक्षित और सुसंगत बनाने के लिए डिज़ाइन किया गया।'
-                : 'Designed to unify clinical care, daily operations, billing accuracy, and patient access.'}
-            </p>
+            <span className="pub-kicker">{pickLang(lang, PUBLIC_TEXT.platformArchKicker)}</span>
+            <h2>{pickLang(lang, PUBLIC_TEXT.fourPillarsTitle)}</h2>
+            <p>{pickLang(lang, PUBLIC_TEXT.fourPillarsSub)}</p>
           </div>
           <div className="pub-bento-grid">
             {pillars.map(({ icon: Icon, title, desc, wide }) => (
@@ -715,7 +744,7 @@ function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
           </div>
           <div className="pub-section-link">
             <Link to="/services" className="pub-text-arrow">
-              <span>{lang === 'hi' ? 'सभी मॉड्यूल और विवरण देखें' : 'Explore All Features'}</span>
+              <span>{pickLang(lang, PUBLIC_TEXT.exploreAllFeatures)}</span>
               <ArrowRight size={16} />
             </Link>
           </div>
@@ -726,13 +755,9 @@ function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
         <div className="pub-container">
           <div className="pub-signature-top">
             <div className="pub-signature-head">
-              <span className="pub-kicker dark">{lang === 'hi' ? 'अंतःसंबद्ध कार्यप्रवाह' : 'Connected Care Ecosystem'}</span>
-              <h2>{lang === 'hi' ? 'हर विभाग। एक जुड़ा हुआ सिस्टम।' : 'Every Department. One Connected System.'}</h2>
-              <p>
-                {lang === 'hi'
-                  ? 'अस्पताल-आधारित डेटा अलगाव और भूमिका-आधारित नियंत्रण के साथ प्रत्येक चरण स्वचालित रूप से समन्वित रहता है।'
-                  : 'Each clinical and administrative handoff stays synchronized under strict per-hospital tenant isolation.'}
-              </p>
+              <span className="pub-kicker dark">{pickLang(lang, PUBLIC_TEXT.ecosystemKicker)}</span>
+              <h2>{pickLang(lang, PUBLIC_TEXT.ecosystemTitle)}</h2>
+              <p>{pickLang(lang, PUBLIC_TEXT.ecosystemSub)}</p>
             </div>
             <div className="pub-signature-visual">
               <div className="pub-signature-glow" aria-hidden="true" />
@@ -761,33 +786,21 @@ function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
       <section className="pub-section pub-section-ivory">
         <div className="pub-container">
           <div className="pub-section-head">
-            <span className="pub-kicker">{lang === 'hi' ? 'मानव-केंद्रित अनुभव' : 'Built for Every Role'}</span>
-            <h2>{lang === 'hi' ? 'प्रशासकों, चिकित्सकों और रोगियों के लिए सहज' : 'Effortless for Teams. Clear for Patients.'}</h2>
+            <span className="pub-kicker">{pickLang(lang, PUBLIC_TEXT.builtForRoleKicker)}</span>
+            <h2>{pickLang(lang, PUBLIC_TEXT.builtForRoleTitle)}</h2>
           </div>
           <div className="pub-grid-3">
             <article className="pub-editorial-card">
-              <h3>{lang === 'hi' ? 'अस्पताल प्रशासक' : 'Hospital Administrators'}</h3>
-              <p>
-                {lang === 'hi'
-                  ? 'विभाग, डॉक्टर, वार्ड शुल्क, स्टाफ अनुमतियां और दैनिक संग्रह एक स्पष्ट दृश्य में प्रबंधित करें।'
-                  : 'Govern departments, staff permissions, ward tariffs, and daily collections with real-time operational clarity.'}
-              </p>
+              <h3>{pickLang(lang, PUBLIC_TEXT.adminCardTitle)}</h3>
+              <p>{pickLang(lang, PUBLIC_TEXT.adminCardDesc)}</p>
             </article>
             <article className="pub-editorial-card">
-              <h3>{lang === 'hi' ? 'डॉक्टर और क्लिनिकल स्टाफ' : 'Doctors & Healthcare Staff'}</h3>
-              <p>
-                {lang === 'hi'
-                  ? 'संरचित परामर्श नोट्स, लैब ऑर्डर, डिजिटल प्रिस्क्रिप्शन और नर्सिंग देखभाल बिना अनावश्यक क्लिक के।'
-                  : 'Record vitals, finalize consultations, order lab tests, and coordinate pharmacy and nursing workflows seamlessly.'}
-              </p>
+              <h3>{pickLang(lang, PUBLIC_TEXT.doctorCardTitle)}</h3>
+              <p>{pickLang(lang, PUBLIC_TEXT.doctorCardDesc)}</p>
             </article>
             <article className="pub-editorial-card">
-              <h3>{lang === 'hi' ? 'रोगी (QR पोर्टल)' : 'Patients'}</h3>
-              <p>
-                {lang === 'hi'
-                  ? 'अस्पताल QR स्कैन से ईमेल OTP पंजीकरण, पासवर्ड लॉगिन, अपॉइंटमेंट, लैब रिपोर्ट और सुरक्षित रसीदें।'
-                  : 'Access the QR Patient Portal with password login, book visits, view medical records, and download verified lab reports.'}
-              </p>
+              <h3>{pickLang(lang, PUBLIC_TEXT.patientCardTitle)}</h3>
+              <p>{pickLang(lang, PUBLIC_TEXT.patientCardDesc)}</p>
             </article>
           </div>
         </div>
@@ -796,12 +809,8 @@ function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
       <section id="portal-access" className="pub-section pub-section-closing">
         <div className="pub-container pub-closing-inner">
           <div>
-            <h2>{lang === 'hi' ? 'शांत, व्यवस्थित अस्पताल संचालन के लिए तैयार।' : 'Calm, connected operations for modern hospitals.'}</h2>
-            <p>
-              {lang === 'hi'
-                ? 'अस्पताल कर्मचारी सीधे लॉगिन करें, या रोगी अपने संबंधित अस्पताल के QR पोर्टल लिंक से प्रवेश करें।'
-                : 'Staff sign in to their hospital workspace; patients access care through their treating hospital’s QR link.'}
-            </p>
+            <h2>{pickLang(lang, PUBLIC_TEXT.closingTitle)}</h2>
+            <p>{pickLang(lang, PUBLIC_TEXT.closingSub)}</p>
           </div>
           <div className="pub-cta-row">
             <Link to={isAuthenticated ? '/dashboard' : '/login'} className="pub-btn-primary">
@@ -821,7 +830,7 @@ function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
                 sourceSection: 'homepage_contact_sales',
               })}
             >
-              <span>{lang === 'hi' ? 'बिक्री से संपर्क करें' : 'Contact Sales'}</span>
+              <span>{pickLang(lang, PUBLIC_TEXT.contactSales)}</span>
             </button>
             <Link to="/contact" className="pub-btn-ghost">
               <span>{nav.contact}</span>
@@ -837,6 +846,9 @@ function PrivacyPolicyPage({ lang }) {
   return (
     <div className="pub-container">
       <article className="pub-doc">
+        {PUBLIC_TEXT.legalReviewNotice[lang] && (
+          <div className="pub-info-box">{PUBLIC_TEXT.legalReviewNotice[lang]}</div>
+        )}
         <h1>{lang === 'hi' ? 'गोपनीयता नीति (Privacy Policy)' : 'Privacy Policy'}</h1>
         <p className="pub-doc-meta">
           {lang === 'hi'
@@ -1043,26 +1055,24 @@ function ContactPage({ lang, onOpenEnquiry }) {
         <div className="pub-grid-2">
           <div className="pub-card">
             <div className="pub-card-icon"><Mail size={20} /></div>
-            <h3>{lang === 'hi' ? 'प्लेटफॉर्म तकनीकी व गोपनीयता सहायता' : 'Platform Technical & Privacy Support'}</h3>
+            <h3>{pickLang(lang, PUBLIC_TEXT.contactTechTitle)}</h3>
             <p>
-              <strong>{lang === 'hi' ? 'व्यावसायिक संरचना: ' : 'Business Structure: '}</strong>
-              {lang === 'hi' ? 'एकल स्वामित्व (Sole Proprietorship) — Deepak Dixit' : 'Sole Proprietorship — Proprietor: Deepak Dixit'}
+              <strong>Business Structure: </strong>
+              Sole Proprietorship — Proprietor: Deepak Dixit
               <br />
               <strong>GSTIN: </strong>08BZHPD6066J1Z4
               <br />
-              <strong>{lang === 'hi' ? 'आधिकारिक व गोपनीयता ईमेल: ' : 'Official & Privacy Email: '}</strong>
+              <strong>Official &amp; Privacy Email: </strong>
               <a href="mailto:info@digiskyit.com">info@digiskyit.com</a>
               <br />
-              <strong>{lang === 'hi' ? 'ग्राहक सहायता ईमेल: ' : 'Customer Support Email: '}</strong>
+              <strong>Customer Support Email: </strong>
               <a href="mailto:support@digiskyit.com">support@digiskyit.com</a>
               <br />
-              <strong>{lang === 'hi' ? 'फोन: ' : 'Business Phone: '}</strong>
+              <strong>Phone: </strong>
               <a href="tel:+919119115813">+91 9119115813</a>
               <br />
-              <strong>{lang === 'hi' ? 'पत्राचार पता: ' : 'Correspondence Address: '}</strong>
-              {lang === 'hi'
-                ? '23, प्रथम तल, गजानंद क्लॉथ्स मार्केट, श्योपुर रोड, प्रताप नगर, जयपुर, राजस्थान – 302033, भारत'
-                : '23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India'}
+              <strong>Correspondence Address: </strong>
+              23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India
             </p>
             <div style={{ marginTop: 14 }}>
               <button
@@ -1075,19 +1085,15 @@ function ContactPage({ lang, onOpenEnquiry }) {
                   sourceSection: 'contact_page',
                 })}
               >
-                {lang === 'hi' ? 'बिक्री / कोटेशन अनुरोध भेजें' : 'Contact Sales / Request Quotation'}
+                {pickLang(lang, PUBLIC_TEXT.contactSales)}
               </button>
             </div>
           </div>
 
           <div className="pub-card">
             <div className="pub-card-icon blue"><Stethoscope size={20} /></div>
-            <h3>{lang === 'hi' ? 'रोगी चिकित्सा व बिलिंग सहायता' : 'Patient Medical & Billing Inquiries'}</h3>
-            <p>
-              {lang === 'hi'
-                ? 'अपॉइंटमेंट, लैब रिपोर्ट, प्रिस्क्रिप्शन या अस्पताल बिलिंग के लिए कृपया सीधे अपने संबंधित अस्पताल के हेल्पडेस्क से संपर्क करें (अस्पताल QR पोर्टल पर प्रदर्शित)।'
-                : 'For appointments, lab reports, prescriptions, admission deposits, or hospital billing, please contact your treating hospital’s helpdesk directly as shown on your hospital QR portal.'}
-            </p>
+            <h3>{pickLang(lang, PUBLIC_TEXT.contactPatientTitle)}</h3>
+            <p>{pickLang(lang, PUBLIC_TEXT.contactPatientBody)}</p>
           </div>
         </div>
       </article>
@@ -1104,31 +1110,19 @@ function AboutPage({ lang }) {
           {lang === 'hi' ? 'आधुनिक अस्पतालों के लिए सरल, सुरक्षित और भूमिका-केंद्रित सॉफ्टवेयर' : 'Simple, secure, role-focused software for modern hospitals'}
         </p>
 
-        <h2>{lang === 'hi' ? 'हमारा उद्देश्य और व्यावसायिक विवरण' : 'Our Focus & Business Identity'}</h2>
-        <p>
-          {lang === 'hi'
-            ? 'Careflow HMS एक एकल स्वामित्व (Sole Proprietorship) व्यवसाय के अंतर्गत Deepak Dixit (GSTIN: 08BZHPD6066J1Z4, जयपुर, राजस्थान, भारत) द्वारा संचालित है। सटीक पंजीकृत व्यापार नाम की पुष्टि GST प्रमाणपत्र से की जानी शेष है। Careflow HMS को अस्पताल कर्मचारियों के दैनिक कार्य को सरल बनाने के लिए डिज़ाइन किया गया है — पंजीकरण और टोकन कतार से लेकर डॉक्टर परामर्श, लैब रिपोर्ट, फार्मेसी डिस्पेंसिंग, वार्ड व नर्सिंग देखभाल, डिस्चार्ज और लेखा मिलान तक।'
-            : 'Careflow HMS is operated as a Sole Proprietorship by Deepak Dixit (GSTIN: 08BZHPD6066J1Z4, Jaipur, Rajasthan, India; exact registered trade name pending confirmation against the GST registration certificate). Careflow HMS is built to make daily hospital operations clear and reliable for clinical and administrative teams — from patient registration and OPD tokens to doctor consultations, laboratory reporting, pharmacy dispensing, inpatient nursing, discharge, and financial reconciliation.'}
-        </p>
+        <h2>{pickLang(lang, PUBLIC_TEXT.aboutFocusTitle)}</h2>
+        <p>{pickLang(lang, PUBLIC_TEXT.aboutFocusBody)}</p>
 
         <div className="pub-grid-2" style={{ marginTop: 20 }}>
           <div className="pub-card">
             <div className="pub-card-icon"><Building2 size={20} /></div>
-            <h3>{lang === 'hi' ? 'मल्टी-हॉस्पिटल आइसोलेशन' : 'Multi-Hospital Tenant Isolation'}</h3>
-            <p>
-              {lang === 'hi'
-                ? 'प्रत्येक अस्पताल का डेटा, स्टाफ, डॉक्टर, विभाग, ब्रांडिंग और QR पोर्टल पूरी तरह अलग रहता है।'
-                : 'Each hospital operates with isolated patient records, staff directories, branding, module settings, and QR portals.'}
-            </p>
+            <h3>{pickLang(lang, PUBLIC_TEXT.aboutIsolationTitle)}</h3>
+            <p>{pickLang(lang, PUBLIC_TEXT.aboutIsolationBody)}</p>
           </div>
           <div className="pub-card">
             <div className="pub-card-icon blue"><Lock size={20} /></div>
-            <h3>{lang === 'hi' ? 'सुरक्षा और ऑडिटेबिलिटी' : 'Security & Auditability'}</h3>
-            <p>
-              {lang === 'hi'
-                ? 'भूमिका-आधारित अनुमतियां, अपरिवर्तनीय वित्तीय लेजर और संवेदनशील डेटा रेडैक्शन के साथ ऑडिट लॉग।'
-                : 'Backend-enforced RBAC permissions, append-only financial ledger adjustments, and audit logs with secret/PHI redaction.'}
-            </p>
+            <h3>{pickLang(lang, PUBLIC_TEXT.aboutSecurityTitle)}</h3>
+            <p>{pickLang(lang, PUBLIC_TEXT.aboutSecurityBody)}</p>
           </div>
         </div>
       </article>
@@ -1166,7 +1160,7 @@ const OPTIONAL_INTEGRATIONS = [
 ]
 
 function ServicesPage({ lang, onOpenEnquiry }) {
-  const cards = HOME_MODULES[lang]
+  const cards = HOME_MODULES[lang] || HOME_MODULES.en
   const [plans, setPlans] = useState([])
   const [plansLoading, setPlansLoading] = useState(true)
   const [plansError, setPlansError] = useState('')
@@ -1213,11 +1207,9 @@ function ServicesPage({ lang, onOpenEnquiry }) {
         <div className="pub-container">
           <div className="pub-pricing-head-row">
             <div className="pub-section-head">
-              <span className="pub-kicker dark">Commercial Licensing &amp; Subscriptions</span>
-              <h1>Transparent Software Pricing for Modern Hospitals</h1>
-              <p>
-                Choose a monthly or yearly subscription, or request a custom quotation for a lifetime perpetual license or enterprise deployment.
-              </p>
+              <span className="pub-kicker dark">{pickLang(lang, PUBLIC_TEXT.pricingKicker)}</span>
+              <h1>{pickLang(lang, PUBLIC_TEXT.pricingTitle)}</h1>
+              <p>{pickLang(lang, PUBLIC_TEXT.pricingSub)}</p>
             </div>
             <button
               type="button"
@@ -1226,19 +1218,19 @@ function ServicesPage({ lang, onOpenEnquiry }) {
               data-testid="how-to-use-btn"
             >
               <Play size={14} fill="currentColor" aria-hidden="true" />
-              <span>{lang === 'hi' ? 'उपयोग कैसे करें' : 'How to Use'}</span>
+              <span>{pickLang(lang, PUBLIC_TEXT.howToUse)}</span>
             </button>
           </div>
 
           <div className="pub-cycle-toggle" role="group" aria-label="Billing cycle toggle">
             <button type="button" className={`pub-cycle-btn ${cycle === 'monthly' ? 'active' : ''}`} onClick={() => setCycle('monthly')}>
-              Monthly Billing
+              {pickLang(lang, PUBLIC_TEXT.monthlyBilling)}
             </button>
             <button type="button" className={`pub-cycle-btn ${cycle === 'quarterly' ? 'active' : ''}`} onClick={() => setCycle('quarterly')}>
-              Quarterly Billing (3 Months)
+              {pickLang(lang, PUBLIC_TEXT.quarterlyBilling)}
             </button>
             <button type="button" className={`pub-cycle-btn ${cycle === 'yearly' ? 'active' : ''}`} onClick={() => setCycle('yearly')}>
-              Yearly Billing (Best Value)
+              {pickLang(lang, PUBLIC_TEXT.yearlyBilling)}
             </button>
           </div>
 
@@ -1292,7 +1284,7 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                 const renewalWithGstPaise = Math.round(Number(activePaise || 0) * (1 + gstRate / 100))
                 return (
                   <article key={p.id} className={`pub-price-card ${p.isRecommended ? 'recommended' : ''}`}>
-                    {p.isRecommended && <span className="pub-price-badge">Recommended</span>}
+                    {p.isRecommended && <span className="pub-price-badge">{pickLang(lang, PUBLIC_TEXT.recommendedBadge)}</span>}
                     {!p.isRecommended && p.targetCategory && <span className="pub-price-badge">{p.targetCategory}</span>}
                     <h3>{p.name}</h3>
                     <p className="pub-price-desc">{p.shortDescription || 'Complete multi-department hospital management suite.'}</p>
@@ -1329,7 +1321,7 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 'auto', paddingTop: 8 }}>
                       {p.allowDirectPurchase && (
                         <Link to={`/get-started?planId=${p.id}&cycle=${activeCycle}`} className="pub-btn-primary" style={{ flex: 1, justifyContent: 'center' }}>
-                          {isOneTime ? 'Purchase License' : 'Subscribe Now'}
+                          {isOneTime ? pickLang(lang, PUBLIC_TEXT.purchaseLicense) : pickLang(lang, PUBLIC_TEXT.subscribeNow)}
                         </Link>
                       )}
                       {(p.allowContactSales || isOneTime) && (
@@ -1348,7 +1340,7 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                             sourceSection: `pricing_${String(p.planCode || p.name).toLowerCase()}`,
                           })}
                         >
-                          {isOneTime ? 'Request Quotation' : 'Contact Sales'}
+                          {isOneTime ? pickLang(lang, PUBLIC_TEXT.requestQuotation) : pickLang(lang, PUBLIC_TEXT.contactSales)}
                         </button>
                       )}
                     </div>

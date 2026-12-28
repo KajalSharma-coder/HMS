@@ -22,6 +22,7 @@ import { PushNotificationsControl } from './components/PushNotificationsControl'
 import { subscribeDashboardInvalidation } from './utils/dashboardRefresh'
 import { unsubscribeCurrentDevice } from './utils/webPush'
 import { PreviousHistoryButton, PreviousHistoryDrawer } from './components/ui/PreviousHistoryPanel'
+import LanguageSelector from './components/common/LanguageSelector'
 import './App.css'
 import './components/admin/WorkspaceModules.css'
 import './customization/customization.css'
@@ -799,15 +800,11 @@ function Dashboard() {
             </span>
           </div>
           <div className="top-actions">
-            <button
-              type="button"
-              className="btn-secondary lang-switch-btn"
-              onClick={() => setLanguage(config.language === 'en' ? 'hi' : 'en')}
-              title={t('Language')}
-            >
-              <Languages size={15} />
-              <span>{config.language === 'en' ? 'हिन्दी' : 'English'}</span>
-            </button>
+            <LanguageSelector
+              value={config.language}
+              onChange={setLanguage}
+              ariaLabel={t('Language')}
+            />
             {user?.role === 'hospital_admin' && (
               <button className="btn-secondary qr-top-action" onClick={() => setQrOpen(true)}>
                 <QrCode size={15} /> {t('Patient QR')}

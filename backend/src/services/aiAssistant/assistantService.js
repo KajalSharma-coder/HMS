@@ -335,9 +335,9 @@ async function getBootstrapData({ slug = '', hospitalId = '' } = {}) {
   }
 }
 
-async function handleChat({ message, slug = '', hospitalId = '', history = [], isAuthenticatedPortal = false }) {
+async function handleChat({ message, slug = '', hospitalId = '', history = [], languageHint = '', isAuthenticatedPortal = false }) {
   const platformCfg = await getOrInitPlatformConfig()
-  const langStyle = detectLanguageStyle(message)
+  const langStyle = detectLanguageStyle(message, languageHint)
 
   if (!platformCfg.enabledGlobally) {
     return {
@@ -491,9 +491,15 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
     const greeting =
       langStyle === 'hi'
         ? 'नमस्ते! मैं आपकी क्या मदद कर सकता हूँ?'
-        : langStyle === 'hinglish'
-          ? 'Hello! Main aapki kya madad kar sakta hoon?'
-          : 'Hello! How can I help you today?'
+        : langStyle === 'mr'
+          ? 'नमस्कार! मी तुम्हाला कशी मदत करू शकतो?'
+          : langStyle === 'gu'
+            ? 'નમસ્તે! હું તમને કેવી રીતે મદદ કરી શકું?'
+            : langStyle === 'te'
+              ? 'నమస్కారం! నేను మీకు ఎలా సహాయం చేయగలను?'
+              : langStyle === 'hinglish'
+                ? 'Hello! Main aapki kya madad kar sakta hoon?'
+                : 'Hello! How can I help you today?'
     return {
       status: 200,
       payload: {

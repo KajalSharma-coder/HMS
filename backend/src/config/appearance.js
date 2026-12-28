@@ -14,10 +14,11 @@ const layoutIds = new Set(presets.layouts.map((item) => item.id))
 function safeTheme(value, fallback = presets.defaultTheme) { return themeIds.has(value) ? value : fallback }
 function safeLayout(value, fallback = presets.defaultLayout) { return layoutIds.has(value) ? value : fallback }
 function validPaletteColor(value) { return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) }
+const SUPPORTED_LANGUAGES = ['en', 'hi', 'mr', 'gu', 'te']
 function resolveAppearance(saved = {}, platform = {}) {
   const defaultTheme = safeTheme(platform.defaultTheme)
   const defaultLayout = safeLayout(platform.defaultLayout)
-  return { theme: platform.availableThemes?.includes(saved.theme) ? saved.theme : platform.availableThemes?.includes(defaultTheme) ? defaultTheme : presets.defaultTheme, layout: platform.availableLayouts?.includes(saved.layout) ? saved.layout : platform.availableLayouts?.includes(defaultLayout) ? defaultLayout : presets.defaultLayout, language: ['en','hi'].includes(saved.defaultLanguage) ? saved.defaultLanguage : ['en','hi'].includes(platform.defaultLanguage) ? platform.defaultLanguage : 'en' }
+  return { theme: platform.availableThemes?.includes(saved.theme) ? saved.theme : platform.availableThemes?.includes(defaultTheme) ? defaultTheme : presets.defaultTheme, layout: platform.availableLayouts?.includes(saved.layout) ? saved.layout : platform.availableLayouts?.includes(defaultLayout) ? defaultLayout : presets.defaultLayout, language: SUPPORTED_LANGUAGES.includes(saved.defaultLanguage) ? saved.defaultLanguage : SUPPORTED_LANGUAGES.includes(platform.defaultLanguage) ? platform.defaultLanguage : 'en' }
 }
 function canManageHospital(user, hospitalId) { return user?.role === 'super_admin' || (user?.role === 'hospital_admin' && String(user.hospital?._id || user.hospital?.id || user.hospital) === String(hospitalId)) }
 module.exports = { presets, themeIds, layoutIds, safeTheme, safeLayout, validPaletteColor, resolveAppearance, canManageHospital }

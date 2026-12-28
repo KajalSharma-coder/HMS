@@ -429,7 +429,7 @@ export default function HrOperationsPage({ initialTab = 'my' }) {
               )
             })()}
           </div>
-          <PushNotificationsControl mode="staff" lang={document.documentElement.lang === 'hi' ? 'hi' : 'en'} />
+          <PushNotificationsControl mode="staff" lang={document.documentElement.lang || 'en'} />
         </>
       )}
 
