@@ -54,6 +54,18 @@ describe('Phase 43 — Razorpay Refund & Webhook Final Fix (Mocked Gateway)', ()
       publicSlug: `rzprfd-${suffix}`,
       settings: { payment: { enabled: true, mode: 'test', currency: 'INR', refundApprovalRequired: true } },
     })
+    const { saveHospitalGatewayConfig, setHospitalGatewayEnabled } = require('../src/services/paymentGateways/gatewayManager')
+    await saveHospitalGatewayConfig({
+      hospitalId: hospital._id,
+      provider: 'razorpay',
+      payload: {
+        mode: 'test',
+        keyId: 'rzp_test_refund123456',
+        keySecret: 'test_refund_secret_123456',
+        webhookSecret: 'test_refund_wh_123456',
+      },
+    })
+    await setHospitalGatewayEnabled({ hospitalId: hospital._id, provider: 'razorpay', enabled: true })
     admin = await User.create({
       name: 'RZP Accounts Admin',
       email: `rzp.acct.${suffix}@example.test`,

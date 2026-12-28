@@ -199,6 +199,18 @@ test('4. Test-mode order creation, webhook signature, replay protection, out-of-
   process.env.RAZORPAY_TEST_KEY_ID = 'rzp_test_valid123'
   process.env.RAZORPAY_TEST_KEY_SECRET = 'test_secret_123'
   process.env.RAZORPAY_TEST_WEBHOOK_SECRET = 'test_wh_secret_123'
+  const { saveHospitalGatewayConfig, setHospitalGatewayEnabled } = require('../src/services/paymentGateways/gatewayManager')
+  await saveHospitalGatewayConfig({
+    hospitalId: hospA._id,
+    provider: 'razorpay',
+    payload: {
+      mode: 'test',
+      keyId: 'rzp_test_valid123',
+      keySecret: 'test_secret_123',
+      webhookSecret: 'test_wh_secret_123',
+    },
+  })
+  await setHospitalGatewayEnabled({ hospitalId: hospA._id, provider: 'razorpay', enabled: true })
 
   const appt = await Appointment.create({
     hospital: hospA._id,

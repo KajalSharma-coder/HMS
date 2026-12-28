@@ -171,6 +171,8 @@ function currentDbName() {
 
 function isLiveEnvironmentAllowed() {
   if (process.env.NODE_ENV !== 'production') return false
+  const appEnv = String(process.env.APP_ENV || '').trim().toLowerCase()
+  if (appEnv === 'staging' || (appEnv && appEnv !== 'production')) return false
   if (String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase() !== 'production') return false
   if (String(process.env.RAZORPAY_LIVE_ENABLED || '').trim().toLowerCase() !== 'true') return false
   const approvedProdDb = String(process.env.HMS_PROD_DB_NAME || 'careflow_hms_prod').trim().toLowerCase()
@@ -275,58 +277,50 @@ function gatewayConfigured(hospital = null) {
   return resolveGatewayConfig(hospital).configured
 }
 
+const { resolveHospitalGatewayCredentials } = require('./paymentGateways/gatewayManager')
+const { getGatewayAdapter } = require('./paymentGateways')
+
 async function createGatewayOrder(payment, hospital = null) {
-  const cfg = resolveGatewayConfig(hospital)
-  if (!cfg.configured) throw new Error(cfg.reason || 'Razorpay credentials are not configured')
-  const orderPayload = {
-    amount: payment.amountPaise,
-    currency: payment.currency,
-    receipt: payment.paymentId,
-    notes: {
-      hospitalId: String(payment.hospital),
-      paymentId: payment.paymentId,
-      gatewayMode: cfg.mode,
-      ...(cfg.merchantAccountId ? { merchantAccountId: cfg.merchantAccountId } : {}),
-    },
-  }
-  if (cfg.mode === 'live' && cfg.settlementMode === 'linked_account_route' && cfg.merchantAccountId) {
-    const feePaise = Math.round(payment.amountPaise * (cfg.platformFeePercent || 0) / 100)
-    const transferAmount = Math.max(0, payment.amountPaise - feePaise)
-    if (transferAmount > 0) {
-      orderPayload.transfers = [{
-        account: cfg.merchantAccountId,
-        amount: transferAmount,
-        currency: payment.currency,
-        notes: { hospitalId: String(payment.hospital), paymentId: payment.paymentId },
-      }]
-    }
-  }
-  const response = await fetch('https://api.razorpay.com/v1/orders', {
-    method: 'POST',
-    headers: { Authorization: `Basic ${Buffer.from(`${cfg.keyId}:${cfg.keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(orderPayload),
+  const hospitalId = payment?.hospital || hospital?._id
+  const creds = await resolveHospitalGatewayCredentials(hospitalId, {
+    provider: payment?.gatewayProvider || 'razorpay',
   })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok || !data?.id || !String(data.id).startsWith('order_')) {
-    console.warn('[razorpay] order.create.failed', JSON.stringify({
-      paymentId: payment.paymentId,
-      gatewayMode: cfg.mode,
-      keyId: maskKeyId(cfg.keyId),
-      httpStatus: response.status,
-      errorCode: data?.error?.code || 'UNKNOWN',
-      errorDescription: String(data?.error?.description || 'Invalid order response').slice(0, 160),
-    }))
-    throw new Error('Payment gateway could not create an order')
+  if (!creds || !creds.keyId || !creds.keySecret) {
+    throw Object.assign(new Error('Hospital payment gateway is not configured or enabled'), { status: 400 })
   }
+  const adapter = getGatewayAdapter(creds.provider)
+  const order = await adapter.createOrder(
+    { keyId: creds.keyId, keySecret: creds.keySecret },
+    {
+      amountPaise: payment.amountPaise,
+      currency: payment.currency,
+      receipt: payment.paymentId,
+      notes: {
+        hospitalId: String(payment.hospital),
+        paymentId: payment.paymentId,
+        gatewayMode: creds.mode,
+        ...(creds.merchantAccountId ? { merchantAccountId: creds.merchantAccountId } : {}),
+      },
+    }
+  )
   console.info('[razorpay] order.created', JSON.stringify({
     paymentId: payment.paymentId,
-    orderId: data.id,
-    gatewayMode: cfg.mode,
-    keyId: maskKeyId(cfg.keyId),
-    amountPaise: data.amount,
-    currency: data.currency,
+    orderId: order.orderId,
+    gatewayMode: creds.mode,
+    keyId: maskKeyId(creds.keyId),
+    amountPaise: order.amountPaise,
+    currency: order.currency,
   }))
-  return { ...data, _gatewayMode: cfg.mode, _gatewayKeyId: cfg.keyId, _merchantAccountId: cfg.merchantAccountId }
+  return {
+    id: order.orderId,
+    amount: order.amountPaise,
+    currency: order.currency,
+    _gatewayMode: creds.mode,
+    _gatewayKeyId: creds.keyId,
+    _merchantAccountId: creds.merchantAccountId || '',
+    _credentialVersion: creds.keyVersion || 1,
+    _gatewayProvider: creds.provider || 'razorpay',
+  }
 }
 
 function validCheckoutSignature(orderId, paymentId, signature, modeOrHospital = 'test') {

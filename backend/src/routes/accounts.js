@@ -6,6 +6,9 @@ const { rateLimit } = require('express-rate-limit')
 const { protect, requirePermission, requireAnyPermission } = require('../middleware/auth')
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
 const { quote, createGatewayOrder, gatewayConfigured, resolveGatewayConfig, resolveModeCredentials, isLiveEnvironmentAllowed, validCheckoutSignature, capture, paise, maskKeyId, computeBillBreakdown, INSURER_PAYER_CATEGORIES } = require('../services/payments')
+const { resolveHospitalGatewayCredentials } = require('../services/paymentGateways/gatewayManager')
+const { getGatewayAdapter } = require('../services/paymentGateways')
+const HospitalPaymentGateway = require('../models/HospitalPaymentGateway')
 const Payment = require('../models/Payment')
 const Patient = require('../models/Patient')
 const Hospital = require('../models/Hospital')
@@ -27,9 +30,23 @@ function message(error) { return error.message || 'Payment request failed' }
 function zonedBoundary(date, timeZone, firstOfMonth = false) { const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(date).reduce((o,p)=>(o[p.type]=p.value,o),{}); const y=Number(parts.year),m=Number(parts.month),d=firstOfMonth?1:Number(parts.day); const localAsUtc=Date.UTC(y,Number(parts.month)-1,Number(parts.day),Number(parts.hour),Number(parts.minute),Number(parts.second)); const offset=localAsUtc-Math.floor(date.getTime()/1000)*1000; return new Date(Date.UTC(y,m-1,d)-offset) }
 async function createOrReusePayment(hospitalId, patient, serviceType, serviceReference, { allowSimulated = false, payerCategory = '' } = {}) {
   const hospital = await Hospital.findById(hospitalId).select('name settings.payment')
-  if (!hospital?.settings?.payment?.enabled && !allowSimulated) throw new Error('Online payments are disabled for this hospital')
-  const gatewayConfig = allowSimulated ? { configured: true, mode: 'test', keyId: 'rzp_test_simulated', merchantAccountId: '' } : resolveGatewayConfig(hospital)
-  if (!allowSimulated && !gatewayConfig.configured) throw new Error(gatewayConfig.reason || 'Razorpay is not configured')
+  let gatewayConfig
+  if (allowSimulated) {
+    gatewayConfig = { configured: true, mode: 'test', keyId: 'rzp_test_simulated', merchantAccountId: '', keyVersion: 1, provider: 'razorpay' }
+  } else {
+    const creds = await resolveHospitalGatewayCredentials(hospitalId, { provider: 'razorpay' })
+    if (!creds || !creds.keyId || !creds.keySecret) {
+      throw Object.assign(new Error('Online payment gateway is not configured or enabled for this hospital'), { status: 400 })
+    }
+    gatewayConfig = {
+      configured: true,
+      mode: creds.mode,
+      keyId: creds.keyId,
+      merchantAccountId: creds.merchantAccountId || '',
+      keyVersion: creds.keyVersion || 1,
+      provider: creds.provider || 'razorpay',
+    }
+  }
   const quoteData = await quote(serviceType, serviceReference, hospitalId, patient._id, { payerCategory })
   const activeServiceKey = `${hospitalId}:${serviceType}:${quoteData.service._id}`
   let payment = await Payment.findOne({ activeServiceKey })
@@ -80,6 +97,8 @@ async function createOrReusePayment(hospitalId, patient, serviceType, serviceRef
       currency: hospital?.settings?.payment?.currency || 'INR',
       description: quoteData.description,
       status: 'pending',
+      gatewayProvider: gatewayConfig.provider || 'razorpay',
+      credentialVersion: gatewayConfig.keyVersion || 1,
       gatewayMode: gatewayConfig.mode,
       gatewayKeyId: gatewayConfig.keyId || '',
       merchantAccountId: gatewayConfig.merchantAccountId || '',
@@ -105,6 +124,8 @@ async function createOrReusePayment(hospitalId, patient, serviceType, serviceRef
     payment.gatewayMode = order._gatewayMode || gatewayConfig.mode
     payment.gatewayKeyId = order._gatewayKeyId || gatewayConfig.keyId || ''
     payment.merchantAccountId = order._merchantAccountId || gatewayConfig.merchantAccountId || ''
+    payment.credentialVersion = order._credentialVersion || gatewayConfig.keyVersion || 1
+    payment.gatewayProvider = order._gatewayProvider || gatewayConfig.provider || 'razorpay'
     payment.timeline.push({ status: 'pending', source: 'gateway_order' })
     await payment.save()
     return { payment, hospital, gatewayConfig, simulated: false }
@@ -158,13 +179,19 @@ async function submitRefundToGateway(refund, actorId, source) {
     await refund.save()
     throw new Error('Razorpay Live Mode refunds are disabled in this environment')
   }
-  const refundHospital = refundMode === 'live' ? await Hospital.findById(payment.hospital).select('settings.payment').lean() : null
-  const { keyId, keySecret } = resolveModeCredentials(refundMode, refundHospital)
+  const gwCreds = await resolveHospitalGatewayCredentials(payment.hospital, {
+    provider: payment.gatewayProvider || 'razorpay',
+    mode: refundMode,
+    allowInactive: true,
+    credentialVersion: payment.credentialVersion,
+  })
+  const keyId = gwCreds?.keyId || ''
+  const keySecret = gwCreds?.keySecret || ''
   if (!keyId || !keySecret) {
     refund.status = 'failed'
     refund.timeline.push({ status: 'failed', actor: actorId, source: 'missing_credentials' })
     await refund.save()
-    throw new Error(`Razorpay ${refundMode} credentials are not configured`)
+    throw new Error(`Hospital Razorpay ${refundMode} credentials are not configured`)
   }
 
   const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`
@@ -288,15 +315,22 @@ async function submitRefundToGateway(refund, actorId, source) {
 router.post('/portal/:slug/orders', requirePatientPortal, orderLimit, [body('serviceType').isIn(['appointment','test_booking','admission','revisit','discharge','pharmacy_sale','patient_bill']), body('serviceReference').isString().isLength({ min: 3, max: 80 })], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid payment details' })
-    const hospitalDoc = await Hospital.findById(req.patientPortal.hospitalId).select('settings.payment').lean()
-    const gw = resolveGatewayConfig(hospitalDoc)
-    const canSimulate = process.env.NODE_ENV !== 'production' && !gw.configured && gw.mode === 'test'
-    if (!gw.configured && !canSimulate) return res.status(503).json({ success: false, message: gw.reason || 'Razorpay payment gateway is not configured' })
+    const gwDoc = await HospitalPaymentGateway.findOne({ hospital: req.patientPortal.hospitalId, provider: 'razorpay' }).lean()
+    let creds = null
+    try {
+      creds = await resolveHospitalGatewayCredentials(req.patientPortal.hospitalId, { provider: 'razorpay' })
+    } catch (gwErr) {
+      return res.status(gwErr.status || 400).json({ success: false, message: gwErr.message })
+    }
+    const canSimulate = process.env.NODE_ENV === 'test' && !gwDoc && !creds
+    if (!creds && !canSimulate) {
+      return res.status(503).json({ success: false, message: 'Online payment gateway is not configured or enabled for this hospital' })
+    }
     const patient = await Patient.findById(req.patientPortal.patientId).select('_id patientId fullName')
     const portalPayerCategory = req.body.serviceType === 'patient_bill' ? 'patient_attendant' : ''
     const { payment, hospital, gatewayConfig, simulated } = await createOrReusePayment(req.patientPortal.hospitalId, patient, req.body.serviceType, req.body.serviceReference, { allowSimulated: canSimulate, payerCategory: portalPayerCategory })
     return res.status(201).json({ success: true, data: { paymentId: payment.paymentId, orderId: payment.gatewayOrderId, keyId: simulated ? 'rzp_test_simulated' : gatewayConfig.keyId, gatewayMode: simulated ? 'test' : gatewayConfig.mode, amount: payment.amountPaise, currency: payment.currency, hospitalName: hospital?.name || 'Careflow Hospital', patientName: patient.fullName, serviceDescription: payment.description, simulated } })
-  } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'A payment order is already being created. Retry shortly.' }); if (/not payable|not found|not configured|already paid|no payable|disabled|estimate|approved|merchant/.test(error.message)) return res.status(400).json({ success: false, message: message(error) }); return next(error) }
+  } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, message: 'A payment order is already being created. Retry shortly.' }); if (/not payable|not found|not configured|already paid|no payable|disabled|estimate|approved|merchant|suspended/.test(error.message)) return res.status(error.status || 400).json({ success: false, message: message(error) }); return next(error) }
 })
 
 router.post('/portal/:slug/verify-simulated', requirePatientPortal, [body('paymentId').isString().isLength({ min: 4, max: 80 }), body('outcome').isIn(['captured', 'failed', 'cancelled'])], async (req, res, next) => {
@@ -331,14 +365,21 @@ router.post('/portal/:slug/verify', requirePatientPortal, [body('razorpay_order_
     if (!payment) return res.status(404).json({ success: false, message: 'Payment order not found' })
     const mode = payment.gatewayMode === 'live' ? 'live' : 'test'
     if (mode === 'live' && !isLiveEnvironmentAllowed()) return res.status(403).json({ success: false, message: 'Razorpay Live Mode is disabled in this environment' })
-    const verifyHospital = mode === 'live' ? await Hospital.findById(payment.hospital).select('settings.payment').lean() : null
-    if (!validCheckoutSignature(payment.gatewayOrderId, req.body.razorpay_payment_id, req.body.razorpay_signature, verifyHospital || mode)) return res.status(400).json({ success: false, message: 'Payment signature is invalid' })
+    const creds = await resolveHospitalGatewayCredentials(payment.hospital, {
+      provider: payment.gatewayProvider || 'razorpay',
+      mode,
+      allowInactive: true,
+      credentialVersion: payment.credentialVersion,
+    })
+    if (!creds?.keyId || !creds?.keySecret) return res.status(503).json({ success: false, message: `Hospital Razorpay ${mode} credentials are not configured` })
+    const adapter = getGatewayAdapter(creds.provider)
+    if (!adapter.verifyCheckoutSignature({ keySecret: creds.keySecret }, { orderId: payment.gatewayOrderId, paymentId: req.body.razorpay_payment_id, signature: req.body.razorpay_signature })) {
+      return res.status(400).json({ success: false, message: 'Payment signature is invalid' })
+    }
     if (['captured','partially_refunded','refunded'].includes(payment.status)) return res.json({ success: true, data: { paymentId: payment.paymentId, status: payment.status } })
-    const { keyId, keySecret } = resolveModeCredentials(mode, verifyHospital)
-    if (!keyId || !keySecret) return res.status(503).json({ success: false, message: `Razorpay ${mode} credentials are not configured` })
-    const response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(req.body.razorpay_payment_id)}`, { headers: { Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}` } })
-    const remote = await response.json()
-    if (!response.ok || remote.order_id !== payment.gatewayOrderId || remote.amount !== payment.amountPaise || remote.currency !== payment.currency) return res.status(400).json({ success: false, message: 'Gateway payment does not match this order' })
+    const fetched = await adapter.fetchPaymentStatus({ keyId: creds.keyId, keySecret: creds.keySecret }, { paymentId: req.body.razorpay_payment_id })
+    const remote = fetched.remote || {}
+    if (!fetched.ok || remote.order_id !== payment.gatewayOrderId || remote.amount !== payment.amountPaise || remote.currency !== payment.currency) return res.status(400).json({ success: false, message: 'Gateway payment does not match this order' })
     if (remote.status === 'captured') { const done = await capture(payment, remote.id, remote.method, 'patient_checkout', { gatewayFeePaise: Number(remote.fee || 0), gatewayTaxPaise: Number(remote.tax || 0) }); return res.json({ success: true, data: { paymentId: done.paymentId, status: done.status } }) }
     if (remote.status === 'authorized') { payment.status = 'authorized'; payment.gatewayPaymentId = remote.id; payment.gatewayStatusAt = remote.created_at ? new Date(remote.created_at * 1000) : new Date(); payment.timeline.push({ status: 'authorized', source: 'patient_checkout' }); await payment.save(); return res.json({ success: true, data: { paymentId: payment.paymentId, status: 'authorized' } }) }
     return res.json({ success: true, data: { paymentId: payment.paymentId, status: 'pending' } })
@@ -411,14 +452,21 @@ router.post('/verify', protect, requirePermission('accounts:create'), [body('raz
     if (!payment) return res.status(404).json({ success: false, message: 'Payment order not found' })
     const mode = payment.gatewayMode === 'live' ? 'live' : 'test'
     if (mode === 'live' && !isLiveEnvironmentAllowed()) return res.status(403).json({ success: false, message: 'Razorpay Live Mode is disabled in this environment' })
-    const verifyHospital = mode === 'live' ? await Hospital.findById(payment.hospital).select('settings.payment').lean() : null
-    if (!validCheckoutSignature(payment.gatewayOrderId, req.body.razorpay_payment_id, req.body.razorpay_signature, verifyHospital || mode)) return res.status(400).json({ success: false, message: 'Payment signature is invalid' })
+    const creds = await resolveHospitalGatewayCredentials(payment.hospital, {
+      provider: payment.gatewayProvider || 'razorpay',
+      mode,
+      allowInactive: true,
+      credentialVersion: payment.credentialVersion,
+    })
+    if (!creds?.keyId || !creds?.keySecret) return res.status(503).json({ success: false, message: `Hospital Razorpay ${mode} credentials are not configured` })
+    const adapter = getGatewayAdapter(creds.provider)
+    if (!adapter.verifyCheckoutSignature({ keySecret: creds.keySecret }, { orderId: payment.gatewayOrderId, paymentId: req.body.razorpay_payment_id, signature: req.body.razorpay_signature })) {
+      return res.status(400).json({ success: false, message: 'Payment signature is invalid' })
+    }
     if (['captured','partially_refunded','refunded'].includes(payment.status)) return res.json({ success: true, data: { paymentId: payment.paymentId, status: payment.status } })
-    const { keyId, keySecret } = resolveModeCredentials(mode, verifyHospital)
-    if (!keyId || !keySecret) return res.status(503).json({ success: false, message: `Razorpay ${mode} credentials are not configured` })
-    const auth = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`
-    const response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(req.body.razorpay_payment_id)}`, { headers: { Authorization: auth } }); const remote = await response.json()
-    if (!response.ok || remote.order_id !== payment.gatewayOrderId || remote.amount !== payment.amountPaise || remote.currency !== payment.currency || !['authorized','captured'].includes(remote.status)) return res.status(400).json({ success: false, message: 'Gateway payment details do not match this order' })
+    const fetched = await adapter.fetchPaymentStatus({ keyId: creds.keyId, keySecret: creds.keySecret }, { paymentId: req.body.razorpay_payment_id })
+    const remote = fetched.remote || {}
+    if (!fetched.ok || remote.order_id !== payment.gatewayOrderId || remote.amount !== payment.amountPaise || remote.currency !== payment.currency || !['authorized','captured'].includes(remote.status)) return res.status(400).json({ success: false, message: 'Gateway payment details do not match this order' })
     if (remote.status === 'authorized') { payment.status = 'authorized'; payment.gatewayPaymentId = remote.id; payment.gatewayStatusAt = remote.created_at ? new Date(remote.created_at * 1000) : new Date(); payment.timeline.push({ status: 'authorized', source: 'gateway_verification' }); await payment.save(); return res.json({ success: true, data: { paymentId: payment.paymentId, status: payment.status } }) }
     const updated = await capture(payment, remote.id, remote.method, 'checkout_verification', { gatewayFeePaise: Number(remote.fee || 0), gatewayTaxPaise: Number(remote.tax || 0) })
     return res.json({ success: true, data: { paymentId: updated.paymentId, status: updated.status } })
@@ -929,6 +977,80 @@ router.get('/transactions', protect, requirePermission('accounts:view'), async (
     return res.json({ success: true, data: { transactions: enriched, pagination: { page, limit, total, pages: Math.ceil(total / limit) } } })
   } catch (error) { return next(error) }
 })
+function csvCell(value) {
+  let s = String(value ?? '')
+  if (/^[=+\-@]/.test(s)) s = `'${s}`
+  return `"${s.replace(/"/g, '""')}"`
+}
+
+router.get('/transactions/export.csv', protect, requirePermission('accounts:view'), async (req, res, next) => {
+  try {
+    const filter = hospitalFilter(req, req.query.hospitalId)
+    if (req.query.status) filter.status = req.query.status
+    if (req.query.serviceType) filter.serviceType = req.query.serviceType
+    if (req.query.payerCategory && req.query.payerCategory !== 'all') filter.payerCategory = req.query.payerCategory
+    if (req.query.paymentMode && req.query.paymentMode !== 'all') filter.paymentMethod = req.query.paymentMode
+    if (req.query.from || req.query.to) {
+      filter.createdAt = {}
+      if (req.query.from && !Number.isNaN(Date.parse(req.query.from))) filter.createdAt.$gte = new Date(req.query.from)
+      if (req.query.to && !Number.isNaN(Date.parse(req.query.to))) {
+        const toDt = new Date(req.query.to)
+        toDt.setUTCHours(23, 59, 59, 999)
+        filter.createdAt.$lte = toDt
+      }
+    }
+    const rows = await Payment.find(filter)
+      .populate('patient', 'patientId fullName')
+      .sort({ createdAt: -1 })
+      .limit(1000)
+      .lean()
+    const header = [
+      'Payment ID',
+      'Date (UTC)',
+      'Service Type',
+      'Description',
+      'Patient Name',
+      'Patient ID',
+      'Gateway Mode',
+      'Payment Method',
+      'Status',
+      'Amount (INR)',
+      'Refunded (INR)',
+      'Gateway Order ID',
+      'Gateway Payment ID',
+      'Settlement Status',
+    ]
+    const lines = [header.map(csvCell).join(',')]
+    for (const r of rows) {
+      lines.push(
+        [
+          r.paymentId,
+          r.createdAt ? new Date(r.createdAt).toISOString() : '',
+          r.serviceType,
+          r.description,
+          r.patient?.fullName || '',
+          r.patient?.patientId || '',
+          r.gatewayMode || '',
+          r.paymentMethod || '',
+          r.status,
+          (Number(r.amountPaise || 0) / 100).toFixed(2),
+          (Number(r.refundPaise || 0) / 100).toFixed(2),
+          r.gatewayOrderId || '',
+          r.gatewayPaymentId || '',
+          r.settlementStatus || 'not_applicable',
+        ]
+          .map(csvCell)
+          .join(',')
+      )
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', 'attachment; filename="careflow-transactions.csv"')
+    return res.send(lines.join('\r\n'))
+  } catch (error) {
+    return next(error)
+  }
+})
+
 router.get('/transactions/:id', protect, requirePermission('accounts:view'), async (req,res,next)=>{try{const ref=mongoose.isValidObjectId(req.params.id)?[{_id:req.params.id}]:[];const payment=await Payment.findOne({$or:[...ref,{paymentId:req.params.id}],...hospitalFilter(req,req.query.hospitalId)}).populate('patient','patientId fullName').populate('hospital','name code').lean();if(!payment)return res.status(404).json({success:false,message:'Transaction not found'});const refunds=await Refund.find({payment:payment._id}).sort({createdAt:1}).lean();const invoice=await Invoice.findOne({payment:payment._id}).lean();const timeline=[...(payment.timeline||[]),...refunds.flatMap(r=>(r.timeline||[]).map(e=>({...e,refund:true})))].sort((a,b)=>new Date(a.at)-new Date(b.at));return res.json({success:true,data:{transaction:payment,refunds,invoice,timeline}})}catch(error){return next(error)}})
 
 router.get('/summary', protect, requirePermission('accounts:view'), async (req, res, next) => {
@@ -939,7 +1061,7 @@ router.get('/summary', protect, requirePermission('accounts:view'), async (req, 
     const capturedFilter = { ...filter, status: { $in: ['captured','partially_refunded','refunded'] } }
     const expenseFilter = { ...hospitalFilter(req, req.query.hospitalId), status: 'approved' }; if (filter.capturedAt) expenseFilter.createdAt = filter.capturedAt
     const ledgerFilter = hospitalFilter(req, req.query.hospitalId); if (filter.capturedAt) ledgerFilter.createdAt = filter.capturedAt; if (filter.serviceType) ledgerFilter.serviceType = filter.serviceType
-    const [captured, pending, failed, refunds, todayRows, monthRows, ledger, expenses, departmentRevenue] = await Promise.all([
+    const [captured, pending, failed, refunds, todayRows, monthRows, ledger, expenses, departmentRevenue, onlineAgg, settledAgg, countAgg] = await Promise.all([
       Payment.aggregate([{ $match: capturedFilter }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
       Payment.aggregate([{ $match: { ...filter, status: { $in: ['created','pending','authorized'] } } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
       Payment.countDocuments({ ...filter, status: 'failed' }),
@@ -949,6 +1071,9 @@ router.get('/summary', protect, requirePermission('accounts:view'), async (req, 
       LedgerEntry.aggregate([{ $match: ledgerFilter }, { $group: { _id: '$entryType', total: { $sum: '$amountPaise' } } }]),
       Expense.aggregate([{ $match: expenseFilter }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]),
       LedgerEntry.aggregate([{ $match: { ...ledgerFilter, entryType: 'payment_received' } }, { $group: { _id: '$department', amount: { $sum: '$creditPaise' } } }, { $sort: { amount: -1 } }]),
+      Payment.aggregate([{ $match: { ...capturedFilter, gatewayMode: { $in: ['test', 'live'] } } }, { $group: { _id: null, total: { $sum: '$amountPaise' }, count: { $sum: 1 } } }]),
+      Payment.aggregate([{ $match: { ...capturedFilter, settlementStatus: 'settled' } }, { $group: { _id: null, total: { $sum: '$netSettlementPaise' }, count: { $sum: 1 } } }]),
+      Payment.aggregate([{ $match: filter }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
     ])
     const [dailyRevenue, monthlyRevenue, serviceRevenue, paymentMethods, outstanding, admissions] = await Promise.all([
       Payment.aggregate([{ $match: capturedFilter }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$capturedAt', timezone: 'Asia/Kolkata' } }, amount: { $sum: '$amountPaise' } } }, { $sort: { _id: 1 } }, { $limit: 90 }]),
@@ -962,7 +1087,11 @@ router.get('/summary', protect, requirePermission('accounts:view'), async (req, 
     const admissionHospitals = await Hospital.find({ _id: { $in: admissions.map(a=>a.hospital) } }).select('settings.payment.admissionAdvance').lean(); const policyByHospital = new Map(admissionHospitals.map(h=>[String(h._id),h.settings?.payment?.admissionAdvance]))
     const admissionOutstanding = admissions.reduce((sum,a)=>{const p=policyByHospital.get(String(a.hospital));if(!p?.value)return sum;const due=p.type==='percentage'?Math.round(a.estimatedChargesPaise*p.value/100):paise(p.value);return sum+Math.max(0,due-a.advancePaidPaise)},0)
     const expensePaise = expenses[0]?.total || 0
-    return res.json({ success: true, data: { currency: 'INR', grossCollections: totalCollections / 100, totalCollections: totalCollections / 100, todayCollections: (todayRows[0]?.total || 0) / 100, monthlyCollections: (monthRows[0]?.total || 0) / 100, pendingPayments: (pending[0]?.total || 0) / 100, pendingAmount: (pending[0]?.total || 0) / 100, failedPayments: failed, totalRefunds: totalRefunds / 100, netCollections: (totalCollections - totalRefunds) / 100, expenses: expensePaise / 100, netCashFlow: (totalCollections - totalRefunds - expensePaise) / 100, outstandingReceivables: (outstanding[0]?.amount || 0) + admissionOutstanding / 100, dailyRevenue: dailyRevenue.map(x=>({date:x._id,amount:x.amount/100})), monthlyRevenue:monthlyRevenue.map(x=>({month:x._id,amount:x.amount/100})), serviceRevenue:serviceRevenue.map(x=>({service:x._id,amount:x.amount/100})), departmentRevenue:departmentRevenue.map(x=>({department:x._id,amount:x.amount/100})), paymentMethods:paymentMethods.map(x=>({method:x._id,amount:x.amount/100})), ledger: ledger.map((row) => ({ type: row._id, amount: row.total / 100 })) } })
+    const statusMap = new Map(countAgg.map((x) => [x._id, x.count]))
+    const successfulTransactions = (statusMap.get('captured') || 0) + (statusMap.get('partially_refunded') || 0) + (statusMap.get('refunded') || 0)
+    const pendingTransactions = (statusMap.get('created') || 0) + (statusMap.get('pending') || 0) + (statusMap.get('authorized') || 0)
+    const refundedTransactions = (statusMap.get('partially_refunded') || 0) + (statusMap.get('refunded') || 0)
+    return res.json({ success: true, data: { currency: 'INR', grossCollections: totalCollections / 100, totalCollections: totalCollections / 100, onlineCollections: (onlineAgg[0]?.total || 0) / 100, onlineTransactionCount: onlineAgg[0]?.count || 0, verifiedSettledAmount: (settledAgg[0]?.total || 0) / 100, verifiedSettledCount: settledAgg[0]?.count || 0, successfulTransactions, pendingTransactions, refundedTransactions, todayCollections: (todayRows[0]?.total || 0) / 100, monthlyCollections: (monthRows[0]?.total || 0) / 100, pendingPayments: (pending[0]?.total || 0) / 100, pendingAmount: (pending[0]?.total || 0) / 100, failedPayments: failed, totalRefunds: totalRefunds / 100, netCollections: (totalCollections - totalRefunds) / 100, expenses: expensePaise / 100, netCashFlow: (totalCollections - totalRefunds - expensePaise) / 100, outstandingReceivables: (outstanding[0]?.amount || 0) + admissionOutstanding / 100, dailyRevenue: dailyRevenue.map(x=>({date:x._id,amount:x.amount/100})), monthlyRevenue:monthlyRevenue.map(x=>({month:x._id,amount:x.amount/100})), serviceRevenue:serviceRevenue.map(x=>({service:x._id,amount:x.amount/100})), departmentRevenue:departmentRevenue.map(x=>({department:x._id,amount:x.amount/100})), paymentMethods:paymentMethods.map(x=>({method:x._id,amount:x.amount/100})), ledger: ledger.map((row) => ({ type: row._id, amount: row.total / 100 })) } })
   } catch (error) { return next(error) }
 })
 
@@ -1196,9 +1325,14 @@ router.get('/reconciliation', protect, requirePermission('accounts:manage'), asy
   const p=payments[0]||{total:0,count:0},pl=paymentLedger[0]||{total:0,count:0},r=refunds[0]||{total:0,count:0},rl=refundLedger[0]||{total:0,count:0},i=invoices[0]||{total:0,count:0},discrepancies=[]
   if(p.total!==pl.total||p.count!==pl.count)discrepancies.push({type:'payment_ledger',payments:p,ledger:pl});if(r.total!==rl.total||r.count!==rl.count)discrepancies.push({type:'refund_ledger',refunds:r,ledger:rl});if(p.total!==i.total||p.count!==i.count)discrepancies.push({type:'invoice_payment',payments:p,invoices:i});if(missingPaymentRefs)discrepancies.push({type:'captured_payment_missing_gateway_reference',count:missingPaymentRefs});if(missingRefundRefs)discrepancies.push({type:'processed_refund_missing_gateway_reference',count:missingRefundRefs})
   if(!gatewayBacked)return res.json({success:true,data:{mode:'database_only',label:'Database-only reconciliation',status:discrepancies.length?'discrepancy':'reconciled',discrepancies}})
-  if(!gatewayConfigured())return res.status(503).json({success:false,message:'Razorpay Test Mode is not configured for gateway reconciliation',data:{mode:'gateway_backed',label:'Gateway-backed reconciliation'}})
+  const scope = await resolveHospital(req, req.query.hospitalId)
+  if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+  const gwCreds = await resolveHospitalGatewayCredentials(scope.hospitalId, { allowInactive: true }).catch(() => null)
+  if (!gwCreds?.keyId || !gwCreds?.keySecret) {
+    return res.status(503).json({ success: false, message: 'Hospital payment gateway credentials are not configured for gateway reconciliation', data: { mode: 'gateway_backed', label: 'Gateway-backed reconciliation' } })
+  }
   const localPayments=await Payment.find({...filter,status:{$in:['captured','partially_refunded','refunded']},gatewayPaymentId:{$not:/^OFFLINE-/i}}).sort({capturedAt:1}).limit(100).lean(),localRefunds=await Refund.find({...filter,status:{$in:['processed','processing','approved']}}).limit(300).lean(),byPayment=new Map(localPayments.map(x=>[String(x._id),x])),gatewayFindings=[]
-  const auth=`Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}`
+  const auth=`Basic ${Buffer.from(`${gwCreds.keyId}:${gwCreds.keySecret}`).toString('base64')}`
   for(const payment of localPayments){
     if(!payment.gatewayPaymentId){gatewayFindings.push({type:'missing_gateway_payment_id',paymentId:payment.paymentId});continue}
     try{
@@ -1215,6 +1349,88 @@ router.get('/reconciliation', protect, requirePermission('accounts:manage'), asy
   for(const refund of localRefunds){const payment=byPayment.get(String(refund.payment))||await Payment.findOne({_id:refund.payment,...filter}).lean();if(payment&&/^OFFLINE-/i.test(String(payment.gatewayPaymentId||'')))continue;if(!payment?.gatewayPaymentId){gatewayFindings.push({type:'refund_missing_gateway_payment',refundId:refund.refundId});continue}try{const response=await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}/refunds`,{headers:{Authorization:auth},signal:AbortSignal.timeout(8000)});if(!response.ok){gatewayFindings.push({type:response.status===404?'gateway_refund_records_missing':'gateway_api_failure',refundId:refund.refundId,httpStatus:response.status});continue}const payload=await response.json(),items=payload.items||[],remote=items.find(x=>x.id===refund.gatewayRefundId);if(!remote){gatewayFindings.push({type:'gateway_refund_missing',refundId:refund.refundId});continue}if(remote.amount!==refund.amountPaise||remote.payment_id!==payment.gatewayPaymentId||remote.status!==(refund.status==='processed'?'processed':refund.status))gatewayFindings.push({type:'gateway_refund_mismatch',refundId:refund.refundId,localStatus:refund.status,gatewayStatus:remote.status});const entry=await LedgerEntry.findOne({hospital:refund.hospital,referenceId:refund._id,entryType:'refund_issued'}).select('debitPaise').lean();if(refund.status==='processed'&&(!entry||entry.debitPaise!==refund.amountPaise))gatewayFindings.push({type:'gateway_refund_ledger_mismatch',refundId:refund.refundId})}catch{gatewayFindings.push({type:'gateway_api_failure',refundId:refund.refundId})}}
   return res.json({success:true,data:{mode:'gateway_backed',label:'Razorpay Test Mode gateway-backed reconciliation (read-only)',status:gatewayFindings.length||discrepancies.length?'discrepancy':'reconciled',databaseDiscrepancies:discrepancies,gatewayDiscrepancies:gatewayFindings,checkedPayments:localPayments.length,checkedRefunds:localRefunds.length,limit:100}})
 }catch(error){return next(error)}})
+
+router.post('/reconciliation/payments/:paymentId/sync', protect, requirePermission('accounts:manage'), async (req, res, next) => {
+  try {
+    const ref = mongoose.isValidObjectId(req.params.paymentId) ? [{ _id: req.params.paymentId }] : []
+    const payment = await Payment.findOne({
+      $or: [...ref, { paymentId: req.params.paymentId }],
+      ...hospitalFilter(req, req.body?.hospitalId || req.query.hospitalId),
+    })
+    if (!payment) return res.status(404).json({ success: false, message: 'Payment record not found' })
+    if (payment.gatewayMode === 'offline' || /^OFFLINE-/i.test(String(payment.gatewayPaymentId || ''))) {
+      return res.status(400).json({ success: false, message: 'Offline payments cannot be synced with online gateway' })
+    }
+    if (['captured', 'partially_refunded', 'refunded'].includes(payment.status)) {
+      const invoice = await Invoice.findOne({ payment: payment._id }).lean()
+      return res.json({ success: true, data: { payment, invoice, outcome: 'already_captured' } })
+    }
+    const mode = payment.gatewayMode === 'live' ? 'live' : 'test'
+    const creds = await resolveHospitalGatewayCredentials(payment.hospital, {
+      provider: payment.gatewayProvider || 'razorpay',
+      mode,
+      allowInactive: true,
+      credentialVersion: payment.credentialVersion,
+    })
+    if (!creds?.keyId || !creds?.keySecret) {
+      return res.status(503).json({ success: false, message: `Hospital ${mode} gateway credentials are not configured` })
+    }
+    const adapter = getGatewayAdapter(creds.provider)
+    let remote = null
+    if (payment.gatewayPaymentId) {
+      const fetched = await adapter.fetchPaymentStatus({ keyId: creds.keyId, keySecret: creds.keySecret }, { paymentId: payment.gatewayPaymentId })
+      if (fetched.ok) remote = fetched.remote
+    } else if (payment.gatewayOrderId && !payment.gatewayOrderId.startsWith('order_sim_')) {
+      const orderPays = await adapter.fetchOrderPayments({ keyId: creds.keyId, keySecret: creds.keySecret }, { orderId: payment.gatewayOrderId })
+      if (orderPays.ok && orderPays.items.length) {
+        remote =
+          orderPays.items.find((x) => x.status === 'captured') ||
+          orderPays.items.find((x) => x.status === 'authorized') ||
+          orderPays.items[0]
+      }
+    }
+    if (!remote) {
+      return res.json({ success: true, data: { payment, outcome: 'no_gateway_payment_found' } })
+    }
+    if (remote.order_id !== payment.gatewayOrderId || remote.amount !== payment.amountPaise || remote.currency !== payment.currency) {
+      return res.status(409).json({ success: false, message: 'Gateway payment details do not match local order amount or currency' })
+    }
+    let updated = payment
+    let outcome = remote.status || 'pending'
+    if (remote.status === 'captured') {
+      updated = await capture(payment, remote.id, remote.method, 'manual_reconciliation', {
+        gatewayFeePaise: Number(remote.fee || 0),
+        gatewayTaxPaise: Number(remote.tax || 0),
+      })
+      outcome = 'captured'
+    } else if (remote.status === 'authorized') {
+      payment.status = 'authorized'
+      payment.gatewayPaymentId = remote.id
+      payment.gatewayStatusAt = remote.created_at ? new Date(remote.created_at * 1000) : new Date()
+      payment.timeline.push({ status: 'authorized', source: 'manual_reconciliation', actor: req.user._id })
+      await payment.save()
+      outcome = 'authorized'
+    } else if (remote.status === 'failed' && ['created', 'pending'].includes(payment.status)) {
+      payment.status = 'failed'
+      payment.gatewayPaymentId = remote.id
+      payment.activeServiceKey = undefined
+      payment.timeline.push({ status: 'failed', source: 'manual_reconciliation', actor: req.user._id })
+      await payment.save()
+      outcome = 'failed'
+    }
+    await recordAudit(req, {
+      action: 'accounts.payment.manual_reconcile',
+      hospital: payment.hospital,
+      resource: 'Payment',
+      resourceId: payment._id,
+      details: { paymentId: payment.paymentId, outcome, gatewayPaymentId: remote.id },
+    })
+    const invoice = updated.status === 'captured' ? await Invoice.findOne({ payment: updated._id }).lean() : null
+    return res.json({ success: true, data: { payment: updated, invoice, outcome } })
+  } catch (error) {
+    return next(error)
+  }
+})
 
 router.get('/reconciliation/exceptions', protect, requirePermission('accounts:view'), async (req, res, next) => {
   try {

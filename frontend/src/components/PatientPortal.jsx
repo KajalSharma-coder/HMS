@@ -178,6 +178,7 @@ export default function PatientPortal() {
   const [paymentResult, setPaymentResult] = useState(null)
   const [simCheckout, setSimCheckout] = useState(null)
   const [myPayments, setMyPayments] = useState([])
+  const [portalGatewayStatus, setPortalGatewayStatus] = useState(null)
   const [activeDischargeBilling, setActiveDischargeBilling] = useState(null)
   const [notificationPrefs, setNotificationPrefs] = useState({
     email: false,
@@ -438,6 +439,8 @@ export default function PatientPortal() {
     setMyPrescriptions(rx.data.data.prescriptions || [])
     const billRes = await api.get(`/public/hospitals/${slug}/my-discharge-billing`, { headers }).catch(() => null)
     setActiveDischargeBilling(billRes?.data?.data || null)
+    const gwRes = await api.get(`/payment-gateway/portal/${slug}/status`, { headers }).catch(() => null)
+    setPortalGatewayStatus(gwRes?.data?.data || null)
   }
 
   useEffect(() => {
@@ -1909,7 +1912,12 @@ export default function PatientPortal() {
         <section className="portal-flow">
           <button className="portal-back" onClick={() => setStep('home')}><ArrowLeft size={16} />{t.services}</button>
           <h2>{t.paymentHistory}</h2>
-          {hospital?.paymentMode !== 'live' && (
+          {portalGatewayStatus && !portalGatewayStatus.enabled && (
+            <p className="portal-message" role="status" data-testid="portal-gateway-disabled-notice">
+              {portalGatewayStatus.message || 'Online payments are currently disabled for this hospital. Please pay at the hospital counter.'}
+            </p>
+          )}
+          {hospital?.paymentMode !== 'live' && (!portalGatewayStatus || portalGatewayStatus.enabled) && (
             <p className="portal-message">
               {lang === 'hi' ? 'टेस्ट मोड: कोई वास्तविक धनराशि नहीं काटी जाएगी।' : 'Test Mode: Razorpay sandbox checkout is active. No real money will be charged.'}
             </p>
@@ -1921,7 +1929,7 @@ export default function PatientPortal() {
               <span>{p.paymentId} · {formatAmount(p.amountPaise / 100)}</span>
               <span>{t.paymentStatus}: {translate(lang, p.status)}</span>
               {p.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(p.invoice._id)}><Download size={13} /> {t.receipt} ({p.invoice.invoiceNumber})</button>}
-              {['pending', 'failed'].includes(p.status) && <button className="portal-receipt-link" onClick={() => startPayment(p.serviceType, p.serviceReference)}><CreditCard size={13} /> {t.retryPayment}</button>}
+              {['pending', 'failed'].includes(p.status) && (!portalGatewayStatus || portalGatewayStatus.enabled) && <button className="portal-receipt-link" onClick={() => startPayment(p.serviceType, p.serviceReference)}><CreditCard size={13} /> {t.retryPayment}</button>}
             </article>
           )) : <p>{t.noResults}</p>}
         </section>

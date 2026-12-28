@@ -8,6 +8,8 @@ const mongoose = require('mongoose')
 const jwt = require('jsonwebtoken')
 const app = require('../src/app')
 const { connectDatabase } = require('../src/config/db')
+const { saveHospitalGatewayConfig, setHospitalGatewayEnabled } = require('../src/services/paymentGateways/gatewayManager')
+const HospitalPaymentGateway = require('../src/models/HospitalPaymentGateway')
 const Hospital = require('../src/models/Hospital')
 const User = require('../src/models/User')
 const Patient = require('../src/models/Patient')
@@ -38,6 +40,12 @@ describe('Phase 5 payment, invoice and refund flow', { concurrency: 1 }, () => {
     process.env.RAZORPAY_KEY_ID = 'rzp_test_phase5'; process.env.RAZORPAY_KEY_SECRET = 'phase5-test-secret'; process.env.RAZORPAY_MODE = 'test'; process.env.RAZORPAY_WEBHOOK_SECRET = 'phase5-hook-secret'
     const stamp = `${Date.now()}-${Math.floor(Math.random() * 10000)}`
     hospital = await Hospital.create({ name: 'Phase 5 Test Hospital', code: `P5-${stamp}`, settings: { payment: { enabled: true, mode: 'test', currency: 'INR', invoicePrefix: 'TST', admissionAdvance: { type: 'percentage', value: 20 } } } })
+    await saveHospitalGatewayConfig({
+      hospitalId: hospital._id,
+      provider: 'razorpay',
+      payload: { mode: 'test', keyId: 'rzp_test_phase5', keySecret: 'phase5-test-secret', webhookSecret: 'phase5-hook-secret' },
+    })
+    await setHospitalGatewayEnabled({ hospitalId: hospital._id, provider: 'razorpay', enabled: true })
     eventPrefix = `p5-${hospital._id}`
     user = await User.create({ name: 'Phase 5 Admin', email: `phase5-${stamp}@example.test`, password: await User.hashPassword('Synthetic-Test-Password-123'), role: 'hospital_admin', hospital: hospital._id })
     cookie = `${process.env.COOKIE_NAME || 'hms_token'}=${jwt.sign({ sub: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '15m', issuer: 'careflow-hms', audience: 'careflow-users' })}`
@@ -61,7 +69,7 @@ describe('Phase 5 payment, invoice and refund flow', { concurrency: 1 }, () => {
     if (server) await new Promise(resolve => server.close(resolve))
     global.fetch = oldFetch
     for (const [key, value] of [['RAZORPAY_KEY_ID', oldEnv?.id], ['RAZORPAY_KEY_SECRET', oldEnv?.secret], ['RAZORPAY_MODE', oldEnv?.mode], ['RAZORPAY_WEBHOOK_SECRET', oldEnv?.hook]]) value === undefined ? delete process.env[key] : process.env[key] = value
-    if (hospital) { const filter = { hospital: hospital._id }; await Promise.all([Refund.deleteMany(filter), Invoice.deleteMany(filter), LedgerEntry.deleteMany(filter), Payment.deleteMany(filter), WebhookEvent.deleteMany({ eventId: new RegExp(`^${eventPrefix}`) }), DischargeRequest.deleteMany(filter), Revisit.deleteMany(filter), Admission.deleteMany(filter), TestBooking.deleteMany(filter), Appointment.deleteMany(filter), Doctor.deleteMany(filter), Department.deleteMany(filter), Patient.deleteMany(filter), User.deleteMany({ hospital: hospital._id }), Hospital.deleteOne({ _id: hospital._id })]) }
+    if (hospital) { const filter = { hospital: hospital._id }; await Promise.all([HospitalPaymentGateway.deleteMany(filter), Refund.deleteMany(filter), Invoice.deleteMany(filter), LedgerEntry.deleteMany(filter), Payment.deleteMany(filter), WebhookEvent.deleteMany({ eventId: new RegExp(`^${eventPrefix}`) }), DischargeRequest.deleteMany(filter), Revisit.deleteMany(filter), Admission.deleteMany(filter), TestBooking.deleteMany(filter), Appointment.deleteMany(filter), Doctor.deleteMany(filter), Department.deleteMany(filter), Patient.deleteMany(filter), User.deleteMany({ hospital: hospital._id }), Hospital.deleteOne({ _id: hospital._id })]) }
     await mongoose.disconnect()
   })
   test('hospital branding upload, appearance, invoice and receipt preserve immutable snapshots', async () => {

@@ -62,6 +62,18 @@ describe('Phase 43 — Razorpay Test Payment Integration Fix (Mocked Gateway)', 
         },
       },
     })
+    const { saveHospitalGatewayConfig, setHospitalGatewayEnabled } = require('../src/services/paymentGateways/gatewayManager')
+    await saveHospitalGatewayConfig({
+      hospitalId: hospital._id,
+      provider: 'razorpay',
+      payload: {
+        mode: 'test',
+        keyId: 'rzp_test_oldkey123456',
+        keySecret: 'old_test_secret_123456',
+        webhookSecret: 'whsec_test_secret_123456',
+      },
+    })
+    await setHospitalGatewayEnabled({ hospitalId: hospital._id, provider: 'razorpay', enabled: true })
     dept = await Department.create({ hospital: hospital._id, name: 'General Medicine', slug: `general-medicine-${suffix}` })
     doctor = await Doctor.create({
       hospital: hospital._id,
@@ -201,9 +213,17 @@ describe('Phase 43 — Razorpay Test Payment Integration Fix (Mocked Gateway)', 
       assert.equal(d2.data.orderId, d1.data.orderId)
       assert.equal(orderCreateCalls, 1)
 
-      // 3. Key rotated on Render -> MUST supersede stale order and create fresh Razorpay order!
+      // 3. Key rotated -> MUST supersede stale order and create fresh Razorpay order!
       process.env.RAZORPAY_TEST_KEY_ID = 'rzp_test_newkey789012'
       process.env.RAZORPAY_TEST_KEY_SECRET = 'new_test_secret_789012'
+      const { rotateHospitalGatewayCredentials } = require('../src/services/paymentGateways/gatewayManager')
+      await rotateHospitalGatewayCredentials({
+        hospitalId: hospital._id,
+        provider: 'razorpay',
+        mode: 'test',
+        keyId: 'rzp_test_newkey789012',
+        keySecret: 'new_test_secret_789012',
+      })
       const r3 = await fetch(`${baseUrl}/accounts/portal/${hospital.publicSlug}/orders`, {
         method: 'POST',
         headers: { Origin: ORIGIN, 'Content-Type': 'application/json', Authorization: `Bearer ${portalToken}` },

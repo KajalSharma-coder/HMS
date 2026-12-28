@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'whatsapp', 'storage', 'saas_billing', 'saas_commercial', 'scheduler', 'patient_bills')]
+  [ValidateSet('radiology', 'emergency', 'ot', 'bloodbank', 'insurance', 'backup', 'payments', 'payment_gateway', 'whatsapp', 'storage', 'saas_billing', 'saas_commercial', 'scheduler', 'patient_bills')]
   [string]$Module,
 
   [ValidateSet('DryRun', 'Apply')]
@@ -64,6 +64,11 @@ $ModuleRegistry = @{
     modulePath  = './backend/src/models/Payment'
     modelNames  = @('Payment')
     collections = @('payments')
+  }
+  payment_gateway = @{
+    modulePath  = './backend/src/models/HospitalPaymentGateway'
+    modelNames  = @('HospitalPaymentGateway')
+    collections = @('hospitalpaymentgateways')
   }
   whatsapp = @{
     models = @(

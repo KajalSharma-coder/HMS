@@ -62,6 +62,7 @@ const SUPER_ADMIN_NAV = [
   { id: 'Hospitals', label: 'Hospitals', icon: Building2 },
   { id: 'Administrators', label: 'Administrators', icon: Users },
   { id: 'SaasBilling', label: 'Subscriptions & Billing', icon: CreditCard },
+  { id: 'Payment Settings', label: 'Payment Gateways', icon: ShieldCheck },
   { id: 'BackupExport', label: 'Backup & DR', icon: Database },
   { id: 'Audit & Activity', label: 'Audit & Activity', icon: ScrollText },
   { id: 'Settings', label: 'Settings', icon: Settings },
@@ -576,6 +577,7 @@ function Dashboard() {
       if (currentNavItem?.id === 'Hospitals') return <HospitalsPage />
       if (currentNavItem?.id === 'Administrators') return <AdministratorsPage />
       if (currentNavItem?.id === 'SaasBilling') return <SaasBillingPage />
+      if (currentNavItem?.id === 'Payment Settings') return <PaymentSettingsPage user={user} />
       if (currentNavItem?.id === 'BackupExport') return <BackupExportPage />
       if (currentNavItem?.id === 'Audit & Activity') return <OperationsPage view="Audit Logs" />
       if (currentNavItem?.id === 'Settings') return <CustomizationPage user={user} />
