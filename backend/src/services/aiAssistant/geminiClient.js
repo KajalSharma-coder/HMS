@@ -2,6 +2,17 @@ const { redactPii, sanitizeOutputText } = require('./safetyAndFaq')
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 
+function getEnvironmentModel() {
+  return String(process.env.GEMINI_MODEL || '').trim() || 'gemini-2.5-flash'
+}
+
+function sanitizeModelId(model = '') {
+  return String(model || '')
+    .trim()
+    .replace(/^models\//i, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '')
+}
+
 function isGeminiConfigured() {
   return Boolean(String(process.env.GEMINI_API_KEY || '').trim())
 }
@@ -138,8 +149,146 @@ async function generateGeminiReply({
   }
 }
 
+function formatGeminiHttpError(status, data) {
+  const rawMsg = String(data?.error?.message || 'Gemini API error').slice(0, 180)
+  if (status === 403) {
+    return `HTTP 403: Access denied or free-tier unavailable for this model/project. (${rawMsg})`
+  }
+  if (status === 404) {
+    return `HTTP 404: Model ID not found or unsupported for generateContent. (${rawMsg})`
+  }
+  if (status === 429) {
+    return `HTTP 429: Gemini rate limit or quota exceeded. (${rawMsg})`
+  }
+  return `HTTP ${status}: ${rawMsg}`
+}
+
+async function listAvailableGeminiModels() {
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim()
+  if (!apiKey) {
+    return { ok: false, reason: 'missing_api_key', statusCode: null, errorMessage: 'GEMINI_API_KEY is not configured.', models: [] }
+  }
+
+  try {
+    const response = await fetch(`${GEMINI_API_BASE}?pageSize=100`, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey },
+      signal: AbortSignal.timeout(10000),
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      return {
+        ok: false,
+        reason: 'gemini_http_error',
+        statusCode: response.status,
+        errorMessage: formatGeminiHttpError(response.status, data),
+        models: [],
+      }
+    }
+
+    const models = (Array.isArray(data?.models) ? data.models : [])
+      .filter((m) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => ({
+        id: sanitizeModelId(m.name),
+        displayName: String(m.displayName || sanitizeModelId(m.name)),
+        description: String(m.description || '').slice(0, 180),
+        inputTokenLimit: Number(m.inputTokenLimit || 0),
+        outputTokenLimit: Number(m.outputTokenLimit || 0),
+      }))
+      .filter((m) => m.id)
+
+    return { ok: true, statusCode: 200, models }
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err.name === 'TimeoutError' ? 'gemini_timeout' : 'gemini_network_error',
+      statusCode: null,
+      errorMessage: String(err.message || 'Network error').slice(0, 160),
+      models: [],
+    }
+  }
+}
+
+async function testGeminiModelConnection(modelId) {
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim()
+  const safeModel = sanitizeModelId(modelId) || getEnvironmentModel()
+  if (!apiKey) {
+    return {
+      ok: false,
+      model: safeModel,
+      statusCode: null,
+      latencyMs: 0,
+      reason: 'missing_api_key',
+      errorMessage: 'GEMINI_API_KEY is not configured in backend environment.',
+    }
+  }
+
+  const startedAt = Date.now()
+  try {
+    const response = await fetch(`${GEMINI_API_BASE}/${encodeURIComponent(safeModel)}:generateContent`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 16 },
+      }),
+      signal: AbortSignal.timeout(10000),
+    })
+
+    const latencyMs = Date.now() - startedAt
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      return {
+        ok: false,
+        model: safeModel,
+        statusCode: response.status,
+        latencyMs,
+        reason: 'gemini_http_error',
+        errorMessage: formatGeminiHttpError(response.status, data),
+      }
+    }
+
+    const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ') || ''
+    const sampleReply = sanitizeOutputText(rawText)
+    if (!sampleReply) {
+      return {
+        ok: false,
+        model: safeModel,
+        statusCode: 200,
+        latencyMs,
+        reason: 'empty_response',
+        errorMessage: 'Gemini returned HTTP 200 but an empty response.',
+      }
+    }
+
+    return {
+      ok: true,
+      model: safeModel,
+      statusCode: 200,
+      latencyMs,
+      sampleReply: sampleReply.slice(0, 80),
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      model: safeModel,
+      statusCode: null,
+      latencyMs: Date.now() - startedAt,
+      reason: err.name === 'TimeoutError' ? 'gemini_timeout' : 'gemini_network_error',
+      errorMessage: String(err.message || 'Network error').slice(0, 160),
+    }
+  }
+}
+
 module.exports = {
+  getEnvironmentModel,
+  sanitizeModelId,
   isGeminiConfigured,
+  listAvailableGeminiModels,
+  testGeminiModelConnection,
   generateGeminiReply,
   estimateCostUsdMicros,
 }

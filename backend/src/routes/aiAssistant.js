@@ -9,11 +9,17 @@ const { AiUsageMetric, AiHospitalConfig } = require('../models/AiAssistant')
 const {
   getOrInitPlatformConfig,
   getOrInitHospitalConfig,
+  resolveModelState,
   getBootstrapData,
   handleChat,
   currentPeriods,
 } = require('../services/aiAssistant/assistantService')
-const { isGeminiConfigured } = require('../services/aiAssistant/geminiClient')
+const {
+  isGeminiConfigured,
+  listAvailableGeminiModels,
+  testGeminiModelConnection,
+  sanitizeModelId,
+} = require('../services/aiAssistant/geminiClient')
 
 const router = express.Router()
 
@@ -206,12 +212,18 @@ router.get('/super-admin/overview', protect, requireRoles('super_admin'), async 
       estimatedCostUsdMicros: 0,
     }
 
+    const modelState = resolveModelState(platform)
+
     return res.json({
       success: true,
       data: {
         platform: {
           ...platform.toObject(),
           aiConfigured: isGeminiConfigured(),
+          envModel: modelState.envModel,
+          savedModelOverride: modelState.savedModelOverride,
+          effectiveModel: modelState.effectiveModel,
+          usingEnvDefault: modelState.usingEnvDefault,
         },
         globalUsage: {
           daily: dailyMap.get('global') || emptyMetric,
@@ -240,13 +252,44 @@ router.get('/super-admin/overview', protect, requireRoles('super_admin'), async 
   }
 })
 
+router.get('/super-admin/models', protect, requireRoles('super_admin'), async (_req, res, next) => {
+  try {
+    const result = await listAvailableGeminiModels()
+    return res.json({ success: true, data: result })
+  } catch (err) {
+    return next(err)
+  }
+})
+
+router.post(
+  '/super-admin/test-connection',
+  protect,
+  requireRoles('super_admin'),
+  [body('model').optional({ nullable: true }).isString().trim().isLength({ max: 80 })],
+  async (req, res, next) => {
+    try {
+      if (!validationResult(req).isEmpty()) {
+        return res.status(400).json({ success: false, message: 'Invalid model ID' })
+      }
+      const platform = await getOrInitPlatformConfig()
+      const requestedModel = sanitizeModelId(req.body?.model || '')
+      const targetModel = requestedModel || resolveModelState(platform).effectiveModel
+      const result = await testGeminiModelConnection(targetModel)
+      return res.json({ success: true, data: result })
+    } catch (err) {
+      return next(err)
+    }
+  }
+)
+
 router.put(
   '/super-admin/global',
   protect,
   requireRoles('super_admin'),
   [
     body('enabledGlobally').optional().isBoolean(),
-    body('model').optional().isString().trim().isLength({ min: 3, max: 80 }),
+    body('modelOverrideEnabled').optional().isBoolean(),
+    body('model').optional({ nullable: true }).isString().trim().isLength({ max: 80 }),
     body('defaultWelcomeMessage').optional().isString().trim().isLength({ min: 5, max: 400 }),
     body('dailyRequestLimit').optional().isInt({ min: 1, max: 1000000 }),
     body('monthlyRequestLimit').optional().isInt({ min: 1, max: 10000000 }),
@@ -262,7 +305,6 @@ router.put(
       const platform = await getOrInitPlatformConfig()
       for (const field of [
         'enabledGlobally',
-        'model',
         'defaultWelcomeMessage',
         'dailyRequestLimit',
         'monthlyRequestLimit',
@@ -272,17 +314,53 @@ router.put(
       ]) {
         if (req.body[field] !== undefined) platform[field] = req.body[field]
       }
+
+      if (req.body.model !== undefined) {
+        const cleanModel = sanitizeModelId(req.body.model || '')
+        if (!cleanModel) {
+          platform.model = ''
+          platform.modelOverrideEnabled = false
+        } else {
+          platform.model = cleanModel
+          platform.modelOverrideEnabled =
+            req.body.modelOverrideEnabled !== undefined ? Boolean(req.body.modelOverrideEnabled) : true
+        }
+      } else if (req.body.modelOverrideEnabled !== undefined) {
+        platform.modelOverrideEnabled = Boolean(req.body.modelOverrideEnabled)
+        if (!platform.modelOverrideEnabled) {
+          platform.model = ''
+        }
+      }
+
       platform.updatedBy = req.user._id
       await platform.save()
+
+      const modelState = resolveModelState(platform)
 
       await recordAudit(req, {
         action: 'ai_assistant.super_admin_global.update',
         resource: 'AiPlatformConfig',
         resourceId: platform._id,
-        details: { enabledGlobally: platform.enabledGlobally, model: platform.model },
+        details: {
+          enabledGlobally: platform.enabledGlobally,
+          effectiveModel: modelState.effectiveModel,
+          usingEnvDefault: modelState.usingEnvDefault,
+        },
       })
 
-      return res.json({ success: true, data: { platform } })
+      return res.json({
+        success: true,
+        data: {
+          platform: {
+            ...platform.toObject(),
+            aiConfigured: isGeminiConfigured(),
+            envModel: modelState.envModel,
+            savedModelOverride: modelState.savedModelOverride,
+            effectiveModel: modelState.effectiveModel,
+            usingEnvDefault: modelState.usingEnvDefault,
+          },
+        },
+      })
     } catch (err) {
       return next(err)
     }

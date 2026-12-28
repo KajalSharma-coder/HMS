@@ -4,7 +4,8 @@ const AiPlatformConfigSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true, default: 'global' },
     enabledGlobally: { type: Boolean, default: true },
-    model: { type: String, trim: true, maxlength: 80, default: 'gemini-2.5-flash' },
+    modelOverrideEnabled: { type: Boolean, default: false },
+    model: { type: String, trim: true, maxlength: 80, default: '' },
     defaultWelcomeMessage: {
       type: String,
       trim: true,

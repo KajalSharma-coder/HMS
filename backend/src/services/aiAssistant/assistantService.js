@@ -18,7 +18,12 @@ const {
   searchHospitalMedicalTests,
   getHospitalSlotSummary,
 } = require('./hospitalReadTools')
-const { generateGeminiReply, isGeminiConfigured } = require('./geminiClient')
+const {
+  generateGeminiReply,
+  isGeminiConfigured,
+  getEnvironmentModel,
+  sanitizeModelId,
+} = require('./geminiClient')
 const { normalizeText, retrieveKnowledge } = require('./hmsKnowledgeBase')
 
 function currentPeriods(timeZone = 'Asia/Kolkata') {
@@ -35,13 +40,27 @@ function currentPeriods(timeZone = 'Asia/Kolkata') {
   }
 }
 
+function resolveModelState(platformCfg) {
+  const envModel = getEnvironmentModel()
+  const rawSaved = sanitizeModelId(platformCfg?.model || '')
+  const overrideActive = Boolean(platformCfg?.modelOverrideEnabled && rawSaved)
+  const effectiveModel = overrideActive ? rawSaved : envModel
+  return {
+    envModel,
+    savedModelOverride: overrideActive ? rawSaved : '',
+    effectiveModel,
+    usingEnvDefault: !overrideActive,
+  }
+}
+
 async function getOrInitPlatformConfig() {
   return AiPlatformConfig.findOneAndUpdate(
     { key: 'global' },
     {
       $setOnInsert: {
         key: 'global',
-        model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+        modelOverrideEnabled: false,
+        model: '',
       },
     },
     { upsert: true, returnDocument: 'after' }
@@ -278,10 +297,12 @@ async function getBootstrapData({ slug = '', hospitalId = '' } = {}) {
       (!hospital || (hospitalCfg?.allowedBySuperAdmin !== false && hospitalCfg?.enabled !== false))
   )
 
+  const { effectiveModel } = resolveModelState(platformCfg)
+
   return {
     enabled,
     aiConfigured: isGeminiConfigured(),
-    model: platformCfg.model,
+    model: effectiveModel,
     welcomeMessage:
       (hospitalCfg?.welcomeMessage && hospitalCfg.welcomeMessage.trim()) || platformCfg.defaultWelcomeMessage,
     hospitalSelected: Boolean(hospital),
@@ -564,8 +585,9 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
   }
 
   // 9. Call Gemini API if configured; fall back cleanly to verified DB + RAG response on missing key or error
+  const { effectiveModel } = resolveModelState(platformCfg)
   const geminiRes = await generateGeminiReply({
-    model: platformCfg.model,
+    model: effectiveModel,
     maxOutputTokens: platformCfg.maxOutputTokens,
     maxContextTurns: platformCfg.maxContextTurns,
     userMessage: message,
@@ -610,7 +632,7 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
     console.warn('[ai-assistant] Gemini fallback triggered', {
       reason: geminiRes.reason,
       statusCode: geminiRes.statusCode || null,
-      model: platformCfg.model,
+      model: effectiveModel,
       errorMessage: geminiRes.errorMessage || '',
     })
   }
@@ -653,6 +675,7 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
 module.exports = {
   getOrInitPlatformConfig,
   getOrInitHospitalConfig,
+  resolveModelState,
   getBootstrapData,
   handleChat,
   currentPeriods,

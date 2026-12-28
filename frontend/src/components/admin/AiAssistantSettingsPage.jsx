@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { Bot, CheckCircle2, Plus, RefreshCw, Save, Trash2, Wifi, AlertCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '../../services/api'
 import './AccountsPage.css'
@@ -15,7 +15,12 @@ export default function AiAssistantSettingsPage({ user }) {
   const [platform, setPlatform] = useState({
     enabledGlobally: true,
     aiConfigured: false,
-    model: 'gemini-2.5-flash',
+    modelOverrideEnabled: false,
+    model: '',
+    envModel: 'gemini-2.5-flash',
+    savedModelOverride: '',
+    effectiveModel: 'gemini-2.5-flash',
+    usingEnvDefault: true,
     defaultWelcomeMessage: '',
     dailyRequestLimit: 500,
     monthlyRequestLimit: 10000,
@@ -23,6 +28,13 @@ export default function AiAssistantSettingsPage({ user }) {
     maxContextTurns: 6,
     retentionDays: 30,
   })
+  const [availableModels, setAvailableModels] = useState([])
+  const [modelsLoading, setModelsLoading] = useState(false)
+  const [modelsError, setModelsError] = useState('')
+  const [customModelMode, setCustomModelMode] = useState(false)
+  const [customModelId, setCustomModelId] = useState('')
+  const [connTest, setConnTest] = useState(null)
+  const [testingConn, setTestingConn] = useState(false)
   const [globalUsage, setGlobalUsage] = useState({ daily: {}, monthly: {} })
   const [hospitalRows, setHospitalRows] = useState([])
 
@@ -41,11 +53,33 @@ export default function AiAssistantSettingsPage({ user }) {
   const [newFaq, setNewFaq] = useState({ question: '', answer: '', keywords: '' })
   const [busy, setBusy] = useState(false)
 
+  const loadModels = useCallback(async () => {
+    if (!superAdmin) return
+    setModelsLoading(true)
+    setModelsError('')
+    try {
+      const { data } = await api.get('/ai-assistant/super-admin/models')
+      const res = data.data || {}
+      if (res.ok && Array.isArray(res.models)) {
+        setAvailableModels(res.models)
+      } else {
+        setAvailableModels([])
+        setModelsError(res.errorMessage || 'Could not discover models from Google Gemini API')
+      }
+    } catch (e) {
+      setModelsError(e.response?.data?.message || 'Failed to fetch Gemini models')
+    } finally {
+      setModelsLoading(false)
+    }
+  }, [superAdmin])
+
   const loadData = useCallback(async () => {
     try {
       if (superAdmin) {
         const { data } = await api.get('/ai-assistant/super-admin/overview')
-        setPlatform(data.data.platform)
+        const p = data.data.platform
+        setPlatform(p)
+        setCustomModelId(p.savedModelOverride || '')
         setGlobalUsage(data.data.globalUsage)
         setHospitalRows(data.data.hospitals || [])
       } else {
@@ -61,15 +95,18 @@ export default function AiAssistantSettingsPage({ user }) {
 
   useEffect(() => {
     loadData()
-  }, [loadData])
+    loadModels()
+  }, [loadData, loadModels])
 
   async function saveGlobal(e) {
     e.preventDefault()
     setBusy(true)
+    const chosenModel = customModelMode ? customModelId.trim() : (platform.model || '')
     try {
       await api.put('/ai-assistant/super-admin/global', {
         enabledGlobally: Boolean(platform.enabledGlobally),
-        model: platform.model,
+        modelOverrideEnabled: Boolean(chosenModel),
+        model: chosenModel,
         defaultWelcomeMessage: platform.defaultWelcomeMessage,
         dailyRequestLimit: Number(platform.dailyRequestLimit),
         monthlyRequestLimit: Number(platform.monthlyRequestLimit),
@@ -83,6 +120,29 @@ export default function AiAssistantSettingsPage({ user }) {
       toast.error(err.response?.data?.message || 'Could not save global AI settings')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function handleTestConnection() {
+    setTestingConn(true)
+    const targetModel = customModelMode
+      ? customModelId.trim()
+      : platform.model || platform.envModel || ''
+    try {
+      const { data } = await api.post('/ai-assistant/super-admin/test-connection', {
+        model: targetModel,
+      })
+      const res = data.data
+      setConnTest(res)
+      if (res.ok) {
+        toast.success(`Gemini connection OK (${res.model}, ${res.latencyMs}ms)`)
+      } else {
+        toast.error(res.errorMessage || 'Gemini connection test failed')
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not test Gemini connection')
+    } finally {
+      setTestingConn(false)
     }
   }
 
@@ -211,15 +271,108 @@ export default function AiAssistantSettingsPage({ user }) {
               Enable Careflow AI Assistant globally
             </label>
 
+            <div className="pgw-grid-2" style={{ marginBottom: 12 }}>
+              <div className="panel" style={{ padding: 12, background: '#f8fafc' }}>
+                <div style={{ fontSize: 12, color: '#64748b' }}>Environment Model (GEMINI_MODEL)</div>
+                <strong>{platform.envModel || 'gemini-2.5-flash'}</strong>
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 6 }}>Saved Model Override</div>
+                <strong>{platform.savedModelOverride || 'None (Using environment default)'}</strong>
+              </div>
+              <div className="panel" style={{ padding: 12, background: '#f8fafc' }}>
+                <div style={{ fontSize: 12, color: '#64748b' }}>Effective Active Model</div>
+                <strong>{platform.effectiveModel || platform.envModel || 'gemini-2.5-flash'}</strong>
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 6 }}>API Connection Status</div>
+                <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {connTest ? (
+                    connTest.ok ? (
+                      <span style={{ color: '#0f766e' }}>
+                        <CheckCircle2 size={14} /> Connected ({connTest.latencyMs}ms)
+                      </span>
+                    ) : (
+                      <span style={{ color: '#b91c1c' }}>
+                        <AlertCircle size={14} /> {connTest.errorMessage}
+                      </span>
+                    )
+                  ) : platform.aiConfigured ? (
+                    'API key configured (click Test Connection)'
+                  ) : (
+                    'API key not configured (DB/FAQ fallback)'
+                  )}
+                </strong>
+              </div>
+            </div>
+
             <div className="pgw-grid-2">
-              <label>
-                Gemini Model
-                <select value={platform.model || 'gemini-2.5-flash'} onChange={(e) => setPlatform({ ...platform, model: e.target.value })}>
-                  <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended)</option>
-                  <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-                  <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-                </select>
-              </label>
+              <div>
+                <label>
+                  Gemini Model Selection
+                  <select
+                    value={
+                      customModelMode
+                        ? '__custom__'
+                        : platform.modelOverrideEnabled && platform.model
+                          ? platform.model
+                          : ''
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value
+                      if (val === '__custom__') {
+                        setCustomModelMode(true)
+                      } else if (val === '') {
+                        setCustomModelMode(false)
+                        setPlatform({ ...platform, model: '', modelOverrideEnabled: false })
+                      } else {
+                        setCustomModelMode(false)
+                        setPlatform({ ...platform, model: val, modelOverrideEnabled: true })
+                      }
+                    }}
+                  >
+                    <option value="">Use environment default ({platform.envModel || 'gemini-2.5-flash'})</option>
+                    {availableModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.displayName ? `${m.displayName} (${m.id})` : m.id}
+                      </option>
+                    ))}
+                    {platform.model &&
+                      !availableModels.some((m) => m.id === platform.model) && (
+                        <option value={platform.model}>{platform.model} (Saved)</option>
+                      )}
+                    <option value="__custom__">Custom model ID...</option>
+                  </select>
+                </label>
+                {customModelMode && (
+                  <label style={{ marginTop: 8 }}>
+                    Custom Gemini Model ID
+                    <input
+                      placeholder="e.g. gemini-3.5-flash-lite"
+                      value={customModelId}
+                      onChange={(e) => setCustomModelId(e.target.value)}
+                    />
+                  </label>
+                )}
+                {modelsError && (
+                  <small style={{ color: '#b91c1c', display: 'block', marginTop: 4 }}>{modelsError}</small>
+                )}
+                <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={loadModels}
+                    disabled={modelsLoading}
+                  >
+                    <RefreshCw size={13} /> {modelsLoading ? 'Loading models...' : 'Refresh Models'}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={handleTestConnection}
+                    disabled={testingConn}
+                    data-testid="ai-test-connection-btn"
+                  >
+                    <Wifi size={13} /> {testingConn ? 'Testing...' : 'Test Connection'}
+                  </button>
+                </div>
+              </div>
               <label>
                 Usage Metric Retention (Days)
                 <input
