@@ -721,13 +721,20 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
     })()}
     {refundTarget && (
       <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Request refund')}>
-        <form className="modal-card" onSubmit={submitRefundRequest}>
-          <h3>{tr('Request refund')} — {refundTarget.paymentId}</h3>
-          <p className="muted" style={{ marginBottom: 10 }}>
-            {refundTarget.patient?.fullName || '—'} · {tr('Captured')}: {money((refundTarget.amountPaise || 0) / 100, language, currency)}
-          </p>
-          <label>
-            {tr('Refund amount')}
+        <form className="modal-card refund-modal-card" onSubmit={submitRefundRequest} data-testid="request-refund-modal">
+          <div className="accounts-modal-head">
+            <div>
+              <h3>{tr('Request refund')} — {refundTarget.paymentId}</h3>
+              <p>
+                {refundTarget.patient?.fullName || '—'} · {tr('Captured')}: {money((refundTarget.amountPaise || 0) / 100, language, currency)}
+              </p>
+            </div>
+            <button type="button" className="accounts-modal-close" aria-label={tr('Close')} onClick={() => setRefundTarget(null)}>
+              <X size={18} />
+            </button>
+          </div>
+          <label className="refund-field">
+            <span>{tr('Refund amount')}</span>
             <input
               type="number"
               min="0.01"
@@ -738,8 +745,8 @@ export default function AccountsPage({ view = 'dashboard', user, navIntent = nul
               onChange={(e) => setRefundForm((prev) => ({ ...prev, amount: e.target.value }))}
             />
           </label>
-          <label>
-            {tr('Refund reason')}
+          <label className="refund-field">
+            <span>{tr('Refund reason')}</span>
             <textarea
               rows={3}
               required

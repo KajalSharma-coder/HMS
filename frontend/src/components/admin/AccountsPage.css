@@ -96,3 +96,11 @@
 .pgw-rotate-box{margin-top:16px;border:1px solid #cbd5e1}
 .pgw-danger-link{color:#b91c1c}
 @media(max-width:900px){.pgw-status-grid,.pgw-grid-2,.pgw-grid-3,.payment-settings-form.pgw-form .payment-policy-fields{grid-template-columns:1fr}}
+
+/* Request Refund Modal */
+.refund-modal-card{width:min(520px,100%);display:flex;flex-direction:column;gap:16px;padding:24px;box-sizing:border-box}
+.refund-field{display:flex;flex-direction:column;align-items:stretch;gap:6px;width:100%;font-size:13px;font-weight:600;color:#334155;margin:0}
+.refund-field input{width:100%;height:42px;padding:0 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;font-size:14px;color:#0f172a;box-sizing:border-box}
+.refund-field textarea{width:100%;min-height:92px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;font-size:14px;color:#0f172a;resize:vertical;box-sizing:border-box}
+.refund-modal-card .modal-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:4px}
+@media(max-width:640px){.refund-modal-card{padding:16px;gap:12px}}
