@@ -5,7 +5,7 @@ import {
   Clock3, LayoutDashboard, LogOut, Menu, Settings,
   ShieldCheck, ScrollText, Stethoscope, Users, X, QrCode, ClipboardList, HeartPulse, Database,
   BedDouble, WalletCards, Pill, CreditCard,
-  Languages, Plus,
+  Languages, Plus, MessageSquare,
 } from 'lucide-react'
 import toast, { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './contexts/AuthContext'
@@ -30,6 +30,7 @@ const HospitalQrDialog = lazy(() => import('./components/admin/HospitalQrDialog'
 const Phase4AdminPage = lazy(() => import('./components/admin/Phase4AdminPage'))
 const AccountsPage = lazy(() => import('./components/admin/AccountsPage'))
 const PaymentSettingsPage = lazy(() => import('./components/admin/PaymentSettingsPage'))
+const AiAssistantSettingsPage = lazy(() => import('./components/admin/AiAssistantSettingsPage'))
 const NotificationManagement = lazy(() => import('./components/admin/NotificationManagement'))
 const OperationsPage = lazy(() => import('./components/admin/OperationsPage'))
 const HospitalsPage = lazy(() => import('./components/admin/HospitalsPage'))
@@ -63,6 +64,7 @@ const SUPER_ADMIN_NAV = [
   { id: 'Administrators', label: 'Administrators', icon: Users },
   { id: 'SaasBilling', label: 'Subscriptions & Billing', icon: CreditCard },
   { id: 'Payment Settings', label: 'Payment Gateways', icon: ShieldCheck },
+  { id: 'AI Assistant', label: 'AI Assistant', icon: MessageSquare },
   { id: 'BackupExport', label: 'Backup & DR', icon: Database },
   { id: 'Audit & Activity', label: 'Audit & Activity', icon: ScrollText },
   { id: 'Settings', label: 'Settings', icon: Settings },
@@ -178,6 +180,7 @@ const HOSPITAL_NAV = [
       { id: 'Appearance', label: 'Appearance & language', permission: 'settings:view', adminOnly: true },
       { id: 'Roles & Permissions', label: 'Roles & Permissions', permission: 'roles:view', adminOnly: true },
       { id: 'Payment Settings', label: 'Payments & Billing', permission: 'accounts:manage', moduleKey: 'accounts' },
+      { id: 'AI Assistant', label: 'AI Assistant', permission: 'settings:view', adminOnly: true },
       { id: 'Notifications', label: 'Notifications', permission: 'notifications:view', moduleKey: 'notifications' },
       { id: 'Notification Templates', label: 'Notification Templates', permission: 'notifications:manage', moduleKey: 'notifications' },
       { id: 'Notification Settings', label: 'Notification Settings', permission: 'notifications:manage', moduleKey: 'notifications' },
@@ -578,6 +581,7 @@ function Dashboard() {
       if (currentNavItem?.id === 'Administrators') return <AdministratorsPage />
       if (currentNavItem?.id === 'SaasBilling') return <SaasBillingPage />
       if (currentNavItem?.id === 'Payment Settings') return <PaymentSettingsPage user={user} />
+      if (currentNavItem?.id === 'AI Assistant') return <AiAssistantSettingsPage user={user} />
       if (currentNavItem?.id === 'BackupExport') return <BackupExportPage />
       if (currentNavItem?.id === 'Audit & Activity') return <OperationsPage view="Audit Logs" />
       if (currentNavItem?.id === 'Settings') return <CustomizationPage user={user} />
@@ -720,6 +724,7 @@ function Dashboard() {
     if (view === 'Appearance') return <CustomizationPage user={user} />
     if (view === 'Hospital Branding') return <BrandingPage user={user} />
     if (view === 'Payment Settings') return <PaymentSettingsPage user={user} />
+    if (view === 'AI Assistant') return <AiAssistantSettingsPage user={user} />
     if (view === 'System Status') return <SystemStatusPanel />
     if (['Notifications', 'Notification Templates', 'Notification Settings'].includes(view)) {
       return (

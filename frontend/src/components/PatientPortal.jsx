@@ -13,6 +13,7 @@ import { readableText } from '../customization/colors'
 import { PushNotificationsControl } from './PushNotificationsControl'
 import { PreviousHistoryButton, PreviousHistoryDrawer } from './ui/PreviousHistoryPanel'
 import { unsubscribeCurrentDevice } from '../utils/webPush'
+import CareflowAiAssistant from './common/CareflowAiAssistant'
 import './PatientPortal.css'
 
 const lifecycleServices = [
@@ -2395,6 +2396,14 @@ export default function PatientPortal() {
         <a href="/refund-policy" style={{ color: 'inherit' }}>{lang === 'hi' ? 'रिफंड नीति' : 'Refund Policy'}</a>
         <a href="/contact" style={{ color: 'inherit' }}>{lang === 'hi' ? 'संपर्क' : 'Contact & Support'}</a>
       </footer>
+      <CareflowAiAssistant
+        portalSlug={slug}
+        portalToken={token}
+        language={lang}
+        onPortalNavigate={(nextStep) => {
+          if (nextStep) setStep(nextStep)
+        }}
+      />
     </main>
   )
 }
