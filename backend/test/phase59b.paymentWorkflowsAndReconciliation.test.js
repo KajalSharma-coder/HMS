@@ -392,4 +392,80 @@ test('Phase 59B: End-to-end hospital payment workflows, reconciliation, rotation
     assert.ok(names.has('gateway_webhook_id_unique'))
     assert.ok(names.has('gateway_status_idx'))
   })
+
+  await t.test('7. Phase 59D: idempotent refund approval, suspended gateway preserves no-failed state, retry & receipt/ledger', async () => {
+    // 1. Idempotent duplicate refund approval returns 200 (not 409)
+    const payDoc = await Payment.findOne({ paymentId: apptPayId }).lean()
+    const rfd2 = await api('/accounts/refunds', {
+      method: 'POST',
+      token: tokenA,
+      body: { paymentId: payDoc._id, amountPaise: 10000, reason: 'Idempotent approval test' },
+    })
+    assert.equal(rfd2.status, 201)
+    const rfdId = rfd2.data.data.refund._id
+    const [app1, app2] = await Promise.all([
+      api(`/accounts/refunds/${rfdId}/approve`, { method: 'POST', token: tokenA, body: {} }),
+      api(`/accounts/refunds/${rfdId}/approve`, { method: 'POST', token: tokenA, body: {} }),
+    ])
+    assert.equal(app1.status, 200)
+    assert.equal(app2.status, 200)
+    const app3 = await api(`/accounts/refunds/${rfdId}/approve`, { method: 'POST', token: tokenA, body: {} })
+    assert.equal(app3.status, 200)
+    assert.equal(app3.data.alreadyHandled, true)
+
+    // Ledger entries for capture + refunds
+    const ledEntries = await LedgerEntry.find({ hospital: hospA._id }).lean()
+    assert.ok(ledEntries.some((l) => l.entryType === 'payment_received'))
+    assert.ok(ledEntries.some((l) => l.entryType === 'refund_issued'))
+
+    // Receipt PDF download
+    const inv = await Invoice.findOne({ payment: payDoc._id }).lean()
+    const pdfRes = await fetch(`${baseUrl}/accounts/portal/${hospA.publicSlug}/invoices/${inv._id}.pdf`, {
+      headers: { Authorization: `Bearer ${portalTokenA}` },
+    })
+    assert.equal(pdfRes.status, 200)
+    assert.equal(pdfRes.headers.get('content-type'), 'application/pdf')
+
+    // 2. Super Admin suspends Hospital A -> portal status disabled, order rejected 403 WITHOUT creating failed Payment
+    const superAdmin = await User.create({
+      name: 'Super Admin 59D',
+      email: `sup-59d-${suffix}@test.local`,
+      password: pwdHash,
+      role: 'super_admin',
+      isActive: true,
+    })
+    created.users.push(superAdmin._id)
+    const superTok = signStaffToken(superAdmin._id)
+
+    const suspRes = await api(`/payment-gateway/super-admin/${hospA._id}/suspend`, {
+      method: 'POST',
+      token: superTok,
+      body: { reason: 'Temporary review' },
+    })
+    assert.equal(suspRes.status, 200)
+
+    const stSusp = await api(`/payment-gateway/portal/${hospA.publicSlug}/status`, { bearer: portalTokenA })
+    assert.equal(stSusp.status, 200)
+    assert.equal(stSusp.data.data.enabled, false)
+    assert.equal(stSusp.data.data.suspendedBySuperAdmin, true)
+
+    const failedBefore = await Payment.countDocuments({ hospital: hospA._id, status: 'failed' })
+    const blockedOrd = await api(`/accounts/portal/${hospA.publicSlug}/orders`, {
+      method: 'POST',
+      bearer: portalTokenA,
+      body: { serviceType: 'test_booking', serviceReference: String(bookingA._id) },
+    })
+    assert.equal(blockedOrd.status, 403)
+    const failedAfter = await Payment.countDocuments({ hospital: hospA._id, status: 'failed' })
+    assert.equal(failedAfter, failedBefore)
+
+    // Unsuspend & verify checkout retry works
+    await api(`/payment-gateway/super-admin/${hospA._id}/unsuspend`, { method: 'POST', token: superTok, body: {} })
+    const retryOrd = await api(`/accounts/portal/${hospA.publicSlug}/orders`, {
+      method: 'POST',
+      bearer: portalTokenA,
+      body: { serviceType: 'test_booking', serviceReference: String(bookingA._id) },
+    })
+    assert.equal(retryOrd.status, 201)
+  })
 })

@@ -179,6 +179,10 @@ export default function PatientPortal() {
   const [simCheckout, setSimCheckout] = useState(null)
   const [myPayments, setMyPayments] = useState([])
   const [portalGatewayStatus, setPortalGatewayStatus] = useState(null)
+  const onlinePaymentsAllowed = !portalGatewayStatus || Boolean(portalGatewayStatus.enabled)
+  const gatewayBlockedNotice = portalGatewayStatus && !portalGatewayStatus.enabled
+    ? (portalGatewayStatus.message || (lang === 'hi' ? 'इस अस्पताल के लिए ऑनलाइन भुगतान अस्थायी रूप से बंद हैं। कृपया अस्पताल काउंटर पर भुगतान करें।' : 'Online payments are currently disabled or suspended for this hospital. Please pay at the hospital counter.'))
+    : ''
   const [activeDischargeBilling, setActiveDischargeBilling] = useState(null)
   const [notificationPrefs, setNotificationPrefs] = useState({
     email: false,
@@ -444,6 +448,15 @@ export default function PatientPortal() {
   }
 
   useEffect(() => {
+    if (!token || !slug) { setPortalGatewayStatus(null); return }
+    let live = true
+    api.get(`/payment-gateway/portal/${slug}/status`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => { if (live) setPortalGatewayStatus(res.data?.data || null) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [token, slug, step])
+
+  useEffect(() => {
     if (!['my-care', 'payments', 'discharge-form'].includes(step) || !token) return
     let live = true
     loadMyCare().catch(() => live && setMessage(t.retry))
@@ -617,8 +630,26 @@ export default function PatientPortal() {
       })
       checkout.open()
     } catch (e) {
-      setPaymentResult({ status: 'failed' })
-      setMessage(e.response?.data?.message || 'Unable to start payment. Please try again.')
+      const status = e.response?.status
+      const code = e.response?.data?.code
+      const errMsg = String(e.response?.data?.message || '')
+      const isGatewayUnavailable =
+        ['GATEWAY_SUSPENDED', 'GATEWAY_DISABLED', 'GATEWAY_NOT_CONFIGURED', 'LIVE_MODE_DISABLED', 'LIVE_APPROVAL_REQUIRED'].includes(code) ||
+        (status === 503 && /gateway|razorpay|online payment/i.test(errMsg)) ||
+        (status === 403 && /suspended|live mode/i.test(errMsg))
+      if (isGatewayUnavailable) {
+        setPaymentResult(null)
+        setPortalGatewayStatus((prev) => ({
+          ...(prev || {}),
+          enabled: false,
+          suspendedBySuperAdmin: code === 'GATEWAY_SUSPENDED' || /suspended/i.test(errMsg) || prev?.suspendedBySuperAdmin,
+          message: errMsg || prev?.message || 'Online payments are temporarily unavailable.',
+        }))
+        setMessage(errMsg || 'Online payments are currently unavailable for this hospital.')
+      } else {
+        setPaymentResult({ status: 'failed' })
+        setMessage(errMsg || 'Unable to start payment. Please try again.')
+      }
     } finally {
       setBusy(false)
     }
@@ -1675,7 +1706,7 @@ export default function PatientPortal() {
                       ))}
                     </div>
                   )}
-                  {Number(dischargeBillingData.billing.pendingAmount) > 0 && dischargeBillingData.dischargeRequest && (
+                  {Number(dischargeBillingData.billing.pendingAmount) > 0 && dischargeBillingData.dischargeRequest && onlinePaymentsAllowed && (
                     <button
                       type="button"
                       className="portal-cta"
@@ -1684,6 +1715,9 @@ export default function PatientPortal() {
                     >
                       <CreditCard size={16} /> {lang === 'hi' ? 'बकाया राशि का भुगतान करें' : 'Pay Outstanding Balance'} ({formatAmount(dischargeBillingData.billing.pendingAmount)})
                     </button>
+                  )}
+                  {Number(dischargeBillingData.billing.pendingAmount) > 0 && !onlinePaymentsAllowed && (
+                    <p className="portal-message" role="status">{gatewayBlockedNotice}</p>
                   )}
                 </div>
               )}
@@ -1985,6 +2019,9 @@ export default function PatientPortal() {
         <section className="portal-flow portal-care-flow">
           <button className="portal-back" onClick={() => setStep('home')}><ArrowLeft size={16} />{t.services}</button>
           <h2>{t.requests}</h2>
+          {!onlinePaymentsAllowed && (
+            <p className="portal-message" role="status" data-testid="portal-gateway-disabled-notice">{gatewayBlockedNotice}</p>
+          )}
           {message && <p className="portal-message">{message}</p>}
 
           <div className="portal-care-group">
@@ -2013,7 +2050,7 @@ export default function PatientPortal() {
                     <span>{lang === 'hi' ? 'भर्ती अनुशंसा' : 'Admission recommended'}{a.admissionRecommendationRef ? ` (${a.admissionRecommendationRef})` : ''}</span>
                   )}
                   {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
-                  {a.bookingStatus !== 'cancelled' && a.paymentStatus !== 'paid' && payment?.status !== 'authorized' && (
+                  {a.bookingStatus !== 'cancelled' && a.paymentStatus !== 'paid' && payment?.status !== 'authorized' && onlinePaymentsAllowed && (
                     <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('appointment', a.appointmentId)}>
                       <CreditCard size={13} />{payment?.status === 'failed' ? t.retryPayment : t.payConsultation}
                     </button>
@@ -2044,7 +2081,7 @@ export default function PatientPortal() {
                     <div key={d._id} style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid #e2e8f0', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                       <span>{d.receiptNumber} · {formatAmount(d.totalAmount)} · {translate(lang, payment?.status || d.paymentStatus || 'pending')}</span>
                       {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
-                      {d.paymentStatus !== 'paid' && payment?.status !== 'authorized' && (
+                      {d.paymentStatus !== 'paid' && payment?.status !== 'authorized' && onlinePaymentsAllowed && (
                         <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('pharmacy_sale', d.receiptNumber)}>
                           <CreditCard size={13} />{lang === 'hi' ? 'बिल भुगतान करें' : 'Pay pharmacy bill'}
                         </button>
@@ -2074,7 +2111,7 @@ export default function PatientPortal() {
                   <span>{t.testFees}: {formatAmount(b.totalAmount)}</span>
                   <span>{t.testStatus}: {formatTestBookingStatus(b.bookingStatus, lang)} · {t.paymentStatus}: {translate(lang, payment?.status || b.paymentStatus)}</span>
                   {payment?.invoice && <button className="portal-receipt-link" onClick={() => downloadReceipt(payment.invoice._id)}><Download size={13} />{t.receipt}</button>}
-                  {b.bookingStatus !== 'cancelled' && b.paymentStatus !== 'paid' && payment?.status !== 'authorized' && (
+                  {b.bookingStatus !== 'cancelled' && b.paymentStatus !== 'paid' && payment?.status !== 'authorized' && onlinePaymentsAllowed && (
                     <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('test_booking', b.bookingId)}>
                       <CreditCard size={13} />{payment?.status === 'failed' ? t.retryPayment : t.payTests}
                     </button>
@@ -2098,7 +2135,7 @@ export default function PatientPortal() {
                 <span>{t.charge}: {formatAmount(r.applicableFee)} · {t.status}: {formatLifecycleStatus(r.status, lang)}</span>
                 <span>{t.paymentStatus}: {formatPortalPaymentStatus(r.paymentStatus, lang)}</span>
                 {r.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(r.receipt._id)}><Download size={13} />{t.receipt}</button>}
-                {Number(r.applicableFee) > 0 && ['pending', 'failed', 'authorized'].includes(r.paymentStatus) && (
+                {Number(r.applicableFee) > 0 && ['pending', 'failed', 'authorized'].includes(r.paymentStatus) && onlinePaymentsAllowed && (
                   <button className="portal-receipt-link" disabled={busy || r.paymentStatus === 'authorized'} onClick={() => startPayment('revisit', r.revisitId)}>
                     <CreditCard size={13} />{r.paymentStatus === 'failed' ? t.retryPayment : t.charge}
                   </button>
@@ -2120,7 +2157,7 @@ export default function PatientPortal() {
                 <span>{lang === 'hi' ? 'स्वीकृति' : 'Approval'}: {a.requiresDoctorApproval && !a.doctorApprovedAt ? (lang === 'hi' ? 'चिकित्सकीय स्वीकृति लंबित' : 'Clinical approval pending') : formatLifecycleStatus(a.status, lang)}</span>
                 <span>{t.paymentStatus}: {translate(lang, a.paymentStatus || 'pending')}</span>
                 {a.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(a.receipt._id)}><Download size={13} />{t.receipt}</button>}
-                {a.status === 'requested' && a.paymentAvailable && a.paymentStatus !== 'paid' && (
+                {a.status === 'requested' && a.paymentAvailable && a.paymentStatus !== 'paid' && onlinePaymentsAllowed && (
                   <button className="portal-receipt-link" disabled={busy} onClick={() => startPayment('admission', a.admissionId)}>
                     <CreditCard size={13} />{a.paymentStatus === 'failed' || a.paymentStatus === 'cancelled' ? t.retryPayment : (lang === 'hi' ? 'भर्ती अग्रिम भुगतान' : 'Pay admission advance')}
                   </button>
@@ -2181,7 +2218,7 @@ export default function PatientPortal() {
                 ))}
                 {d.receipt && <button className="portal-receipt-link" onClick={() => downloadReceipt(d.receipt._id)}><Download size={13} />{t.receipt} {d.receipt.invoiceNumber}</button>}
                 {d.summaryAvailable && <button className="portal-receipt-link" onClick={() => downloadDischargeSummary(d.dischargeId)}><Download size={13} />{lang === 'hi' ? 'डिस्चार्ज सारांश' : 'Discharge summary'}</button>}
-                {Number(d.billing?.pendingAmount) > 0 && ['requested', 'approved'].includes(d.status) && (
+                {Number(d.billing?.pendingAmount) > 0 && ['requested', 'approved'].includes(d.status) && onlinePaymentsAllowed && (
                   <button className="portal-receipt-link" onClick={() => startPayment('discharge', d.dischargeId)}>
                     <CreditCard size={13} />{t.payOutstanding || 'Pay outstanding bill'}
                   </button>
@@ -2214,10 +2251,11 @@ export default function PatientPortal() {
             {lifecycleResult.applicableFee !== undefined && <strong>{t.charge}: {formatAmount(lifecycleResult.applicableFee)}</strong>}
             <span>{lifecycleResult.bookingId ? `${t.testStatus}: ${formatTestBookingStatus(lifecycleResult.bookingStatus, lang)} · ${t.paymentStatus}: ${translate(lang, lifecycleResult.paymentStatus)}` : t.paymentPending}</span>
           </div>
+          {!onlinePaymentsAllowed && <p className="portal-message" role="status">{gatewayBlockedNotice}</p>}
           {message && <p className="portal-message">{message}</p>}
-          {lifecycleResult.bookingId && paymentResult?.status !== 'captured' && <button className="portal-cta" disabled={busy} onClick={() => startPayment('test_booking', lifecycleResult.bookingId)}><CreditCard size={16} /> {t.payTests}</button>}
-          {lifecycleResult.admissionId && lifecycleResult.paymentAvailable && paymentResult?.status !== 'captured' && <button className="portal-cta" disabled={busy} onClick={() => startPayment('admission', lifecycleResult.admissionId)}><CreditCard size={16} /> {lang === 'hi' ? 'भर्ती का अग्रिम भुगतान करें' : 'Pay admission advance'}</button>}
-          {lifecycleResult.revisitId && Number(lifecycleResult.applicableFee) > 0 && paymentResult?.status !== 'captured' && <button className="portal-cta" disabled={busy} onClick={() => startPayment('revisit', lifecycleResult.revisitId)}><CreditCard size={16} /> Pay revisit fee</button>}
+          {lifecycleResult.bookingId && paymentResult?.status !== 'captured' && onlinePaymentsAllowed && <button className="portal-cta" disabled={busy} onClick={() => startPayment('test_booking', lifecycleResult.bookingId)}><CreditCard size={16} /> {t.payTests}</button>}
+          {lifecycleResult.admissionId && lifecycleResult.paymentAvailable && paymentResult?.status !== 'captured' && onlinePaymentsAllowed && <button className="portal-cta" disabled={busy} onClick={() => startPayment('admission', lifecycleResult.admissionId)}><CreditCard size={16} /> {lang === 'hi' ? 'भर्ती का अग्रिम भुगतान करें' : 'Pay admission advance'}</button>}
+          {lifecycleResult.revisitId && Number(lifecycleResult.applicableFee) > 0 && paymentResult?.status !== 'captured' && onlinePaymentsAllowed && <button className="portal-cta" disabled={busy} onClick={() => startPayment('revisit', lifecycleResult.revisitId)}><CreditCard size={16} /> Pay revisit fee</button>}
           {paymentResult && (
             <div className={`portal-payment-state ${paymentResult.status}`}>
               {t.paymentStatus}: {translate(lang, paymentResult.status)}
@@ -2274,7 +2312,8 @@ export default function PatientPortal() {
             <strong>{t.consultationFee}: {formatAmount(doctor?.consultationFees)}</strong>
             <span>{t.paymentStatus}: {translate(lang, paymentResult?.status || 'pending')}</span>
           </div>
-          {!['captured', 'authorized'].includes(paymentResult?.status) && (
+          {!onlinePaymentsAllowed && <p className="portal-message" role="status">{gatewayBlockedNotice}</p>}
+          {!['captured', 'authorized'].includes(paymentResult?.status) && onlinePaymentsAllowed && (
             <button className="portal-cta" disabled={busy || confirmation.status === 'cancelled'} onClick={() => startPayment('appointment', confirmation.appointmentId)}>
               <CreditCard size={16} /> {paymentResult?.status === 'failed' || paymentResult?.status === 'cancelled' ? t.retryPayment : t.payConsultation}
             </button>

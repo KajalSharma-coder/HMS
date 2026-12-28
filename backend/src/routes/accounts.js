@@ -158,7 +158,11 @@ async function submitRefundToGateway(refund, actorId, source) {
     { returnDocument: 'after' }
   )
   if (!claimed) {
-    const err = new Error('Refund request is already processing or completed')
+    const latest = await Refund.findById(refund._id)
+    if (latest && ['approved', 'processing', 'processed'].includes(latest.status)) {
+      return latest
+    }
+    const err = new Error('Refund request is already rejected or unavailable')
     err.status = 409
     throw err
   }
@@ -179,12 +183,20 @@ async function submitRefundToGateway(refund, actorId, source) {
     await refund.save()
     throw new Error('Razorpay Live Mode refunds are disabled in this environment')
   }
-  const gwCreds = await resolveHospitalGatewayCredentials(payment.hospital, {
-    provider: payment.gatewayProvider || 'razorpay',
-    mode: refundMode,
-    allowInactive: true,
-    credentialVersion: payment.credentialVersion,
-  })
+  let gwCreds
+  try {
+    gwCreds = await resolveHospitalGatewayCredentials(payment.hospital, {
+      provider: payment.gatewayProvider || 'razorpay',
+      mode: refundMode,
+      allowInactive: true,
+      credentialVersion: payment.credentialVersion,
+    })
+  } catch (credErr) {
+    refund.status = 'failed'
+    refund.timeline.push({ status: 'failed', actor: actorId, source: 'credential_resolution', note: String(credErr.message || 'Credential error').slice(0, 200) })
+    await refund.save()
+    throw credErr
+  }
   const keyId = gwCreds?.keyId || ''
   const keySecret = gwCreds?.keySecret || ''
   if (!keyId || !keySecret) {
@@ -1222,6 +1234,14 @@ router.post('/refunds/:id/approve', protect, requireAnyPermission('accounts:appr
   try {
     const refund = await Refund.findOne({ _id: req.params.id, ...hospitalFilter(req, req.body.hospitalId) })
     if (!refund) return res.status(404).json({ success: false, message: 'Refund request not found' })
+    if (['approved', 'processing', 'processed'].includes(refund.status)) {
+      return res.json({
+        success: true,
+        alreadyHandled: true,
+        message: refund.status === 'processed' ? 'Refund already processed' : 'Refund is already being processed',
+        data: { refund },
+      })
+    }
     if (!['requested', 'failed'].includes(refund.status)) {
       return res.status(409).json({ success: false, message: 'Refund request is not awaiting approval or retry' })
     }
