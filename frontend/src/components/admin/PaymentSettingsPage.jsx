@@ -661,9 +661,13 @@ export default function PaymentSettingsPage({ user }) {
       )}
 
       {/* Preserved Billing Policy & Admission Estimates */}
-      <form className="panel payment-settings-form" onSubmit={saveBillingPolicy}>
-        <h3>Invoice &amp; Admission Advance Policy</h3>
-        <p>Configure receipt prefixes, refund approval workflow, and admission advance rules.</p>
+      <form className="panel payment-settings-form pgw-form" onSubmit={saveBillingPolicy}>
+        <div className="pgw-form-head">
+          <div>
+            <h3>Invoice &amp; Admission Advance Policy</h3>
+            <p>Configure receipt prefixes, refund approval workflow, and admission advance rules.</p>
+          </div>
+        </div>
         <div className="pgw-grid-2">
           <label>
             Currency
