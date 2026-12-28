@@ -131,6 +131,10 @@ $PrevExpectedDb = $env:CAREFLOW_EXPECTED_DB
 $PrevMode = $env:CAREFLOW_INDEX_MODE
 
 $NodeScript = @'
+const dns = require('node:dns');
+if (process.env.HMS_DNS_SERVERS) {
+  dns.setServers(process.env.HMS_DNS_SERVERS.split(',').map((s) => s.trim()).filter(Boolean));
+}
 const mongoose = require('mongoose');
 
 const spec = JSON.parse(process.env.CAREFLOW_INDEX_SPEC);
