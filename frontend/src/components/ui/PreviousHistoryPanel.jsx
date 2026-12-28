@@ -6,24 +6,24 @@ import { formatDate, translate } from '../../i18n/messages'
 import { formatHistoryEventTitle, formatHistoryStatus, formatHistorySubtitle } from '../../config/historyLabels'
 
 const ROLE_HISTORY_TITLES = {
-  super_admin: { en: 'Platform & Administrator History', hi: 'प्लेटफ़ॉर्म और व्यवस्थापक इतिहास' },
-  hospital_admin: { en: 'Hospital Operational History', hi: 'अस्पताल संचालन इतिहास' },
-  doctor: { en: 'Previous Consultations & Encounters', hi: 'पिछले परामर्श और रोगी विज़िट' },
-  receptionist: { en: 'Previous Registrations & Appointments', hi: 'पिछले पंजीकरण और अपॉइंटमेंट' },
-  lab_staff: { en: 'Previous Laboratory Tests & Reports', hi: 'पिछले लैब टेस्ट और रिपोर्ट' },
-  nursing_staff: { en: 'Previous Nursing Duties & Care Activity', hi: 'पिछली नर्सिंग ड्यूटी और देखभाल गतिविधि' },
-  ward_manager: { en: 'Previous Admissions & Ward Activity', hi: 'पिछले एडमिशन और वार्ड गतिविधि' },
-  pharmacist: { en: 'Previous Prescriptions & Dispensing', hi: 'पिछले प्रिस्क्रिप्शन और वितरण' },
-  inventory_manager: { en: 'Previous Stock Orders & Requests', hi: 'पिछले स्टॉक ऑर्डर और अनुरोध' },
-  accountant: { en: 'Previous Payments & Transactions', hi: 'पिछले भुगतान और लेन-देन' },
-  hr_manager: { en: 'Previous Duty Roster & HR History', hi: 'पिछला ड्यूटी रोस्टर और एचआर इतिहास' },
-  employee: { en: 'Previous Work History', hi: 'पिछला कार्य इतिहास' },
-  patient: { en: 'Previous Care & Billing History', hi: 'पिछला उपचार और बिलिंग इतिहास' },
+  super_admin: 'Platform & Administrator History',
+  hospital_admin: 'Hospital Operational History',
+  doctor: 'Previous Consultations & Encounters',
+  receptionist: 'Previous Registrations & Appointments',
+  lab_staff: 'Previous Laboratory Tests & Reports',
+  nursing_staff: 'Previous Nursing Duties & Care Activity',
+  ward_manager: 'Previous Admissions & Ward Activity',
+  pharmacist: 'Previous Prescriptions & Dispensing',
+  inventory_manager: 'Previous Stock Orders & Requests',
+  accountant: 'Previous Payments & Transactions',
+  hr_manager: 'Previous Duty Roster & HR History',
+  employee: 'Previous Work History',
+  patient: 'Previous Care & Billing History',
 }
 
 export function PreviousHistoryButton({ onClick, languageOverride = null, className = '' }) {
-  const { language: ctxLanguage } = useCustomization()
-  const lang = languageOverride || ctxLanguage
+  const { config } = useCustomization()
+  const lang = languageOverride || config?.language || 'en'
   return (
     <button
       type="button"
@@ -48,9 +48,9 @@ export function PreviousHistoryDrawer({
   customTitle = null,
   languageOverride = null,
 }) {
-  const { language: ctxLanguage } = useCustomization()
-  const language = languageOverride || ctxLanguage
-  const isHi = language === 'hi'
+  const { config } = useCustomization()
+  const language = languageOverride || config?.language || 'en'
+  const tr = (key) => translate(language, key)
   const closeBtnRef = useRef(null)
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(false)
@@ -125,8 +125,8 @@ export function PreviousHistoryDrawer({
 
   if (!isOpen) return null
 
-  const titleObj = ROLE_HISTORY_TITLES[role] || ROLE_HISTORY_TITLES.hospital_admin
-  const heading = customTitle || titleObj[isHi ? 'hi' : 'en']
+  const titleKey = ROLE_HISTORY_TITLES[role] || ROLE_HISTORY_TITLES.hospital_admin
+  const heading = customTitle || tr(titleKey)
   const { rows: displayRows, pager } = filteredCustom
 
   return (
@@ -138,7 +138,7 @@ export function PreviousHistoryDrawer({
               <Clock3 size={17} aria-hidden="true" />
               <span>{heading}</span>
             </h3>
-            <small>{isHi ? 'फ़िल्टर करें और संबंधित रिकॉर्ड खोलें' : 'Search, filter, or open a record'}</small>
+            <small>{tr('Search, filter, or open a record')}</small>
           </div>
           <div className="ph-drawer-head-actions">
             <button
@@ -146,14 +146,14 @@ export function PreviousHistoryDrawer({
               className="text-link"
               onClick={() => { setViewAll((v) => !v); setPage(1) }}
             >
-              {viewAll ? (isHi ? 'संक्षिप्त' : 'Compact') : (isHi ? 'सभी देखें' : 'View all')}
+              {tr(viewAll ? 'Compact' : 'View all')}
             </button>
             <button
               ref={closeBtnRef}
               type="button"
               className="ph-close-btn"
               onClick={onClose}
-              aria-label={isHi ? 'इतिहास बंद करें' : 'Close history'}
+              aria-label={tr('Close history')}
             >
               <X size={18} />
             </button>
@@ -167,27 +167,27 @@ export function PreviousHistoryDrawer({
               type="search"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1) }}
-              placeholder={isHi ? 'इतिहास खोजें...' : 'Search history...'}
+              placeholder={tr('Search history...')}
             />
           </div>
-          <input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1) }} aria-label={isHi ? 'प्रारंभ तिथि' : 'From date'} />
-          <input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1) }} aria-label={isHi ? 'अंतिम तिथि' : 'To date'} />
-          <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }} aria-label={isHi ? 'स्थिति फ़िल्टर' : 'Filter status'}>
-            <option value="">{isHi ? 'सभी स्थिति' : 'All statuses'}</option>
-            <option value="completed">{isHi ? 'पूर्ण' : 'Completed'}</option>
-            <option value="confirmed">{isHi ? 'पुष्ट' : 'Confirmed'}</option>
-            <option value="pending">{isHi ? 'लंबित' : 'Pending'}</option>
-            <option value="captured">{isHi ? 'भुगतान प्राप्त' : 'Payment Captured'}</option>
-            <option value="scheduled">{isHi ? 'निर्धारित' : 'Scheduled'}</option>
-            <option value="cancelled">{isHi ? 'रद्द' : 'Cancelled'}</option>
+          <input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1) }} aria-label={tr('From date')} />
+          <input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1) }} aria-label={tr('To date')} />
+          <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }} aria-label={tr('Filter status')}>
+            <option value="">{tr('All statuses')}</option>
+            <option value="completed">{tr('Completed')}</option>
+            <option value="confirmed">{tr('Confirmed')}</option>
+            <option value="pending">{tr('Pending')}</option>
+            <option value="captured">{tr('Payment Captured')}</option>
+            <option value="scheduled">{tr('Scheduled')}</option>
+            <option value="cancelled">{tr('Cancelled')}</option>
           </select>
         </div>
 
         <div className="ph-drawer-body">
           {loading ? (
-            <p className="muted">{isHi ? 'इतिहास लोड हो रहा है...' : 'Loading previous history...'}</p>
+            <p className="muted">{tr('Loading previous history...')}</p>
           ) : displayRows.length === 0 ? (
-            <p className="muted">{isHi ? 'कोई पिछला रिकॉर्ड नहीं मिला।' : 'No previous records found for the selected filters.'}</p>
+            <p className="muted">{tr('No previous records found for the selected filters.')}</p>
           ) : (
             <div className="rd-history-list">
               {displayRows.map((item) => {
@@ -229,11 +229,11 @@ export function PreviousHistoryDrawer({
         {pager.pages > 1 && (
           <div className="rd-history-pager ph-drawer-foot">
             <button type="button" className="btn-secondary" disabled={pager.page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-              {isHi ? 'पिछला' : 'Previous'}
+              {tr('Previous')}
             </button>
             <span>{pager.page} / {pager.pages} ({pager.total})</span>
             <button type="button" className="btn-secondary" disabled={pager.page >= pager.pages} onClick={() => setPage((p) => p + 1)}>
-              {isHi ? 'अगला' : 'Next'}
+              {tr('Next')}
             </button>
           </div>
         )}

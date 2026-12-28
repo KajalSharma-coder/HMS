@@ -1706,104 +1706,104 @@ export default function SaasBillingPage() {
                           })
                         }}
                       >
-                        <option value="">Prospect / New Hospital</option>
+                        <option value="">{t('Prospect / New Hospital')}</option>
                         {hospitals.map((h) => <option key={h._id} value={h._id}>{h.name} ({h.code})</option>)}
                       </select>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-name">Registered Hospital Name *</label>
-                      <input id="quo-name" name="quotation_hospital_name" autoComplete="off" className="saas-input" required placeholder="e.g. City Care Hospital" value={quotationForm.hospitalName} onChange={(e) => setQuotationForm({ ...quotationForm, hospitalName: e.target.value })} />
+                      <label htmlFor="quo-name">{t('Registered Hospital Name *')}</label>
+                      <input id="quo-name" name="quotation_hospital_name" autoComplete="off" className="saas-input" required placeholder={t('e.g. City Care Hospital')} value={quotationForm.hospitalName} onChange={(e) => setQuotationForm({ ...quotationForm, hospitalName: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-contact">Contact Person</label>
+                      <label htmlFor="quo-contact">{t('Contact Person')}</label>
                       <input id="quo-contact" name="quotation_contact_name" autoComplete="off" className="saas-input" value={quotationForm.contactName} onChange={(e) => setQuotationForm({ ...quotationForm, contactName: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-email">Customer Email</label>
+                      <label htmlFor="quo-email">{t('Customer Email')}</label>
                       <input id="quo-email" name="quotation_customer_email" autoComplete="off" type="email" className="saas-input" value={quotationForm.email} onChange={(e) => setQuotationForm({ ...quotationForm, email: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-phone">Mobile Number</label>
+                      <label htmlFor="quo-phone">{t('Mobile Number')}</label>
                       <input id="quo-phone" name="quotation_customer_phone" autoComplete="off" className="saas-input" value={quotationForm.phone} onChange={(e) => setQuotationForm({ ...quotationForm, phone: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-addr">Billing Address</label>
+                      <label htmlFor="quo-addr">{t('Billing Address')}</label>
                       <input id="quo-addr" name="quotation_billing_address" autoComplete="off" className="saas-input" value={quotationForm.address} onChange={(e) => setQuotationForm({ ...quotationForm, address: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-gstin">Customer GSTIN (Optional)</label>
+                      <label htmlFor="quo-gstin">{t('Customer GSTIN (Optional)')}</label>
                       <input id="quo-gstin" name="quotation_customer_gstin" autoComplete="off" className="saas-input" value={quotationForm.gstin} onChange={(e) => setQuotationForm({ ...quotationForm, gstin: e.target.value })} />
                     </div>
 
-                    <div className="saas-form-section-title">2. Commercial Configuration</div>
+                    <div className="saas-form-section-title">{t('2. Commercial Configuration')}</div>
                     <div className="saas-field">
-                      <label htmlFor="quo-model">Licensing Model</label>
+                      <label htmlFor="quo-model">{t('Licensing Model')}</label>
                       <select id="quo-model" className="saas-select" value={quotationForm.licensingModel} onChange={(e) => setQuotationForm({ ...quotationForm, licensingModel: e.target.value })}>
-                        <option value="lifetime_perpetual">Lifetime / Perpetual License</option>
-                        <option value="custom_enterprise">Custom Enterprise Agreement</option>
-                        <option value="fixed_term">Fixed-Term License</option>
-                        <option value="yearly_subscription">Yearly Subscription</option>
-                        <option value="monthly_subscription">Monthly Subscription</option>
+                        <option value="lifetime_perpetual">{t('Lifetime / Perpetual License')}</option>
+                        <option value="custom_enterprise">{t('Custom Enterprise Agreement')}</option>
+                        <option value="fixed_term">{t('Fixed-Term License')}</option>
+                        <option value="yearly_subscription">{t('Yearly Subscription')}</option>
+                        <option value="monthly_subscription">{t('Monthly Subscription')}</option>
                       </select>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-sw">Software Purchase / License Fee (INR)</label>
+                      <label htmlFor="quo-sw">{t('Software Purchase / License Fee (INR)')}</label>
                       <input id="quo-sw" type="number" min={0} className="saas-input" value={quotationForm.softwareRupees} onChange={(e) => setQuotationForm({ ...quotationForm, softwareRupees: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-setup">Setup Fee (INR)</label>
+                      <label htmlFor="quo-setup">{t('Setup Fee (INR)')}</label>
                       <input id="quo-setup" type="number" min={0} className="saas-input" value={quotationForm.setupFeeRupees} onChange={(e) => setQuotationForm({ ...quotationForm, setupFeeRupees: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-impl">Implementation Fee (INR)</label>
+                      <label htmlFor="quo-impl">{t('Implementation Fee (INR)')}</label>
                       <input id="quo-impl" type="number" min={0} className="saas-input" value={quotationForm.implementationFeeRupees} onChange={(e) => setQuotationForm({ ...quotationForm, implementationFeeRupees: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-disc-type">Discount Type</label>
+                      <label htmlFor="quo-disc-type">{t('Discount Type')}</label>
                       <select id="quo-disc-type" className="saas-select" value={quotationForm.discountType} onChange={(e) => setQuotationForm({ ...quotationForm, discountType: e.target.value })}>
-                        <option value="flat">Flat Amount (INR)</option>
-                        <option value="percent">Percentage (%)</option>
+                        <option value="flat">{t('Flat Amount (INR)')}</option>
+                        <option value="percent">{t('Percentage (%)')}</option>
                       </select>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-disc-val">Discount ({quotationForm.discountType === 'percent' ? '%' : 'INR'})</label>
+                      <label htmlFor="quo-disc-val">{t('Discount')} ({quotationForm.discountType === 'percent' ? '%' : 'INR'})</label>
                       <input id="quo-disc-val" type="number" min={0} className="saas-input" value={quotationForm.discountValue} onChange={(e) => setQuotationForm({ ...quotationForm, discountValue: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-gst">GST Rate (%)</label>
+                      <label htmlFor="quo-gst">{t('GST Rate (%)')}</label>
                       <input id="quo-gst" type="number" min={0} max={28} disabled={!quotationForm.taxEnabled} className="saas-input" value={quotationForm.gstRatePercent} onChange={(e) => setQuotationForm({ ...quotationForm, gstRatePercent: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-adv">Advance Required (INR)</label>
+                      <label htmlFor="quo-adv">{t('Advance Required (INR)')}</label>
                       <input id="quo-adv" type="number" min={0} className="saas-input" value={quotationForm.advanceRequiredRupees} onChange={(e) => setQuotationForm({ ...quotationForm, advanceRequiredRupees: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-valid">Valid Until</label>
+                      <label htmlFor="quo-valid">{t('Valid Until')}</label>
                       <input id="quo-valid" type="date" className="saas-input" value={quotationForm.validUntil} onChange={(e) => setQuotationForm({ ...quotationForm, validUntil: e.target.value })} />
                     </div>
                     <div className="saas-checkbox-row">
                       <label className="saas-checkbox-label">
                         <input type="checkbox" checked={quotationForm.taxEnabled} onChange={(e) => setQuotationForm({ ...quotationForm, taxEnabled: e.target.checked })} />
-                        <span>Apply GST Tax</span>
+                        <span>{t('Apply GST Tax')}</span>
                       </label>
                       <button
                         type="button"
                         className="saas-btn saas-btn-secondary saas-btn-sm"
                         onClick={() => setQuotationForm({ ...quotationForm, additionalCharges: [...(quotationForm.additionalCharges || []), { description: '', amountRupees: 0 }] })}
                       >
-                        <Plus size={12} /> Add Charge Line
+                        <Plus size={12} /> {t('Add Charge Line')}
                       </button>
                       <button
                         type="button"
                         className="saas-btn saas-btn-secondary saas-btn-sm"
-                        onClick={() => setQuotationForm({ ...quotationForm, installmentPlan: [...(quotationForm.installmentPlan || []), { label: `Installment ${(quotationForm.installmentPlan?.length || 0) + 1}`, dueDate: '', amountRupees: 0 }] })}
+                        onClick={() => setQuotationForm({ ...quotationForm, installmentPlan: [...(quotationForm.installmentPlan || []), { label: `${t('Installment')} ${(quotationForm.installmentPlan?.length || 0) + 1}`, dueDate: '', amountRupees: 0 }] })}
                       >
-                        <Plus size={12} /> Add Installment
+                        <Plus size={12} /> {t('Add Installment')}
                       </button>
                     </div>
                     {(quotationForm.additionalCharges || []).map((c, idx) => (
                       <div key={`chg-${idx}`} className="saas-inline-item-row">
-                        <input className="saas-input" placeholder="Additional charge description" value={c.description} onChange={(e) => {
+                        <input className="saas-input" placeholder={t('Additional charge description')} value={c.description} onChange={(e) => {
                           const next = [...quotationForm.additionalCharges]
                           next[idx] = { ...next[idx], description: e.target.value }
                           setQuotationForm({ ...quotationForm, additionalCharges: next })
@@ -1820,7 +1820,7 @@ export default function SaasBillingPage() {
                     ))}
                     {(quotationForm.installmentPlan || []).map((inst, idx) => (
                       <div key={`inst-${idx}`} className="saas-inline-item-row">
-                        <input className="saas-input" placeholder="Installment label" value={inst.label} onChange={(e) => {
+                        <input className="saas-input" placeholder={t('Installment label')} value={inst.label} onChange={(e) => {
                           const next = [...quotationForm.installmentPlan]
                           next[idx] = { ...next[idx], label: e.target.value }
                           setQuotationForm({ ...quotationForm, installmentPlan: next })
@@ -1836,61 +1836,61 @@ export default function SaasBillingPage() {
                       </div>
                     ))}
 
-                    <div className="saas-form-section-title">3. License &amp; Service Configuration</div>
+                    <div className="saas-form-section-title">{t('3. License & Service Configuration')}</div>
                     <div className="saas-field">
-                      <label htmlFor="quo-docs">Max Doctors</label>
+                      <label htmlFor="quo-docs">{t('Max Doctors')}</label>
                       <input id="quo-docs" type="number" min={1} className="saas-input" value={quotationForm.maxDoctors} onChange={(e) => setQuotationForm({ ...quotationForm, maxDoctors: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-users">Max Staff Users</label>
+                      <label htmlFor="quo-users">{t('Max Staff Users')}</label>
                       <input id="quo-users" type="number" min={1} className="saas-input" value={quotationForm.maxUsers} onChange={(e) => setQuotationForm({ ...quotationForm, maxUsers: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-beds">Max Beds</label>
+                      <label htmlFor="quo-beds">{t('Max Beds')}</label>
                       <input id="quo-beds" type="number" min={0} className="saas-input" value={quotationForm.maxBeds} onChange={(e) => setQuotationForm({ ...quotationForm, maxBeds: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-storage">Cloud Storage (GB)</label>
+                      <label htmlFor="quo-storage">{t('Cloud Storage (GB)')}</label>
                       <input id="quo-storage" type="number" min={0} step="0.5" className="saas-input" value={quotationForm.maxStorageGb} onChange={(e) => setQuotationForm({ ...quotationForm, maxStorageGb: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-start">License Effective Date</label>
+                      <label htmlFor="quo-start">{t('License Effective Date')}</label>
                       <input id="quo-start" type="date" className="saas-input" value={quotationForm.licenseStartDate} onChange={(e) => setQuotationForm({ ...quotationForm, licenseStartDate: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-exp">License Expiry (Fixed-Term)</label>
+                      <label htmlFor="quo-exp">{t('License Expiry (Fixed-Term)')}</label>
                       <input id="quo-exp" type="date" className="saas-input" value={quotationForm.licenseExpiryDate} onChange={(e) => setQuotationForm({ ...quotationForm, licenseExpiryDate: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-hosting">Hosting Responsibility</label>
+                      <label htmlFor="quo-hosting">{t('Hosting Responsibility')}</label>
                       <select id="quo-hosting" className="saas-select" value={quotationForm.hostingResponsibility} onChange={(e) => setQuotationForm({ ...quotationForm, hostingResponsibility: e.target.value })}>
-                        <option value="digisky_managed">DIGISKY Managed Cloud</option>
-                        <option value="hospital_self_hosted">Hospital Self-Hosted</option>
-                        <option value="hybrid">Hybrid Deployment</option>
+                        <option value="digisky_managed">{t('DIGISKY Managed Cloud')}</option>
+                        <option value="hospital_self_hosted">{t('Hospital Self-Hosted')}</option>
+                        <option value="hybrid">{t('Hybrid Deployment')}</option>
                       </select>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-supp">Support Duration (Months)</label>
+                      <label htmlFor="quo-supp">{t('Support Duration (Months)')}</label>
                       <input id="quo-supp" type="number" min={0} className="saas-input" value={quotationForm.supportDurationMonths} onChange={(e) => setQuotationForm({ ...quotationForm, supportDurationMonths: e.target.value })} />
                     </div>
                     <div className="saas-checkbox-row">
                       <label className="saas-checkbox-label">
                         <input type="checkbox" checked={quotationForm.amcApplicable} onChange={(e) => setQuotationForm({ ...quotationForm, amcApplicable: e.target.checked })} />
-                        <span>AMC Applicable</span>
+                        <span>{t('AMC Applicable')}</span>
                       </label>
                     </div>
                     {quotationForm.amcApplicable && (
                       <div className="saas-field">
-                        <label htmlFor="quo-amc-amt">Annual AMC Amount (INR)</label>
+                        <label htmlFor="quo-amc-amt">{t('Annual AMC Amount (INR)')}</label>
                         <input id="quo-amc-amt" type="number" min={0} className="saas-input" value={quotationForm.amcAmountRupees} onChange={(e) => setQuotationForm({ ...quotationForm, amcAmountRupees: e.target.value })} />
                       </div>
                     )}
                     <div className="saas-field">
-                      <label htmlFor="quo-upd">Software Update Eligibility</label>
+                      <label htmlFor="quo-upd">{t('Software Update Eligibility')}</label>
                       <input id="quo-upd" className="saas-input" value={quotationForm.updateEligibility} onChange={(e) => setQuotationForm({ ...quotationForm, updateEligibility: e.target.value })} />
                     </div>
                     <div className="saas-field full">
-                      <label>Included HMS Modules ({(quotationForm.selectedModules || []).length} selected)</label>
+                      <label>{t('Included HMS Modules')} ({(quotationForm.selectedModules || []).length} {t('selected')})</label>
                       <div className="saas-chips" style={{ padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 8, background: '#f8fafc' }}>
                         {ALL_HMS_MODULES.map((mod) => {
                           const active = (quotationForm.selectedModules || []).includes(mod)
@@ -1905,40 +1905,40 @@ export default function SaasBillingPage() {
                                   setQuotationForm({ ...quotationForm, selectedModules: next })
                                 }}
                               />
-                              <span style={{ textTransform: 'capitalize' }}>{mod.replace(/_/g, ' ')}</span>
+                              <span style={{ textTransform: 'capitalize' }}>{t(mod.replace(/_/g, ' '))}</span>
                             </label>
                           )
                         })}
                       </div>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-host-terms">Hosting Terms</label>
+                      <label htmlFor="quo-host-terms">{t('Hosting Terms')}</label>
                       <input id="quo-host-terms" className="saas-input" value={quotationForm.hostingTerms} onChange={(e) => setQuotationForm({ ...quotationForm, hostingTerms: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="quo-supp-terms">Support Terms</label>
+                      <label htmlFor="quo-supp-terms">{t('Support Terms')}</label>
                       <input id="quo-supp-terms" className="saas-input" value={quotationForm.supportTerms} onChange={(e) => setQuotationForm({ ...quotationForm, supportTerms: e.target.value })} />
                     </div>
                     <div className="saas-field full">
-                      <label htmlFor="quo-terms">Special Contractual Terms</label>
+                      <label htmlFor="quo-terms">{t('Special Contractual Terms')}</label>
                       <input id="quo-terms" className="saas-input" value={quotationForm.specialConditions} onChange={(e) => setQuotationForm({ ...quotationForm, specialConditions: e.target.value })} />
                     </div>
 
                     <div className="saas-summary-panel">
-                      <div className="saas-summary-row"><span>Software + Setup + Implementation + Add-ons</span><strong>{formatInr(quotationPreview.subtotalPaise)}</strong></div>
-                      {quotationPreview.discPaise > 0 && <div className="saas-summary-row"><span>Discount</span><strong>-{formatInr(quotationPreview.discPaise)}</strong></div>}
-                      <div className="saas-summary-row"><span>Taxable Value</span><strong>{formatInr(quotationPreview.taxablePaise)}</strong></div>
+                      <div className="saas-summary-row"><span>{t('Software + Setup + Implementation + Add-ons')}</span><strong>{formatInr(quotationPreview.subtotalPaise)}</strong></div>
+                      {quotationPreview.discPaise > 0 && <div className="saas-summary-row"><span>{t('Discount')}</span><strong>-{formatInr(quotationPreview.discPaise)}</strong></div>}
+                      <div className="saas-summary-row"><span>{t('Taxable Value')}</span><strong>{formatInr(quotationPreview.taxablePaise)}</strong></div>
                       <div className="saas-summary-row"><span>GST ({quotationPreview.gstRate}%)</span><strong>{formatInr(quotationPreview.totalTaxPaise)}</strong></div>
-                      <div className="saas-summary-row total"><span>Grand Total</span><span>{formatInr(quotationPreview.totalPaise)}</span></div>
-                      <div className="saas-summary-row"><span>Advance Required / Remaining Payable</span><strong>{formatInr(quotationPreview.advancePaise)} / {formatInr(quotationPreview.remainingPaise)}</strong></div>
+                      <div className="saas-summary-row total"><span>{t('Grand Total')}</span><span>{formatInr(quotationPreview.totalPaise)}</span></div>
+                      <div className="saas-summary-row"><span>{t('Advance Required / Remaining Payable')}</span><strong>{formatInr(quotationPreview.advancePaise)} / {formatInr(quotationPreview.remainingPaise)}</strong></div>
                     </div>
 
                     <div className="saas-form-actions">
                       <button type="submit" className="saas-btn saas-btn-secondary" disabled={saving}>
-                        {saving ? 'Saving...' : 'Save as Draft'}
+                        {t(saving ? 'Saving...' : 'Save as Draft')}
                       </button>
                       <button type="button" className="saas-btn saas-btn-primary" disabled={saving} onClick={() => void handleSaveQuotation(true)}>
-                        {saving ? 'Sending...' : 'Save & Mark Sent'}
+                        {t(saving ? 'Sending...' : 'Save & Mark Sent')}
                       </button>
                     </div>
                   </form>
@@ -1946,18 +1946,18 @@ export default function SaasBillingPage() {
 
                 <div className="saas-card">
                   <div className="saas-card-header">
-                    <h3>Add AMC / Hosting Service Agreement</h3>
+                    <h3>{t('Add AMC / Hosting Service Agreement')}</h3>
                   </div>
                   <form onSubmit={handleCreateServiceAgreement} className="saas-form-grid">
                     <div className="saas-field full">
-                      <label htmlFor="sa-hosp">Hospital *</label>
+                      <label htmlFor="sa-hosp">{t('Hospital *')}</label>
                       <select id="sa-hosp" required className="saas-select" value={serviceAgrForm.hospitalId} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, hospitalId: e.target.value })}>
-                        <option value="">Select hospital</option>
+                        <option value="">{t('Select hospital')}</option>
                         {hospitals.map((h) => <option key={h._id} value={h._id}>{h.name} ({h.code})</option>)}
                       </select>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="sa-type">Service Type</label>
+                      <label htmlFor="sa-type">{t('Service Type')}</label>
                       <select
                         id="sa-type"
                         className="saas-select"
@@ -1972,16 +1972,16 @@ export default function SaasBillingPage() {
                           })
                         }}
                       >
-                        <option value="amc">Annual Maintenance (AMC)</option>
-                        <option value="cloud_hosting">Cloud Hosting</option>
-                        <option value="database_hosting">Database Hosting</option>
-                        <option value="technical_support">Technical Support</option>
-                        <option value="cloud_storage">Cloud Storage</option>
-                        <option value="backup_service">Backup Service</option>
+                        <option value="amc">{t('Annual Maintenance (AMC)')}</option>
+                        <option value="cloud_hosting">{t('Cloud Hosting')}</option>
+                        <option value="database_hosting">{t('Database Hosting')}</option>
+                        <option value="technical_support">{t('Technical Support')}</option>
+                        <option value="cloud_storage">{t('Cloud Storage')}</option>
+                        <option value="backup_service">{t('Backup Service')}</option>
                       </select>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="sa-freq">Billing Frequency</label>
+                      <label htmlFor="sa-freq">{t('Billing Frequency')}</label>
                       <select
                         id="sa-freq"
                         className="saas-select"
@@ -1995,14 +1995,14 @@ export default function SaasBillingPage() {
                           })
                         }}
                       >
-                        <option value="yearly">Yearly</option>
-                        <option value="quarterly">Quarterly</option>
-                        <option value="monthly">Monthly</option>
-                        <option value="one_time">One-Time</option>
+                        <option value="yearly">{t('Yearly')}</option>
+                        <option value="quarterly">{t('Quarterly')}</option>
+                        <option value="monthly">{t('Monthly')}</option>
+                        <option value="one_time">{t('One-Time')}</option>
                       </select>
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="sa-start">Start Date</label>
+                      <label htmlFor="sa-start">{t('Start Date')}</label>
                       <input
                         id="sa-start"
                         type="date"
@@ -2016,23 +2016,23 @@ export default function SaasBillingPage() {
                       />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="sa-end">End Date</label>
+                      <label htmlFor="sa-end">{t('End Date')}</label>
                       <input id="sa-end" type="date" className="saas-input" value={serviceAgrForm.endDate} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, endDate: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="sa-amt">Service Amount (INR)</label>
+                      <label htmlFor="sa-amt">{t('Service Amount (INR)')}</label>
                       <input id="sa-amt" type="number" min={0} className="saas-input" value={serviceAgrForm.amountRupees} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, amountRupees: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="sa-gst">GST (%)</label>
+                      <label htmlFor="sa-gst">{t('GST (%)')}</label>
                       <input id="sa-gst" type="number" min={0} max={28} className="saas-input" value={serviceAgrForm.gstRatePercent} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, gstRatePercent: e.target.value })} />
                     </div>
                     <div className="saas-field full">
-                      <label htmlFor="sa-terms">Renewal Terms</label>
+                      <label htmlFor="sa-terms">{t('Renewal Terms')}</label>
                       <input id="sa-terms" className="saas-input" value={serviceAgrForm.renewalTerms} onChange={(e) => setServiceAgrForm({ ...serviceAgrForm, renewalTerms: e.target.value })} />
                     </div>
                     <div className="saas-form-actions">
-                      <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Create Service Agreement'}</button>
+                      <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Saving...' : 'Create Service Agreement')}</button>
                     </div>
                   </form>
                 </div>
@@ -2040,12 +2040,12 @@ export default function SaasBillingPage() {
 
               <div className="saas-card">
                 <div className="saas-card-header">
-                  <h3>Quotations ({overview.quotations?.length || 0}) &amp; Commercial Agreements ({overview.agreements?.length || 0})</h3>
+                  <h3>{t('Quotations')} ({overview.quotations?.length || 0}) &amp; {t('Commercial Agreements')} ({overview.agreements?.length || 0})</h3>
                 </div>
                 <div className="saas-table-wrap">
                   <table className="saas-table">
                     <thead>
-                      <tr><th>Reference</th><th>Hospital</th><th>Model</th><th>Total / Paid / Balance</th><th>Status</th><th>Actions</th></tr>
+                      <tr><th>{t('Reference')}</th><th>{t('Hospital')}</th><th>{t('Model')}</th><th>{t('Total / Paid / Balance')}</th><th>{t('Status')}</th><th>{t('Actions')}</th></tr>
                     </thead>
                     <tbody>
                       {(overview.agreements || []).map((a) => {
@@ -2069,32 +2069,32 @@ export default function SaasBillingPage() {
                             <td>
                               <strong>{a.agreementNumber}</strong>
                               <span className="saas-subtext">
-                                {a.allowActivationBeforeFullPayment ? 'Policy: Advance Authorized' : 'Policy: Full Payment Required'}
+                                {t(a.allowActivationBeforeFullPayment ? 'Policy: Advance Authorized' : 'Policy: Full Payment Required')}
                               </span>
                             </td>
                             <td>
                               {a.hospital?.name}
-                              <span className="saas-subtext">License: {isActivated ? 'Activated' : 'Pending Activation'}</span>
+                              <span className="saas-subtext">{t('License')}: {t(isActivated ? 'Activated' : 'Pending Activation')}</span>
                             </td>
                             <td style={{ textTransform: 'capitalize' }}>
-                              {a.licensingModel.replace(/_/g, ' ')}
-                              <span className="saas-subtext">Advance Req: {formatInr(a.advanceRequiredPaise)}</span>
+                              {t(a.licensingModel.replace(/_/g, ' '))}
+                              <span className="saas-subtext">{t('Advance Req')}: {formatInr(a.advanceRequiredPaise)}</span>
                             </td>
                             <td>
-                              Total: {formatInr(a.totalContractPaise)}
-                              <span className="saas-subtext">Verified Paid: {formatInr(a.amountPaidPaise)} · Bal: <strong>{formatInr(a.balancePaise)}</strong></span>
+                              {t('Total')}: {formatInr(a.totalContractPaise)}
+                              <span className="saas-subtext">{t('Verified Paid')}: {formatInr(a.amountPaidPaise)} · {t('Bal')}: <strong>{formatInr(a.balancePaise)}</strong></span>
                             </td>
                             <td>
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 <StatusBadge value={a.status} />
-                                <StatusBadge value={payStatus === 'Paid' || payStatus === 'Advance Verified' ? 'verified' : 'warning'} label={payStatus} />
-                                <span className="saas-subtext">{eligibilityNote}</span>
+                                <StatusBadge value={payStatus === 'Paid' || payStatus === 'Advance Verified' ? 'verified' : 'warning'} label={t(payStatus)} />
+                                <span className="saas-subtext">{t(eligibilityNote)}</span>
                               </div>
                             </td>
                             <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                               {a.balancePaise > 0 && (
                                 <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setOfflineTarget(a)}>
-                                  Record Offline Payment
+                                  {t('Record Offline Payment')}
                                 </button>
                               )}
                               {!isActivated && (
@@ -2111,16 +2111,16 @@ export default function SaasBillingPage() {
                                       })
                                     }}
                                   >
-                                    Amend Policy
+                                    {t('Amend Policy')}
                                   </button>
                                   <button
                                     type="button"
                                     className="saas-btn saas-btn-primary saas-btn-sm"
                                     disabled={saving || !eligible}
-                                    title={eligibilityNote}
+                                    title={t(eligibilityNote)}
                                     onClick={() => handleActivateAgreementLicense(a)}
                                   >
-                                    Activate License
+                                    {t('Activate License')}
                                   </button>
                                 </>
                               )}
@@ -2130,14 +2130,14 @@ export default function SaasBillingPage() {
                       })}
                       {(overview.quotations || []).map((q) => (
                         <tr key={q._id}>
-                          <td><strong>{q.quotationNumber}</strong><span className="saas-subtext">Quotation · Rev {q.revisionNumber || 1}</span></td>
+                          <td><strong>{q.quotationNumber}</strong><span className="saas-subtext">{t('Quotation')} · {t('Rev')} {q.revisionNumber || 1}</span></td>
                           <td>{q.customerSnapshot?.hospitalName}</td>
-                          <td style={{ textTransform: 'capitalize' }}>{q.licensingModel.replace(/_/g, ' ')}</td>
+                          <td style={{ textTransform: 'capitalize' }}>{t(q.licensingModel.replace(/_/g, ' '))}</td>
                           <td>{formatInr(q.totalPaise)}</td>
                           <td><StatusBadge value={q.status} /></td>
                           <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPreviewQuotation(q)}>Preview</button>
-                            <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/quotations/${q._id}.pdf?v=${encodeURIComponent(q.updatedAt || q.status)}`} target="_blank" rel="noreferrer">PDF</a>
+                            <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPreviewQuotation(q)}>{t('Preview')}</button>
+                            <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/quotations/${q._id}.pdf?v=${encodeURIComponent(q.updatedAt || q.status)}`} target="_blank" rel="noreferrer">{t('PDF')}</a>
                             {q.status === 'draft' && (
                               <>
                                 <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => {
@@ -2163,21 +2163,21 @@ export default function SaasBillingPage() {
                                     maxStorageGb: ((q.limits?.maxStorageBytes || 0) / (1024 * 1024 * 1024)) || 10,
                                     selectedModules: Array.isArray(q.selectedModules) ? q.selectedModules : [],
                                   })
-                                }}>Edit</button>
-                                <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleQuotationAction(q, 'send')}>Mark Sent</button>
+                                }}>{t('Edit')}</button>
+                                <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleQuotationAction(q, 'send')}>{t('Mark Sent')}</button>
                               </>
                             )}
-                            <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleQuotationAction(q, 'duplicate')}>Revise</button>
+                            <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleQuotationAction(q, 'duplicate')}>{t('Revise')}</button>
                             {q.status === 'sent' && (
-                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleQuotationAction(q, 'accept')}>Accept</button>
+                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleQuotationAction(q, 'accept')}>{t('Accept')}</button>
                             )}
                             {q.status === 'accepted' && (
                               <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => openConvertModal(q)}>
-                                Convert to Agreement
+                                {t('Convert to Agreement')}
                               </button>
                             )}
                             {!['converted', 'cancelled'].includes(q.status) && (
-                              <button type="button" className="saas-btn saas-btn-danger saas-btn-sm" onClick={() => setCancelQuotationTarget(q)}>Cancel</button>
+                              <button type="button" className="saas-btn saas-btn-danger saas-btn-sm" onClick={() => setCancelQuotationTarget(q)}>{t('Cancel')}</button>
                             )}
                           </td>
                         </tr>
@@ -2939,19 +2939,19 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Quotation Preview Modal */}
       {previewQuotation && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Quotation Preview">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Quotation Preview')}>
           <div className="saas-modal">
             <div className="saas-card-header">
-              <h3>{previewQuotation.quotationNumber} (Rev {previewQuotation.revisionNumber || 1})</h3>
+              <h3>{previewQuotation.quotationNumber} ({t('Rev')} {previewQuotation.revisionNumber || 1})</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPreviewQuotation(null)}><X size={14} /></button>
             </div>
             <div className="saas-summary-panel">
-              <div className="saas-summary-row"><span>Hospital</span><strong>{previewQuotation.customerSnapshot?.hospitalName}</strong></div>
-              <div className="saas-summary-row"><span>Software License</span><strong>{formatInr(previewQuotation.softwareAmountPaise)}</strong></div>
-              <div className="saas-summary-row"><span>Setup + Implementation</span><strong>{formatInr((previewQuotation.setupFeePaise || 0) + (previewQuotation.implementationFeePaise || 0))}</strong></div>
+              <div className="saas-summary-row"><span>{t('Hospital')}</span><strong>{previewQuotation.customerSnapshot?.hospitalName}</strong></div>
+              <div className="saas-summary-row"><span>{t('Software License')}</span><strong>{formatInr(previewQuotation.softwareAmountPaise)}</strong></div>
+              <div className="saas-summary-row"><span>{t('Setup + Implementation')}</span><strong>{formatInr((previewQuotation.setupFeePaise || 0) + (previewQuotation.implementationFeePaise || 0))}</strong></div>
               <div className="saas-summary-row"><span>GST ({previewQuotation.gstRatePercent || 0}%)</span><strong>{formatInr(previewQuotation.totalTaxPaise)}</strong></div>
-              <div className="saas-summary-row total"><span>Grand Total</span><span>{formatInr(previewQuotation.totalPaise)}</span></div>
-              <div className="saas-summary-row"><span>Advance / Remaining</span><strong>{formatInr(previewQuotation.advanceRequiredPaise)} / {formatInr(previewQuotation.remainingPayablePaise)}</strong></div>
+              <div className="saas-summary-row total"><span>{t('Grand Total')}</span><span>{formatInr(previewQuotation.totalPaise)}</span></div>
+              <div className="saas-summary-row"><span>{t('Advance / Remaining')}</span><strong>{formatInr(previewQuotation.advanceRequiredPaise)} / {formatInr(previewQuotation.remainingPayablePaise)}</strong></div>
             </div>
           </div>
         </div>
@@ -2959,10 +2959,10 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Convert Quotation to Agreement 4-Step Wizard Modal */}
       {convertQuotationTarget && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Convert Quotation to Agreement">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Convert Quotation to Agreement')}>
           <div className="saas-modal" style={{ maxWidth: 640 }}>
             <div className="saas-card-header">
-              <h3>Convert {convertQuotationTarget.quotationNumber} to Agreement (Step {convertStep} of 4)</h3>
+              <h3>{t('Convert')} {convertQuotationTarget.quotationNumber} {t('to Agreement')} ({t('Step')} {convertStep} {t('of')} 4)</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setConvertQuotationTarget(null)}><X size={14} /></button>
             </div>
 
@@ -2971,63 +2971,63 @@ export default function SaasBillingPage() {
                 <div className="saas-checkbox-row">
                   <label className="saas-checkbox-label">
                     <input type="radio" name="conv-mode" checked={convertForm.mode === 'create_new'} onChange={() => setConvertForm({ ...convertForm, mode: 'create_new' })} />
-                    <span>Create New Hospital</span>
+                    <span>{t('Create New Hospital')}</span>
                   </label>
                   <label className="saas-checkbox-label">
                     <input type="radio" name="conv-mode" checked={convertForm.mode === 'link_existing'} onChange={() => setConvertForm({ ...convertForm, mode: 'link_existing' })} />
-                    <span>Link Existing Hospital</span>
+                    <span>{t('Link Existing Hospital')}</span>
                   </label>
                 </div>
 
                 {convertForm.mode === 'link_existing' ? (
                   <div className="saas-field full">
-                    <label htmlFor="conv-hosp-sel">Select Existing Hospital *</label>
+                    <label htmlFor="conv-hosp-sel">{t('Select Existing Hospital *')}</label>
                     <select id="conv-hosp-sel" className="saas-select" value={convertForm.hospitalId} onChange={(e) => setConvertForm({ ...convertForm, hospitalId: e.target.value })}>
-                      <option value="">Select hospital</option>
+                      <option value="">{t('Select hospital')}</option>
                       {hospitals.map((h) => <option key={h._id} value={h._id}>{h.name} ({h.code})</option>)}
                     </select>
                   </div>
                 ) : (
                   <>
                     <div className="saas-field">
-                      <label htmlFor="conv-hname">Registered Hospital Name *</label>
+                      <label htmlFor="conv-hname">{t('Registered Hospital Name *')}</label>
                       <input id="conv-hname" className="saas-input" required value={convertForm.hospitalName} onChange={(e) => setConvertForm({ ...convertForm, hospitalName: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="conv-hemail">Hospital Email *</label>
+                      <label htmlFor="conv-hemail">{t('Hospital Email *')}</label>
                       <input id="conv-hemail" type="email" className="saas-input" required value={convertForm.hospitalEmail} onChange={(e) => setConvertForm({ ...convertForm, hospitalEmail: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="conv-hphone">Hospital Phone</label>
+                      <label htmlFor="conv-hphone">{t('Hospital Phone')}</label>
                       <input id="conv-hphone" className="saas-input" value={convertForm.hospitalPhone} onChange={(e) => setConvertForm({ ...convertForm, hospitalPhone: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label htmlFor="conv-hgst">GSTIN (Optional)</label>
+                      <label htmlFor="conv-hgst">{t('GSTIN (Optional)')}</label>
                       <input id="conv-hgst" className="saas-input" value={convertForm.gstin} onChange={(e) => setConvertForm({ ...convertForm, gstin: e.target.value })} />
                     </div>
                     <div className="saas-field full">
-                      <label htmlFor="conv-haddr">Billing Address</label>
+                      <label htmlFor="conv-haddr">{t('Billing Address')}</label>
                       <input id="conv-haddr" className="saas-input" value={convertForm.hospitalAddress} onChange={(e) => setConvertForm({ ...convertForm, hospitalAddress: e.target.value })} />
                     </div>
                   </>
                 )}
 
                 <div className="saas-form-actions">
-                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertQuotationTarget(null)}>Cancel</button>
+                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertQuotationTarget(null)}>{t('Cancel')}</button>
                   <button
                     type="button"
                     className="saas-btn saas-btn-primary"
                     onClick={() => {
                       if (convertForm.mode === 'link_existing') {
-                        if (!convertForm.hospitalId) { toast.error('Select a hospital to link'); return }
+                        if (!convertForm.hospitalId) { toast.error(t('Select a hospital to link')); return }
                         setConvertStep(3)
                       } else {
-                        if (!convertForm.hospitalName.trim() || !convertForm.hospitalEmail.trim()) { toast.error('Hospital name and email are required'); return }
+                        if (!convertForm.hospitalName.trim() || !convertForm.hospitalEmail.trim()) { toast.error(t('Hospital name and email are required')); return }
                         setConvertStep(2)
                       }
                     }}
                   >
-                    Next
+                    {t('Next')}
                   </button>
                 </div>
               </div>
@@ -3036,43 +3036,43 @@ export default function SaasBillingPage() {
             {convertStep === 2 && (
               <div className="saas-form-grid">
                 <div className="saas-field">
-                  <label htmlFor="conv-aname">Administrator Full Name *</label>
+                  <label htmlFor="conv-aname">{t('Administrator Full Name *')}</label>
                   <input id="conv-aname" className="saas-input" required value={convertForm.adminName} onChange={(e) => setConvertForm({ ...convertForm, adminName: e.target.value })} />
                 </div>
                 <div className="saas-field">
-                  <label htmlFor="conv-aemail">Administrator Email *</label>
+                  <label htmlFor="conv-aemail">{t('Administrator Email *')}</label>
                   <input id="conv-aemail" type="email" className="saas-input" required value={convertForm.adminEmail} onChange={(e) => setConvertForm({ ...convertForm, adminEmail: e.target.value })} />
                 </div>
                 <div className="saas-field">
-                  <label htmlFor="conv-aphone">Administrator Mobile</label>
+                  <label htmlFor="conv-aphone">{t('Administrator Mobile')}</label>
                   <input id="conv-aphone" className="saas-input" value={convertForm.adminPhone} onChange={(e) => setConvertForm({ ...convertForm, adminPhone: e.target.value })} />
                 </div>
                 <div className="saas-field">
-                  <label htmlFor="conv-apass">Password (min 8 chars) *</label>
+                  <label htmlFor="conv-apass">{t('Password (min 8 chars) *')}</label>
                   <input id="conv-apass" type="password" minLength={8} className="saas-input" required value={convertForm.adminPassword} onChange={(e) => setConvertForm({ ...convertForm, adminPassword: e.target.value })} />
                 </div>
                 <div className="saas-field full">
-                  <label htmlFor="conv-acpass">Confirm Password *</label>
+                  <label htmlFor="conv-acpass">{t('Confirm Password *')}</label>
                   <input id="conv-acpass" type="password" minLength={8} className="saas-input" required value={convertForm.adminConfirmPassword} onChange={(e) => setConvertForm({ ...convertForm, adminConfirmPassword: e.target.value })} />
                 </div>
                 <div className="saas-form-actions">
-                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertStep(1)}>Back</button>
+                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertStep(1)}>{t('Back')}</button>
                   <button
                     type="button"
                     className="saas-btn saas-btn-primary"
                     onClick={() => {
                       if (!convertForm.adminName.trim() || !convertForm.adminEmail.trim() || convertForm.adminPassword.length < 8) {
-                        toast.error('Administrator name, email, and 8+ character password are required')
+                        toast.error(t('Administrator name, email, and 8+ character password are required'))
                         return
                       }
                       if (convertForm.adminPassword !== convertForm.adminConfirmPassword) {
-                        toast.error('Passwords do not match')
+                        toast.error(t('Passwords do not match'))
                         return
                       }
                       setConvertStep(3)
                     }}
                   >
-                    Next: Review Agreement
+                    {t('Next: Review Agreement')}
                   </button>
                 </div>
               </div>
@@ -3081,21 +3081,21 @@ export default function SaasBillingPage() {
             {convertStep === 3 && (
               <div className="saas-form-grid">
                 <div className="saas-summary-panel">
-                  <div className="saas-summary-row"><span>Hospital</span><strong>{convertForm.mode === 'link_existing' ? (hospitals.find((h) => h._id === convertForm.hospitalId)?.name || 'Linked Hospital') : `${convertForm.hospitalName} (Pending Activation)`}</strong></div>
-                  <div className="saas-summary-row"><span>Licensing Model</span><strong style={{ textTransform: 'capitalize' }}>{convertQuotationTarget.licensingModel.replace(/_/g, ' ')}</strong></div>
-                  <div className="saas-summary-row"><span>Resource Limits</span><strong>{convertQuotationTarget.limits?.maxDoctors ?? 20} Docs · {convertQuotationTarget.limits?.maxUsers ?? 50} Staff · {convertQuotationTarget.limits?.maxBeds ?? 100} Beds</strong></div>
-                  <div className="saas-summary-row total"><span>Total Contract Value</span><span>{formatInr(convertQuotationTarget.totalPaise)}</span></div>
-                  <div className="saas-summary-row"><span>Advance Required</span><strong>{formatInr(convertQuotationTarget.advanceRequiredPaise)}</strong></div>
+                  <div className="saas-summary-row"><span>{t('Hospital')}</span><strong>{convertForm.mode === 'link_existing' ? (hospitals.find((h) => h._id === convertForm.hospitalId)?.name || t('Linked Hospital')) : `${convertForm.hospitalName} (${t('Pending Activation')})`}</strong></div>
+                  <div className="saas-summary-row"><span>{t('Licensing Model')}</span><strong style={{ textTransform: 'capitalize' }}>{t(convertQuotationTarget.licensingModel.replace(/_/g, ' '))}</strong></div>
+                  <div className="saas-summary-row"><span>{t('Resource Limits')}</span><strong>{convertQuotationTarget.limits?.maxDoctors ?? 20} {t('Docs')} · {convertQuotationTarget.limits?.maxUsers ?? 50} {t('Staff')} · {convertQuotationTarget.limits?.maxBeds ?? 100} {t('Beds')}</strong></div>
+                  <div className="saas-summary-row total"><span>{t('Total Contract Value')}</span><span>{formatInr(convertQuotationTarget.totalPaise)}</span></div>
+                  <div className="saas-summary-row"><span>{t('Advance Required')}</span><strong>{formatInr(convertQuotationTarget.advanceRequiredPaise)}</strong></div>
                 </div>
                 <div className="saas-checkbox-row">
                   <label className="saas-checkbox-label">
                     <input type="checkbox" checked={convertForm.allowActivationBeforeFullPayment} onChange={(e) => setConvertForm({ ...convertForm, allowActivationBeforeFullPayment: e.target.checked })} />
-                    <span>Allow license activation after advance payment (before full settlement)</span>
+                    <span>{t('Allow license activation after advance payment (before full settlement)')}</span>
                   </label>
                 </div>
                 <div className="saas-form-actions">
-                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertStep(convertForm.mode === 'create_new' ? 2 : 1)}>Back</button>
-                  <button type="button" className="saas-btn saas-btn-primary" onClick={() => setConvertStep(4)}>Next: Confirm</button>
+                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertStep(convertForm.mode === 'create_new' ? 2 : 1)}>{t('Back')}</button>
+                  <button type="button" className="saas-btn saas-btn-primary" onClick={() => setConvertStep(4)}>{t('Next: Confirm')}</button>
                 </div>
               </div>
             )}
@@ -3105,14 +3105,14 @@ export default function SaasBillingPage() {
                 <div className="saas-summary-panel">
                   <p style={{ margin: 0, fontSize: 13.5, color: '#334155' }}>
                     {convertForm.mode === 'create_new'
-                      ? `This will create ${convertForm.hospitalName} in a restricted pending-activation state, create Hospital Admin ${convertForm.adminEmail}, and issue the commercial agreement. Unrestricted workspace access remains blocked until payment/advance and license activation complete.`
-                      : 'This will link the selected existing hospital and create the commercial agreement preserving all quotation terms.'}
+                      ? `${t('This will create')} ${convertForm.hospitalName} ${t('in a restricted pending-activation state, create Hospital Admin')} ${convertForm.adminEmail}, ${t('and issue the commercial agreement. Unrestricted workspace access remains blocked until payment/advance and license activation complete.')}`
+                      : t('This will link the selected existing hospital and create the commercial agreement preserving all quotation terms.')}
                   </p>
                 </div>
                 <div className="saas-form-actions">
-                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertStep(3)}>Back</button>
+                  <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setConvertStep(3)}>{t('Back')}</button>
                   <button type="button" className="saas-btn saas-btn-primary" disabled={saving} onClick={handleConfirmConversion}>
-                    {saving ? 'Converting...' : 'Confirm & Create Agreement'}
+                    {t(saving ? 'Converting...' : 'Confirm & Create Agreement')}
                   </button>
                 </div>
               </div>
@@ -3123,33 +3123,33 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Amend Agreement Activation Policy Modal */}
       {policyTarget && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Amend Activation Policy">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Amend Activation Policy')}>
           <form className="saas-modal" onSubmit={handleAmendActivationPolicy}>
             <div className="saas-card-header">
-              <h3>Amend Activation Policy — {policyTarget.agreementNumber}</h3>
+              <h3>{t('Amend Activation Policy')} — {policyTarget.agreementNumber}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPolicyTarget(null)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
               <div className="saas-field full">
-                <label htmlFor="pol-mode">Contractual Activation Policy</label>
+                <label htmlFor="pol-mode">{t('Contractual Activation Policy')}</label>
                 <select
                   id="pol-mode"
                   className="saas-select"
                   value={policyForm.allowActivationBeforeFullPayment ? 'advance' : 'full'}
                   onChange={(e) => setPolicyForm({ ...policyForm, allowActivationBeforeFullPayment: e.target.value === 'advance' })}
                 >
-                  <option value="advance">Allow Activation After Verified Advance Payment</option>
-                  <option value="full">Require Full Payment Before Activation</option>
+                  <option value="advance">{t('Allow Activation After Verified Advance Payment')}</option>
+                  <option value="full">{t('Require Full Payment Before Activation')}</option>
                 </select>
               </div>
               <div className="saas-field full">
-                <label htmlFor="pol-just">Contractual Justification (Required for Audit) *</label>
+                <label htmlFor="pol-just">{t('Contractual Justification (Required for Audit) *')}</label>
                 <input
                   id="pol-just"
                   required
                   minLength={5}
                   className="saas-input"
-                  placeholder="e.g. Verified advance INR 5,000 received; remaining installments scheduled per approved deal."
+                  placeholder={t('e.g. Verified advance INR 5,000 received; remaining installments scheduled per approved deal.')}
                   value={policyForm.justification}
                   onChange={(e) => setPolicyForm({ ...policyForm, justification: e.target.value })}
                 />
@@ -3157,12 +3157,12 @@ export default function SaasBillingPage() {
               <div className="saas-checkbox-row">
                 <label className="saas-checkbox-label">
                   <input type="checkbox" checked={policyForm.confirmed} onChange={(e) => setPolicyForm({ ...policyForm, confirmed: e.target.checked })} />
-                  <span>I confirm this contractual policy amendment is authorized and auditable.</span>
+                  <span>{t('I confirm this contractual policy amendment is authorized and auditable.')}</span>
                 </label>
               </div>
               <div className="saas-form-actions">
-                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setPolicyTarget(null)}>Cancel</button>
-                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Updating...' : 'Save Policy Amendment'}</button>
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setPolicyTarget(null)}>{t('Cancel')}</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Updating...' : 'Save Policy Amendment')}</button>
               </div>
             </div>
           </form>
@@ -3171,20 +3171,20 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Cancel Quotation Modal */}
       {cancelQuotationTarget && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Cancel Quotation">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Cancel Quotation')}>
           <form className="saas-modal" onSubmit={handleCancelQuotation}>
             <div className="saas-card-header">
-              <h3>Cancel {cancelQuotationTarget.quotationNumber}</h3>
+              <h3>{t('Cancel')} {cancelQuotationTarget.quotationNumber}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setCancelQuotationTarget(null)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
               <div className="saas-field full">
-                <label htmlFor="quo-cancel-reason">Cancellation Reason *</label>
-                <input id="quo-cancel-reason" required className="saas-input" value={cancelQuotationReason} onChange={(e) => setCancelQuotationReason(e.target.value)} placeholder="e.g. Incorrect test entry / Superseded by revision" />
+                <label htmlFor="quo-cancel-reason">{t('Cancellation Reason *')}</label>
+                <input id="quo-cancel-reason" required className="saas-input" value={cancelQuotationReason} onChange={(e) => setCancelQuotationReason(e.target.value)} placeholder={t('e.g. Incorrect test entry / Superseded by revision')} />
               </div>
               <div className="saas-form-actions">
-                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setCancelQuotationTarget(null)}>Back</button>
-                <button type="submit" className="saas-btn saas-btn-danger" disabled={saving}>{saving ? 'Cancelling...' : 'Confirm Cancel'}</button>
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setCancelQuotationTarget(null)}>{t('Back')}</button>
+                <button type="submit" className="saas-btn saas-btn-danger" disabled={saving}>{t(saving ? 'Cancelling...' : 'Confirm Cancel')}</button>
               </div>
             </div>
           </form>
@@ -3193,36 +3193,36 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Manual Hospital Onboarding Modal */}
       {manualModalOpen && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Manual Hospital Onboarding">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Manual Hospital Onboarding')}>
           <form className="saas-modal" onSubmit={handleManualHospitalOnboard}>
             <div className="saas-card-header">
-              <h3>Manual Hospital Onboarding</h3>
+              <h3>{t('Manual Hospital Onboarding')}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setManualModalOpen(false)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
-              <div className="saas-field"><label>Hospital Name *</label><input className="saas-input" required value={manualForm.hospitalName} onChange={(e) => setManualForm({ ...manualForm, hospitalName: e.target.value })} /></div>
-              <div className="saas-field"><label>Hospital Email *</label><input type="email" className="saas-input" required value={manualForm.hospitalEmail} onChange={(e) => setManualForm({ ...manualForm, hospitalEmail: e.target.value })} /></div>
-              <div className="saas-field"><label>Admin Full Name *</label><input className="saas-input" required value={manualForm.adminName} onChange={(e) => setManualForm({ ...manualForm, adminName: e.target.value })} /></div>
-              <div className="saas-field"><label>Admin Email *</label><input type="email" className="saas-input" required value={manualForm.adminEmail} onChange={(e) => setManualForm({ ...manualForm, adminEmail: e.target.value })} /></div>
-              <div className="saas-field"><label>Admin Password (min 8) *</label><input type="password" minLength={8} className="saas-input" required value={manualForm.adminPassword} onChange={(e) => setManualForm({ ...manualForm, adminPassword: e.target.value })} /></div>
+              <div className="saas-field"><label>{t('Hospital Name *')}</label><input className="saas-input" required value={manualForm.hospitalName} onChange={(e) => setManualForm({ ...manualForm, hospitalName: e.target.value })} /></div>
+              <div className="saas-field"><label>{t('Hospital Email *')}</label><input type="email" className="saas-input" required value={manualForm.hospitalEmail} onChange={(e) => setManualForm({ ...manualForm, hospitalEmail: e.target.value })} /></div>
+              <div className="saas-field"><label>{t('Admin Full Name *')}</label><input className="saas-input" required value={manualForm.adminName} onChange={(e) => setManualForm({ ...manualForm, adminName: e.target.value })} /></div>
+              <div className="saas-field"><label>{t('Admin Email *')}</label><input type="email" className="saas-input" required value={manualForm.adminEmail} onChange={(e) => setManualForm({ ...manualForm, adminEmail: e.target.value })} /></div>
+              <div className="saas-field"><label>{t('Admin Password (min 8) *')}</label><input type="password" minLength={8} className="saas-input" required value={manualForm.adminPassword} onChange={(e) => setManualForm({ ...manualForm, adminPassword: e.target.value })} /></div>
               <div className="saas-field">
-                <label>License Type</label>
+                <label>{t('License Type')}</label>
                 <select className="saas-select" value={manualForm.licenseType} onChange={(e) => setManualForm({ ...manualForm, licenseType: e.target.value })}>
-                  <option value="subscription">Subscription</option>
-                  <option value="lifetime_perpetual">Lifetime / Perpetual</option>
-                  <option value="fixed_term">Fixed Term</option>
+                  <option value="subscription">{t('Subscription')}</option>
+                  <option value="lifetime_perpetual">{t('Lifetime / Perpetual')}</option>
+                  <option value="fixed_term">{t('Fixed Term')}</option>
                 </select>
               </div>
               <div className="saas-field full">
-                <label>Plan (Optional)</label>
+                <label>{t('Plan (Optional)')}</label>
                 <select className="saas-select" value={manualForm.planId} onChange={(e) => setManualForm({ ...manualForm, planId: e.target.value })}>
-                  <option value="">Assign later</option>
+                  <option value="">{t('Assign later')}</option>
                   {(overview?.plans || []).map((p) => <option key={p._id} value={p._id}>{p.name} ({p.planCode})</option>)}
                 </select>
               </div>
               <div className="saas-form-actions">
-                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setManualModalOpen(false)}>Cancel</button>
-                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Onboarding...' : 'Onboard Hospital'}</button>
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setManualModalOpen(false)}>{t('Cancel')}</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Onboarding...' : 'Onboard Hospital')}</button>
               </div>
             </div>
           </form>
@@ -3231,30 +3231,30 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Record Offline Payment Modal */}
       {offlineTarget && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Record Offline Payment">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Record Offline Payment')}>
           <form className="saas-modal" onSubmit={handleRecordOfflinePayment}>
             <div className="saas-card-header">
-              <h3>Record Payment — {offlineTarget.agreementNumber}</h3>
+              <h3>{t('Record Payment')} — {offlineTarget.agreementNumber}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setOfflineTarget(null)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
-              <div className="saas-field"><label>Amount (INR) *</label><input type="number" min={1} required className="saas-input" value={offlineForm.amountRupees} onChange={(e) => setOfflineForm({ ...offlineForm, amountRupees: e.target.value })} /></div>
+              <div className="saas-field"><label>{t('Amount (INR) *')}</label><input type="number" min={1} required className="saas-input" value={offlineForm.amountRupees} onChange={(e) => setOfflineForm({ ...offlineForm, amountRupees: e.target.value })} /></div>
               <div className="saas-field">
-                <label>Payment Mode</label>
+                <label>{t('Payment Mode')}</label>
                 <select className="saas-select" value={offlineForm.paymentMethod} onChange={(e) => setOfflineForm({ ...offlineForm, paymentMethod: e.target.value })}>
                   <option value="neft">NEFT</option>
                   <option value="rtgs">RTGS</option>
                   <option value="imps">IMPS</option>
                   <option value="upi">UPI</option>
-                  <option value="bank_transfer">Bank Transfer</option>
-                  <option value="cheque">Cheque</option>
-                  <option value="cash">Cash</option>
+                  <option value="bank_transfer">{t('Bank Transfer')}</option>
+                  <option value="cheque">{t('Cheque')}</option>
+                  <option value="cash">{t('Cash')}</option>
                 </select>
               </div>
-              <div className="saas-field full"><label>Bank / Transaction Reference *</label><input required className="saas-input" value={offlineForm.referenceNumber} onChange={(e) => setOfflineForm({ ...offlineForm, referenceNumber: e.target.value })} placeholder="UTR / Cheque / Receipt reference" /></div>
+              <div className="saas-field full"><label>{t('Bank / Transaction Reference *')}</label><input required className="saas-input" value={offlineForm.referenceNumber} onChange={(e) => setOfflineForm({ ...offlineForm, referenceNumber: e.target.value })} placeholder={t('UTR / Cheque / Receipt reference')} /></div>
               <div className="saas-form-actions">
-                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setOfflineTarget(null)}>Cancel</button>
-                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Recording...' : 'Record Verified Payment'}</button>
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setOfflineTarget(null)}>{t('Cancel')}</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Recording...' : 'Record Verified Payment')}</button>
               </div>
             </div>
           </form>
@@ -3263,54 +3263,54 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Edit Plan Modal */}
       {editingPlan && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Edit Subscription Plan">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Edit Subscription Plan')}>
           <form className="saas-modal saas-modal-lg" onSubmit={handleSaveEditedPlan}>
             <div className="saas-card-header">
               <div>
-                <h3>Edit Plan: {editingPlan.planCode}</h3>
-                <span className="saas-subtext">Changes apply to new purchases; historical contracts and invoices keep their snapshot.</span>
+                <h3>{t('Edit Plan')}: {editingPlan.planCode}</h3>
+                <span className="saas-subtext">{t('Changes apply to new purchases; historical contracts and invoices keep their snapshot.')}</span>
               </div>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingPlan(null)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
               <div className="saas-field">
-                <label>Plan Name</label>
+                <label>{t('Plan Name')}</label>
                 <input className="saas-input" required value={editingPlan.name} onChange={(e) => setEditingPlan({ ...editingPlan, name: e.target.value })} />
               </div>
               <div className="saas-field">
-                <label>License Type</label>
+                <label>{t('License Type')}</label>
                 <select className="saas-select" value={editingPlan.licensingModel || 'subscription'} onChange={(e) => setEditingPlan({ ...editingPlan, licensingModel: e.target.value })}>
-                  <option value="subscription">Recurring Subscription</option>
-                  <option value="fixed_term">Fixed-Term License</option>
-                  <option value="lifetime_perpetual">Lifetime / Perpetual License</option>
-                  <option value="custom_enterprise">Custom Enterprise</option>
+                  <option value="subscription">{t('Recurring Subscription')}</option>
+                  <option value="fixed_term">{t('Fixed-Term License')}</option>
+                  <option value="lifetime_perpetual">{t('Lifetime / Perpetual License')}</option>
+                  <option value="custom_enterprise">{t('Custom Enterprise')}</option>
                 </select>
-                <span className="saas-field-hint">Switching between recurring and lifetime is blocked if active contracts exist.</span>
+                <span className="saas-field-hint">{t('Switching between recurring and lifetime is blocked if active contracts exist.')}</span>
               </div>
 
               {editingPlan.licensingModel === 'lifetime_perpetual' ? (
                 <div className="saas-section-box">
-                  <h4>Lifetime Perpetual License Pricing</h4>
+                  <h4>{t('Lifetime Perpetual License Pricing')}</h4>
                   <div className="saas-form-grid">
                     <div className="saas-field">
-                      <label>One-Time Software Price (INR)</label>
+                      <label>{t('One-Time Software Price (INR)')}</label>
                       <input type="number" min={0} className="saas-input" value={editingPlan.oneTimeRupees || 0} onChange={(e) => setEditingPlan({ ...editingPlan, oneTimeRupees: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label>Additional Setup Fee (INR)</label>
+                      <label>{t('Additional Setup Fee (INR)')}</label>
                       <input type="number" min={0} className="saas-input" value={editingPlan.setupFeeRupees || 0} onChange={(e) => setEditingPlan({ ...editingPlan, setupFeeRupees: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label>GST (%)</label>
+                      <label>{t('GST (%)')}</label>
                       <input type="number" min={0} max={28} className="saas-input" value={editingPlan.gstRatePercent ?? 18} onChange={(e) => setEditingPlan({ ...editingPlan, gstRatePercent: e.target.value })} />
                     </div>
                     <div className="saas-field">
-                      <label>Lifetime Summary (Incl. GST)</label>
+                      <label>{t('Lifetime Summary (Incl. GST)')}</label>
                       <div className="saas-input" style={{ display: 'flex', alignItems: 'center', background: '#ecfdf5', fontWeight: 700, color: '#065f46' }}>
                         {(() => {
                           const base = Number(editingPlan.oneTimeRupees || 0) + Number(editingPlan.setupFeeRupees || 0)
                           const gst = Math.round(base * (Number(editingPlan.gstRatePercent ?? 18) / 100))
-                          return `Total: ${formatInr((base + gst) * 100)} (GST ${formatInr(gst * 100)})`
+                          return `${t('Total')}: ${formatInr((base + gst) * 100)} (GST ${formatInr(gst * 100)})`
                         })()}
                       </div>
                     </div>
@@ -3319,70 +3319,70 @@ export default function SaasBillingPage() {
               ) : (
                 <>
                   <div className="saas-field">
-                    <label>Monthly Fee (INR)</label>
+                    <label>{t('Monthly Fee (INR)')}</label>
                     <input type="number" min={0} className="saas-input" value={editingPlan.monthlyRupees} onChange={(e) => setEditingPlan({ ...editingPlan, monthlyRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label>Quarterly Fee (INR)</label>
+                    <label>{t('Quarterly Fee (INR)')}</label>
                     <input type="number" min={0} className="saas-input" value={editingPlan.quarterlyRupees || 0} onChange={(e) => setEditingPlan({ ...editingPlan, quarterlyRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label>Yearly Fee (INR)</label>
+                    <label>{t('Yearly Fee (INR)')}</label>
                     <input type="number" min={0} className="saas-input" value={editingPlan.yearlyRupees} onChange={(e) => setEditingPlan({ ...editingPlan, yearlyRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label>One-Time Setup Fee (INR)</label>
+                    <label>{t('One-Time Setup Fee (INR)')}</label>
                     <input type="number" min={0} className="saas-input" value={editingPlan.setupFeeRupees} onChange={(e) => setEditingPlan({ ...editingPlan, setupFeeRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label>GST (%)</label>
+                    <label>{t('GST (%)')}</label>
                     <input type="number" min={0} max={28} className="saas-input" value={editingPlan.gstRatePercent} onChange={(e) => setEditingPlan({ ...editingPlan, gstRatePercent: e.target.value })} />
                   </div>
                 </>
               )}
 
               <div className="saas-field">
-                <label>Public Visibility</label>
+                <label>{t('Public Visibility')}</label>
                 <select className="saas-select" value={editingPlan.publicationStatus || 'draft'} onChange={(e) => setEditingPlan({ ...editingPlan, publicationStatus: e.target.value })}>
-                  <option value="draft">Draft (Private)</option>
-                  <option value="published">Published (Live)</option>
-                  <option value="archived">Archived</option>
+                  <option value="draft">{t('Draft (Private)')}</option>
+                  <option value="published">{t('Published (Live)')}</option>
+                  <option value="archived">{t('Archived')}</option>
                 </select>
               </div>
 
               <div className="saas-section-box">
-                <h4>Resource Limits</h4>
+                <h4>{t('Resource Limits')}</h4>
                 <div className="saas-form-grid">
                   <div className="saas-field">
-                    <label>Max Doctors</label>
+                    <label>{t('Max Doctors')}</label>
                     <input type="number" min={1} className="saas-input" value={editingPlan.maxDoctors ?? 10} onChange={(e) => setEditingPlan({ ...editingPlan, maxDoctors: e.target.value })} />
-                    <span className="saas-field-hint">Maximum active doctor profiles allowed (min 1).</span>
+                    <span className="saas-field-hint">{t('Maximum active doctor profiles allowed (min 1).')}</span>
                   </div>
                   <div className="saas-field">
-                    <label>Max Staff Users</label>
+                    <label>{t('Max Staff Users')}</label>
                     <input type="number" min={1} className="saas-input" value={editingPlan.maxUsers ?? 25} onChange={(e) => setEditingPlan({ ...editingPlan, maxUsers: e.target.value })} />
-                    <span className="saas-field-hint">Total active staff login accounts (min 1).</span>
+                    <span className="saas-field-hint">{t('Total active staff login accounts (min 1).')}</span>
                   </div>
                   <div className="saas-field">
-                    <label>Max Hospital Beds</label>
+                    <label>{t('Max Hospital Beds')}</label>
                     <input type="number" min={0} className="saas-input" value={editingPlan.maxBeds ?? 50} onChange={(e) => setEditingPlan({ ...editingPlan, maxBeds: e.target.value })} />
-                    <span className="saas-field-hint">Active inpatient beds. Enter 0 for unlimited.</span>
+                    <span className="saas-field-hint">{t('Active inpatient beds. Enter 0 for unlimited.')}</span>
                   </div>
                   <div className="saas-field">
-                    <label>Cloud Storage Quota (GB)</label>
+                    <label>{t('Cloud Storage Quota (GB)')}</label>
                     <input type="number" min={0} step="0.5" className="saas-input" value={editingPlan.maxStorageGb ?? 5} onChange={(e) => setEditingPlan({ ...editingPlan, maxStorageGb: e.target.value })} />
-                    <span className="saas-field-hint">Private S3/R2 medical document quota. Enter 0 for unlimited.</span>
+                    <span className="saas-field-hint">{t('Private S3/R2 medical document quota. Enter 0 for unlimited.')}</span>
                   </div>
                 </div>
               </div>
 
               <div className="saas-section-box">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <h4>Included Modules ({Array.isArray(editingPlan.enabledModules) ? editingPlan.enabledModules.length : 0})</h4>
+                  <h4>{t('Included Modules')} ({Array.isArray(editingPlan.enabledModules) ? editingPlan.enabledModules.length : 0})</h4>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingPlan({ ...editingPlan, enabledModules: [...BASIC_PRESET_MODULES] })}>Basic</button>
                     <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingPlan({ ...editingPlan, enabledModules: [...PRO_PRESET_MODULES] })}>Pro</button>
-                    <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingPlan({ ...editingPlan, enabledModules: [...ALL_PRESET_MODULES] })}>All</button>
+                    <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingPlan({ ...editingPlan, enabledModules: [...ALL_PRESET_MODULES] })}>{t('All')}</button>
                   </div>
                 </div>
                 <div className="saas-module-grid">
@@ -3401,7 +3401,7 @@ export default function SaasBillingPage() {
                             })
                           }}
                         />
-                        <span>{m.label}</span>
+                        <span>{t(m.label)}</span>
                       </label>
                     )
                   })}
@@ -3411,16 +3411,16 @@ export default function SaasBillingPage() {
               <div className="saas-checkbox-row">
                 <label className="saas-checkbox-label">
                   <input type="checkbox" checked={Boolean(editingPlan.allowDirectPurchase)} onChange={(e) => setEditingPlan({ ...editingPlan, allowDirectPurchase: e.target.checked })} />
-                  <span>Allow Self-Service Purchase</span>
+                  <span>{t('Allow Self-Service Purchase')}</span>
                 </label>
                 <label className="saas-checkbox-label">
                   <input type="checkbox" checked={Boolean(editingPlan.isRecommended)} onChange={(e) => setEditingPlan({ ...editingPlan, isRecommended: e.target.checked })} />
-                  <span>Recommended</span>
+                  <span>{t('Recommended')}</span>
                 </label>
               </div>
               <div className="saas-form-actions">
-                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setEditingPlan(null)}>Cancel</button>
-                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Changes'}</button>
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setEditingPlan(null)}>{t('Cancel')}</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Saving...' : 'Save Changes')}</button>
               </div>
             </div>
           </form>
@@ -3429,12 +3429,12 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Public Pricing Preview Modal */}
       {previewModalOpen && overview && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Public Pricing Preview">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Public Pricing Preview')}>
           <div className="saas-modal saas-modal-lg">
             <div className="saas-card-header">
               <div>
-                <h3>Public Pricing Preview</h3>
-                <span className="saas-subtext">Live preview of plans currently marked Published (excluding drafts &amp; test plans).</span>
+                <h3>{t('Public Pricing Preview')}</h3>
+                <span className="saas-subtext">{t('Live preview of plans currently marked Published (excluding drafts & test plans).')}</span>
               </div>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPreviewModalOpen(false)}><X size={14} /></button>
             </div>
@@ -3447,11 +3447,11 @@ export default function SaasBillingPage() {
                   onClick={() => setPreviewCycle(c)}
                   style={{ textTransform: 'capitalize' }}
                 >
-                  {c}
+                  {t(c)}
                 </button>
               ))}
               <a href="/services#pricing" target="_blank" rel="noreferrer" className="saas-btn saas-btn-secondary saas-btn-sm" style={{ marginLeft: 'auto' }}>
-                Open Live Page ↗
+                {t('Open Live Page')} ↗
               </a>
             </div>
             <div className="saas-grid-2">
@@ -3464,13 +3464,13 @@ export default function SaasBillingPage() {
                     <div key={p._id} className="saas-section-box">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <strong>{p.name} ({p.planCode})</strong>
-                        {p.isRecommended && <span className="saas-badge active">Recommended</span>}
+                        {p.isRecommended && <span className="saas-badge active">{t('Recommended')}</span>}
                       </div>
                       <div style={{ fontSize: 20, fontWeight: 700, color: '#0f172a' }}>
-                        {formatInr(base)} <span style={{ fontSize: 12, fontWeight: 500, color: '#64748b' }}>{isLife ? 'one-time' : `/ ${previewCycle}`}</span>
+                        {formatInr(base)} <span style={{ fontSize: 12, fontWeight: 500, color: '#64748b' }}>{isLife ? t('one-time') : `/ ${t(previewCycle)}`}</span>
                       </div>
                       <span className="saas-field-hint">
-                        +{p.gstRatePercent ?? 18}% GST · Setup: {formatInr(p.setupFeePaise)} · {(p.enabledModules || []).length} modules
+                        +{p.gstRatePercent ?? 18}% GST · {t('Setup')}: {formatInr(p.setupFeePaise)} · {(p.enabledModules || []).length} {t('modules')}
                       </span>
                     </div>
                   )
@@ -3482,39 +3482,39 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Manage Subscription Modal */}
       {managingSub && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Manage Hospital Subscription">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Manage Hospital Subscription')}>
           <form className="saas-modal" onSubmit={handleUpdateSubscription}>
             <div className="saas-card-header">
-              <h3>Manage {managingSub.subscriptionId}</h3>
+              <h3>{t('Manage')} {managingSub.subscriptionId}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setManagingSub(null)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
               <div className="saas-field">
-                <label>Status</label>
+                <label>{t('Status')}</label>
                 <select className="saas-select" value={managingSub.status} onChange={(e) => setManagingSub({ ...managingSub, status: e.target.value })}>
-                  <option value="trialing">Trialing</option>
-                  <option value="active">Active</option>
-                  <option value="past_due">Past Due</option>
-                  <option value="grace_period">Grace Period</option>
-                  <option value="expired">Expired</option>
-                  <option value="cancelled">Cancelled</option>
+                  <option value="trialing">{t('Trialing')}</option>
+                  <option value="active">{t('Active')}</option>
+                  <option value="past_due">{t('Past Due')}</option>
+                  <option value="grace_period">{t('Grace Period')}</option>
+                  <option value="expired">{t('Expired')}</option>
+                  <option value="cancelled">{t('Cancelled')}</option>
                 </select>
               </div>
               <div className="saas-field">
-                <label>Discount (%)</label>
+                <label>{t('Discount (%)')}</label>
                 <input type="number" min={0} max={100} className="saas-input" value={managingSub.discountPercent} onChange={(e) => setManagingSub({ ...managingSub, discountPercent: e.target.value })} />
               </div>
               <div className="saas-field">
-                <label>Period End / Renewal Date</label>
+                <label>{t('Period End / Renewal Date')}</label>
                 <input type="date" className="saas-input" value={managingSub.currentPeriodEndDate} onChange={(e) => setManagingSub({ ...managingSub, currentPeriodEndDate: e.target.value })} />
               </div>
               <div className="saas-field">
-                <label>Grace End Date</label>
+                <label>{t('Grace End Date')}</label>
                 <input type="date" className="saas-input" value={managingSub.graceEndsAtDate} onChange={(e) => setManagingSub({ ...managingSub, graceEndsAtDate: e.target.value })} />
               </div>
               <div className="saas-form-actions">
-                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setManagingSub(null)}>Cancel</button>
-                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Update Subscription'}</button>
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setManagingSub(null)}>{t('Cancel')}</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Saving...' : 'Update Subscription')}</button>
               </div>
             </div>
           </form>
@@ -3523,24 +3523,24 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: SaaS Refund Modal */}
       {refundTarget && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Issue SaaS Refund">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Issue SaaS Refund')}>
           <form className="saas-modal" onSubmit={handleCreateSaasRefund}>
             <div className="saas-card-header">
-              <h3>Refund {refundTarget.saasPaymentId}</h3>
+              <h3>{t('Refund')} {refundTarget.saasPaymentId}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setRefundTarget(null)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
               <div className="saas-field full">
-                <label>Refund Amount (INR)</label>
+                <label>{t('Refund Amount (INR)')}</label>
                 <input type="number" step="0.01" min="1" required className="saas-input" value={refundForm.amountRupees} onChange={(e) => setRefundForm({ ...refundForm, amountRupees: e.target.value })} />
               </div>
               <div className="saas-field full">
-                <label>Reason</label>
+                <label>{t('Reason')}</label>
                 <input type="text" required className="saas-input" value={refundForm.reason} onChange={(e) => setRefundForm({ ...refundForm, reason: e.target.value })} />
               </div>
               <div className="saas-form-actions">
-                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setRefundTarget(null)}>Cancel</button>
-                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Processing...' : 'Submit & Approve Refund'}</button>
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setRefundTarget(null)}>{t('Cancel')}</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Processing...' : 'Submit & Approve Refund')}</button>
               </div>
             </div>
           </form>
@@ -3598,27 +3598,27 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: AMC Details & Payment History Modal */}
       {amcViewTarget && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Service Agreement Details">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Service Agreement Details')}>
           <div className="saas-modal" style={{ maxWidth: 640 }}>
             <div className="saas-card-header">
               <h3>{amcViewTarget.serviceAgreementNumber} — {amcViewTarget.title}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcViewTarget(null)}><X size={14} /></button>
             </div>
             <div className="saas-summary-panel" style={{ marginBottom: 14 }}>
-              <div className="saas-summary-row"><span>Hospital</span><strong>{amcViewTarget.hospital?.name} ({amcViewTarget.hospital?.code})</strong></div>
-              <div className="saas-summary-row"><span>Validity</span><strong>{formatDate(amcViewTarget.startDate)} – {formatDate(amcViewTarget.endDate)}</strong></div>
-              <div className="saas-summary-row"><span>Base / GST ({amcViewTarget.gstRatePercent || 0}%)</span><strong>{formatInr(amcViewTarget.amountPaise)} + {formatInr(amcViewTarget.gstAmountPaise)}</strong></div>
-              <div className="saas-summary-row total"><span>Total / Paid</span><span>{formatInr(amcViewTarget.totalAmountPaise)} / {formatInr(amcViewTarget.amountPaidPaise)}</span></div>
-              {amcViewTarget.renewalTerms && <div className="saas-summary-row"><span>Terms</span><span>{amcViewTarget.renewalTerms}</span></div>}
-              {amcViewTarget.cancellationReason && <div className="saas-summary-row"><span>Cancellation Reason</span><span>{amcViewTarget.cancellationReason}</span></div>}
+              <div className="saas-summary-row"><span>{t('Hospital')}</span><strong>{amcViewTarget.hospital?.name} ({amcViewTarget.hospital?.code})</strong></div>
+              <div className="saas-summary-row"><span>{t('Validity')}</span><strong>{formatDate(amcViewTarget.startDate)} – {formatDate(amcViewTarget.endDate)}</strong></div>
+              <div className="saas-summary-row"><span>{t('Base / GST')} ({amcViewTarget.gstRatePercent || 0}%)</span><strong>{formatInr(amcViewTarget.amountPaise)} + {formatInr(amcViewTarget.gstAmountPaise)}</strong></div>
+              <div className="saas-summary-row total"><span>{t('Total / Paid')}</span><span>{formatInr(amcViewTarget.totalAmountPaise)} / {formatInr(amcViewTarget.amountPaidPaise)}</span></div>
+              {amcViewTarget.renewalTerms && <div className="saas-summary-row"><span>{t('Terms')}</span><span>{amcViewTarget.renewalTerms}</span></div>}
+              {amcViewTarget.cancellationReason && <div className="saas-summary-row"><span>{t('Cancellation Reason')}</span><span>{amcViewTarget.cancellationReason}</span></div>}
             </div>
-            <h4 style={{ marginBottom: 8 }}>Payment History</h4>
+            <h4 style={{ marginBottom: 8 }}>{t('Payment History')}</h4>
             <div className="saas-table-wrap">
               <table className="saas-table">
-                <thead><tr><th>ID</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
+                <thead><tr><th>{t('ID')}</th><th>{t('Amount')}</th><th>{t('Status')}</th><th>{t('Action')}</th></tr></thead>
                 <tbody>
                   {(overview?.payments || []).filter((p) => String(p.serviceAgreement) === String(amcViewTarget._id)).length === 0 ? (
-                    <tr><td colSpan={4} className="saas-empty">No payments recorded yet.</td></tr>
+                    <tr><td colSpan={4} className="saas-empty">{t('No payments recorded yet.')}</td></tr>
                   ) : (
                     (overview?.payments || []).filter((p) => String(p.serviceAgreement) === String(amcViewTarget._id)).map((p) => (
                       <tr key={p._id}>
@@ -3628,8 +3628,8 @@ export default function SaasBillingPage() {
                         <td>
                           {p.offlineDetails?.verificationStatus === 'pending' && (
                             <div style={{ display: 'flex', gap: 6 }}>
-                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleVerifyServicePayment(amcViewTarget._id, p._id, 'verify')} disabled={saving}>Verify</button>
-                              <button type="button" className="saas-btn saas-btn-danger saas-btn-sm" onClick={() => handleVerifyServicePayment(amcViewTarget._id, p._id, 'reject')} disabled={saving}>Reject</button>
+                              <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleVerifyServicePayment(amcViewTarget._id, p._id, 'verify')} disabled={saving}>{t('Verify')}</button>
+                              <button type="button" className="saas-btn saas-btn-danger saas-btn-sm" onClick={() => handleVerifyServicePayment(amcViewTarget._id, p._id, 'reject')} disabled={saving}>{t('Reject')}</button>
                             </div>
                           )}
                         </td>
@@ -3645,36 +3645,36 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Edit Service Agreement Modal */}
       {amcEditTarget && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Edit Service Agreement">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Edit Service Agreement')}>
           <form className="saas-modal" onSubmit={handleEditServiceAgreement}>
             <div className="saas-card-header">
-              <h3>Edit {amcEditTarget.serviceAgreementNumber}</h3>
+              <h3>{t('Edit')} {amcEditTarget.serviceAgreementNumber}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcEditTarget(null)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
-              <div className="saas-field full"><label>Title</label><input className="saas-input" required value={amcEditForm.title} onChange={(e) => setAmcEditForm({ ...amcEditForm, title: e.target.value })} /></div>
-              <div className="saas-field"><label>End Date</label><input type="date" className="saas-input" value={amcEditForm.endDate} onChange={(e) => setAmcEditForm({ ...amcEditForm, endDate: e.target.value })} /></div>
-              <div className="saas-field"><label>Next Renewal Date</label><input type="date" className="saas-input" value={amcEditForm.nextRenewalDate} onChange={(e) => setAmcEditForm({ ...amcEditForm, nextRenewalDate: e.target.value })} /></div>
+              <div className="saas-field full"><label>{t('Title')}</label><input className="saas-input" required value={amcEditForm.title} onChange={(e) => setAmcEditForm({ ...amcEditForm, title: e.target.value })} /></div>
+              <div className="saas-field"><label>{t('End Date')}</label><input type="date" className="saas-input" value={amcEditForm.endDate} onChange={(e) => setAmcEditForm({ ...amcEditForm, endDate: e.target.value })} /></div>
+              <div className="saas-field"><label>{t('Next Renewal Date')}</label><input type="date" className="saas-input" value={amcEditForm.nextRenewalDate} onChange={(e) => setAmcEditForm({ ...amcEditForm, nextRenewalDate: e.target.value })} /></div>
               <div className="saas-field">
-                <label>Agreement Status</label>
+                <label>{t('Agreement Status')}</label>
                 <select className="saas-select" value={amcEditForm.status} onChange={(e) => setAmcEditForm({ ...amcEditForm, status: e.target.value })}>
-                  <option value="active">Active</option>
-                  <option value="expiring_soon">Expiring Soon</option>
-                  <option value="expired">Expired</option>
+                  <option value="active">{t('Active')}</option>
+                  <option value="expiring_soon">{t('Expiring Soon')}</option>
+                  <option value="expired">{t('Expired')}</option>
                 </select>
               </div>
               <div className="saas-field">
-                <label>Payment Status</label>
+                <label>{t('Payment Status')}</label>
                 <select className="saas-select" value={amcEditForm.paymentStatus} onChange={(e) => setAmcEditForm({ ...amcEditForm, paymentStatus: e.target.value })}>
-                  <option value="pending">Pending</option>
-                  <option value="paid">Paid</option>
-                  <option value="overdue">Overdue</option>
+                  <option value="pending">{t('Pending')}</option>
+                  <option value="paid">{t('Paid')}</option>
+                  <option value="overdue">{t('Overdue')}</option>
                 </select>
               </div>
-              <div className="saas-field full"><label>Renewal Terms</label><textarea rows={2} className="saas-textarea" value={amcEditForm.renewalTerms} onChange={(e) => setAmcEditForm({ ...amcEditForm, renewalTerms: e.target.value })} /></div>
+              <div className="saas-field full"><label>{t('Renewal Terms')}</label><textarea rows={2} className="saas-textarea" value={amcEditForm.renewalTerms} onChange={(e) => setAmcEditForm({ ...amcEditForm, renewalTerms: e.target.value })} /></div>
               <div className="saas-form-actions">
-                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setAmcEditTarget(null)}>Cancel</button>
-                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Changes'}</button>
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setAmcEditTarget(null)}>{t('Cancel')}</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Saving...' : 'Save Changes')}</button>
               </div>
             </div>
           </form>
@@ -3683,37 +3683,37 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Record Service Agreement Offline Payment Modal */}
       {amcPayTarget && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Record Service Payment">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Record Service Payment')}>
           <form className="saas-modal" onSubmit={handleRecordServicePayment}>
             <div className="saas-card-header">
-              <h3>Record Payment — {amcPayTarget.serviceAgreementNumber}</h3>
+              <h3>{t('Record Payment')} — {amcPayTarget.serviceAgreementNumber}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcPayTarget(null)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
-              <div className="saas-field"><label>Amount (INR) *</label><input type="number" min={1} required className="saas-input" value={amcPayForm.amountRupees} onChange={(e) => setAmcPayForm({ ...amcPayForm, amountRupees: e.target.value })} /></div>
+              <div className="saas-field"><label>{t('Amount (INR) *')}</label><input type="number" min={1} required className="saas-input" value={amcPayForm.amountRupees} onChange={(e) => setAmcPayForm({ ...amcPayForm, amountRupees: e.target.value })} /></div>
               <div className="saas-field">
-                <label>Payment Mode</label>
+                <label>{t('Payment Mode')}</label>
                 <select className="saas-select" value={amcPayForm.paymentMethod} onChange={(e) => setAmcPayForm({ ...amcPayForm, paymentMethod: e.target.value })}>
                   <option value="neft">NEFT</option>
                   <option value="rtgs">RTGS</option>
                   <option value="imps">IMPS</option>
                   <option value="upi">UPI</option>
-                  <option value="bank_transfer">Bank Transfer</option>
-                  <option value="cheque">Cheque</option>
-                  <option value="cash">Cash</option>
+                  <option value="bank_transfer">{t('Bank Transfer')}</option>
+                  <option value="cheque">{t('Cheque')}</option>
+                  <option value="cash">{t('Cash')}</option>
                 </select>
               </div>
-              <div className="saas-field full"><label>UTR / Reference Number *</label><input className="saas-input" required value={amcPayForm.referenceNumber} onChange={(e) => setAmcPayForm({ ...amcPayForm, referenceNumber: e.target.value })} /></div>
-              <div className="saas-field full"><label>Note</label><input className="saas-input" value={amcPayForm.evidenceNote} onChange={(e) => setAmcPayForm({ ...amcPayForm, evidenceNote: e.target.value })} /></div>
+              <div className="saas-field full"><label>{t('UTR / Reference Number *')}</label><input className="saas-input" required value={amcPayForm.referenceNumber} onChange={(e) => setAmcPayForm({ ...amcPayForm, referenceNumber: e.target.value })} /></div>
+              <div className="saas-field full"><label>{t('Note')}</label><input className="saas-input" value={amcPayForm.evidenceNote} onChange={(e) => setAmcPayForm({ ...amcPayForm, evidenceNote: e.target.value })} /></div>
               <div className="saas-checkbox-row">
                 <label className="saas-checkbox-label">
                   <input type="checkbox" checked={amcPayForm.verifyImmediately} onChange={(e) => setAmcPayForm({ ...amcPayForm, verifyImmediately: e.target.checked })} />
-                  <span>Mark Verified Immediately</span>
+                  <span>{t('Mark Verified Immediately')}</span>
                 </label>
               </div>
               <div className="saas-form-actions">
-                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setAmcPayTarget(null)}>Cancel</button>
-                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? 'Recording...' : 'Record Payment'}</button>
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setAmcPayTarget(null)}>{t('Cancel')}</button>
+                <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Recording...' : 'Record Payment')}</button>
               </div>
             </div>
           </form>
@@ -3722,20 +3722,20 @@ export default function SaasBillingPage() {
 
       {/* Super Admin: Cancel Service Agreement Modal */}
       {amcCancelTarget && (
-        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label="Cancel Service Agreement">
+        <div className="saas-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Cancel Service Agreement')}>
           <form className="saas-modal" onSubmit={handleCancelServiceAgreement}>
             <div className="saas-card-header">
-              <h3>Cancel {amcCancelTarget.serviceAgreementNumber}</h3>
+              <h3>{t('Cancel')} {amcCancelTarget.serviceAgreementNumber}</h3>
               <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcCancelTarget(null)}><X size={14} /></button>
             </div>
             <div className="saas-form-grid">
               <div className="saas-field full">
-                <label>Cancellation Reason (min 5 chars) *</label>
-                <textarea rows={3} minLength={5} required className="saas-textarea" value={amcCancelReason} onChange={(e) => setAmcCancelReason(e.target.value)} placeholder="e.g., Duplicate submission or replaced by updated AMC" />
+                <label>{t('Cancellation Reason (min 5 chars) *')}</label>
+                <textarea rows={3} minLength={5} required className="saas-textarea" value={amcCancelReason} onChange={(e) => setAmcCancelReason(e.target.value)} placeholder={t('e.g., Duplicate submission or replaced by updated AMC')} />
               </div>
               <div className="saas-form-actions">
-                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setAmcCancelTarget(null)}>Keep Agreement</button>
-                <button type="submit" className="saas-btn saas-btn-danger" disabled={saving}>{saving ? 'Cancelling...' : 'Confirm Cancellation'}</button>
+                <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setAmcCancelTarget(null)}>{t('Keep Agreement')}</button>
+                <button type="submit" className="saas-btn saas-btn-danger" disabled={saving}>{t(saving ? 'Cancelling...' : 'Confirm Cancellation')}</button>
               </div>
             </div>
           </form>
