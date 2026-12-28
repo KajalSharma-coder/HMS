@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Bot, CheckCircle2, Plus, RefreshCw, Save, Trash2, Wifi, AlertCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '../../services/api'
+import { useCustomization } from '../../customization/useCustomization'
 import './AccountsPage.css'
 
 function usdFromMicros(micros) {
@@ -9,6 +10,7 @@ function usdFromMicros(micros) {
 }
 
 export default function AiAssistantSettingsPage({ user }) {
+  const { t } = useCustomization()
   const superAdmin = user?.role === 'super_admin'
 
   // Super Admin state
@@ -64,14 +66,14 @@ export default function AiAssistantSettingsPage({ user }) {
         setAvailableModels(res.models)
       } else {
         setAvailableModels([])
-        setModelsError(res.errorMessage || 'Could not discover models from Google Gemini API')
+        setModelsError(res.errorMessage || t('Could not discover models from Google Gemini API'))
       }
     } catch (e) {
-      setModelsError(e.response?.data?.message || 'Failed to fetch Gemini models')
+      setModelsError(e.response?.data?.message || t('Failed to fetch Gemini models'))
     } finally {
       setModelsLoading(false)
     }
-  }, [superAdmin])
+  }, [superAdmin, t])
 
   const loadData = useCallback(async () => {
     try {
@@ -89,9 +91,9 @@ export default function AiAssistantSettingsPage({ user }) {
         setHospUsage(data.data.usage)
       }
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Could not load AI assistant settings')
+      toast.error(e.response?.data?.message || t('Could not load AI assistant settings'))
     }
-  }, [superAdmin])
+  }, [superAdmin, t])
 
   useEffect(() => {
     loadData()
@@ -114,10 +116,10 @@ export default function AiAssistantSettingsPage({ user }) {
         maxContextTurns: Number(platform.maxContextTurns),
         retentionDays: Number(platform.retentionDays),
       })
-      toast.success('Global AI Assistant settings saved')
+      toast.success(t('Global AI Assistant settings saved'))
       loadData()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not save global AI settings')
+      toast.error(err.response?.data?.message || t('Could not save global AI settings'))
     } finally {
       setBusy(false)
     }
@@ -135,12 +137,12 @@ export default function AiAssistantSettingsPage({ user }) {
       const res = data.data
       setConnTest(res)
       if (res.ok) {
-        toast.success(`Gemini connection OK (${res.model}, ${res.latencyMs}ms)`)
+        toast.success(`${t('Gemini connection OK')} (${res.model}, ${res.latencyMs}ms)`)
       } else {
-        toast.error(res.errorMessage || 'Gemini connection test failed')
+        toast.error(res.errorMessage || t('Gemini connection test failed'))
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not test Gemini connection')
+      toast.error(err.response?.data?.message || t('Could not test Gemini connection'))
     } finally {
       setTestingConn(false)
     }
@@ -151,10 +153,10 @@ export default function AiAssistantSettingsPage({ user }) {
       await api.put(`/ai-assistant/super-admin/hospitals/${row.hospital.id}`, {
         allowedBySuperAdmin: !row.config.allowedBySuperAdmin,
       })
-      toast.success(row.config.allowedBySuperAdmin ? 'AI disabled for hospital' : 'AI enabled for hospital')
+      toast.success(t(row.config.allowedBySuperAdmin ? 'AI disabled for hospital' : 'AI enabled for hospital'))
       loadData()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not update hospital AI status')
+      toast.error(err.response?.data?.message || t('Could not update hospital AI status'))
     }
   }
 
@@ -170,10 +172,10 @@ export default function AiAssistantSettingsPage({ user }) {
         timings: hospConfig.timings,
         faqs: hospConfig.faqs,
       })
-      toast.success('Hospital AI Assistant settings saved')
+      toast.success(t('Hospital AI Assistant settings saved'))
       loadData()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not save hospital AI settings')
+      toast.error(err.response?.data?.message || t('Could not save hospital AI settings'))
     } finally {
       setBusy(false)
     }
@@ -181,7 +183,7 @@ export default function AiAssistantSettingsPage({ user }) {
 
   function addFaqItem() {
     if (!newFaq.question.trim() || !newFaq.answer.trim()) {
-      return toast.error('Question and answer are required')
+      return toast.error(t('Question and answer are required'))
     }
     setHospConfig((prev) => ({
       ...prev,
@@ -209,42 +211,42 @@ export default function AiAssistantSettingsPage({ user }) {
       <div className="accounts-heading">
         <div>
           <div className="date-line">
-            <span className="status-dot" /> CAREFLOW AI PATIENT ASSISTANT
+            <span className="status-dot" /> {t('CAREFLOW AI PATIENT ASSISTANT')}
           </div>
-          <h1>AI Assistant Configuration &amp; Monitoring</h1>
+          <h1>{t('AI Assistant Configuration & Monitoring')}</h1>
           <p>
-            Configure Google Gemini integration, hospital-specific FAQs, safety limits, and privacy-friendly usage analytics.
+            {t('Configure Google Gemini integration, hospital-specific FAQs, safety limits, and privacy-friendly usage analytics.')}
           </p>
         </div>
         <span className="live-label">
-          <i /> {aiReady ? 'GEMINI READY' : 'VERIFIED DB / FAQ FALLBACK'}
+          <i /> {t(aiReady ? 'GEMINI READY' : 'VERIFIED DB / FAQ FALLBACK')}
         </span>
       </div>
 
       <div className="pgw-status-grid">
         <div className="panel pgw-status-card">
-          <span className="pgw-status-label">Daily / Monthly Requests</span>
+          <span className="pgw-status-label">{t('Daily / Monthly Requests')}</span>
           <strong>
-            <Bot size={16} /> {daily?.totalRequests || 0} today · {monthly?.totalRequests || 0} this month
+            <Bot size={16} /> {daily?.totalRequests || 0} {t('today')} · {monthly?.totalRequests || 0} {t('this month')}
           </strong>
           <small>
-            FAQ / DB hits: {monthly?.faqCacheHits || 0} · Gemini calls: {monthly?.geminiCalls || 0}
+            {t('FAQ / DB hits')}: {monthly?.faqCacheHits || 0} · {t('Gemini calls')}: {monthly?.geminiCalls || 0}
           </small>
         </div>
         <div className="panel pgw-status-card">
-          <span className="pgw-status-label">Monthly Token Usage</span>
+          <span className="pgw-status-label">{t('Monthly Token Usage')}</span>
           <strong>
-            {(monthly?.inputTokens || 0) + (monthly?.outputTokens || 0)} tokens
+            {(monthly?.inputTokens || 0) + (monthly?.outputTokens || 0)} {t('tokens')}
           </strong>
           <small>
-            In: {monthly?.inputTokens || 0} · Out: {monthly?.outputTokens || 0}
+            {t('In')}: {monthly?.inputTokens || 0} · {t('Out')}: {monthly?.outputTokens || 0}
           </small>
         </div>
         <div className="panel pgw-status-card">
-          <span className="pgw-status-label">Estimated Cost &amp; Safety</span>
-          <strong>{usdFromMicros(monthly?.estimatedCostUsdMicros)} est.</strong>
+          <span className="pgw-status-label">{t('Estimated Cost & Safety')}</span>
+          <strong>{usdFromMicros(monthly?.estimatedCostUsdMicros)} {t('est.')}</strong>
           <small>
-            Emergencies: {monthly?.emergencyDetections || 0} · Errors: {monthly?.errorCount || 0}
+            {t('Emergencies')}: {monthly?.emergencyDetections || 0} · {t('Errors')}: {monthly?.errorCount || 0}
           </small>
         </div>
       </div>
@@ -254,11 +256,11 @@ export default function AiAssistantSettingsPage({ user }) {
           <form className="panel payment-settings-form pgw-form" onSubmit={saveGlobal}>
             <div className="pgw-form-head">
               <div>
-                <h3>Global AI Platform Controls</h3>
-                <p>Control global availability, active Gemini model, token caps, and retention.</p>
+                <h3>{t('Global AI Platform Controls')}</h3>
+                <p>{t('Control global availability, active Gemini model, token caps, and retention.')}</p>
               </div>
               <button type="button" className="secondary-btn" onClick={loadData}>
-                <RefreshCw size={14} /> Refresh
+                <RefreshCw size={14} /> {t('Refresh')}
               </button>
             </div>
 
@@ -268,25 +270,25 @@ export default function AiAssistantSettingsPage({ user }) {
                 checked={Boolean(platform.enabledGlobally)}
                 onChange={(e) => setPlatform({ ...platform, enabledGlobally: e.target.checked })}
               />
-              Enable Careflow AI Assistant globally
+              {t('Enable Careflow AI Assistant globally')}
             </label>
 
             <div className="pgw-grid-2" style={{ marginBottom: 12 }}>
               <div className="panel" style={{ padding: 12, background: '#f8fafc' }}>
-                <div style={{ fontSize: 12, color: '#64748b' }}>Environment Model (GEMINI_MODEL)</div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>{t('Environment Model')} (GEMINI_MODEL)</div>
                 <strong>{platform.envModel || 'gemini-2.5-flash'}</strong>
-                <div style={{ fontSize: 12, color: '#64748b', marginTop: 6 }}>Saved Model Override</div>
-                <strong>{platform.savedModelOverride || 'None (Using environment default)'}</strong>
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 6 }}>{t('Saved Model Override')}</div>
+                <strong>{platform.savedModelOverride || t('None (Using environment default)')}</strong>
               </div>
               <div className="panel" style={{ padding: 12, background: '#f8fafc' }}>
-                <div style={{ fontSize: 12, color: '#64748b' }}>Effective Active Model</div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>{t('Effective Active Model')}</div>
                 <strong>{platform.effectiveModel || platform.envModel || 'gemini-2.5-flash'}</strong>
-                <div style={{ fontSize: 12, color: '#64748b', marginTop: 6 }}>API Connection Status</div>
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 6 }}>{t('API Connection Status')}</div>
                 <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   {connTest ? (
                     connTest.ok ? (
                       <span style={{ color: '#0f766e' }}>
-                        <CheckCircle2 size={14} /> Connected ({connTest.latencyMs}ms)
+                        <CheckCircle2 size={14} /> {t('Connected')} ({connTest.latencyMs}ms)
                       </span>
                     ) : (
                       <span style={{ color: '#b91c1c' }}>
@@ -294,9 +296,9 @@ export default function AiAssistantSettingsPage({ user }) {
                       </span>
                     )
                   ) : platform.aiConfigured ? (
-                    'API key configured (click Test Connection)'
+                    t('API key configured (click Test Connection)')
                   ) : (
-                    'API key not configured (DB/FAQ fallback)'
+                    t('API key not configured (DB/FAQ fallback)')
                   )}
                 </strong>
               </div>
@@ -305,7 +307,7 @@ export default function AiAssistantSettingsPage({ user }) {
             <div className="pgw-grid-2">
               <div>
                 <label>
-                  Gemini Model Selection
+                  {t('Gemini Model Selection')}
                   <select
                     value={
                       customModelMode
@@ -327,7 +329,7 @@ export default function AiAssistantSettingsPage({ user }) {
                       }
                     }}
                   >
-                    <option value="">Use environment default ({platform.envModel || 'gemini-2.5-flash'})</option>
+                    <option value="">{t('Use environment default')} ({platform.envModel || 'gemini-2.5-flash'})</option>
                     {availableModels.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.displayName ? `${m.displayName} (${m.id})` : m.id}
@@ -335,14 +337,14 @@ export default function AiAssistantSettingsPage({ user }) {
                     ))}
                     {platform.model &&
                       !availableModels.some((m) => m.id === platform.model) && (
-                        <option value={platform.model}>{platform.model} (Saved)</option>
+                        <option value={platform.model}>{platform.model} ({t('Saved')})</option>
                       )}
-                    <option value="__custom__">Custom model ID...</option>
+                    <option value="__custom__">{t('Custom model ID...')}</option>
                   </select>
                 </label>
                 {customModelMode && (
                   <label style={{ marginTop: 8 }}>
-                    Custom Gemini Model ID
+                    {t('Custom Gemini Model ID')}
                     <input
                       placeholder="e.g. gemini-3.5-flash-lite"
                       value={customModelId}
@@ -360,7 +362,7 @@ export default function AiAssistantSettingsPage({ user }) {
                     onClick={loadModels}
                     disabled={modelsLoading}
                   >
-                    <RefreshCw size={13} /> {modelsLoading ? 'Loading models...' : 'Refresh Models'}
+                    <RefreshCw size={13} /> {t(modelsLoading ? 'Loading models...' : 'Refresh Models')}
                   </button>
                   <button
                     type="button"
@@ -369,12 +371,12 @@ export default function AiAssistantSettingsPage({ user }) {
                     disabled={testingConn}
                     data-testid="ai-test-connection-btn"
                   >
-                    <Wifi size={13} /> {testingConn ? 'Testing...' : 'Test Connection'}
+                    <Wifi size={13} /> {t(testingConn ? 'Testing...' : 'Test Connection')}
                   </button>
                 </div>
               </div>
               <label>
-                Usage Metric Retention (Days)
+                {t('Usage Metric Retention (Days)')}
                 <input
                   type="number"
                   min={1}
@@ -387,7 +389,7 @@ export default function AiAssistantSettingsPage({ user }) {
 
             <div className="pgw-grid-3">
               <label>
-                Daily Request Limit
+                {t('Daily Request Limit')}
                 <input
                   type="number"
                   min={1}
@@ -396,7 +398,7 @@ export default function AiAssistantSettingsPage({ user }) {
                 />
               </label>
               <label>
-                Monthly Request Limit
+                {t('Monthly Request Limit')}
                 <input
                   type="number"
                   min={1}
@@ -405,7 +407,7 @@ export default function AiAssistantSettingsPage({ user }) {
                 />
               </label>
               <label>
-                Max Output Tokens
+                {t('Max Output Tokens')}
                 <input
                   type="number"
                   min={64}
@@ -417,7 +419,7 @@ export default function AiAssistantSettingsPage({ user }) {
             </div>
 
             <label>
-              Default Welcome Message
+              {t('Default Welcome Message')}
               <input
                 maxLength={400}
                 value={platform.defaultWelcomeMessage || ''}
@@ -427,7 +429,7 @@ export default function AiAssistantSettingsPage({ user }) {
 
             <div className="pgw-btn-row">
               <button type="submit" className="primary-btn" disabled={busy}>
-                <Save size={15} /> {busy ? 'Saving...' : 'Save Global Settings'}
+                <Save size={15} /> {t(busy ? 'Saving...' : 'Save Global Settings')}
               </button>
             </div>
           </form>
@@ -435,20 +437,20 @@ export default function AiAssistantSettingsPage({ user }) {
           <section className="panel accounts-transactions">
             <div className="panel-header">
               <div>
-                <h3>Hospital AI Assistant Controls &amp; Usage</h3>
-                <p>Enable or disable AI per hospital and monitor aggregate request and cost metrics.</p>
+                <h3>{t('Hospital AI Assistant Controls & Usage')}</h3>
+                <p>{t('Enable or disable AI per hospital and monitor aggregate request and cost metrics.')}</p>
               </div>
             </div>
             <div className="accounts-table-wrap">
               <table className="accounts-table">
                 <thead>
                   <tr>
-                    <th>Hospital</th>
-                    <th>Status</th>
-                    <th>Daily / Monthly</th>
-                    <th>Tokens (Month)</th>
-                    <th>Est. Cost</th>
-                    <th>Action</th>
+                    <th>{t('Hospital')}</th>
+                    <th>{t('Status')}</th>
+                    <th>{t('Daily / Monthly')}</th>
+                    <th>{t('Tokens (Month)')}</th>
+                    <th>{t('Est. Cost')}</th>
+                    <th>{t('Action')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -459,7 +461,7 @@ export default function AiAssistantSettingsPage({ user }) {
                         <small>{row.hospital.code}</small>
                       </td>
                       <td>
-                        {row.config.allowedBySuperAdmin ? (row.config.enabled ? 'Enabled' : 'Paused by Hospital') : 'Blocked by Super Admin'}
+                        {t(row.config.allowedBySuperAdmin ? (row.config.enabled ? 'Enabled' : 'Paused by Hospital') : 'Blocked by Super Admin')}
                       </td>
                       <td>
                         {row.dailyUsage.totalRequests} / {row.monthlyUsage.totalRequests}
@@ -472,7 +474,7 @@ export default function AiAssistantSettingsPage({ user }) {
                           className={row.config.allowedBySuperAdmin ? 'text-link pgw-danger-link' : 'text-link'}
                           onClick={() => toggleHospitalAllowed(row)}
                         >
-                          {row.config.allowedBySuperAdmin ? 'Disable' : 'Enable'}
+                          {t(row.config.allowedBySuperAdmin ? 'Disable' : 'Enable')}
                         </button>
                       </td>
                     </tr>
@@ -486,14 +488,14 @@ export default function AiAssistantSettingsPage({ user }) {
         <form className="panel payment-settings-form pgw-form" onSubmit={saveHospitalSettings}>
           <div className="pgw-form-head">
             <div>
-              <h3>Hospital AI Assistant Settings</h3>
-              <p>Customize your hospital&apos;s welcome message, support desk contact, timings, and instant FAQs.</p>
+              <h3>{t('Hospital AI Assistant Settings')}</h3>
+              <p>{t("Customize your hospital's welcome message, support desk contact, timings, and instant FAQs.")}</p>
             </div>
           </div>
 
           {!hospConfig.allowedBySuperAdmin && (
             <div className="pgw-alert pgw-alert-warn">
-              AI Assistant is currently disabled for this hospital by Super Admin.
+              {t('AI Assistant is currently disabled for this hospital by Super Admin.')}
             </div>
           )}
 
@@ -504,14 +506,14 @@ export default function AiAssistantSettingsPage({ user }) {
               checked={Boolean(hospConfig.enabled)}
               onChange={(e) => setHospConfig({ ...hospConfig, enabled: e.target.checked })}
             />
-            Enable Careflow AI Assistant on this hospital&apos;s Patient Portal
+            {t("Enable Careflow AI Assistant on this hospital's Patient Portal")}
           </label>
 
           <label>
-            Hospital Welcome Message
+            {t('Hospital Welcome Message')}
             <input
               maxLength={400}
-              placeholder="Welcome to our hospital! Ask about doctors, fees, or appointments."
+              placeholder={t('Welcome to our hospital! Ask about doctors, fees, or appointments.')}
               value={hospConfig.welcomeMessage || ''}
               onChange={(e) => setHospConfig({ ...hospConfig, welcomeMessage: e.target.value })}
             />
@@ -519,7 +521,7 @@ export default function AiAssistantSettingsPage({ user }) {
 
           <div className="pgw-grid-3">
             <label>
-              Support Phone
+              {t('Support Phone')}
               <input
                 maxLength={40}
                 value={hospConfig.supportPhone || ''}
@@ -527,7 +529,7 @@ export default function AiAssistantSettingsPage({ user }) {
               />
             </label>
             <label>
-              Support Email
+              {t('Support Email')}
               <input
                 maxLength={120}
                 value={hospConfig.supportEmail || ''}
@@ -535,7 +537,7 @@ export default function AiAssistantSettingsPage({ user }) {
               />
             </label>
             <label>
-              OPD Timings
+              {t('OPD Timings')}
               <input
                 maxLength={160}
                 value={hospConfig.timings || ''}
@@ -546,30 +548,30 @@ export default function AiAssistantSettingsPage({ user }) {
 
           <div className="pgw-form-head">
             <div>
-              <h3>Hospital Custom FAQs (Zero-Cost Instant Answers)</h3>
-              <p>Matched FAQs answer patients immediately without consuming Gemini API tokens.</p>
+              <h3>{t('Hospital Custom FAQs (Zero-Cost Instant Answers)')}</h3>
+              <p>{t('Matched FAQs answer patients immediately without consuming Gemini API tokens.')}</p>
             </div>
           </div>
 
           <div className="pgw-grid-3">
             <label>
-              FAQ Question
+              {t('FAQ Question')}
               <input
-                placeholder="What are OPD visiting hours?"
+                placeholder={t('What are OPD visiting hours?')}
                 value={newFaq.question}
                 onChange={(e) => setNewFaq({ ...newFaq, question: e.target.value })}
               />
             </label>
             <label>
-              FAQ Answer
+              {t('FAQ Answer')}
               <input
-                placeholder="OPD is open Mon–Sat 9 AM to 6 PM."
+                placeholder={t('OPD is open Mon–Sat 9 AM to 6 PM.')}
                 value={newFaq.answer}
                 onChange={(e) => setNewFaq({ ...newFaq, answer: e.target.value })}
               />
             </label>
             <label>
-              Keywords (comma-separated)
+              {t('Keywords (comma-separated)')}
               <div className="pgw-copy-row">
                 <input
                   placeholder="opd, hours, timing"
@@ -577,7 +579,7 @@ export default function AiAssistantSettingsPage({ user }) {
                   onChange={(e) => setNewFaq({ ...newFaq, keywords: e.target.value })}
                 />
                 <button type="button" className="secondary-btn" onClick={addFaqItem}>
-                  <Plus size={14} /> Add
+                  <Plus size={14} /> {t('Add')}
                 </button>
               </div>
             </label>
@@ -588,9 +590,9 @@ export default function AiAssistantSettingsPage({ user }) {
               <table className="accounts-table">
                 <thead>
                   <tr>
-                    <th>Question</th>
-                    <th>Answer</th>
-                    <th>Keywords</th>
+                    <th>{t('Question')}</th>
+                    <th>{t('Answer')}</th>
+                    <th>{t('Keywords')}</th>
                     <th />
                   </tr>
                 </thead>
@@ -611,7 +613,7 @@ export default function AiAssistantSettingsPage({ user }) {
                             }))
                           }
                         >
-                          <Trash2 size={14} /> Remove
+                          <Trash2 size={14} /> {t('Remove')}
                         </button>
                       </td>
                     </tr>
@@ -623,7 +625,7 @@ export default function AiAssistantSettingsPage({ user }) {
 
           <div className="pgw-btn-row">
             <button type="submit" className="primary-btn" disabled={busy}>
-              <Save size={15} /> {busy ? 'Saving...' : 'Save Hospital AI Settings'}
+              <Save size={15} /> {t(busy ? 'Saving...' : 'Save Hospital AI Settings')}
             </button>
           </div>
         </form>

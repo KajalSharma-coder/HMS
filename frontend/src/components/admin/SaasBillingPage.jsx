@@ -18,6 +18,8 @@ import {
 import toast from 'react-hot-toast'
 import api from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
+import { useCustomization } from '../../customization/useCustomization'
+import { formatDate as formatI18nDate } from '../../i18n/messages'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import './SaasBillingPage.css'
 
@@ -73,8 +75,9 @@ function statusTone(status) {
 }
 
 function StatusBadge({ value }) {
-  const label = String(value || 'unknown').replace(/_/g, ' ')
-  return <span className={`saas-badge ${statusTone(value)}`}>{label}</span>
+  const { t } = useCustomization()
+  const raw = String(value || 'unknown').replace(/_/g, ' ')
+  return <span className={`saas-badge ${statusTone(value)}`}>{t(raw)}</span>
 }
 
 const SERVICE_DEFAULT_TITLES = {
@@ -100,6 +103,7 @@ function computeServiceEndDate(startDateStr, freq) {
 }
 
 function UsageBar({ label, used = 0, limit = 0, isBytes = false }) {
+  const { t } = useCustomization()
   const max = Math.max(1, Number(limit || 0))
   const pct = limit > 0 ? Math.min(100, Math.round((Number(used || 0) / max) * 100)) : 0
   const tone = pct >= 100 ? 'danger' : pct >= 85 ? 'warn' : ''
@@ -108,7 +112,7 @@ function UsageBar({ label, used = 0, limit = 0, isBytes = false }) {
       <div className="saas-usage-top">
         <span>{label}</span>
         <span>
-          {isBytes ? formatBytes(used) : used} / {limit > 0 ? (isBytes ? formatBytes(limit) : limit) : 'Unlimited'}
+          {isBytes ? formatBytes(used) : used} / {limit > 0 ? (isBytes ? formatBytes(limit) : limit) : t('Unlimited')}
         </span>
       </div>
       <div className="saas-progress-track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
@@ -116,7 +120,7 @@ function UsageBar({ label, used = 0, limit = 0, isBytes = false }) {
       </div>
       {pct >= 90 && (
         <span className="saas-subtext" style={{ color: pct >= 100 ? '#b91c1c' : '#b45309' }}>
-          {pct >= 100 ? 'Limit reached — upgrade plan to expand capacity.' : 'Approaching plan capacity limit.'}
+          {t(pct >= 100 ? 'Limit reached — upgrade plan to expand capacity.' : 'Approaching plan capacity limit.')}
         </span>
       )}
     </div>
@@ -156,6 +160,8 @@ const ALL_PRESET_MODULES = HMS_MODULE_CATALOG.map((m) => m.key)
 
 export default function SaasBillingPage() {
   const { user } = useAuth()
+  const { config, t } = useCustomization()
+  const formatDate = (v) => (v ? formatI18nDate(v, config?.language || 'en', { day: '2-digit', month: 'short', year: 'numeric' }) : '—')
   const isSuper = user?.role === 'super_admin'
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -1198,120 +1204,120 @@ export default function SaasBillingPage() {
     <div className="saas-page">
       <div className="saas-header">
         <div className="saas-title-wrap">
-          <span className="saas-eyebrow">DIGISKY Commercial Licensing</span>
+          <span className="saas-eyebrow">{t('DIGISKY Commercial Licensing')}</span>
           <h1>
             <CreditCard size={20} color="#0f766e" />
-            {isSuper ? 'Subscriptions & Billing' : 'My Subscription'}
+            {t(isSuper ? 'Subscriptions & Billing' : 'My Subscription')}
           </h1>
           <p>
-            {isSuper
+            {t(isSuper
               ? 'Manage Careflow HMS SaaS plans, hospital licenses, recurring revenue, and DIGISKY invoices independently from patient billing.'
-              : 'View your Careflow HMS license validity, resource capacity, AutoPay mandate, and DIGISKY software invoices.'}
+              : 'View your Careflow HMS license validity, resource capacity, AutoPay mandate, and DIGISKY software invoices.')}
           </p>
         </div>
         <div className="saas-header-actions">
           {isSuper && overview?.gateway && (
             <span className={`saas-badge ${overview.gateway.configured ? 'success' : 'warning'}`}>
-              Gateway: {overview.gateway.mode.toUpperCase()} ({overview.gateway.configured ? overview.gateway.keyIdMasked : 'Unconfigured'})
+              {t('Gateway')}: {overview.gateway.mode.toUpperCase()} ({overview.gateway.configured ? overview.gateway.keyIdMasked : t('Unconfigured')})
             </span>
           )}
           <button type="button" className="saas-btn saas-btn-secondary" onClick={loadAll} disabled={loading}>
-            <RefreshCw size={14} /> Refresh
+            <RefreshCw size={14} /> {t('Refresh')}
           </button>
         </div>
       </div>
 
       {loading ? (
         <div className="saas-card saas-empty" role="status">
-          Loading subscription and licensing records...
+          {t('Loading subscription and licensing records...')}
         </div>
       ) : isSuper ? (
         <>
           {overview && (
             <div className="saas-kpi-grid">
               <div className="saas-kpi">
-                <span className="saas-kpi-label">Monthly Recurring Revenue</span>
+                <span className="saas-kpi-label">{t('Monthly Recurring Revenue')}</span>
                 <strong className="saas-kpi-value">{formatInr(overview.metrics?.mrrPaise)}</strong>
-                <span className="saas-kpi-sub">Active &amp; trial commitments</span>
+                <span className="saas-kpi-sub">{t('Active & trial commitments')}</span>
               </div>
               <div className="saas-kpi">
-                <span className="saas-kpi-label">Annual Recurring Revenue</span>
+                <span className="saas-kpi-label">{t('Annual Recurring Revenue')}</span>
                 <strong className="saas-kpi-value">{formatInr(overview.metrics?.arrPaise)}</strong>
-                <span className="saas-kpi-sub">12-month annualized run rate</span>
+                <span className="saas-kpi-sub">{t('12-month annualized run rate')}</span>
               </div>
               <div className="saas-kpi">
-                <span className="saas-kpi-label">Active / Trialing</span>
+                <span className="saas-kpi-label">{t('Active / Trialing')}</span>
                 <strong className="saas-kpi-value">
                   {overview.metrics?.counts?.active || 0} / {overview.metrics?.counts?.trialing || 0}
                 </strong>
                 <span className="saas-kpi-sub">
-                  Past due: {overview.metrics?.counts?.past_due || 0} · Expired: {overview.metrics?.counts?.expired || 0}
+                  {t('Past due')}: {overview.metrics?.counts?.past_due || 0} · {t('Expired')}: {overview.metrics?.counts?.expired || 0}
                 </span>
               </div>
               <div className="saas-kpi">
-                <span className="saas-kpi-label">Collected Software Revenue</span>
+                <span className="saas-kpi-label">{t('Collected Software Revenue')}</span>
                 <strong className="saas-kpi-value">{formatInr(overview.metrics?.totalCollectedPaise)}</strong>
                 <span className="saas-kpi-sub">
-                  Recurring: {formatInr(overview.metrics?.recurringCollectedPaise)} · One-Time: {formatInr(overview.metrics?.oneTimeCollectedPaise)}
+                  {t('Recurring')}: {formatInr(overview.metrics?.recurringCollectedPaise)} · {t('One-Time')}: {formatInr(overview.metrics?.oneTimeCollectedPaise)}
                 </span>
               </div>
               <div className="saas-kpi">
-                <span className="saas-kpi-label">Outstanding &amp; Receivables</span>
+                <span className="saas-kpi-label">{t('Outstanding & Receivables')}</span>
                 <strong className="saas-kpi-value">{formatInr((overview.metrics?.outstandingBalancePaise || 0) + (overview.metrics?.installmentReceivablePaise || 0))}</strong>
                 <span className="saas-kpi-sub">
-                  Invoices: {overview.metrics?.outstandingInvoicesCount || 0} · AMC: {formatInr(overview.metrics?.amcCollectedPaise)}
+                  {t('Invoices')}: {overview.metrics?.outstandingInvoicesCount || 0} · AMC: {formatInr(overview.metrics?.amcCollectedPaise)}
                 </span>
               </div>
             </div>
           )}
 
-          <div className="saas-tabs" role="tablist" aria-label="Super Admin SaaS billing sections">
+          <div className="saas-tabs" role="tablist" aria-label={t('Super Admin SaaS billing sections')}>
             <button type="button" role="tab" aria-selected={tab === 'subscriptions'} className={`saas-tab ${tab === 'subscriptions' ? 'active' : ''}`} onClick={() => setTab('subscriptions')}>
-              Hospital Subscriptions
+              {t('Hospital Subscriptions')}
             </button>
             <button type="button" role="tab" aria-selected={tab === 'plans'} className={`saas-tab ${tab === 'plans' ? 'active' : ''}`} onClick={() => setTab('plans')}>
-              Plans &amp; Assignment
+              {t('Plans & Assignment')}
             </button>
             <button type="button" role="tab" aria-selected={tab === 'deals'} className={`saas-tab ${tab === 'deals' ? 'active' : ''}`} onClick={() => setTab('deals')}>
-              Deals &amp; Agreements
+              {t('Deals & Agreements')}
             </button>
             <button type="button" role="tab" aria-selected={tab === 'amc'} className={`saas-tab ${tab === 'amc' ? 'active' : ''}`} onClick={() => setTab('amc')}>
-              AMC &amp; Hosting ({overview?.serviceAgreements?.length || 0})
+              {t('AMC & Hosting')} ({overview?.serviceAgreements?.length || 0})
             </button>
             <button type="button" role="tab" aria-selected={tab === 'onboarding'} className={`saas-tab ${tab === 'onboarding' ? 'active' : ''}`} onClick={() => setTab('onboarding')}>
-              Onboarding ({overview?.onboardingSessions?.length || 0})
+              {t('Onboarding')} ({overview?.onboardingSessions?.length || 0})
             </button>
             <button type="button" role="tab" aria-selected={tab === 'invoices'} className={`saas-tab ${tab === 'invoices' ? 'active' : ''}`} onClick={() => setTab('invoices')}>
-              Invoices &amp; Refunds
+              {t('Invoices & Refunds')}
             </button>
             <button type="button" role="tab" aria-selected={tab === 'audit'} className={`saas-tab ${tab === 'audit' ? 'active' : ''}`} onClick={() => setTab('audit')}>
-              Lifecycle History
+              {t('Lifecycle History')}
             </button>
           </div>
 
           {tab === 'subscriptions' && overview && (
             <div className="saas-card">
               <div className="saas-card-header">
-                <h2>Hospital Licenses ({filteredSubscriptions.length})</h2>
+                <h2>{t('Hospital Licenses')} ({filteredSubscriptions.length})</h2>
                 <div className="saas-toolbar">
                   <div className="saas-search-wrap">
                     <Search size={14} />
                     <input
                       type="search"
                       className="saas-input saas-search-input"
-                      placeholder="Search hospital, code, or SUB ID..."
+                      placeholder={t('Search hospital, code, or SUB ID...')}
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                     />
                   </div>
-                  <select className="saas-select" style={{ width: 'auto' }} aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                    <option value="all">All Statuses</option>
-                    <option value="active">Active</option>
-                    <option value="trialing">Trialing</option>
-                    <option value="past_due">Past Due</option>
-                    <option value="grace_period">Grace Period</option>
-                    <option value="expired">Expired</option>
-                    <option value="cancelled">Cancelled</option>
+                  <select className="saas-select" style={{ width: 'auto' }} aria-label={t('Filter by status')} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                    <option value="all">{t('All Statuses')}</option>
+                    <option value="active">{t('Active')}</option>
+                    <option value="trialing">{t('Trialing')}</option>
+                    <option value="past_due">{t('Past Due')}</option>
+                    <option value="grace_period">{t('Grace Period')}</option>
+                    <option value="expired">{t('Expired')}</option>
+                    <option value="cancelled">{t('Cancelled')}</option>
                   </select>
                 </div>
               </div>
@@ -1320,19 +1326,19 @@ export default function SaasBillingPage() {
                 <table className="saas-table">
                   <thead>
                     <tr>
-                      <th>Subscription</th>
-                      <th>Hospital</th>
-                      <th>Plan &amp; Cycle</th>
-                      <th>License Status</th>
-                      <th>AutoPay Mandate</th>
-                      <th>Renewal Date</th>
-                      <th>Actions</th>
+                      <th>{t('Subscription')}</th>
+                      <th>{t('Hospital')}</th>
+                      <th>{t('Plan & Cycle')}</th>
+                      <th>{t('License Status')}</th>
+                      <th>{t('AutoPay Mandate')}</th>
+                      <th>{t('Renewal Date')}</th>
+                      <th>{t('Actions')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredSubscriptions.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="saas-empty">No matching hospital subscriptions found.</td>
+                        <td colSpan={7} className="saas-empty">{t('No matching hospital subscriptions found.')}</td>
                       </tr>
                     ) : (
                       filteredSubscriptions.map((s) => (
@@ -1340,7 +1346,7 @@ export default function SaasBillingPage() {
                           <td>
                             <strong>{s.subscriptionId}</strong>
                             {s.customPricing?.discountPercent > 0 && (
-                              <span className="saas-subtext">{s.customPricing.discountPercent}% hospital discount</span>
+                              <span className="saas-subtext">{s.customPricing.discountPercent}% {t('hospital discount')}</span>
                             )}
                           </td>
                           <td>
@@ -1349,7 +1355,7 @@ export default function SaasBillingPage() {
                           </td>
                           <td>
                             {s.plan?.name}
-                            <span className="saas-subtext">{s.billingCycle}</span>
+                            <span className="saas-subtext">{t(s.billingCycle)}</span>
                           </td>
                           <td><StatusBadge value={s.status} /></td>
                           <td><StatusBadge value={s.mandateStatus || 'none'} /></td>
@@ -1368,7 +1374,7 @@ export default function SaasBillingPage() {
                                 })
                               }
                             >
-                              <SlidersHorizontal size={13} /> Manage
+                              <SlidersHorizontal size={13} /> {t('Manage')}
                             </button>
                           </td>
                         </tr>
@@ -1384,92 +1390,92 @@ export default function SaasBillingPage() {
             <div className="saas-grid-2">
               <div className="saas-card">
                 <div className="saas-card-header">
-                  <h3><Plus size={15} /> Create Subscription / License Plan</h3>
+                  <h3><Plus size={15} /> {t('Create Subscription / License Plan')}</h3>
                   <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPreviewModalOpen(true)}>
-                    Preview Public Pricing
+                    {t('Preview Public Pricing')}
                   </button>
                 </div>
                 <form onSubmit={handleCreatePlan} className="saas-form-grid">
                   <div className="saas-field">
-                    <label htmlFor="plan-code">Plan Code</label>
+                    <label htmlFor="plan-code">{t('Plan Code')}</label>
                     <input id="plan-code" className="saas-input" required placeholder="GROWTH_2026" value={planForm.planCode} onChange={(e) => setPlanForm({ ...planForm, planCode: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-name">Plan Name</label>
+                    <label htmlFor="plan-name">{t('Plan Name')}</label>
                     <input id="plan-name" className="saas-input" required placeholder="Careflow Growth" value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-model">Licensing Model</label>
+                    <label htmlFor="plan-model">{t('Licensing Model')}</label>
                     <select id="plan-model" className="saas-select" value={planForm.licensingModel} onChange={(e) => setPlanForm({ ...planForm, licensingModel: e.target.value })}>
-                      <option value="subscription">Monthly / Yearly Subscription</option>
-                      <option value="lifetime_perpetual">Lifetime / Perpetual License</option>
-                      <option value="fixed_term">Fixed-Term License</option>
-                      <option value="custom_enterprise">Custom Enterprise</option>
+                      <option value="subscription">{t('Monthly / Yearly Subscription')}</option>
+                      <option value="lifetime_perpetual">{t('Lifetime / Perpetual License')}</option>
+                      <option value="fixed_term">{t('Fixed-Term License')}</option>
+                      <option value="custom_enterprise">{t('Custom Enterprise')}</option>
                     </select>
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-pub-status">Public Visibility</label>
+                    <label htmlFor="plan-pub-status">{t('Public Visibility')}</label>
                     <select id="plan-pub-status" className="saas-select" value={planForm.publicationStatus} onChange={(e) => setPlanForm({ ...planForm, publicationStatus: e.target.value })}>
-                      <option value="draft">Draft (Private)</option>
-                      <option value="published">Published (Live on Homepage)</option>
-                      <option value="archived">Archived</option>
+                      <option value="draft">{t('Draft (Private)')}</option>
+                      <option value="published">{t('Published (Live on Homepage)')}</option>
+                      <option value="archived">{t('Archived')}</option>
                     </select>
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-monthly">Monthly Fee (INR)</label>
+                    <label htmlFor="plan-monthly">{t('Monthly Fee (INR)')}</label>
                     <input id="plan-monthly" type="number" min={0} className="saas-input" value={planForm.monthlyRupees} onChange={(e) => setPlanForm({ ...planForm, monthlyRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-quarterly">Quarterly Fee (INR)</label>
+                    <label htmlFor="plan-quarterly">{t('Quarterly Fee (INR)')}</label>
                     <input id="plan-quarterly" type="number" min={0} className="saas-input" value={planForm.quarterlyRupees || 0} onChange={(e) => setPlanForm({ ...planForm, quarterlyRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-yearly">Yearly Fee (INR)</label>
+                    <label htmlFor="plan-yearly">{t('Yearly Fee (INR)')}</label>
                     <input id="plan-yearly" type="number" min={0} className="saas-input" value={planForm.yearlyRupees} onChange={(e) => setPlanForm({ ...planForm, yearlyRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-onetime">One-Time License Fee (INR)</label>
+                    <label htmlFor="plan-onetime">{t('One-Time License Fee (INR)')}</label>
                     <input id="plan-onetime" type="number" min={0} className="saas-input" value={planForm.oneTimeRupees} onChange={(e) => setPlanForm({ ...planForm, oneTimeRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-setup">Setup Fee (INR)</label>
+                    <label htmlFor="plan-setup">{t('Setup Fee (INR)')}</label>
                     <input id="plan-setup" type="number" min={0} className="saas-input" value={planForm.setupFeeRupees} onChange={(e) => setPlanForm({ ...planForm, setupFeeRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-gst">GST (%)</label>
+                    <label htmlFor="plan-gst">{t('GST (%)')}</label>
                     <input id="plan-gst" type="number" min={0} max={28} className="saas-input" value={planForm.gstRatePercent} onChange={(e) => setPlanForm({ ...planForm, gstRatePercent: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-amc">Optional Annual AMC (INR)</label>
+                    <label htmlFor="plan-amc">{t('Optional Annual AMC (INR)')}</label>
                     <input id="plan-amc" type="number" min={0} className="saas-input" value={planForm.annualAmcRupees} onChange={(e) => setPlanForm({ ...planForm, annualAmcRupees: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-doctors">Max Doctors</label>
+                    <label htmlFor="plan-doctors">{t('Max Doctors')}</label>
                     <input id="plan-doctors" type="number" min={1} className="saas-input" value={planForm.maxDoctors} onChange={(e) => setPlanForm({ ...planForm, maxDoctors: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-users">Max Staff Users</label>
+                    <label htmlFor="plan-users">{t('Max Staff Users')}</label>
                     <input id="plan-users" type="number" min={1} className="saas-input" value={planForm.maxUsers} onChange={(e) => setPlanForm({ ...planForm, maxUsers: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-beds">Max Beds (0 = Unlimited)</label>
+                    <label htmlFor="plan-beds">{t('Max Beds (0 = Unlimited)')}</label>
                     <input id="plan-beds" type="number" min={0} className="saas-input" value={planForm.maxBeds} onChange={(e) => setPlanForm({ ...planForm, maxBeds: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-storage">Cloud Storage (GB, 0 = Unlimited)</label>
+                    <label htmlFor="plan-storage">{t('Cloud Storage (GB, 0 = Unlimited)')}</label>
                     <input id="plan-storage" type="number" min={0} className="saas-input" value={planForm.maxStorageGb} onChange={(e) => setPlanForm({ ...planForm, maxStorageGb: e.target.value })} />
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="plan-trial">Free Trial (Days)</label>
+                    <label htmlFor="plan-trial">{t('Free Trial (Days)')}</label>
                     <input id="plan-trial" type="number" min={0} className="saas-input" value={planForm.trialDays} onChange={(e) => setPlanForm({ ...planForm, trialDays: e.target.value })} />
                   </div>
                   <div className="saas-section-box">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                      <h4>Included Modules ({Array.isArray(planForm.enabledModules) ? planForm.enabledModules.length : 0})</h4>
+                      <h4>{t('Included Modules')} ({Array.isArray(planForm.enabledModules) ? planForm.enabledModules.length : 0})</h4>
                       <div style={{ display: 'flex', gap: 6 }}>
                         <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPlanForm({ ...planForm, enabledModules: [...BASIC_PRESET_MODULES] })}>Basic</button>
                         <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPlanForm({ ...planForm, enabledModules: [...PRO_PRESET_MODULES] })}>Pro</button>
-                        <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPlanForm({ ...planForm, enabledModules: [...ALL_PRESET_MODULES] })}>All</button>
+                        <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setPlanForm({ ...planForm, enabledModules: [...ALL_PRESET_MODULES] })}>{t('All')}</button>
                       </div>
                     </div>
                     <div className="saas-module-grid">
@@ -1488,7 +1494,7 @@ export default function SaasBillingPage() {
                                 })
                               }}
                             />
-                            <span>{m.label}</span>
+                            <span>{t(m.label)}</span>
                           </label>
                         )
                       })}
@@ -1497,16 +1503,16 @@ export default function SaasBillingPage() {
                   <div className="saas-checkbox-row">
                     <label className="saas-checkbox-label">
                       <input type="checkbox" checked={planForm.allowDirectPurchase} onChange={(e) => setPlanForm({ ...planForm, allowDirectPurchase: e.target.checked })} />
-                      <span>Allow Self-Service Purchase</span>
+                      <span>{t('Allow Self-Service Purchase')}</span>
                     </label>
                     <label className="saas-checkbox-label">
                       <input type="checkbox" checked={planForm.isRecommended} onChange={(e) => setPlanForm({ ...planForm, isRecommended: e.target.checked })} />
-                      <span>Recommended / Featured</span>
+                      <span>{t('Recommended / Featured')}</span>
                     </label>
                   </div>
                   <div className="saas-form-actions">
                     <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>
-                      {saving ? 'Saving Plan...' : 'Create Plan'}
+                      {t(saving ? 'Saving Plan...' : 'Create Plan')}
                     </button>
                   </div>
                 </form>
@@ -1514,87 +1520,87 @@ export default function SaasBillingPage() {
 
               <div className="saas-card">
                 <div className="saas-card-header">
-                  <h3>Assign Plan / License to Hospital</h3>
+                  <h3>{t('Assign Plan / License to Hospital')}</h3>
                   <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setManualModalOpen(true)}>
-                    <Plus size={13} /> Manual Hospital Onboard
+                    <Plus size={13} /> {t('Manual Hospital Onboard')}
                   </button>
                 </div>
                 <form onSubmit={handleAssignSubscription} className="saas-form-grid">
                   <div className="saas-field full">
-                    <label htmlFor="assign-hosp">Hospital</label>
+                    <label htmlFor="assign-hosp">{t('Hospital')}</label>
                     <select id="assign-hosp" required className="saas-select" value={assignForm.hospitalId} onChange={(e) => setAssignForm({ ...assignForm, hospitalId: e.target.value })}>
-                      <option value="">Select hospital</option>
+                      <option value="">{t('Select hospital')}</option>
                       {hospitals.map((h) => (
                         <option key={h._id} value={h._id}>{h.name} ({h.code})</option>
                       ))}
                     </select>
                   </div>
                   <div className="saas-field full">
-                    <label htmlFor="assign-plan">Subscription Plan</label>
+                    <label htmlFor="assign-plan">{t('Subscription Plan')}</label>
                     <select id="assign-plan" required className="saas-select" value={assignForm.planId} onChange={(e) => setAssignForm({ ...assignForm, planId: e.target.value })}>
-                      <option value="">Select plan</option>
+                      <option value="">{t('Select plan')}</option>
                       {(overview.plans || []).map((p) => (
-                        <option key={p._id} value={p._id}>{p.name} ({p.planCode}) — {formatInr(p.billingCycles?.monthlyPaise)}/mo</option>
+                        <option key={p._id} value={p._id}>{p.name} ({p.planCode}) — {formatInr(p.billingCycles?.monthlyPaise)}/{t('mo')}</option>
                       ))}
                     </select>
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="assign-license-type">License Type</label>
+                    <label htmlFor="assign-license-type">{t('License Type')}</label>
                     <select id="assign-license-type" className="saas-select" value={assignForm.licenseType} onChange={(e) => setAssignForm({ ...assignForm, licenseType: e.target.value })}>
-                      <option value="subscription">Recurring Subscription</option>
-                      <option value="lifetime_perpetual">Lifetime / Perpetual License</option>
-                      <option value="fixed_term">Fixed-Term Custom License</option>
-                      <option value="custom_enterprise">Custom Enterprise Agreement</option>
+                      <option value="subscription">{t('Recurring Subscription')}</option>
+                      <option value="lifetime_perpetual">{t('Lifetime / Perpetual License')}</option>
+                      <option value="fixed_term">{t('Fixed-Term Custom License')}</option>
+                      <option value="custom_enterprise">{t('Custom Enterprise Agreement')}</option>
                     </select>
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="assign-cycle">Billing Cycle</label>
+                    <label htmlFor="assign-cycle">{t('Billing Cycle')}</label>
                     <select id="assign-cycle" className="saas-select" value={assignForm.billingCycle} onChange={(e) => setAssignForm({ ...assignForm, billingCycle: e.target.value })}>
-                      <option value="monthly">Monthly</option>
-                      <option value="quarterly">Quarterly (3 Months)</option>
-                      <option value="yearly">Yearly</option>
-                      <option value="one_time">One-Time Purchase</option>
-                      <option value="fixed_term">Fixed Term</option>
+                      <option value="monthly">{t('Monthly')}</option>
+                      <option value="quarterly">{t('Quarterly (3 Months)')}</option>
+                      <option value="yearly">{t('Yearly')}</option>
+                      <option value="one_time">{t('One-Time Purchase')}</option>
+                      <option value="fixed_term">{t('Fixed Term')}</option>
                     </select>
                   </div>
                   <div className="saas-field">
-                    <label htmlFor="assign-disc">Hospital Discount (%)</label>
+                    <label htmlFor="assign-disc">{t('Hospital Discount (%)')}</label>
                     <input id="assign-disc" type="number" min={0} max={100} className="saas-input" value={assignForm.discountPercent} onChange={(e) => setAssignForm({ ...assignForm, discountPercent: e.target.value })} />
                   </div>
                   {assignForm.licenseType === 'fixed_term' && (
                     <div className="saas-field">
-                      <label htmlFor="assign-exp">Fixed-Term Expiry Date</label>
+                      <label htmlFor="assign-exp">{t('Fixed-Term Expiry Date')}</label>
                       <input id="assign-exp" type="date" className="saas-input" value={assignForm.expiryDate} onChange={(e) => setAssignForm({ ...assignForm, expiryDate: e.target.value })} />
                     </div>
                   )}
                   <div className="saas-checkbox-row">
                     <label className="saas-checkbox-label">
                       <input type="checkbox" checked={assignForm.startWithTrial} onChange={(e) => setAssignForm({ ...assignForm, startWithTrial: e.target.checked })} />
-                      <span>Start with Free Trial</span>
+                      <span>{t('Start with Free Trial')}</span>
                     </label>
                     <label className="saas-checkbox-label">
                       <input type="checkbox" checked={assignForm.includeSetupFee} onChange={(e) => setAssignForm({ ...assignForm, includeSetupFee: e.target.checked })} />
-                      <span>Include Setup Fee</span>
+                      <span>{t('Include Setup Fee')}</span>
                     </label>
                   </div>
                   <div className="saas-form-actions">
                     <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>
-                      {saving ? 'Assigning...' : 'Assign Subscription'}
+                      {t(saving ? 'Assigning...' : 'Assign Subscription')}
                     </button>
                   </div>
                 </form>
 
                 <hr style={{ border: 'none', borderTop: '1px solid #e2e8f0', margin: '18px 0' }} />
-                <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>Configured Plans ({(overview.plans || []).length})</h3>
+                <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>{t('Configured Plans')} ({(overview.plans || []).length})</h3>
                 <div className="saas-table-wrap">
                   <table className="saas-table">
                     <thead>
                       <tr>
-                        <th>Plan &amp; Type</th>
-                        <th>Pricing &amp; Setup</th>
-                        <th>Status</th>
-                        <th>Modules &amp; Limits</th>
-                        <th>Actions</th>
+                        <th>{t('Plan & Type')}</th>
+                        <th>{t('Pricing & Setup')}</th>
+                        <th>{t('Status')}</th>
+                        <th>{t('Modules & Limits')}</th>
+                        <th>{t('Actions')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1605,26 +1611,26 @@ export default function SaasBillingPage() {
                           <tr key={p._id}>
                             <td>
                               <strong>{p.name}</strong>
-                              {p.isRecommended && <span className="saas-badge active" style={{ marginLeft: 6 }}>Recommended</span>}
-                              <span className="saas-subtext">{p.planCode} · {(p.licensingModel || 'subscription').replace(/_/g, ' ')}</span>
+                              {p.isRecommended && <span className="saas-badge active" style={{ marginLeft: 6 }}>{t('Recommended')}</span>}
+                              <span className="saas-subtext">{p.planCode} · {t((p.licensingModel || 'subscription').replace(/_/g, ' '))}</span>
                             </td>
                             <td>
                               {isLife ? (
-                                <span>One-Time: {formatInr(p.oneTimePaise)}</span>
+                                <span>{t('One-Time')}: {formatInr(p.oneTimePaise)}</span>
                               ) : (
                                 <span>{formatInr(p.billingCycles?.monthlyPaise)} / {formatInr(p.billingCycles?.quarterlyPaise)} / {formatInr(p.billingCycles?.yearlyPaise)}</span>
                               )}
-                              <span className="saas-subtext">Setup: {formatInr(p.setupFeePaise)} · GST {p.gstRatePercent ?? 18}%</span>
+                              <span className="saas-subtext">{t('Setup')}: {formatInr(p.setupFeePaise)} · GST {p.gstRatePercent ?? 18}%</span>
                             </td>
                             <td>
                               <span className={`saas-badge ${p.publicationStatus === 'published' ? 'active' : 'pending'}`}>
-                                {p.publicationStatus || 'draft'}
+                                {t(p.publicationStatus || 'draft')}
                               </span>
                             </td>
                             <td>
-                              <span>{(p.enabledModules || []).length} modules</span>
+                              <span>{(p.enabledModules || []).length} {t('modules')}</span>
                               <span className="saas-subtext">
-                                {p.limits?.maxDoctors ?? 10} docs · {p.limits?.maxUsers ?? 25} staff · {p.limits?.maxBeds > 0 ? `${p.limits.maxBeds} beds` : 'Unlimited beds'} · {storageGb > 0 ? `${storageGb} GB` : 'Unlimited'}
+                                {p.limits?.maxDoctors ?? 10} {t('docs')} · {p.limits?.maxUsers ?? 25} {t('staff')} · {p.limits?.maxBeds > 0 ? `${p.limits.maxBeds} ${t('beds')}` : t('Unlimited beds')} · {storageGb > 0 ? `${storageGb} GB` : t('Unlimited')}
                               </span>
                             </td>
                             <td>
@@ -1648,7 +1654,7 @@ export default function SaasBillingPage() {
                                     })
                                   }
                                 >
-                                  <Edit3 size={12} /> Edit
+                                  <Edit3 size={12} /> {t('Edit')}
                                 </button>
                                 <button
                                   type="button"
@@ -1656,7 +1662,7 @@ export default function SaasBillingPage() {
                                   disabled={saving}
                                   onClick={() => handleTogglePlanPublication(p)}
                                 >
-                                  {p.publicationStatus === 'published' ? 'Unpublish' : 'Publish'}
+                                  {t(p.publicationStatus === 'published' ? 'Unpublish' : 'Publish')}
                                 </button>
                               </div>
                             </td>
@@ -1675,17 +1681,17 @@ export default function SaasBillingPage() {
               <div className="saas-grid-2">
                 <div className="saas-card">
                   <div className="saas-card-header">
-                    <h3>{editingQuotationId ? 'Edit Draft Quotation' : 'Create Custom Commercial Quotation'}</h3>
+                    <h3>{t(editingQuotationId ? 'Edit Draft Quotation' : 'Create Custom Commercial Quotation')}</h3>
                     {editingQuotationId && (
                       <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setEditingQuotationId(null)}>
-                        Cancel Edit
+                        {t('Cancel Edit')}
                       </button>
                     )}
                   </div>
                   <form onSubmit={(e) => { e.preventDefault(); void handleSaveQuotation(false) }} className="saas-form-grid" autoComplete="off">
-                    <div className="saas-form-section-title">1. Customer Information</div>
+                    <div className="saas-form-section-title">{t('1. Customer Information')}</div>
                     <div className="saas-field full">
-                      <label htmlFor="quo-hosp">Existing Hospital (Optional)</label>
+                      <label htmlFor="quo-hosp">{t('Existing Hospital (Optional)')}</label>
                       <select
                         id="quo-hosp"
                         className="saas-select"
@@ -2187,8 +2193,8 @@ export default function SaasBillingPage() {
             <div className="saas-card">
               <div className="saas-card-header">
                 <div>
-                  <h2>AMC &amp; Hosting Agreements ({filteredServiceAgreements.length})</h2>
-                  <span className="saas-subtext">Annual maintenance, cloud hosting, and support contracts billed separately from software licenses</span>
+                  <h2>{t('AMC & Hosting Agreements')} ({filteredServiceAgreements.length})</h2>
+                  <span className="saas-subtext">{t('Annual maintenance, cloud hosting, and support contracts billed separately from software licenses')}</span>
                 </div>
                 <div className="saas-toolbar">
                   <div className="saas-search-wrap">
@@ -2196,31 +2202,31 @@ export default function SaasBillingPage() {
                     <input
                       type="search"
                       className="saas-input saas-search-input"
-                      placeholder="Search AMC ID, hospital, or title..."
+                      placeholder={t('Search AMC ID, hospital, or title...')}
                       value={amcSearch}
                       onChange={(e) => setAmcSearch(e.target.value)}
                     />
                   </div>
-                  <select className="saas-select" style={{ width: 'auto' }} aria-label="Filter AMC by hospital" value={amcHospitalFilter} onChange={(e) => setAmcHospitalFilter(e.target.value)}>
-                    <option value="all">All Hospitals</option>
+                  <select className="saas-select" style={{ width: 'auto' }} aria-label={t('Filter AMC by hospital')} value={amcHospitalFilter} onChange={(e) => setAmcHospitalFilter(e.target.value)}>
+                    <option value="all">{t('All Hospitals')}</option>
                     {hospitals.map((h) => <option key={h._id} value={h._id}>{h.name} ({h.code})</option>)}
                   </select>
-                  <select className="saas-select" style={{ width: 'auto' }} aria-label="Filter AMC by service type" value={amcServiceTypeFilter} onChange={(e) => setAmcServiceTypeFilter(e.target.value)}>
-                    <option value="all">All Service Types</option>
-                    <option value="amc">Annual Maintenance (AMC)</option>
-                    <option value="cloud_hosting">Cloud Hosting</option>
-                    <option value="database_hosting">Database Hosting</option>
-                    <option value="cloud_storage">Cloud Storage</option>
-                    <option value="backup_service">Backup Service</option>
-                    <option value="technical_support">Technical Support</option>
-                    <option value="software_updates">Software Updates</option>
+                  <select className="saas-select" style={{ width: 'auto' }} aria-label={t('Filter AMC by service type')} value={amcServiceTypeFilter} onChange={(e) => setAmcServiceTypeFilter(e.target.value)}>
+                    <option value="all">{t('All Service Types')}</option>
+                    <option value="amc">{t('Annual Maintenance (AMC)')}</option>
+                    <option value="cloud_hosting">{t('Cloud Hosting')}</option>
+                    <option value="database_hosting">{t('Database Hosting')}</option>
+                    <option value="cloud_storage">{t('Cloud Storage')}</option>
+                    <option value="backup_service">{t('Backup Service')}</option>
+                    <option value="technical_support">{t('Technical Support')}</option>
+                    <option value="software_updates">{t('Software Updates')}</option>
                   </select>
-                  <select className="saas-select" style={{ width: 'auto' }} aria-label="Filter AMC by status" value={amcStatusFilter} onChange={(e) => setAmcStatusFilter(e.target.value)}>
-                    <option value="all">All Statuses</option>
-                    <option value="active">Active</option>
-                    <option value="expiring_soon">Expiring Soon</option>
-                    <option value="expired">Expired</option>
-                    <option value="cancelled">Cancelled</option>
+                  <select className="saas-select" style={{ width: 'auto' }} aria-label={t('Filter AMC by status')} value={amcStatusFilter} onChange={(e) => setAmcStatusFilter(e.target.value)}>
+                    <option value="all">{t('All Statuses')}</option>
+                    <option value="active">{t('Active')}</option>
+                    <option value="expiring_soon">{t('Expiring Soon')}</option>
+                    <option value="expired">{t('Expired')}</option>
+                    <option value="cancelled">{t('Cancelled')}</option>
                   </select>
                 </div>
               </div>
@@ -2228,20 +2234,20 @@ export default function SaasBillingPage() {
                 <table className="saas-table">
                   <thead>
                     <tr>
-                      <th>Agreement ID</th>
-                      <th>Hospital</th>
-                      <th>Service Type</th>
-                      <th>Frequency &amp; Validity</th>
-                      <th>Base / GST / Total</th>
-                      <th>Paid / Balance</th>
-                      <th>Payment / Status</th>
-                      <th>Next Renewal</th>
-                      <th>Actions</th>
+                      <th>{t('Agreement ID')}</th>
+                      <th>{t('Hospital')}</th>
+                      <th>{t('Service Type')}</th>
+                      <th>{t('Frequency & Validity')}</th>
+                      <th>{t('Base / GST / Total')}</th>
+                      <th>{t('Paid / Balance')}</th>
+                      <th>{t('Payment / Status')}</th>
+                      <th>{t('Next Renewal')}</th>
+                      <th>{t('Actions')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredServiceAgreements.length === 0 ? (
-                      <tr><td colSpan={9} className="saas-empty">No AMC or hosting agreements match your filters.</td></tr>
+                      <tr><td colSpan={9} className="saas-empty">{t('No AMC or hosting agreements match your filters.')}</td></tr>
                     ) : (
                       filteredServiceAgreements.map((sa) => {
                         const totalPaise = Number(sa.totalAmountPaise || sa.amountPaise || 0)
@@ -2252,32 +2258,32 @@ export default function SaasBillingPage() {
                         return (
                           <tr key={sa._id}>
                             <td><strong>{sa.serviceAgreementNumber}</strong><span className="saas-subtext">{sa.title}</span></td>
-                            <td>{sa.hospital?.name || 'Hospital'}<span className="saas-subtext">{sa.hospital?.code}</span></td>
-                            <td style={{ textTransform: 'uppercase' }}>{String(sa.serviceType || '').replace(/_/g, ' ')}</td>
+                            <td>{sa.hospital?.name || t('Hospital')}<span className="saas-subtext">{sa.hospital?.code}</span></td>
+                            <td style={{ textTransform: 'uppercase' }}>{t(String(sa.serviceType || '').replace(/_/g, ' '))}</td>
                             <td>
-                              <span style={{ textTransform: 'capitalize', fontWeight: 600 }}>{sa.renewalFrequency}</span>
+                              <span style={{ textTransform: 'capitalize', fontWeight: 600 }}>{t(sa.renewalFrequency)}</span>
                               <span className="saas-subtext">{formatDate(sa.startDate)} – {formatDate(sa.endDate)}</span>
                             </td>
                             <td>
                               {formatInr(sa.amountPaise)} + {formatInr(sa.gstAmountPaise)} ({sa.gstRatePercent || 0}%)
-                              <span className="saas-subtext"><strong>Total: {formatInr(totalPaise)}</strong></span>
+                              <span className="saas-subtext"><strong>{t('Total')}: {formatInr(totalPaise)}</strong></span>
                             </td>
                             <td>
                               {sa.status === 'cancelled' ? (
                                 <>
-                                  {paidPaise > 0 ? `Paid: ${formatInr(paidPaise)}` : 'No Payment Due'}
-                                  <span className="saas-subtext">Cancelled</span>
+                                  {paidPaise > 0 ? `${t('Paid')}: ${formatInr(paidPaise)}` : t('No Payment Due')}
+                                  <span className="saas-subtext">{t('Cancelled')}</span>
                                 </>
                               ) : (
                                 <>
-                                  Paid: {formatInr(paidPaise)}
-                                  <span className="saas-subtext"><strong>Bal: {formatInr(balPaise)}</strong></span>
+                                  {t('Paid')}: {formatInr(paidPaise)}
+                                  <span className="saas-subtext"><strong>{t('Bal')}: {formatInr(balPaise)}</strong></span>
                                 </>
                               )}
                             </td>
                             <td style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                               {sa.status === 'cancelled' ? (
-                                <span className="saas-badge danger">{paidPaise > 0 ? 'Cancelled (Paid History)' : 'Cancelled — No Payment Due'}</span>
+                                <span className="saas-badge danger">{t(paidPaise > 0 ? 'Cancelled (Paid History)' : 'Cancelled — No Payment Due')}</span>
                               ) : (
                                 <>
                                   <StatusBadge value={sa.paymentStatus || 'pending'} />
@@ -2285,20 +2291,20 @@ export default function SaasBillingPage() {
                                 </>
                               )}
                             </td>
-                            <td>{sa.status === 'cancelled' ? '—' : (sa.renewalFrequency === 'one_time' ? 'One-Time' : formatDate(sa.nextRenewalDate || sa.endDate))}</td>
+                            <td>{sa.status === 'cancelled' ? '—' : (sa.renewalFrequency === 'one_time' ? t('One-Time') : formatDate(sa.nextRenewalDate || sa.endDate))}</td>
                             <td>
                               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                                <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcViewTarget(sa)}>View</button>
+                                <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => setAmcViewTarget(sa)}>{t('View')}</button>
                                 {sa.status !== 'cancelled' && balPaise > 0 && (
                                   <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => {
                                     setAmcPayTarget(sa)
                                     setAmcPayForm({ amountRupees: String(Math.round(balPaise / 100)), paymentMethod: 'neft', referenceNumber: '', evidenceNote: '', verifyImmediately: false })
-                                  }}>Record Payment</button>
+                                  }}>{t('Record Payment')}</button>
                                 )}
                                 <details style={{ position: 'relative' }}>
-                                  <summary className="saas-btn saas-btn-secondary saas-btn-sm" style={{ cursor: 'pointer', listStyle: 'none' }}>Actions ▾</summary>
+                                  <summary className="saas-btn saas-btn-secondary saas-btn-sm" style={{ cursor: 'pointer', listStyle: 'none' }}>{t('Actions')} ▾</summary>
                                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, padding: 6, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 6, minWidth: 130, zIndex: 10 }}>
-                                    <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/service-agreements/${sa._id}.pdf`} target="_blank" rel="noreferrer">Download PDF</a>
+                                    <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/service-agreements/${sa._id}.pdf`} target="_blank" rel="noreferrer">{t('Download PDF')}</a>
                                     {sa.status !== 'cancelled' && (
                                       <>
                                         <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => {
@@ -2311,12 +2317,12 @@ export default function SaasBillingPage() {
                                             status: sa.status || 'active',
                                             paymentStatus: sa.paymentStatus || 'pending',
                                           })
-                                        }}>Edit</button>
+                                        }}>{t('Edit')}</button>
                                         {!sa.invoiceId && (
-                                          <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleGenerateServiceInvoice(sa._id)} disabled={saving}>Generate Invoice</button>
+                                          <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleGenerateServiceInvoice(sa._id)} disabled={saving}>{t('Generate Invoice')}</button>
                                         )}
-                                        <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleRenewServiceAgreement(sa._id)} disabled={saving}>Renew</button>
-                                        <button type="button" className="saas-btn saas-btn-danger saas-btn-sm" onClick={() => { setAmcCancelTarget(sa); setAmcCancelReason('') }}>Cancel</button>
+                                        <button type="button" className="saas-btn saas-btn-secondary saas-btn-sm" onClick={() => handleRenewServiceAgreement(sa._id)} disabled={saving}>{t('Renew')}</button>
+                                        <button type="button" className="saas-btn saas-btn-danger saas-btn-sm" onClick={() => { setAmcCancelTarget(sa); setAmcCancelReason('') }}>{t('Cancel')}</button>
                                       </>
                                     )}
                                   </div>
@@ -2336,28 +2342,28 @@ export default function SaasBillingPage() {
           {tab === 'onboarding' && overview && (
             <div className="saas-card">
               <div className="saas-card-header">
-                <h3>Self-Service Customer Onboarding ({overview.onboardingSessions?.length || 0})</h3>
+                <h3>{t('Self-Service Customer Onboarding')} ({overview.onboardingSessions?.length || 0})</h3>
               </div>
               <div className="saas-table-wrap">
                 <table className="saas-table">
                   <thead>
-                    <tr><th>Session</th><th>Hospital</th><th>Plan / Cycle</th><th>Amount</th><th>Status</th><th>Actions</th></tr>
+                    <tr><th>{t('Session')}</th><th>{t('Hospital')}</th><th>{t('Plan / Cycle')}</th><th>{t('Amount')}</th><th>{t('Status')}</th><th>{t('Actions')}</th></tr>
                   </thead>
                   <tbody>
                     {(!overview.onboardingSessions || overview.onboardingSessions.length === 0) ? (
-                      <tr><td colSpan={6} className="saas-empty">No self-service onboarding sessions recorded yet.</td></tr>
+                      <tr><td colSpan={6} className="saas-empty">{t('No self-service onboarding sessions recorded yet.')}</td></tr>
                     ) : (
                       overview.onboardingSessions.map((s) => (
                         <tr key={s._id}>
                           <td><strong>{s.sessionId}</strong><span className="saas-subtext">{formatDate(s.createdAt)}</span></td>
                           <td><strong>{s.hospitalInfo?.name}</strong><span className="saas-subtext">{s.hospitalInfo?.email}</span></td>
-                          <td>{s.plan?.name} · {s.billingCycle}</td>
+                          <td>{s.plan?.name} · {t(s.billingCycle)}</td>
                           <td>{formatInr(s.quoteSnapshot?.totalPaise)}</td>
                           <td><StatusBadge value={s.status} /></td>
                           <td>
                             {['payment_verified', 'failed_provisioning'].includes(s.status) && (
                               <button type="button" className="saas-btn saas-btn-primary saas-btn-sm" onClick={() => handleRetryProvisioning(s.sessionId)}>
-                                Retry Provisioning
+                                {t('Retry Provisioning')}
                               </button>
                             )}
                           </td>
@@ -2374,16 +2380,16 @@ export default function SaasBillingPage() {
             <div className="saas-grid-2">
               <div className="saas-card">
                 <div className="saas-card-header">
-                  <h3>DIGISKY Software Invoices ({filteredInvoices.length})</h3>
+                  <h3>{t('DIGISKY Software Invoices')} ({filteredInvoices.length})</h3>
                 </div>
                 <div className="saas-table-wrap">
                   <table className="saas-table">
                     <thead>
-                      <tr><th>Invoice</th><th>Hospital</th><th>Total</th><th>Status</th><th>PDF</th></tr>
+                      <tr><th>{t('Invoice')}</th><th>{t('Hospital')}</th><th>{t('Total')}</th><th>{t('Status')}</th><th>{t('PDF')}</th></tr>
                     </thead>
                     <tbody>
                       {filteredInvoices.length === 0 ? (
-                        <tr><td colSpan={5} className="saas-empty">No SaaS invoices recorded.</td></tr>
+                        <tr><td colSpan={5} className="saas-empty">{t('No SaaS invoices recorded.')}</td></tr>
                       ) : (
                         filteredInvoices.map((inv) => (
                           <tr key={inv._id}>
@@ -2392,7 +2398,7 @@ export default function SaasBillingPage() {
                             <td>{formatInr(inv.totalPaise)}</td>
                             <td><StatusBadge value={inv.status} /></td>
                             <td>
-                              <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/invoices/${inv._id}.pdf`} target="_blank" rel="noreferrer" aria-label={`Download ${inv.invoiceNumber}`}>
+                              <a className="saas-btn saas-btn-secondary saas-btn-sm" href={`/api/v1/saas/invoices/${inv._id}.pdf`} target="_blank" rel="noreferrer" aria-label={`${t('Download')} ${inv.invoiceNumber}`}>
                                 <Download size={13} />
                               </a>
                             </td>
@@ -2406,16 +2412,16 @@ export default function SaasBillingPage() {
 
               <div className="saas-card">
                 <div className="saas-card-header">
-                  <h3>SaaS Payments &amp; Refunds ({(overview.payments || []).length})</h3>
+                  <h3>{t('SaaS Payments & Refunds')} ({(overview.payments || []).length})</h3>
                 </div>
                 <div className="saas-table-wrap">
                   <table className="saas-table">
                     <thead>
-                      <tr><th>Payment ID</th><th>Hospital</th><th>Amount</th><th>Status</th><th>Action</th></tr>
+                      <tr><th>{t('Payment ID')}</th><th>{t('Hospital')}</th><th>{t('Amount')}</th><th>{t('Status')}</th><th>{t('Action')}</th></tr>
                     </thead>
                     <tbody>
                       {(overview.payments || []).length === 0 ? (
-                        <tr><td colSpan={5} className="saas-empty">No SaaS payments recorded.</td></tr>
+                        <tr><td colSpan={5} className="saas-empty">{t('No SaaS payments recorded.')}</td></tr>
                       ) : (
                         (overview.payments || []).map((p) => (
                           <tr key={p._id}>
@@ -2436,7 +2442,7 @@ export default function SaasBillingPage() {
                                     })
                                   }}
                                 >
-                                  Refund
+                                  {t('Refund')}
                                 </button>
                               )}
                             </td>
@@ -2453,16 +2459,16 @@ export default function SaasBillingPage() {
           {tab === 'audit' && overview && (
             <div className="saas-card">
               <div className="saas-card-header">
-                <h3>Subscription Lifecycle &amp; Audit Events</h3>
+                <h3>{t('Subscription Lifecycle & Audit Events')}</h3>
               </div>
               <div className="saas-table-wrap">
                 <table className="saas-table">
                   <thead>
-                    <tr><th>Event Type</th><th>Hospital</th><th>Summary</th><th>Source</th><th>Date</th></tr>
+                    <tr><th>{t('Event Type')}</th><th>{t('Hospital')}</th><th>{t('Summary')}</th><th>{t('Source')}</th><th>{t('Date')}</th></tr>
                   </thead>
                   <tbody>
                     {(overview.events || []).length === 0 ? (
-                      <tr><td colSpan={5} className="saas-empty">No lifecycle events recorded yet.</td></tr>
+                      <tr><td colSpan={5} className="saas-empty">{t('No lifecycle events recorded yet.')}</td></tr>
                     ) : (
                       (overview.events || []).map((ev) => (
                         <tr key={ev._id}>

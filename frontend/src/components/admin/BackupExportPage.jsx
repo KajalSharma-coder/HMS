@@ -21,141 +21,9 @@ import toast from 'react-hot-toast'
 import api from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
 import { useCustomization } from '../../customization/useCustomization'
+import { formatDateTime as formatI18nDateTime } from '../../i18n/messages'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import './BackupExportPage.css'
-
-const COPY = {
-  en: {
-    eyebrow: 'Platform Resilience',
-    titleDr: 'Backup & Disaster Recovery',
-    titleExp: 'Data Exports',
-    subDr: 'Platform-level encrypted backup tracking, cloud storage & binary asset coverage, retention governance, and isolated restore verification.',
-    subExp: 'Tenant-scoped logical exports in CSV, XLSX, PDF, and JSON with secrets and credentials excluded.',
-    triggerBackup: 'Trigger Manual Backup',
-    runningBackup: 'Running Backup...',
-    refresh: 'Refresh',
-    tabDr: 'DR Overview',
-    tabJobs: 'Backup Jobs',
-    tabRestore: 'Restore Requests',
-    tabExports: 'Hospital Exports',
-    infraIncomplete: 'Backup Infrastructure Incomplete:',
-    lastBackup: 'Last Successful Backup',
-    nextSchedule: 'Next Scheduled Backup',
-    lastSize: 'Last Size & Duration',
-    verifyStatus: 'Verification Status',
-    cloudStorage: 'Cloud Backup Storage',
-    rpoRto: 'RPO / RTO Targets',
-    readinessTitle: 'Configured vs. Tested Readiness',
-    configuredReady: 'Configured Ready',
-    testedReady: 'Tested (Restore Verified)',
-    notTested: 'Not Tested Yet',
-    actionRequired: 'Action Required',
-    persistentStorage: 'Persistent Cloud Storage',
-    encryptionTitle: 'AES-256-GCM Encryption & Keyring',
-    schedulerTitle: 'External Scheduler & Mongo Tools',
-    scheduleTitle: 'Automated Schedule & Retention',
-    scheduleSub: 'Configure unattended backup cadence, IANA timezone, and retention window before automated purging.',
-    frequency: 'Frequency',
-    timezone: 'Timezone',
-    retentionDays: 'Retention Days',
-    enableSchedule: 'Enable Automated Backup Schedule',
-    saveSchedule: 'Save Schedule',
-    saving: 'Saving...',
-    previewRetention: 'Preview Retention (Dry Run)',
-    retentionPreviewTitle: 'Retention Dry-Run Preview',
-    restoreHistory: 'Restore Verification History',
-    drills: 'Drills',
-    noDrills: 'No restore drills recorded yet',
-    noDrillsSub: 'Run a restore verification from the Backup Jobs tab after a verified backup completes.',
-    searchPlaceholder: 'Search backup ID, env, provider...',
-    allStatuses: 'All Statuses',
-    noJobs: 'No backup jobs found',
-    details: 'Details',
-    verifyRestore: 'Verify Restore',
-    delete: 'Delete',
-    protectedLabel: 'Protected',
-    protectBtn: 'Protect',
-    legalHoldLabel: 'Held',
-    setHoldBtn: 'Set Hold',
-    requestRestoreTitle: 'Submit Restore Request (Approval Workflow)',
-    selectBackup: 'Verified Backup Job',
-    targetEnv: 'Target Environment',
-    maintenanceWindow: 'Maintenance Window',
-    reason: 'Reason / Incident Ticket',
-    submitRestoreReq: 'Submit Restore Request',
-    approve: 'Approve',
-    reject: 'Reject',
-    close: 'Close',
-    jobDetailsTitle: 'Backup Job Details',
-    loadError: 'Failed to load Backup & Export status',
-    retry: 'Retry',
-  },
-  hi: {
-    eyebrow: 'प्लेटफॉर्म सुरक्षा व रिकवरी',
-    titleDr: 'बैकअप और आपदा रिकवरी (DR)',
-    titleExp: 'डेटा एक्सपोर्ट',
-    subDr: 'प्लेटफॉर्म-स्तरीय एन्क्रिप्टेड बैकअप ट्रैकिंग, क्लाउड स्टोरेज व बाइनरी फ़ाइल सुरक्षा, रिटेंशन नीति और आइसोलेटेड रिस्टोर सत्यापन।',
-    subExp: 'सीक्रेट्स और क्रेडेंशियल हटाकर CSV, XLSX, PDF और JSON में सुरक्षित डेटा एक्सपोर्ट।',
-    triggerBackup: 'मैनुअल बैकअप चलाएं',
-    runningBackup: 'बैकअप चल रहा है...',
-    refresh: 'रीफ़्रेश करें',
-    tabDr: 'DR अवलोकन',
-    tabJobs: 'बैकअप जॉब्स',
-    tabRestore: 'रिस्टोर अनुरोध',
-    tabExports: 'अस्पताल एक्सपोर्ट',
-    infraIncomplete: 'बैकअप इन्फ्रास्ट्रक्चर अधूरा है:',
-    lastBackup: 'अंतिम सफल बैकअप',
-    nextSchedule: 'अगला शेड्यूल्ड बैकअप',
-    lastSize: 'अंतिम आकार व अवधि',
-    verifyStatus: 'सत्यापन स्थिति',
-    cloudStorage: 'क्लाउड बैकअप स्टोरेज',
-    rpoRto: 'RPO / RTO लक्ष्य',
-    readinessTitle: 'कॉन्फ़िगर्ड बनाम टेस्टेड रेडीनेस',
-    configuredReady: 'कॉन्फ़िगर्ड तैयार',
-    testedReady: 'टेस्टेड (रिस्टोर सत्यापित)',
-    notTested: 'अभी टेस्ट नहीं हुआ',
-    actionRequired: 'कार्रवाई आवश्यक',
-    persistentStorage: 'परमानेंट क्लाउड स्टोरेज',
-    encryptionTitle: 'AES-256-GCM एन्क्रिप्शन व कीरिंग',
-    schedulerTitle: 'बाहरी शेड्यूलर और Mongo टूल्स',
-    scheduleTitle: 'स्वचालित शेड्यूल और रिटेंशन',
-    scheduleSub: 'स्वचालित बैकअप अंतराल, IANA टाइमज़ोन और रिटेंशन अवधि कॉन्फ़िगर करें।',
-    frequency: 'आवृत्ति (Frequency)',
-    timezone: 'टाइमज़ोन',
-    retentionDays: 'रिटेंशन दिन',
-    enableSchedule: 'स्वचालित बैकअप शेड्यूल सक्षम करें',
-    saveSchedule: 'शेड्यूल सहेजें',
-    saving: 'सहेजा जा रहा है...',
-    previewRetention: 'रिटेंशन प्रीव्यू (Dry Run)',
-    retentionPreviewTitle: 'रिटेंशन Dry-Run प्रीव्यू',
-    restoreHistory: 'रिस्टोर सत्यापन इतिहास',
-    drills: 'ड्रिल्स',
-    noDrills: 'अभी तक कोई रिस्टोर ड्रिल दर्ज नहीं है',
-    noDrillsSub: 'सत्यापित बैकअप पूरा होने के बाद बैकअप जॉब्स टैब से रिस्टोर सत्यापन चलाएं।',
-    searchPlaceholder: 'बैकअप ID, एनवायरनमेंट, प्रोवाइडर खोजें...',
-    allStatuses: 'सभी स्थितियाँ',
-    noJobs: 'कोई बैकअप जॉब नहीं मिला',
-    details: 'विवरण',
-    verifyRestore: 'रिस्टोर जांचें',
-    delete: 'हटाएं',
-    protectedLabel: 'सुरक्षित',
-    protectBtn: 'सुरक्षित करें',
-    legalHoldLabel: 'लीगल होल्ड',
-    setHoldBtn: 'होल्ड लगाएं',
-    requestRestoreTitle: 'रिस्टोर अनुरोध सबमिट करें (स्वीकृति वर्कफ़्लो)',
-    selectBackup: 'सत्यापित बैकअप जॉब',
-    targetEnv: 'लक्ष्य एनवायरनमेंट',
-    maintenanceWindow: 'मेंटेनेंस विंडो',
-    reason: 'कारण / इंसिडेंट टिकट',
-    submitRestoreReq: 'रिस्टोर अनुरोध भेजें',
-    approve: 'स्वीकृत करें',
-    reject: 'अस्वीकार करें',
-    close: 'बंद करें',
-    jobDetailsTitle: 'बैकअप जॉब विवरण',
-    loadError: 'बैकअप और एक्सपोर्ट स्थिति लोड करने में विफल',
-    retry: 'पुनः प्रयास करें',
-  },
-}
 
 function formatBytes(bytes) {
   const n = Number(bytes || 0)
@@ -163,21 +31,6 @@ function formatBytes(bytes) {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   return `${(n / (1024 * 1024)).toFixed(2)} MB`
-}
-
-function formatDateTime(value) {
-  if (!value) return '—'
-  try {
-    return new Date(value).toLocaleString('en-IN', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return String(value)
-  }
 }
 
 function statusTone(status) {
@@ -189,16 +42,15 @@ function statusTone(status) {
   return 'neutral'
 }
 
-function StatusBadge({ value, label }) {
-  const text = label || String(value || 'unknown').replace(/_/g, ' ')
-  return <span className={`bkp-badge ${statusTone(value)}`}>{text}</span>
-}
-
 export default function BackupExportPage() {
   const { user } = useAuth()
-  const { config } = useCustomization()
-  const lang = config?.language === 'hi' ? 'hi' : 'en'
-  const L = COPY[lang]
+  const { config, t } = useCustomization()
+  const formatDateTime = (value) => (value ? formatI18nDateTime(value, config?.language || 'en') : '—')
+
+  function StatusBadge({ value, label }) {
+    const text = label || t(String(value || 'unknown').replace(/_/g, ' '))
+    return <span className={`bkp-badge ${statusTone(value)}`}>{text}</span>
+  }
 
   const isSuper = user?.role === 'super_admin'
   const [tab, setTab] = useState(isSuper ? 'dr' : 'exports')
@@ -268,13 +120,13 @@ export default function BackupExportPage() {
         if (exR.data?.data?.datasets?.length) setDatasets(exR.data.data.datasets)
       }
     } catch (err) {
-      const msg = err.response?.data?.message || L.loadError
+      const msg = err.response?.data?.message || t('Failed to load Backup & Export status')
       setLoadError(msg)
       toast.error(msg)
     } finally {
       setLoading(false)
     }
-  }, [isSuper, L.loadError])
+  }, [isSuper, t])
 
   useEffect(() => {
     void loadAll()
@@ -309,10 +161,10 @@ export default function BackupExportPage() {
         retentionDays: Number(scheduleForm.retentionDays),
         enabled: scheduleForm.enabled,
       })
-      toast.success(lang === 'hi' ? 'बैकअप शेड्यूल अपडेट किया गया' : 'Backup schedule updated')
+      toast.success(t('Backup schedule updated'))
       await loadAll()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to update backup schedule')
+      toast.error(err.response?.data?.message || t('Failed to update backup schedule'))
     } finally {
       setSaving(false)
     }
@@ -327,7 +179,7 @@ export default function BackupExportPage() {
       })
       setRetentionPreview(res.data?.data || null)
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to preview retention')
+      toast.error(err.response?.data?.message || t('Failed to preview retention'))
     } finally {
       setSaving(false)
     }
@@ -341,10 +193,10 @@ export default function BackupExportPage() {
         force: true,
       })
       const backupId = res.data?.data?.job?.backupId
-      toast.success(backupId ? `Backup ${backupId} completed & verified` : 'Backup run completed')
+      toast.success(backupId ? `${t('Backup')} ${backupId} ${t('completed & verified')}` : t('Backup run completed'))
       await loadAll()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Backup execution failed')
+      toast.error(err.response?.data?.message || t('Backup execution failed'))
     } finally {
       setRunningBackup(false)
     }
@@ -353,10 +205,10 @@ export default function BackupExportPage() {
   const handleToggleRetentionFlag = async (job, field) => {
     try {
       await api.patch(`/backup/jobs/${job._id}/retention`, { [field]: !job[field] })
-      toast.success(`${field === 'protected' ? 'Protection' : 'Legal hold'} ${!job[field] ? 'enabled' : 'disabled'} for ${job.backupId}`)
+      toast.success(`${t(field === 'protected' ? 'Protection' : 'Legal hold')} ${t(!job[field] ? 'enabled' : 'disabled')} · ${job.backupId}`)
       await loadAll()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to update retention flag')
+      toast.error(err.response?.data?.message || t('Failed to update retention flag'))
     }
   }
 
@@ -365,10 +217,10 @@ export default function BackupExportPage() {
     setSaving(true)
     try {
       await api.delete(`/backup/jobs/${job._id}`)
-      toast.success(`Backup ${job.backupId} marked deleted`)
+      toast.success(`${t('Backup')} ${job.backupId} ${t('marked deleted')}`)
       await loadAll()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to delete backup job')
+      toast.error(err.response?.data?.message || t('Failed to delete backup job'))
     } finally {
       setSaving(false)
     }
@@ -383,14 +235,12 @@ export default function BackupExportPage() {
     try {
       const res = await api.post(`/backup/jobs/${job._id}/verify-restore`)
       const rv = res.data?.data?.verification || {}
-      const msg = lang === 'hi'
-        ? `${job.backupId} का रिस्टोर सत्यापन पूर्ण (${rv.verificationId || 'RVF'}: ${rv.restoredDocCount ?? 0} दस्तावेज़, ${rv.durationMs ?? 0} ms)`
-        : `Restore verified for ${job.backupId} (${rv.verificationId || 'RVF'}: ${rv.restoredDocCount ?? 0} docs, ${rv.restoredAssetCount ?? 0} files, ${rv.durationMs ?? 0} ms)`
+      const msg = `${t('Restore verified for')} ${job.backupId} (${rv.verificationId || 'RVF'}: ${rv.restoredDocCount ?? 0} ${t('docs')}, ${rv.restoredAssetCount ?? 0} ${t('files')}, ${rv.durationMs ?? 0} ms)`
       setRestoreFeedback({ type: 'success', message: msg })
       toast.success(msg)
       await loadAll()
     } catch (err) {
-      const msg = err.response?.data?.message || err.message || 'Restore verification failed'
+      const msg = err.response?.data?.message || err.message || t('Restore verification failed')
       setRestoreFeedback({ type: 'danger', message: msg })
       toast.error(msg)
     } finally {
@@ -404,11 +254,11 @@ export default function BackupExportPage() {
     setSaving(true)
     try {
       await api.post('/backup/restore-requests', restoreForm)
-      toast.success(lang === 'hi' ? 'रिस्टोर अनुरोध दर्ज किया गया' : 'Restore request submitted for approval')
+      toast.success(t('Restore request submitted for approval'))
       setRestoreForm((prev) => ({ ...prev, maintenanceWindow: '', reason: '' }))
       await loadAll()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to submit restore request')
+      toast.error(err.response?.data?.message || t('Failed to submit restore request'))
     } finally {
       setSaving(false)
     }
@@ -418,10 +268,10 @@ export default function BackupExportPage() {
     setSaving(true)
     try {
       await api.patch(`/backup/restore-requests/${rr._id}`, { status })
-      toast.success(`Restore request ${rr.requestId} ${status}`)
+      toast.success(`${t('Restore request')} ${rr.requestId} ${t(status)}`)
       await loadAll()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to update restore request')
+      toast.error(err.response?.data?.message || t('Failed to update restore request'))
     } finally {
       setSaving(false)
     }
@@ -432,10 +282,10 @@ export default function BackupExportPage() {
     setSaving(true)
     try {
       await api.post('/backup/exports', exportForm)
-      toast.success('Export generated')
+      toast.success(t('Export generated'))
       await loadAll()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Export failed')
+      toast.error(err.response?.data?.message || t('Export failed'))
     } finally {
       setSaving(false)
     }
@@ -456,23 +306,23 @@ export default function BackupExportPage() {
       <div className="bkp-header">
         <div className="bkp-title-wrap">
           <span className="bkp-eyebrow">
-            {L.eyebrow}
+            {t('Platform Resilience')}
             {dr?.activeEnvironment ? ` · ${String(dr.activeEnvironment).toUpperCase()}` : ''}
           </span>
           <h1>
             <Database size={20} color="#0f766e" />
-            {isSuper ? L.titleDr : L.titleExp}
+            {t(isSuper ? 'Backup & Disaster Recovery' : 'Data Exports')}
           </h1>
-          <p>{isSuper ? L.subDr : L.subExp}</p>
+          <p>{t(isSuper ? 'Platform-level encrypted backup tracking, cloud storage & binary asset coverage, retention governance, and isolated restore verification.' : 'Tenant-scoped logical exports in CSV, XLSX, PDF, and JSON with secrets and credentials excluded.')}</p>
         </div>
         <div className="bkp-header-actions">
           {isSuper && (
             <button type="button" className="bkp-btn bkp-btn-primary" onClick={handleManualBackup} disabled={runningBackup || loading}>
-              <Play size={14} /> {runningBackup ? L.runningBackup : L.triggerBackup}
+              <Play size={14} /> {t(runningBackup ? 'Running Backup...' : 'Trigger Manual Backup')}
             </button>
           )}
           <button type="button" className="bkp-btn bkp-btn-secondary" onClick={loadAll} disabled={loading}>
-            <RefreshCw size={14} /> {L.refresh}
+            <RefreshCw size={14} /> {t('Refresh')}
           </button>
         </div>
       </div>
@@ -481,29 +331,29 @@ export default function BackupExportPage() {
         <div className="bkp-alert danger" role="alert">
           <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
           <span style={{ flex: 1 }}>{loadError}</span>
-          <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" onClick={loadAll}>{L.retry}</button>
+          <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" onClick={loadAll}>{t('Retry')}</button>
         </div>
       )}
 
-      <div className="bkp-tabs" role="tablist" aria-label="Backup and export sections">
+      <div className="bkp-tabs" role="tablist" aria-label={t('Backup and export sections')}>
         {isSuper && (
           <button type="button" role="tab" aria-selected={tab === 'dr'} className={`bkp-tab ${tab === 'dr' ? 'active' : ''}`} onClick={() => setTab('dr')}>
-            {L.tabDr}
+            {t('DR Overview')}
           </button>
         )}
         {isSuper && (
           <button type="button" role="tab" aria-selected={tab === 'jobs'} className={`bkp-tab ${tab === 'jobs' ? 'active' : ''}`} onClick={() => setTab('jobs')}>
-            {L.tabJobs} ({jobs.length})
+            {t('Backup Jobs')} ({jobs.length})
           </button>
         )}
         {isSuper && (
           <button type="button" role="tab" aria-selected={tab === 'restore'} className={`bkp-tab ${tab === 'restore' ? 'active' : ''}`} onClick={() => setTab('restore')}>
-            {L.tabRestore} ({restoreRequests.length})
+            {t('Restore Requests')} ({restoreRequests.length})
           </button>
         )}
         {!isSuper && (
           <button type="button" role="tab" aria-selected={tab === 'exports'} className={`bkp-tab ${tab === 'exports' ? 'active' : ''}`} onClick={() => setTab('exports')}>
-            {L.tabExports}
+            {t('Hospital Exports')}
           </button>
         )}
       </div>
@@ -514,14 +364,14 @@ export default function BackupExportPage() {
             <div className="bkp-alert warning" role="status">
               <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
               <span>
-                <strong>{L.infraIncomplete}</strong>{' '}
-                {!storageReady && !encryptionReady
+                <strong>{t('Backup Infrastructure Incomplete:')}</strong>{' '}
+                {t(!storageReady && !encryptionReady
                   ? 'Persistent cloud backup storage and AES-256-GCM encryption keys are not configured.'
                   : !storageReady
                     ? 'Persistent cloud backup storage is not configured; off-site backups are unavailable.'
                     : !encryptionReady
                       ? 'Dedicated AES-256-GCM backup encryption key is missing.'
-                      : 'MongoDB Database Tools (mongodump / mongorestore) are not available on this host.'}
+                      : 'MongoDB Database Tools (mongodump / mongorestore) are not available on this host.')}
               </span>
             </div>
           )}
@@ -531,8 +381,8 @@ export default function BackupExportPage() {
               <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
               <span>
                 {dr.missedBackupAlert?.missed
-                  ? `Missed Backup Alert: ${dr.missedBackupAlert.reason.replace(/_/g, ' ')} (${dr.missedBackupAlert.overdueMinutes} min overdue)`
-                  : `${dr.failedBackupsCount} failed backup job(s) recorded`}
+                  ? `${t('Missed Backup Alert')}: ${dr.missedBackupAlert.reason.replace(/_/g, ' ')} (${dr.missedBackupAlert.overdueMinutes} ${t('min overdue')})`
+                  : `${dr.failedBackupsCount} ${t('failed backup job(s) recorded')}`}
               </span>
             </div>
           )}
@@ -540,118 +390,118 @@ export default function BackupExportPage() {
           <div className="bkp-kpi-grid">
             <div className="bkp-kpi">
               <div className="bkp-kpi-top">
-                <span className="bkp-kpi-label">{L.lastBackup}</span>
-                <StatusBadge value={dr.latestVerifiedBackup ? 'completed' : 'neutral'} label={dr.latestVerifiedBackup ? 'Recorded' : 'None'} />
+                <span className="bkp-kpi-label">{t('Last Successful Backup')}</span>
+                <StatusBadge value={dr.latestVerifiedBackup ? 'completed' : 'neutral'} label={t(dr.latestVerifiedBackup ? 'Recorded' : 'None')} />
               </div>
-              <strong className="bkp-kpi-value">{dr.latestVerifiedBackup ? dr.latestVerifiedBackup.backupId : 'None'}</strong>
-              <span className="bkp-kpi-sub">{dr.latestVerifiedBackup ? formatDateTime(dr.latestVerifiedBackup.completedAt) : 'No completed backups'}</span>
+              <strong className="bkp-kpi-value">{dr.latestVerifiedBackup ? dr.latestVerifiedBackup.backupId : t('None')}</strong>
+              <span className="bkp-kpi-sub">{dr.latestVerifiedBackup ? formatDateTime(dr.latestVerifiedBackup.completedAt) : t('No completed backups')}</span>
             </div>
 
             <div className="bkp-kpi">
               <div className="bkp-kpi-top">
-                <span className="bkp-kpi-label">{L.nextSchedule}</span>
-                <StatusBadge value={scheduleEnabled ? 'info' : 'warning'} label={scheduleEnabled ? 'Active' : 'Disabled'} />
+                <span className="bkp-kpi-label">{t('Next Scheduled Backup')}</span>
+                <StatusBadge value={scheduleEnabled ? 'info' : 'warning'} label={t(scheduleEnabled ? 'Active' : 'Disabled')} />
               </div>
               <strong className="bkp-kpi-value" style={{ textTransform: 'capitalize' }}>
-                {scheduleEnabled ? dr.activeSchedule.frequency : 'Disabled'}
+                {t(scheduleEnabled ? dr.activeSchedule.frequency : 'Disabled')}
               </strong>
               <span className="bkp-kpi-sub">
                 <Clock size={12} />
-                {scheduleEnabled ? formatDateTime(dr.activeSchedule?.nextRunAt) : 'Automated schedule paused'}
+                {scheduleEnabled ? formatDateTime(dr.activeSchedule?.nextRunAt) : t('Automated schedule paused')}
               </span>
             </div>
 
             <div className="bkp-kpi">
               <div className="bkp-kpi-top">
-                <span className="bkp-kpi-label">{L.lastSize}</span>
+                <span className="bkp-kpi-label">{t('Last Size & Duration')}</span>
               </div>
               <strong className="bkp-kpi-value">{formatBytes(dr.latestVerifiedBackup?.sizeBytes)}</strong>
-              <span className="bkp-kpi-sub">{dr.latestVerifiedBackup?.durationMs ? `${dr.latestVerifiedBackup.durationMs} ms` : 'No duration data'}</span>
+              <span className="bkp-kpi-sub">{dr.latestVerifiedBackup?.durationMs ? `${dr.latestVerifiedBackup.durationMs} ms` : t('No duration data')}</span>
             </div>
 
             <div className="bkp-kpi">
               <div className="bkp-kpi-top">
-                <span className="bkp-kpi-label">{L.verifyStatus}</span>
+                <span className="bkp-kpi-label">{t('Verification Status')}</span>
                 <StatusBadge
                   value={testedReady ? 'verified' : 'pending'}
-                  label={testedReady ? L.testedReady : L.notTested}
+                  label={t(testedReady ? 'Tested (Restore Verified)' : 'Not Tested Yet')}
                 />
               </div>
               <strong className="bkp-kpi-value">
-                {testedReady ? 'Restore Verified' : (dr.latestVerifiedBackup?.verificationStatus || 'Pending')}
+                {t(testedReady ? 'Restore Verified' : (dr.latestVerifiedBackup?.verificationStatus || 'Pending'))}
               </strong>
               <span className="bkp-kpi-sub">
-                <CheckCircle2 size={12} /> Total backups: {dr.totalBackups ?? 0}
+                <CheckCircle2 size={12} /> {t('Total backups')}: {dr.totalBackups ?? 0}
               </span>
             </div>
 
             <div className="bkp-kpi">
               <div className="bkp-kpi-top">
-                <span className="bkp-kpi-label">{L.cloudStorage}</span>
-                <StatusBadge value={storageReady ? 'configured' : 'unconfigured'} label={storageReady ? 'Configured' : 'Unconfigured'} />
+                <span className="bkp-kpi-label">{t('Cloud Backup Storage')}</span>
+                <StatusBadge value={storageReady ? 'configured' : 'unconfigured'} label={t(storageReady ? 'Configured' : 'Unconfigured')} />
               </div>
-              <strong className="bkp-kpi-value">{storageReady ? caps.backupStorageProvider : 'Not Configured'}</strong>
+              <strong className="bkp-kpi-value">{storageReady ? caps.backupStorageProvider : t('Not Configured')}</strong>
               <span className="bkp-kpi-sub">
-                {dr.assetBackupCoverage === 'full_object_archive'
+                {t(dr.assetBackupCoverage === 'full_object_archive'
                   ? 'Full object archive'
                   : dr.assetBackupCoverage === 'partial_object_archive'
                     ? 'Partial object archive'
-                    : 'Metadata manifest only'}
+                    : 'Metadata manifest only')}
               </span>
             </div>
 
             <div className="bkp-kpi">
               <div className="bkp-kpi-top">
-                <span className="bkp-kpi-label">{L.rpoRto}</span>
-                <StatusBadge value={schedulerReady ? 'ready' : 'unconfigured'} label={schedulerReady ? 'Ready' : 'Not Set'} />
+                <span className="bkp-kpi-label">{t('RPO / RTO Targets')}</span>
+                <StatusBadge value={schedulerReady ? 'ready' : 'unconfigured'} label={t(schedulerReady ? 'Ready' : 'Not Set')} />
               </div>
               <strong className="bkp-kpi-value">{dr.rpoTargetHours}h / {dr.rtoTargetHours}h</strong>
               <span className="bkp-kpi-sub">
-                {testedReady && dr.lastRtoMs ? `Last drill: ${dr.lastRtoMs} ms` : `Alert: ${readiness.alertEmail || 'info@digiskyit.com'}`}
+                {testedReady && dr.lastRtoMs ? `${t('Last drill')}: ${dr.lastRtoMs} ms` : `${t('Alert')}: ${readiness.alertEmail || 'info@digiskyit.com'}`}
               </span>
             </div>
           </div>
 
           <div className="bkp-card">
             <div className="bkp-card-header">
-              <h3><Server size={16} color="#0f766e" /> {L.readinessTitle}</h3>
+              <h3><Server size={16} color="#0f766e" /> {t('Configured vs. Tested Readiness')}</h3>
               <div className="bkp-row-actions">
-                <StatusBadge value={configuredReady ? 'ready' : 'unavailable'} label={configuredReady ? L.configuredReady : L.actionRequired} />
-                <StatusBadge value={testedReady ? 'verified' : 'warning'} label={testedReady ? L.testedReady : L.notTested} />
+                <StatusBadge value={configuredReady ? 'ready' : 'unavailable'} label={t(configuredReady ? 'Configured Ready' : 'Action Required')} />
+                <StatusBadge value={testedReady ? 'verified' : 'warning'} label={t(testedReady ? 'Tested (Restore Verified)' : 'Not Tested Yet')} />
               </div>
             </div>
             <div className="bkp-readiness-grid">
               <div className="bkp-readiness-item">
                 <div className="bkp-readiness-head">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Cloud size={15} color="#0f766e" /> {L.persistentStorage}</span>
-                  <StatusBadge value={storageReady ? 'configured' : 'unconfigured'} label={storageReady ? 'Configured' : 'Unconfigured'} />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Cloud size={15} color="#0f766e" /> {t('Persistent Cloud Storage')}</span>
+                  <StatusBadge value={storageReady ? 'configured' : 'unconfigured'} label={t(storageReady ? 'Configured' : 'Unconfigured')} />
                 </div>
                 <div className="bkp-readiness-detail">
                   {storageReady
-                    ? `Provider: ${caps.backupStorageProvider} (${caps.dedicatedBackupBucketConfigured ? 'Dedicated bucket' : 'Shared non-prod bucket'}). Encrypted archives & binary assets persist off-instance.`
-                    : (caps.backupStorageError || 'Private S3 / Cloudflare R2 backup bucket is not configured.')}
+                    ? `${t('Provider')}: ${caps.backupStorageProvider} (${t(caps.dedicatedBackupBucketConfigured ? 'Dedicated bucket' : 'Shared non-prod bucket')}). ${t('Encrypted archives & binary assets persist off-instance.')}`
+                    : (caps.backupStorageError || t('Private S3 / Cloudflare R2 backup bucket is not configured.'))}
                 </div>
               </div>
 
               <div className="bkp-readiness-item">
                 <div className="bkp-readiness-head">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Lock size={15} color="#0f766e" /> {L.encryptionTitle}</span>
-                  <StatusBadge value={encryptionReady ? 'configured' : 'missing'} label={encryptionReady ? 'Configured' : 'Missing'} />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Lock size={15} color="#0f766e" /> {t('AES-256-GCM Encryption & Keyring')}</span>
+                  <StatusBadge value={encryptionReady ? 'configured' : 'missing'} label={t(encryptionReady ? 'Configured' : 'Missing')} />
                 </div>
                 <div className="bkp-readiness-detail">
                   {encryptionReady
-                    ? `Active Key ID: ${caps.encryptionKeyId || 'set'} · Keyring keys: ${caps.encryptionKeyringCount || 1} (${caps.encryptionVersion}).`
-                    : 'Backup encryption key is missing. Encrypted archive creation is blocked.'}
+                    ? `${t('Active Key ID')}: ${caps.encryptionKeyId || t('set')} · ${t('Keyring keys')}: ${caps.encryptionKeyringCount || 1} (${caps.encryptionVersion}).`
+                    : t('Backup encryption key is missing. Encrypted archive creation is blocked.')}
                 </div>
               </div>
 
               <div className="bkp-readiness-item">
                 <div className="bkp-readiness-head">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><HardDrive size={15} color="#0f766e" /> {L.schedulerTitle}</span>
-                  <StatusBadge value={schedulerReady && toolsReady ? 'ready' : 'unconfigured'} label={schedulerReady && toolsReady ? 'Ready' : 'Incomplete'} />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><HardDrive size={15} color="#0f766e" /> {t('External Scheduler & Mongo Tools')}</span>
+                  <StatusBadge value={schedulerReady && toolsReady ? 'ready' : 'unconfigured'} label={t(schedulerReady && toolsReady ? 'Ready' : 'Incomplete')} />
                 </div>
                 <div className="bkp-readiness-detail">
-                  mongodump: {caps.mongodumpAvailable ? 'Available' : 'Missing'} · mongorestore: {caps.mongorestoreAvailable ? 'Available' : 'Missing'} · Cron token: {schedulerReady ? 'Set' : 'Not set'}.
+                  mongodump: {t(caps.mongodumpAvailable ? 'Available' : 'Missing')} · mongorestore: {t(caps.mongorestoreAvailable ? 'Available' : 'Missing')} · {t('Cron token')}: {t(schedulerReady ? 'Set' : 'Not set')}.
                 </div>
               </div>
             </div>
@@ -660,33 +510,33 @@ export default function BackupExportPage() {
           <div className="bkp-grid-2">
             <form className="bkp-card" onSubmit={handleSaveSchedule}>
               <div className="bkp-card-header">
-                <h3><Shield size={16} color="#0f766e" /> {L.scheduleTitle}</h3>
-                <StatusBadge value={scheduleForm.enabled ? 'active' : 'disabled'} label={scheduleForm.enabled ? 'Enabled' : 'Paused'} />
+                <h3><Shield size={16} color="#0f766e" /> {t('Automated Schedule & Retention')}</h3>
+                <StatusBadge value={scheduleForm.enabled ? 'active' : 'disabled'} label={t(scheduleForm.enabled ? 'Enabled' : 'Paused')} />
               </div>
-              <p className="bkp-card-subtitle">{L.scheduleSub}</p>
+              <p className="bkp-card-subtitle">{t('Configure unattended backup cadence, IANA timezone, and retention window before automated purging.')}</p>
 
               <div className="bkp-form-grid">
                 <div className="bkp-field">
-                  <label htmlFor="bkp-frequency">{L.frequency}</label>
+                  <label htmlFor="bkp-frequency">{t('Frequency')}</label>
                   <select
                     id="bkp-frequency"
-                    aria-label="Backup frequency"
+                    aria-label={t('Backup frequency')}
                     className="bkp-select"
                     value={scheduleForm.frequency}
                     onChange={(e) => setScheduleForm({ ...scheduleForm, frequency: e.target.value })}
                   >
-                    <option value="daily">Daily (02:00)</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
+                    <option value="daily">{t('Daily (02:00)')}</option>
+                    <option value="weekly">{t('Weekly')}</option>
+                    <option value="monthly">{t('Monthly')}</option>
                   </select>
                 </div>
 
                 <div className="bkp-field">
-                  <label htmlFor="bkp-timezone">{L.timezone}</label>
+                  <label htmlFor="bkp-timezone">{t('Timezone')}</label>
                   <input
                     id="bkp-timezone"
                     type="text"
-                    aria-label="Backup timezone"
+                    aria-label={t('Backup timezone')}
                     className="bkp-input"
                     value={scheduleForm.timezone}
                     onChange={(e) => setScheduleForm({ ...scheduleForm, timezone: e.target.value })}
@@ -695,19 +545,19 @@ export default function BackupExportPage() {
                 </div>
 
                 <div className="bkp-field full">
-                  <label htmlFor="bkp-retention">{L.retentionDays}</label>
+                  <label htmlFor="bkp-retention">{t('Retention Days')}</label>
                   <input
                     id="bkp-retention"
                     type="number"
                     min={1}
                     max={3650}
-                    aria-label="Retention days"
+                    aria-label={t('Retention days')}
                     className="bkp-input"
                     value={scheduleForm.retentionDays}
                     onChange={(e) => setScheduleForm({ ...scheduleForm, retentionDays: e.target.value })}
                   />
                   <p className="bkp-helper">
-                    Backups without a legal hold or protection flag are eligible for cleanup after {scheduleForm.retentionDays || 30} days.
+                    {t('Backups without a legal hold or protection flag are eligible for cleanup after')} {scheduleForm.retentionDays || 30} {t('days')}.
                   </p>
                 </div>
 
@@ -718,16 +568,16 @@ export default function BackupExportPage() {
                       checked={scheduleForm.enabled}
                       onChange={(e) => setScheduleForm({ ...scheduleForm, enabled: e.target.checked })}
                     />
-                    <span>{L.enableSchedule}</span>
+                    <span>{t('Enable Automated Backup Schedule')}</span>
                   </label>
                 </div>
 
                 <div className="bkp-form-actions">
                   <button type="button" className="bkp-btn bkp-btn-secondary" disabled={saving} onClick={handleRetentionDryRun}>
-                    {L.previewRetention}
+                    {t('Preview Retention (Dry Run)')}
                   </button>
                   <button type="submit" className="bkp-btn bkp-btn-primary" disabled={saving}>
-                    {saving ? L.saving : L.saveSchedule}
+                    {t(saving ? 'Saving...' : 'Save Schedule')}
                   </button>
                 </div>
               </div>
@@ -735,8 +585,8 @@ export default function BackupExportPage() {
               {retentionPreview && (
                 <div className="bkp-alert warning" style={{ marginTop: 14 }}>
                   <div>
-                    <strong>{L.retentionPreviewTitle}:</strong> {retentionPreview.eligibleCount} backup(s) eligible for expiry.
-                    {retentionPreview.preservedLatestId ? ` Preserved latest: ${retentionPreview.preservedLatestId}.` : ''}
+                    <strong>{t('Retention Dry-Run Preview')}:</strong> {retentionPreview.eligibleCount} {t('backup(s) eligible for expiry.')}
+                    {retentionPreview.preservedLatestId ? ` ${t('Preserved latest')}: ${retentionPreview.preservedLatestId}.` : ''}
                   </div>
                 </div>
               )}
@@ -744,21 +594,21 @@ export default function BackupExportPage() {
 
             <div className="bkp-card">
               <div className="bkp-card-header">
-                <h3>{L.restoreHistory}</h3>
-                <span className="bkp-badge neutral">{dr.restoreHistory?.length || 0} {L.drills}</span>
+                <h3>{t('Restore Verification History')}</h3>
+                <span className="bkp-badge neutral">{dr.restoreHistory?.length || 0} {t('Drills')}</span>
               </div>
               <p className="bkp-card-subtitle">
-                Isolated non-destructive restore drills verifying archive decryption, document counts, and binary assets.
+                {t('Isolated non-destructive restore drills verifying archive decryption, document counts, and binary assets.')}
               </p>
 
               <div className="bkp-table-wrap">
                 <table className="bkp-table">
                   <thead>
                     <tr>
-                      <th>Verification ID</th>
-                      <th>Status</th>
-                      <th>Docs / Assets</th>
-                      <th>Duration</th>
+                      <th>{t('Verification ID')}</th>
+                      <th>{t('Status')}</th>
+                      <th>{t('Docs / Assets')}</th>
+                      <th>{t('Duration')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -766,8 +616,8 @@ export default function BackupExportPage() {
                       <tr>
                         <td colSpan={4}>
                           <div className="bkp-empty">
-                            <strong>{L.noDrills}</strong>
-                            <span>{L.noDrillsSub}</span>
+                            <strong>{t('No restore drills recorded yet')}</strong>
+                            <span>{t('Run a restore verification from the Backup Jobs tab after a verified backup completes.')}</span>
                           </div>
                         </td>
                       </tr>
@@ -779,9 +629,9 @@ export default function BackupExportPage() {
                         </td>
                         <td><StatusBadge value={rv.status} /></td>
                         <td>
-                          {rv.restoredDocCount} / {rv.sourceDocCount} docs
+                          {rv.restoredDocCount} / {rv.sourceDocCount} {t('docs')}
                           {rv.sourceAssetCount > 0 ? (
-                            <span className="bkp-subtext">{rv.restoredAssetCount} / {rv.sourceAssetCount} files</span>
+                            <span className="bkp-subtext">{rv.restoredAssetCount} / {rv.sourceAssetCount} {t('files')}</span>
                           ) : null}
                         </td>
                         <td>{rv.durationMs} ms</td>
@@ -801,9 +651,7 @@ export default function BackupExportPage() {
             <div className="bkp-alert info" role="status" style={{ marginBottom: 14 }}>
               <RefreshCw size={16} style={{ flexShrink: 0 }} />
               <span>
-                {lang === 'hi'
-                  ? 'आइसोलेटेड रिस्टोर सत्यापन चल रहा है (आर्काइव डाउनलोड, डिक्रिप्ट और सत्यापन)... कृपया प्रतीक्षा करें।'
-                  : 'Running isolated restore verification (downloading, verifying SHA-256, decrypting, and restoring to temporary database)...'}
+                {t('Running isolated restore verification (downloading, verifying SHA-256, decrypting, and restoring to temporary database)...')}
               </span>
             </div>
           )}
@@ -814,28 +662,28 @@ export default function BackupExportPage() {
             </div>
           )}
           <div className="bkp-card-header">
-            <h3>{L.tabJobs} ({filteredJobs.length})</h3>
+            <h3>{t('Backup Jobs')} ({filteredJobs.length})</h3>
             <div className="bkp-toolbar">
               <div className="bkp-search-wrap">
                 <Search size={14} />
                 <input
                   className="bkp-input bkp-search-input"
-                  placeholder={L.searchPlaceholder}
+                  placeholder={t('Search backup ID, env, provider...')}
                   value={jobSearch}
                   onChange={(e) => setJobSearch(e.target.value)}
                 />
               </div>
               <select
-                aria-label="Filter backup jobs by status"
+                aria-label={t('Filter backup jobs by status')}
                 className="bkp-select bkp-filter-select"
                 value={jobStatusFilter}
                 onChange={(e) => setJobStatusFilter(e.target.value)}
               >
-                <option value="all">{L.allStatuses}</option>
-                <option value="restore_verified">Restore Verified</option>
-                <option value="integrity_verified">Integrity Verified</option>
-                <option value="running">Running</option>
-                <option value="failed">Failed</option>
+                <option value="all">{t('All Statuses')}</option>
+                <option value="restore_verified">{t('Restore Verified')}</option>
+                <option value="integrity_verified">{t('Integrity Verified')}</option>
+                <option value="running">{t('Running')}</option>
+                <option value="failed">{t('Failed')}</option>
               </select>
             </div>
           </div>
@@ -844,13 +692,13 @@ export default function BackupExportPage() {
             <table className="bkp-table">
               <thead>
                 <tr>
-                  <th>Backup ID</th>
-                  <th>Environment</th>
-                  <th>Storage</th>
-                  <th>Size / Duration</th>
-                  <th>Status</th>
-                  <th>Retention Controls</th>
-                  <th>Actions</th>
+                  <th>{t('Backup ID')}</th>
+                  <th>{t('Environment')}</th>
+                  <th>{t('Storage')}</th>
+                  <th>{t('Size / Duration')}</th>
+                  <th>{t('Status')}</th>
+                  <th>{t('Retention Controls')}</th>
+                  <th>{t('Actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -858,8 +706,8 @@ export default function BackupExportPage() {
                   <tr>
                     <td colSpan={7}>
                       <div className="bkp-empty">
-                        <strong>{L.noJobs}</strong>
-                        <span>{jobs.length === 0 ? 'Trigger a manual backup once cloud storage and encryption keys are configured.' : 'Adjust your search or status filter.'}</span>
+                        <strong>{t('No backup jobs found')}</strong>
+                        <span>{t(jobs.length === 0 ? 'Trigger a manual backup once cloud storage and encryption keys are configured.' : 'Adjust your search or status filter.')}</span>
                       </div>
                     </td>
                   </tr>
@@ -872,7 +720,7 @@ export default function BackupExportPage() {
                     <td>{j.environment || '—'}</td>
                     <td>
                       {j.storageProvider || '—'}
-                      <span className="bkp-subtext">{String(j.assetBackupCoverage || '').replace(/_/g, ' ')}</span>
+                      <span className="bkp-subtext">{t(String(j.assetBackupCoverage || '').replace(/_/g, ' '))}</span>
                     </td>
                     <td>
                       {formatBytes(j.sizeBytes)}
@@ -885,17 +733,17 @@ export default function BackupExportPage() {
                     <td>
                       <div className="bkp-row-actions">
                         <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" onClick={() => handleToggleRetentionFlag(j, 'protected')}>
-                          {j.protected ? L.protectedLabel : L.protectBtn}
+                          {t(j.protected ? 'Protected' : 'Protect')}
                         </button>
                         <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" onClick={() => handleToggleRetentionFlag(j, 'legalHold')}>
-                          {j.legalHold ? L.legalHoldLabel : L.setHoldBtn}
+                          {t(j.legalHold ? 'Held' : 'Set Hold')}
                         </button>
                       </div>
                     </td>
                     <td>
                       <div className="bkp-row-actions">
                         <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" onClick={() => setSelectedJob(j)}>
-                          <Eye size={12} /> {L.details}
+                          <Eye size={12} /> {t('Details')}
                         </button>
                         {['integrity_verified', 'restore_verified'].includes(j.status) && (
                           <button
@@ -904,12 +752,12 @@ export default function BackupExportPage() {
                             disabled={saving || Boolean(verifyingJobId)}
                             onClick={() => setRestoreConfirmJob(j)}
                           >
-                            {verifyingJobId === j._id ? (lang === 'hi' ? 'सत्यापन जारी...' : 'Verifying...') : L.verifyRestore}
+                            {t(verifyingJobId === j._id ? 'Verifying...' : 'Verify Restore')}
                           </button>
                         )}
                         {!j.protected && !j.legalHold && j.status !== 'deleted' && (
                           <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" disabled={saving} onClick={() => setDeleteConfirmJob(j)}>
-                            <Trash2 size={12} /> {L.delete}
+                            <Trash2 size={12} /> {t('Delete')}
                           </button>
                         )}
                       </div>
@@ -926,14 +774,14 @@ export default function BackupExportPage() {
         <div className="bkp-grid-2">
           <form className="bkp-card" onSubmit={handleCreateRestoreRequest}>
             <div className="bkp-card-header">
-              <h3>{L.requestRestoreTitle}</h3>
+              <h3>{t('Submit Restore Request (Approval Workflow)')}</h3>
             </div>
             <p className="bkp-card-subtitle">
-              Production and staging restores require explicit approval and isolated cutover per BACKUP_AND_RECOVERY.md.
+              {t('Production and staging restores require explicit approval and isolated cutover per BACKUP_AND_RECOVERY.md.')}
             </p>
             <div className="bkp-form-grid">
               <div className="bkp-field full">
-                <label htmlFor="rr-job">{L.selectBackup}</label>
+                <label htmlFor="rr-job">{t('Verified Backup Job')}</label>
                 <select
                   id="rr-job"
                   className="bkp-select"
@@ -941,7 +789,7 @@ export default function BackupExportPage() {
                   value={restoreForm.backupJobId}
                   onChange={(e) => setRestoreForm({ ...restoreForm, backupJobId: e.target.value })}
                 >
-                  <option value="">-- Select verified backup --</option>
+                  <option value="">-- {t('Select verified backup')} --</option>
                   {verifiedJobs.map((j) => (
                     <option key={j._id} value={j._id}>
                       {j.backupId} ({j.environment} · {formatDateTime(j.completedAt || j.createdAt)})
@@ -950,7 +798,7 @@ export default function BackupExportPage() {
                 </select>
               </div>
               <div className="bkp-field">
-                <label htmlFor="rr-env">{L.targetEnv}</label>
+                <label htmlFor="rr-env">{t('Target Environment')}</label>
                 <select
                   id="rr-env"
                   className="bkp-select"
@@ -964,7 +812,7 @@ export default function BackupExportPage() {
                 </select>
               </div>
               <div className="bkp-field">
-                <label htmlFor="rr-window">{L.maintenanceWindow}</label>
+                <label htmlFor="rr-window">{t('Maintenance Window')}</label>
                 <input
                   id="rr-window"
                   className="bkp-input"
@@ -974,19 +822,19 @@ export default function BackupExportPage() {
                 />
               </div>
               <div className="bkp-field full">
-                <label htmlFor="rr-reason">{L.reason}</label>
+                <label htmlFor="rr-reason">{t('Reason / Incident Ticket')}</label>
                 <input
                   id="rr-reason"
                   className="bkp-input"
                   required
                   value={restoreForm.reason}
                   onChange={(e) => setRestoreForm({ ...restoreForm, reason: e.target.value })}
-                  placeholder="Incident or rehearsal reason..."
+                  placeholder={t('Incident or rehearsal reason...')}
                 />
               </div>
               <div className="bkp-form-actions">
                 <button type="submit" className="bkp-btn bkp-btn-primary" disabled={saving || !restoreForm.backupJobId}>
-                  {L.submitRestoreReq}
+                  {t('Submit Restore Request')}
                 </button>
               </div>
             </div>
@@ -994,16 +842,16 @@ export default function BackupExportPage() {
 
           <div className="bkp-card">
             <div className="bkp-card-header">
-              <h3>{L.tabRestore} ({restoreRequests.length})</h3>
+              <h3>{t('Restore Requests')} ({restoreRequests.length})</h3>
             </div>
             <div className="bkp-table-wrap">
               <table className="bkp-table">
                 <thead>
                   <tr>
-                    <th>Request ID</th>
-                    <th>Backup / Target</th>
-                    <th>Status</th>
-                    <th>Actions</th>
+                    <th>{t('Request ID')}</th>
+                    <th>{t('Backup / Target')}</th>
+                    <th>{t('Status')}</th>
+                    <th>{t('Actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1011,8 +859,8 @@ export default function BackupExportPage() {
                     <tr>
                       <td colSpan={4}>
                         <div className="bkp-empty">
-                          <strong>No restore requests recorded</strong>
-                          <span>Submit a restore request when an approved maintenance window is required.</span>
+                          <strong>{t('No restore requests recorded')}</strong>
+                          <span>{t('Submit a restore request when an approved maintenance window is required.')}</span>
                         </div>
                       </td>
                     </tr>
@@ -1031,10 +879,10 @@ export default function BackupExportPage() {
                         {rr.status === 'pending_approval' ? (
                           <div className="bkp-row-actions">
                             <button type="button" className="bkp-btn bkp-btn-primary bkp-btn-sm" disabled={saving} onClick={() => handleDecideRestoreRequest(rr, 'approved')}>
-                              {L.approve}
+                              {t('Approve')}
                             </button>
                             <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" disabled={saving} onClick={() => handleDecideRestoreRequest(rr, 'rejected')}>
-                              {L.reject}
+                              {t('Reject')}
                             </button>
                           </div>
                         ) : (
@@ -1054,18 +902,18 @@ export default function BackupExportPage() {
         <div className="bkp-grid-2">
           <div className="bkp-card">
             <div className="bkp-card-header">
-              <h3>Generated Hospital Exports ({exportsList.length})</h3>
+              <h3>{t('Generated Hospital Exports')} ({exportsList.length})</h3>
             </div>
             <div className="bkp-table-wrap">
               <table className="bkp-table">
                 <thead>
                   <tr>
-                    <th>Export ID</th>
-                    <th>Dataset</th>
-                    <th>Format</th>
-                    <th>Records</th>
-                    <th>Status</th>
-                    <th>Actions</th>
+                    <th>{t('Export ID')}</th>
+                    <th>{t('Dataset')}</th>
+                    <th>{t('Format')}</th>
+                    <th>{t('Records')}</th>
+                    <th>{t('Status')}</th>
+                    <th>{t('Actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1073,21 +921,21 @@ export default function BackupExportPage() {
                     <tr>
                       <td colSpan={6}>
                         <div className="bkp-empty">
-                          <strong>No exports generated yet</strong>
-                          <span>Use the form to generate a tenant-scoped dataset export.</span>
+                          <strong>{t('No exports generated yet')}</strong>
+                          <span>{t('Use the form to generate a tenant-scoped dataset export.')}</span>
                         </div>
                       </td>
                     </tr>
                   ) : exportsList.map((ex) => (
                     <tr key={ex._id}>
                       <td><strong>{ex.exportId}</strong></td>
-                      <td style={{ textTransform: 'capitalize' }}>{ex.dataset.replace(/_/g, ' ')}</td>
+                      <td style={{ textTransform: 'capitalize' }}>{t(ex.dataset.replace(/_/g, ' '))}</td>
                       <td>{ex.format.toUpperCase()}</td>
                       <td>{ex.recordCount}</td>
                       <td><StatusBadge value={ex.status} /></td>
                       <td>
-                        <a className="bkp-btn bkp-btn-secondary bkp-btn-sm" href={`/api/v1/backup/exports/${ex._id}/download`} aria-label={`Download ${ex.exportId}`}>
-                          <Download size={13} /> Download
+                        <a className="bkp-btn bkp-btn-secondary bkp-btn-sm" href={`/api/v1/backup/exports/${ex._id}/download`} aria-label={`${t('Download')} ${ex.exportId}`}>
+                          <Download size={13} /> {t('Download')}
                         </a>
                       </td>
                     </tr>
@@ -1099,26 +947,26 @@ export default function BackupExportPage() {
 
           <form className="bkp-card" onSubmit={handleCreateExport}>
             <div className="bkp-card-header">
-              <h3>Create Hospital Export</h3>
+              <h3>{t('Create Hospital Export')}</h3>
             </div>
             <div className="bkp-form-grid">
               <div className="bkp-field full">
-                <label htmlFor="exp-dataset">Dataset</label>
+                <label htmlFor="exp-dataset">{t('Dataset')}</label>
                 <select
                   id="exp-dataset"
-                  aria-label="Export dataset"
+                  aria-label={t('Export dataset')}
                   className="bkp-select"
                   value={exportForm.dataset}
                   onChange={(e) => setExportForm({ ...exportForm, dataset: e.target.value })}
                 >
-                  {datasets.map((d) => <option key={d} value={d}>{d.replace(/_/g, ' ')}</option>)}
+                  {datasets.map((d) => <option key={d} value={d}>{t(d.replace(/_/g, ' '))}</option>)}
                 </select>
               </div>
               <div className="bkp-field full">
-                <label htmlFor="exp-format">Format</label>
+                <label htmlFor="exp-format">{t('Format')}</label>
                 <select
                   id="exp-format"
-                  aria-label="Export format"
+                  aria-label={t('Export format')}
                   className="bkp-select"
                   value={exportForm.format}
                   onChange={(e) => setExportForm({ ...exportForm, format: e.target.value })}
@@ -1131,7 +979,7 @@ export default function BackupExportPage() {
               </div>
               <div className="bkp-form-actions">
                 <button type="submit" className="bkp-btn bkp-btn-primary" disabled={saving}>
-                  {saving ? 'Generating...' : 'Generate Export'}
+                  {t(saving ? 'Generating...' : 'Generate Export')}
                 </button>
               </div>
             </div>
@@ -1140,27 +988,27 @@ export default function BackupExportPage() {
       )}
 
       {selectedJob && (
-        <div className="bkp-modal-backdrop" role="dialog" aria-modal="true" aria-label={L.jobDetailsTitle} onClick={(e) => { if (e.target === e.currentTarget) setSelectedJob(null) }}>
+        <div className="bkp-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Backup Job Details')} onClick={(e) => { if (e.target === e.currentTarget) setSelectedJob(null) }}>
           <div className="bkp-modal">
             <div className="bkp-card-header">
-              <h3>{L.jobDetailsTitle}: {selectedJob.backupId}</h3>
-              <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" onClick={() => setSelectedJob(null)} aria-label={L.close}>
+              <h3>{t('Backup Job Details')}: {selectedJob.backupId}</h3>
+              <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" onClick={() => setSelectedJob(null)} aria-label={t('Close')}>
                 <X size={14} />
               </button>
             </div>
             <div className="bkp-detail-grid">
-              <div><strong>Environment:</strong> {selectedJob.environment} ({selectedJob.databaseName})</div>
-              <div><strong>Status:</strong> <StatusBadge value={selectedJob.status} /></div>
-              <div><strong>Archive Size:</strong> {formatBytes(selectedJob.sizeBytes)}</div>
-              <div><strong>Duration:</strong> {selectedJob.durationMs ? `${selectedJob.durationMs} ms` : '—'}</div>
-              <div><strong>Integrity:</strong> {selectedJob.verificationStatus} · Restore: {selectedJob.restoreVerificationStatus}</div>
-              <div><strong>Encryption Key ID:</strong> {selectedJob.encryptionKeyId || '—'}</div>
-              <div><strong>File Coverage:</strong> {selectedJob.assetBackupCoverage} ({selectedJob.storedFileManifestCount || 0} files, {formatBytes(selectedJob.assetArchiveSizeBytes)})</div>
-              <div><strong>Storage Provider:</strong> {selectedJob.storageProvider}</div>
+              <div><strong>{t('Environment')}:</strong> {selectedJob.environment} ({selectedJob.databaseName})</div>
+              <div><strong>{t('Status')}:</strong> <StatusBadge value={selectedJob.status} /></div>
+              <div><strong>{t('Archive Size')}:</strong> {formatBytes(selectedJob.sizeBytes)}</div>
+              <div><strong>{t('Duration')}:</strong> {selectedJob.durationMs ? `${selectedJob.durationMs} ms` : '—'}</div>
+              <div><strong>{t('Integrity')}:</strong> {t(selectedJob.verificationStatus)} · {t('Restore')}: {t(selectedJob.restoreVerificationStatus)}</div>
+              <div><strong>{t('Encryption Key ID')}:</strong> {selectedJob.encryptionKeyId || '—'}</div>
+              <div><strong>{t('File Coverage')}:</strong> {t(String(selectedJob.assetBackupCoverage || '').replace(/_/g, ' '))} ({selectedJob.storedFileManifestCount || 0} {t('files')}, {formatBytes(selectedJob.assetArchiveSizeBytes)})</div>
+              <div><strong>{t('Storage Provider')}:</strong> {selectedJob.storageProvider}</div>
             </div>
             {selectedJob.failureReason && (
               <div className="bkp-alert danger" style={{ marginTop: 12 }}>
-                <strong>Failure Reason:</strong> {selectedJob.failureReason}
+                <strong>{t('Failure Reason')}:</strong> {selectedJob.failureReason}
               </div>
             )}
             {Array.isArray(selectedJob.collectionManifest) && selectedJob.collectionManifest.length > 0 && (
@@ -1168,9 +1016,9 @@ export default function BackupExportPage() {
                 <table className="bkp-table">
                   <thead>
                     <tr>
-                      <th>Collection</th>
-                      <th>Documents</th>
-                      <th>Indexes</th>
+                      <th>{t('Collection')}</th>
+                      <th>{t('Documents')}</th>
+                      <th>{t('Indexes')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1191,9 +1039,9 @@ export default function BackupExportPage() {
 
       <ConfirmDialog
         isOpen={Boolean(restoreConfirmJob)}
-        title="Verify Restore Drill?"
-        message={restoreConfirmJob ? `Run an isolated non-destructive restore verification for backup ${restoreConfirmJob.backupId}? Production and staging data will not be overwritten.` : ''}
-        confirmLabel="Verify Restore"
+        title={t('Verify Restore Drill?')}
+        message={restoreConfirmJob ? `${t('Run an isolated non-destructive restore verification for backup')} ${restoreConfirmJob.backupId}? ${t('Production and staging data will not be overwritten.')}` : ''}
+        confirmLabel={t('Verify Restore')}
         loading={Boolean(verifyingJobId)}
         onConfirm={() => restoreConfirmJob && handleVerifyRestore(restoreConfirmJob)}
         onClose={() => !verifyingJobId && setRestoreConfirmJob(null)}
@@ -1201,9 +1049,9 @@ export default function BackupExportPage() {
 
       <ConfirmDialog
         isOpen={Boolean(deleteConfirmJob)}
-        title="Delete Backup Archive?"
-        message={deleteConfirmJob ? `Mark backup ${deleteConfirmJob.backupId} as deleted? Protected backups, legal holds, and the last recoverable backup cannot be deleted.` : ''}
-        confirmLabel="Delete Backup"
+        title={t('Delete Backup Archive?')}
+        message={deleteConfirmJob ? `${t('Mark backup')} ${deleteConfirmJob.backupId} ${t('as deleted? Protected backups, legal holds, and the last recoverable backup cannot be deleted.')}` : ''}
+        confirmLabel={t('Delete Backup')}
         loading={saving}
         onConfirm={() => deleteConfirmJob && handleDeleteJob(deleteConfirmJob)}
         onClose={() => !saving && setDeleteConfirmJob(null)}

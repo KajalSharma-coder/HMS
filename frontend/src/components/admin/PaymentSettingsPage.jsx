@@ -14,21 +14,13 @@ import {
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '../../services/api'
+import { useCustomization } from '../../customization/useCustomization'
+import { formatDateTime as formatI18nDateTime } from '../../i18n/messages'
 import './AccountsPage.css'
 
-function formatDateTime(val) {
-  if (!val) return 'Never'
-  try {
-    return new Date(val).toLocaleString('en-IN', {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    })
-  } catch {
-    return String(val)
-  }
-}
-
 export default function PaymentSettingsPage({ user }) {
+  const { config, t } = useCustomization()
+  const formatDateTime = (val) => (val ? formatI18nDateTime(val, config.language) : t('Never'))
   const superAdmin = user?.role === 'super_admin'
   const [hospitals, setHospitals] = useState([])
   const [hospitalId, setHospitalId] = useState(user?.hospital?.id || '')
@@ -107,10 +99,10 @@ export default function PaymentSettingsPage({ user }) {
           })
         }
       } catch (e) {
-        toast.error(e.response?.data?.message || 'Could not load payment gateway configuration')
+        toast.error(e.response?.data?.message || t('Could not load payment gateway configuration'))
       }
     },
-    [superAdmin]
+    [superAdmin, t]
   )
 
   useEffect(() => {
@@ -122,9 +114,9 @@ export default function PaymentSettingsPage({ user }) {
         const first = list[0]
         setHospitalId((current) => current || first?._id || first?.id || '')
       })
-      .catch(() => toast.error('Could not load hospitals'))
+      .catch(() => toast.error(t('Could not load hospitals')))
     if (superAdmin) loadOverview()
-  }, [superAdmin, loadOverview])
+  }, [superAdmin, loadOverview, t])
 
   useEffect(() => {
     if (!hospitalId) return
@@ -147,14 +139,14 @@ export default function PaymentSettingsPage({ user }) {
           },
         })
       })
-      .catch((e) => toast.error(e.response?.data?.message || 'Could not load billing settings'))
+      .catch((e) => toast.error(e.response?.data?.message || t('Could not load billing settings')))
 
     const aScope = superAdmin ? `?hospital=${hospitalId}` : ''
     api
       .get(`/admissions${aScope}`)
       .then(({ data }) => setAdmissions(data.data?.admissions || []))
       .catch(() => setAdmissions([]))
-  }, [hospitalId, superAdmin, loadHospitalGateway])
+  }, [hospitalId, superAdmin, loadHospitalGateway, t])
 
   async function saveGatewayConfig(event) {
     event.preventDefault()
@@ -174,10 +166,10 @@ export default function PaymentSettingsPage({ user }) {
       const { data } = await api.put('/payment-gateway/settings', payload)
       setGateway(data.data.gateway)
       setGwForm((prev) => ({ ...prev, keySecret: '', webhookSecret: '' }))
-      toast.success('Payment gateway configuration saved')
+      toast.success(t('Payment gateway configuration saved'))
       if (superAdmin) loadOverview()
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Could not save gateway configuration')
+      toast.error(e.response?.data?.message || t('Could not save gateway configuration'))
     } finally {
       setGwBusy(false)
     }
@@ -192,11 +184,11 @@ export default function PaymentSettingsPage({ user }) {
         mode: gwForm.mode,
       })
       if (data.data?.gateway) setGateway(data.data.gateway)
-      toast.success(data.message || 'Gateway connection verified')
+      toast.success(data.message || t('Gateway connection verified'))
       if (superAdmin) loadOverview()
     } catch (e) {
       if (e.response?.data?.data?.gateway) setGateway(e.response.data.data.gateway)
-      toast.error(e.response?.data?.message || 'Connection test failed')
+      toast.error(e.response?.data?.message || t('Connection test failed'))
     } finally {
       setTesting(false)
     }
@@ -211,10 +203,10 @@ export default function PaymentSettingsPage({ user }) {
         provider: gwForm.provider,
       })
       setGateway(data.data.gateway)
-      toast.success(enable ? 'Online payment gateway enabled' : 'Online payment gateway disabled')
+      toast.success(t(enable ? 'Online payment gateway enabled' : 'Online payment gateway disabled'))
       if (superAdmin) loadOverview()
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Could not update gateway status')
+      toast.error(e.response?.data?.message || t('Could not update gateway status'))
     } finally {
       setGwBusy(false)
     }
@@ -235,10 +227,10 @@ export default function PaymentSettingsPage({ user }) {
       setGateway(data.data.gateway)
       setRotateForm({ keyId: '', keySecret: '', webhookSecret: '' })
       setRotateOpen(false)
-      toast.success(`Credentials rotated to v${data.data.gateway?.activeKeyVersion}`)
+      toast.success(`${t('Credentials rotated to')} v${data.data.gateway?.activeKeyVersion}`)
       if (superAdmin) loadOverview()
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Credential rotation failed')
+      toast.error(e.response?.data?.message || t('Credential rotation failed'))
     } finally {
       setGwBusy(false)
     }
@@ -246,12 +238,12 @@ export default function PaymentSettingsPage({ user }) {
 
   async function copyWebhookUrl() {
     const url = gateway?.webhookUrl || gateway?.webhookPath
-    if (!url) return toast.error('Save configuration first to generate your hospital webhook URL')
+    if (!url) return toast.error(t('Save configuration first to generate your hospital webhook URL'))
     try {
       await navigator.clipboard.writeText(url)
-      toast.success('Webhook URL copied to clipboard')
+      toast.success(t('Webhook URL copied to clipboard'))
     } catch {
-      toast.error('Copy failed — please copy manually')
+      toast.error(t('Copy failed — please copy manually'))
     }
   }
 
@@ -261,11 +253,11 @@ export default function PaymentSettingsPage({ user }) {
       await api.post(`/payment-gateway/super-admin/${targetHospitalId}/${action}`, {
         reason: currentlySuspended ? '' : 'Suspended by Super Admin oversight',
       })
-      toast.success(currentlySuspended ? 'Hospital gateway unsuspended' : 'Hospital gateway suspended')
+      toast.success(t(currentlySuspended ? 'Hospital gateway unsuspended' : 'Hospital gateway suspended'))
       loadOverview()
       if (String(targetHospitalId) === String(hospitalId)) loadHospitalGateway(hospitalId)
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Action failed')
+      toast.error(e.response?.data?.message || t('Action failed'))
     }
   }
 
@@ -294,9 +286,9 @@ export default function PaymentSettingsPage({ user }) {
           value: p.admissionAdvance?.value ?? '',
         },
       })
-      toast.success('Billing & advance policy saved')
+      toast.success(t('Billing & advance policy saved'))
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Policy could not be saved')
+      toast.error(e.response?.data?.message || t('Policy could not be saved'))
     } finally {
       setBusy(false)
     }
@@ -308,9 +300,9 @@ export default function PaymentSettingsPage({ user }) {
         estimatedCharges: Number(estimate[id]),
         hospitalId: superAdmin ? hospitalId : undefined,
       })
-      toast.success('Admission estimate saved')
+      toast.success(t('Admission estimate saved'))
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Estimate could not be saved')
+      toast.error(e.response?.data?.message || t('Estimate could not be saved'))
     }
   }
 
@@ -322,22 +314,21 @@ export default function PaymentSettingsPage({ user }) {
       <div className="accounts-heading">
         <div>
           <div className="date-line">
-            <span className="status-dot" /> MULTI-TENANT PAYMENT GATEWAY
+            <span className="status-dot" /> {t('MULTI-TENANT PAYMENT GATEWAY')}
           </div>
-          <h1>Payment Gateway &amp; Billing Settings</h1>
+          <h1>{t('Payment Gateway & Billing Settings')}</h1>
           <p>
-            Configure this hospital&apos;s own merchant account. Patient collections route strictly to this
-            hospital&apos;s configured gateway — never to a shared platform account.
+            {t("Configure this hospital's own merchant account. Patient collections route strictly to this hospital's configured gateway — never to a shared platform account.")}
           </p>
         </div>
         <span className="live-label">
-          <i /> {isLive ? 'LIVE MODE' : 'TEST MODE'}
+          <i /> {t(isLive ? 'LIVE MODE' : 'TEST MODE')}
         </span>
       </div>
 
       {superAdmin && (
         <label className="payment-settings-hospital">
-          Select Hospital
+          {t('Select Hospital')}
           <select value={hospitalId} onChange={(e) => setHospitalId(e.target.value)}>
             {hospitals.map((h) => (
               <option key={h._id || h.id} value={h._id || h.id}>
@@ -352,8 +343,8 @@ export default function PaymentSettingsPage({ user }) {
         <div className="pgw-alert pgw-alert-danger" role="alert">
           <ShieldAlert size={18} />
           <div>
-            <strong>Online Payments Suspended by Super Admin</strong>
-            <div>{gateway.suspensionReason || 'Contact Careflow platform support to restore online checkout.'}</div>
+            <strong>{t('Online Payments Suspended by Super Admin')}</strong>
+            <div>{gateway.suspensionReason || t('Contact Careflow platform support to restore online checkout.')}</div>
           </div>
         </div>
       )}
@@ -361,28 +352,28 @@ export default function PaymentSettingsPage({ user }) {
       {/* Status Summary Strip */}
       <div className="pgw-status-grid">
         <div className="panel pgw-status-card">
-          <span className="pgw-status-label">Gateway Status</span>
+          <span className="pgw-status-label">{t('Gateway Status')}</span>
           <strong className={gateway?.effectiveEnabled ? 'pgw-ok' : 'pgw-muted'}>
-            {gateway?.effectiveEnabled ? 'Active & Accepting Payments' : gateway?.enabled ? 'Blocked / Incomplete' : 'Disabled'}
+            {t(gateway?.effectiveEnabled ? 'Active & Accepting Payments' : gateway?.enabled ? 'Blocked / Incomplete' : 'Disabled')}
           </strong>
-          <small>Key Version v{gateway?.activeKeyVersion || 1}</small>
+          <small>{t('Key Version')} v{gateway?.activeKeyVersion || 1}</small>
         </div>
         <div className="panel pgw-status-card">
-          <span className="pgw-status-label">Connection Verification</span>
+          <span className="pgw-status-label">{t('Connection Verification')}</span>
           <strong className={gateway?.verificationStatus === 'verified' ? 'pgw-ok' : gateway?.verificationStatus === 'failed' ? 'pgw-err' : 'pgw-muted'}>
             {gateway?.verificationStatus === 'verified' && <CheckCircle2 size={15} />}
             {gateway?.verificationStatus === 'failed' && <XCircle size={15} />}
             {' '}
-            {gateway?.verificationStatus || 'unconfigured'}
+            {t(gateway?.verificationStatus || 'unconfigured')}
           </strong>
-          <small>Last verified: {formatDateTime(gateway?.lastVerifiedAt)}</small>
+          <small>{t('Last verified')}: {formatDateTime(gateway?.lastVerifiedAt)}</small>
         </div>
         <div className="panel pgw-status-card">
-          <span className="pgw-status-label">Webhook Delivery</span>
+          <span className="pgw-status-label">{t('Webhook Delivery')}</span>
           <strong className={gateway?.webhookStatus === 'verified' ? 'pgw-ok' : 'pgw-muted'}>
-            {gateway?.webhookStatus || 'unconfigured'}
+            {t(gateway?.webhookStatus || 'unconfigured')}
           </strong>
-          <small>Last webhook: {formatDateTime(gateway?.lastWebhookAt)}</small>
+          <small>{t('Last webhook')}: {formatDateTime(gateway?.lastWebhookAt)}</small>
         </div>
       </div>
 
@@ -390,13 +381,13 @@ export default function PaymentSettingsPage({ user }) {
       <form className="panel payment-settings-form pgw-form" onSubmit={saveGatewayConfig}>
         <div className="pgw-form-head">
           <div>
-            <h3>Hospital Payment Gateway (Razorpay)</h3>
-            <p>Secrets are encrypted at rest with AES-256-GCM and never returned to the browser.</p>
+            <h3>{t('Hospital Payment Gateway (Razorpay)')}</h3>
+            <p>{t('Secrets are encrypted at rest with AES-256-GCM and never returned to the browser.')}</p>
           </div>
           <div className="pgw-actions-inline">
             {gateway?.enabled ? (
               <button type="button" className="secondary-btn" disabled={gwBusy} onClick={() => toggleGatewayEnabled(false)}>
-                <PauseCircle size={15} /> Disable Gateway
+                <PauseCircle size={15} /> {t('Disable Gateway')}
               </button>
             ) : (
               <button
@@ -405,7 +396,7 @@ export default function PaymentSettingsPage({ user }) {
                 disabled={gwBusy || gateway?.suspendedBySuperAdmin}
                 onClick={() => toggleGatewayEnabled(true)}
               >
-                <PlayCircle size={15} /> Enable Gateway
+                <PlayCircle size={15} /> {t('Enable Gateway')}
               </button>
             )}
           </div>
@@ -413,13 +404,13 @@ export default function PaymentSettingsPage({ user }) {
 
         <div className="pgw-grid-2">
           <label>
-            Payment Provider
+            {t('Payment Provider')}
             <select value={gwForm.provider} onChange={(e) => setGwForm({ ...gwForm, provider: e.target.value })}>
-              <option value="razorpay">Razorpay (Active)</option>
+              <option value="razorpay">{t('Razorpay (Active)')}</option>
             </select>
           </label>
           <label>
-            Gateway Mode
+            {t('Gateway Mode')}
             <select
               value={gwForm.mode}
               onChange={(e) => {
@@ -434,9 +425,9 @@ export default function PaymentSettingsPage({ user }) {
                 })
               }}
             >
-              <option value="test">Test Mode (rzp_test_*)</option>
+              <option value="test">{t('Test Mode (rzp_test_*)')}</option>
               <option value="live" disabled={!gateway?.liveEnvironmentAllowed || (!gateway?.liveApproved && !superAdmin)}>
-                Live Mode (rzp_live_*)
+                {t('Live Mode (rzp_live_*)')}
               </option>
             </select>
           </label>
@@ -444,19 +435,19 @@ export default function PaymentSettingsPage({ user }) {
 
         <div className="pgw-grid-2">
           <label>
-            Merchant Account ID
+            {t('Merchant Account ID')}
             <input
               maxLength="80"
-              placeholder="acc_... or merchant ID"
+              placeholder={t('acc_... or merchant ID')}
               value={gwForm.merchantAccountId}
               onChange={(e) => setGwForm({ ...gwForm, merchantAccountId: e.target.value })}
             />
           </label>
           <label>
-            Merchant Display / Legal Name
+            {t('Merchant Display / Legal Name')}
             <input
               maxLength="140"
-              placeholder="Hospital legal entity name"
+              placeholder={t('Hospital legal entity name')}
               value={gwForm.merchantName}
               onChange={(e) => setGwForm({ ...gwForm, merchantName: e.target.value })}
             />
@@ -465,7 +456,7 @@ export default function PaymentSettingsPage({ user }) {
 
         <div className="pgw-grid-2">
           <label>
-            {gwForm.mode === 'live' ? 'Live' : 'Test'} Key ID
+            {t(gwForm.mode === 'live' ? 'Live Key ID' : 'Test Key ID')}
             <input
               maxLength="120"
               autoComplete="off"
@@ -475,12 +466,12 @@ export default function PaymentSettingsPage({ user }) {
             />
           </label>
           <label>
-            {gwForm.mode === 'live' ? 'Live' : 'Test'} Key Secret
+            {t(gwForm.mode === 'live' ? 'Live Key Secret' : 'Test Key Secret')}
             <input
               type="password"
               maxLength="200"
               autoComplete="new-password"
-              placeholder={activeSlot?.hasKeySecret ? 'Configured (leave blank to keep existing)' : 'Enter Razorpay Key Secret'}
+              placeholder={t(activeSlot?.hasKeySecret ? 'Configured (leave blank to keep existing)' : 'Enter Razorpay Key Secret')}
               value={gwForm.keySecret}
               onChange={(e) => setGwForm({ ...gwForm, keySecret: e.target.value })}
             />
@@ -489,22 +480,22 @@ export default function PaymentSettingsPage({ user }) {
 
         <div className="pgw-grid-2">
           <label>
-            {gwForm.mode === 'live' ? 'Live' : 'Test'} Webhook Secret
+            {t(gwForm.mode === 'live' ? 'Live Webhook Secret' : 'Test Webhook Secret')}
             <input
               type="password"
               maxLength="200"
               autoComplete="new-password"
-              placeholder={activeSlot?.hasWebhookSecret ? 'Configured (leave blank to keep existing)' : 'Enter Razorpay Webhook Secret'}
+              placeholder={t(activeSlot?.hasWebhookSecret ? 'Configured (leave blank to keep existing)' : 'Enter Razorpay Webhook Secret')}
               value={gwForm.webhookSecret}
               onChange={(e) => setGwForm({ ...gwForm, webhookSecret: e.target.value })}
             />
           </label>
           <label>
-            Hospital Webhook URL (Read-Only)
+            {t('Hospital Webhook URL (Read-Only)')}
             <div className="pgw-copy-row">
-              <input readOnly value={gateway?.webhookUrl || gateway?.webhookPath || 'Generated automatically'} />
+              <input readOnly value={gateway?.webhookUrl || gateway?.webhookPath || t('Generated automatically')} />
               <button type="button" className="secondary-btn" onClick={copyWebhookUrl}>
-                <Copy size={14} /> Copy
+                <Copy size={14} /> {t('Copy')}
               </button>
             </div>
           </label>
@@ -517,66 +508,68 @@ export default function PaymentSettingsPage({ user }) {
               checked={Boolean(gwForm.liveApproved)}
               onChange={(e) => setGwForm({ ...gwForm, liveApproved: e.target.checked })}
             />
-            Super Admin approval for Live Mode
+            {t('Super Admin approval for Live Mode')}
           </label>
         )}
 
         {gateway?.lastVerificationError && (
           <div className="pgw-alert pgw-alert-warn">
-            <ShieldAlert size={16} /> Last verification error: {gateway.lastVerificationError}
+            <ShieldAlert size={16} /> {t('Last verification error')}: {gateway.lastVerificationError}
           </div>
         )}
 
         <div className="payment-config-note">
           <ShieldCheck size={16} />
-          {gateway?.liveEnvironmentAllowed
-            ? 'Production environment detected. Live Mode requires Super Admin approval and verified live credentials.'
-            : 'Live payments are disabled in this staging/development environment.'}
+          {t(
+            gateway?.liveEnvironmentAllowed
+              ? 'Production environment detected. Live Mode requires Super Admin approval and verified live credentials.'
+              : 'Live payments are disabled in this staging/development environment.'
+          )}
         </div>
 
         <div className="pgw-btn-row">
           <button type="submit" className="primary-btn" disabled={gwBusy}>
-            <Save size={15} /> {gwBusy ? 'Saving…' : 'Save Configuration'}
+            <Save size={15} /> {t(gwBusy ? 'Saving…' : 'Save Configuration')}
           </button>
           <button type="button" className="secondary-btn" disabled={testing || !activeSlot?.configured} onClick={testConnection}>
-            <Wifi size={15} /> {testing ? 'Testing…' : 'Test Connection'}
+            <Wifi size={15} /> {t(testing ? 'Testing…' : 'Test Connection')}
           </button>
           <button type="button" className="secondary-btn" disabled={!activeSlot?.configured} onClick={() => setRotateOpen((v) => !v)}>
-            <KeyRound size={15} /> Rotate Credentials
+            <KeyRound size={15} /> {t('Rotate Credentials')}
           </button>
         </div>
       </form>
 
       {rotateOpen && (
         <form className="panel payment-settings-form pgw-rotate-box" onSubmit={submitRotation}>
-          <h3>Rotate {gwForm.mode.toUpperCase()} Gateway Credentials</h3>
-          <p>Previous credentials remain valid for webhooks &amp; refunds during the 7-day rotation grace window.</p>
+          <h3>{t('Rotate Gateway Credentials')} ({gwForm.mode.toUpperCase()})</h3>
+          <p>{t('Previous credentials remain valid for webhooks & refunds during the 7-day rotation grace window.')}</p>
           <div className="pgw-grid-3">
             <label>
-              New Key ID (optional)
+              {t('New Key ID (optional)')}
               <input
                 autoComplete="off"
-                placeholder={activeSlot?.keyId || 'Keep current Key ID'}
+                placeholder={activeSlot?.keyId || t('Keep current Key ID')}
                 value={rotateForm.keyId}
                 onChange={(e) => setRotateForm({ ...rotateForm, keyId: e.target.value })}
               />
             </label>
             <label>
-              New Key Secret
+              {t('New Key Secret')}
               <input
                 type="password"
                 autoComplete="new-password"
-                placeholder="New Key Secret"
+                placeholder={t('New Key Secret')}
                 value={rotateForm.keySecret}
                 onChange={(e) => setRotateForm({ ...rotateForm, keySecret: e.target.value })}
               />
             </label>
             <label>
-              New Webhook Secret
+              {t('New Webhook Secret')}
               <input
                 type="password"
                 autoComplete="new-password"
-                placeholder="New Webhook Secret"
+                placeholder={t('New Webhook Secret')}
                 value={rotateForm.webhookSecret}
                 onChange={(e) => setRotateForm({ ...rotateForm, webhookSecret: e.target.value })}
               />
@@ -584,10 +577,10 @@ export default function PaymentSettingsPage({ user }) {
           </div>
           <div className="pgw-btn-row">
             <button type="submit" className="primary-btn" disabled={gwBusy}>
-              <RefreshCw size={15} /> Confirm Rotation
+              <RefreshCw size={15} /> {t('Confirm Rotation')}
             </button>
             <button type="button" className="secondary-btn" onClick={() => setRotateOpen(false)}>
-              Cancel
+              {t('Cancel')}
             </button>
           </div>
         </form>
@@ -598,24 +591,24 @@ export default function PaymentSettingsPage({ user }) {
         <section className="panel accounts-transactions">
           <div className="panel-header">
             <div>
-              <h3>Super Admin — Multi-Tenant Gateway Oversight</h3>
-              <p>Monitor hospital payment gateway readiness, webhook health, and suspend compromised gateways without exposing secrets.</p>
+              <h3>{t('Super Admin — Multi-Tenant Gateway Oversight')}</h3>
+              <p>{t('Monitor hospital payment gateway readiness, webhook health, and suspend compromised gateways without exposing secrets.')}</p>
             </div>
             <button type="button" className="secondary-btn" disabled={overviewBusy} onClick={loadOverview}>
-              <RefreshCw size={14} /> Refresh
+              <RefreshCw size={14} /> {t('Refresh')}
             </button>
           </div>
           <div className="accounts-table-wrap">
             <table className="accounts-table">
               <thead>
                 <tr>
-                  <th>Hospital</th>
-                  <th>Provider &amp; Mode</th>
-                  <th>Config &amp; Verification</th>
-                  <th>Webhook</th>
-                  <th>Captured / Failed</th>
-                  <th>Last Verified</th>
-                  <th>Action</th>
+                  <th>{t('Hospital')}</th>
+                  <th>{t('Provider & Mode')}</th>
+                  <th>{t('Config & Verification')}</th>
+                  <th>{t('Webhook')}</th>
+                  <th>{t('Captured / Failed')}</th>
+                  <th>{t('Last Verified')}</th>
+                  <th>{t('Action')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -630,15 +623,15 @@ export default function PaymentSettingsPage({ user }) {
                       </td>
                       <td>
                         {g.provider} · <strong>{g.mode}</strong>
-                        <small>{g.suspendedBySuperAdmin ? 'SUSPENDED' : g.effectiveEnabled ? 'Enabled' : 'Disabled'}</small>
+                        <small>{t(g.suspendedBySuperAdmin ? 'SUSPENDED' : g.effectiveEnabled ? 'Enabled' : 'Disabled')}</small>
                       </td>
                       <td>
-                        <span>{g.verificationStatus}</span>
-                        <small>{g.mode === 'live' ? g.live?.keyIdMasked || 'Not set' : g.test?.keyIdMasked || 'Not set'}</small>
+                        <span>{t(g.verificationStatus || 'unconfigured')}</span>
+                        <small>{g.mode === 'live' ? g.live?.keyIdMasked || t('Not set') : g.test?.keyIdMasked || t('Not set')}</small>
                       </td>
-                      <td>{g.webhookStatus}</td>
+                      <td>{t(g.webhookStatus || 'unconfigured')}</td>
                       <td>
-                        {row.stats.capturedCount} ok / {row.stats.failedCount} failed
+                        {row.stats.capturedCount} {t('ok')} / {row.stats.failedCount} {t('failed')}
                       </td>
                       <td>{formatDateTime(g.lastVerifiedAt)}</td>
                       <td>
@@ -647,7 +640,7 @@ export default function PaymentSettingsPage({ user }) {
                           className={g.suspendedBySuperAdmin ? 'text-link' : 'text-link pgw-danger-link'}
                           onClick={() => toggleSuperAdminSuspend(h.id, g.suspendedBySuperAdmin)}
                         >
-                          {g.suspendedBySuperAdmin ? 'Unsuspend' : 'Suspend'}
+                          {t(g.suspendedBySuperAdmin ? 'Unsuspend' : 'Suspend')}
                         </button>
                       </td>
                     </tr>
@@ -655,7 +648,7 @@ export default function PaymentSettingsPage({ user }) {
                 })}
               </tbody>
             </table>
-            {!overviewRows.length && <div className="chart-empty">No hospitals found.</div>}
+            {!overviewRows.length && <div className="chart-empty">{t('No hospitals found.')}</div>}
           </div>
         </section>
       )}
@@ -664,17 +657,17 @@ export default function PaymentSettingsPage({ user }) {
       <form className="panel payment-settings-form pgw-form" onSubmit={saveBillingPolicy}>
         <div className="pgw-form-head">
           <div>
-            <h3>Invoice &amp; Admission Advance Policy</h3>
-            <p>Configure receipt prefixes, refund approval workflow, and admission advance rules.</p>
+            <h3>{t('Invoice & Admission Advance Policy')}</h3>
+            <p>{t('Configure receipt prefixes, refund approval workflow, and admission advance rules.')}</p>
           </div>
         </div>
         <div className="pgw-grid-2">
           <label>
-            Currency
+            {t('Currency')}
             <input value="INR" disabled readOnly />
           </label>
           <label>
-            Invoice prefix
+            {t('Invoice prefix')}
             <input
               maxLength="12"
               value={settings.invoicePrefix || 'INV'}
@@ -688,7 +681,7 @@ export default function PaymentSettingsPage({ user }) {
             checked={settings.refundApprovalRequired !== false}
             onChange={(e) => setSettings({ ...settings, refundApprovalRequired: e.target.checked })}
           />
-          Require administrator refund approval
+          {t('Require administrator refund approval')}
         </label>
         <div className="payment-policy-fields">
           <select
@@ -697,15 +690,15 @@ export default function PaymentSettingsPage({ user }) {
               setSettings({ ...settings, admissionAdvance: { ...settings.admissionAdvance, type: e.target.value } })
             }
           >
-            <option value="fixed">Fixed INR</option>
-            <option value="percentage">Percentage of estimate</option>
+            <option value="fixed">{t('Fixed INR')}</option>
+            <option value="percentage">{t('Percentage of estimate')}</option>
           </select>
           <input
             type="number"
             min="0.01"
             max={settings.admissionAdvance?.type === 'percentage' ? 100 : undefined}
             step="0.01"
-            placeholder="Not configured"
+            placeholder={t('Not configured')}
             value={settings.admissionAdvance?.value ?? ''}
             onChange={(e) =>
               setSettings({ ...settings, admissionAdvance: { ...settings.admissionAdvance, value: e.target.value } })
@@ -713,25 +706,25 @@ export default function PaymentSettingsPage({ user }) {
           />
         </div>
         <button className="primary-btn" disabled={busy}>
-          <Save size={15} /> {busy ? 'Saving…' : 'Save billing policy'}
+          <Save size={15} /> {t(busy ? 'Saving…' : 'Save billing policy')}
         </button>
       </form>
 
       <section className="panel accounts-transactions">
         <div className="panel-header">
           <div>
-            <h3>Admission charge estimates</h3>
-            <p>Configure the total estimate before an advance can be calculated.</p>
+            <h3>{t('Admission charge estimates')}</h3>
+            <p>{t('Configure the total estimate before an advance can be calculated.')}</p>
           </div>
         </div>
         <div className="accounts-table-wrap">
           <table className="accounts-table">
             <thead>
               <tr>
-                <th>Admission</th>
-                <th>Patient</th>
-                <th>Status</th>
-                <th>Estimated total</th>
+                <th>{t('Admission')}</th>
+                <th>{t('Patient')}</th>
+                <th>{t('Status')}</th>
+                <th>{t('Estimated total')}</th>
                 <th />
               </tr>
             </thead>
@@ -743,7 +736,7 @@ export default function PaymentSettingsPage({ user }) {
                     {a.patient?.fullName}
                     <small>{a.patient?.patientId}</small>
                   </td>
-                  <td>{a.status}</td>
+                  <td>{t(a.status)}</td>
                   <td>
                     <input
                       className="estimate-input"
@@ -756,14 +749,14 @@ export default function PaymentSettingsPage({ user }) {
                   </td>
                   <td>
                     <button type="button" className="text-link" disabled={!estimate[a._id]} onClick={() => saveEstimate(a.admissionId)}>
-                      Save estimate
+                      {t('Save estimate')}
                     </button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {!admissions.length && <div className="chart-empty">No admissions found.</div>}
+          {!admissions.length && <div className="chart-empty">{t('No admissions found.')}</div>}
         </div>
       </section>
     </div>
