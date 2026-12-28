@@ -21,7 +21,7 @@ export default function LanguageSelector({
       >
         {SUPPORTED_LANGUAGES.map((lang) => (
           <option key={lang.code} value={lang.code}>
-            {lang.nativeName}
+            {lang.label}
           </option>
         ))}
       </select>
