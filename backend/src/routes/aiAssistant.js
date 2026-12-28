@@ -19,7 +19,7 @@ const router = express.Router()
 
 const chatLimiter = rateLimit({
   windowMs: 60_000,
-  limit: 30,
+  limit: process.env.NODE_ENV === 'test' ? 500 : 30,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { success: false, message: 'Too many AI assistant messages. Please wait a moment.' },

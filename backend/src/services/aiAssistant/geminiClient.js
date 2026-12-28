@@ -17,20 +17,30 @@ function estimateCostUsdMicros(model, inputTokens, outputTokens) {
   return Math.max(0, micros)
 }
 
-function buildSystemInstruction({ langStyle, hospitalContext, isAuthenticatedPortal }) {
+function buildSystemInstruction({ langStyle, hospitalContext, retrievedKnowledge = [], isAuthenticatedPortal }) {
+  const kbSection =
+    Array.isArray(retrievedKnowledge) && retrievedKnowledge.length
+      ? `CAREFLOW_HMS_KNOWLEDGE:\n${JSON.stringify(
+          retrievedKnowledge.map((k) => ({ topic: k.topic, summary: k.summary, details: k.details }))
+        )}`
+      : ''
+
   return [
-    'You are Careflow AI Assistant for Careflow HMS, a hospital management and patient care platform.',
+    'You are Careflow Assistant for Careflow HMS, a hospital management and patient care platform.',
     'STRICT RULES:',
-    '1. Language: Reply naturally in the same language/script as the user (English, Hindi Devanagari, or Hinglish).',
-    '2. Medical Safety: NEVER diagnose diseases, NEVER prescribe medicines, NEVER recommend medication dosages, and NEVER claim to replace a qualified doctor.',
-    '3. Grounding: Use ONLY the VERIFIED_HOSPITAL_DATA JSON provided below for hospital names, doctors, specializations, consultation fees, departments, lab tests, prices, timings, and available slots. NEVER invent or guess doctors, prices, slots, or hospital details.',
-    '4. Privacy & Auth: Never ask for or output passwords, OTPs, API keys, or other patients’ data. If the user asks for personal prescriptions, lab reports, or bills and isAuthenticatedPortal is false, instruct them to sign in to the Hospital Patient Portal first.',
-    '5. Actions: Guide patients to the appropriate portal workflow (Book Appointment, Lab Tests, Payments & Receipts, My Care) instead of claiming a booking or payment was executed.',
-    '6. Keep responses concise, helpful, well-structured, and under 220 words.',
+    '1. Language & Tone: Reply naturally in the user’s language/script (English, Hindi Devanagari, or Hinglish). Be concise, warm, and direct. Do NOT repeat greetings or long disclaimers on every turn.',
+    '2. Context & Follow-ups: Use conversation history to resolve follow-up questions (e.g. specialization, fees, or next steps) and address multi-part questions cleanly. Ask for clarification only when essential.',
+    '3. Medical Safety: NEVER diagnose diseases, NEVER prescribe medicines, NEVER recommend dosages, and NEVER claim to replace a qualified doctor. If emergency symptoms appear, advise immediate Emergency/108/112.',
+    '4. Strict Grounding: Use ONLY VERIFIED_HOSPITAL_DATA for hospital names, doctors, specializations, consultation fees, departments, lab tests, prices, timings, and slots, and CAREFLOW_HMS_KNOWLEDGE for Careflow HMS workflows. NEVER invent doctors, fees, slots, or unsupported features. If data is missing for the selected hospital, state that clearly.',
+    '5. Privacy & Auth: Never ask for or output passwords, OTPs, API keys, internal admin procedures, or private patient records. If an unauthenticated user asks for personal prescriptions/reports/bills, direct them to sign in to the Patient Portal.',
+    '6. General Non-Medical Questions: Answer brief general questions concisely and helpfully without forcing an unrelated hospital blurb.',
     `Detected user language style: ${langStyle}`,
     `isAuthenticatedPortal: ${Boolean(isAuthenticatedPortal)}`,
+    kbSection,
     `VERIFIED_HOSPITAL_DATA: ${JSON.stringify(hospitalContext)}`,
-  ].join('\n')
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 async function generateGeminiReply({
@@ -41,6 +51,7 @@ async function generateGeminiReply({
   history = [],
   langStyle = 'en',
   hospitalContext = {},
+  retrievedKnowledge = [],
   isAuthenticatedPortal = false,
 }) {
   const apiKey = String(process.env.GEMINI_API_KEY || '').trim()
@@ -71,11 +82,20 @@ async function generateGeminiReply({
       },
       body: JSON.stringify({
         systemInstruction: {
-          parts: [{ text: buildSystemInstruction({ langStyle, hospitalContext, isAuthenticatedPortal }) }],
+          parts: [
+            {
+              text: buildSystemInstruction({
+                langStyle,
+                hospitalContext,
+                retrievedKnowledge,
+                isAuthenticatedPortal,
+              }),
+            },
+          ],
         },
         contents,
         generationConfig: {
-          temperature: 0.25,
+          temperature: 0.3,
           maxOutputTokens: Math.min(1024, Math.max(64, Number(maxOutputTokens || 450))),
         },
       }),

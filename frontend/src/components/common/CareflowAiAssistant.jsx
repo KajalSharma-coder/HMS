@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
-  Bot,
-  Maximize2,
-  Minimize2,
+  Building2,
+  MessageCircle,
   Minus,
   PhoneCall,
   Send,
-  Sparkles,
   X,
 } from 'lucide-react'
 import api from '../../services/api'
@@ -77,14 +75,13 @@ function formatTime(ts) {
 export default function CareflowAiAssistant({
   portalSlug = '',
   portalToken = '',
-  onPortalNavigate = null,
   language = 'en',
 }) {
   const [open, setOpen] = useState(false)
   const [minimized, setMinimized] = useState(false)
-  const [expanded, setExpanded] = useState(false)
   const [boot, setBoot] = useState(null)
   const [selectedSlug, setSelectedSlug] = useState(portalSlug || '')
+  const [showHospitalPicker, setShowHospitalPicker] = useState(false)
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -109,10 +106,9 @@ export default function CareflowAiAssistant({
             {
               id: 'welcome',
               role: 'assistant',
-              text: d?.welcomeMessage || 'Hello! How can Careflow AI assist you today?',
+              text: d?.welcomeMessage || 'Hello! How can I help you today?',
               ts: Date.now(),
               disclaimer: '',
-              quickActions: [],
             },
           ]
         })
@@ -137,7 +133,11 @@ export default function CareflowAiAssistant({
     const trimmed = String(textToSend ?? input).trim()
     if (!trimmed || sending) return
     const userMsg = { id: `u-${Date.now()}`, role: 'user', text: trimmed, ts: Date.now() }
-    const nextHistory = [...messages, userMsg].slice(-8).map((m) => ({ role: m.role, text: m.text }))
+    const nextHistory = [...messages, userMsg]
+      .filter((m) => m.id !== 'welcome')
+      .slice(-8)
+      .map((m) => ({ role: m.role, text: m.text }))
+
     setMessages((prev) => [...prev, userMsg])
     if (textToSend === undefined) setInput('')
     setSending(true)
@@ -155,6 +155,9 @@ export default function CareflowAiAssistant({
         { headers }
       )
       const res = data.data || {}
+      if (res.needsHospitalSelection && !portalSlug) {
+        setShowHospitalPicker(true)
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -165,7 +168,6 @@ export default function CareflowAiAssistant({
           emergency: Boolean(res.emergency),
           disclaimer: res.disclaimer || '',
           supportContact: res.supportContact || null,
-          quickActions: Array.isArray(res.quickActions) ? res.quickActions : [],
         },
       ])
       if (Array.isArray(res.hospitals) && res.hospitals.length) {
@@ -179,9 +181,8 @@ export default function CareflowAiAssistant({
           role: 'assistant',
           text:
             err.response?.data?.message ||
-            'Careflow AI is temporarily busy. Please use the hospital portal menus or contact hospital support.',
+            'Careflow Assistant is temporarily busy. Please try again in a moment.',
           ts: Date.now(),
-          quickActions: [],
         },
       ])
     } finally {
@@ -189,20 +190,13 @@ export default function CareflowAiAssistant({
     }
   }
 
-  function handleQuickAction(qa) {
-    if (qa.action === 'portal' && qa.slug) {
-      if (onPortalNavigate && qa.step) {
-        onPortalNavigate(qa.step)
-        setMinimized(true)
-      } else {
-        window.location.href = `/portal/${encodeURIComponent(qa.slug)}`
-      }
-    } else if (qa.action === 'scroll' && qa.target) {
-      document.querySelector(qa.target)?.scrollIntoView({ behavior: 'smooth' })
-    } else if (qa.action === 'list_hospitals') {
-      sendMessage('Which hospitals are available?')
-    }
-  }
+  const showInitialSuggestions =
+    messages.length <= 1 && Array.isArray(boot?.quickQuestions) && boot.quickQuestions.length > 0
+  const showHospSelect =
+    !portalSlug &&
+    Array.isArray(boot?.hospitals) &&
+    boot.hospitals.length > 0 &&
+    (showHospitalPicker || Boolean(selectedSlug))
 
   return (
     <div className="cf-ai-root" data-testid="careflow-ai-root">
@@ -210,40 +204,41 @@ export default function CareflowAiAssistant({
         <button
           type="button"
           className="cf-ai-launcher"
-          aria-label="Open Careflow AI Patient Assistant"
+          aria-label="Open Careflow Assistant"
           data-testid="careflow-ai-launcher"
           onClick={() => {
             setOpen(true)
             setMinimized(false)
           }}
         >
-          <Sparkles size={18} />
-          <span>Careflow AI</span>
+          <MessageCircle size={22} />
         </button>
       )}
 
       {open && (
         <section
-          className={`cf-ai-window ${minimized ? 'is-minimized' : ''} ${expanded ? 'is-expanded' : ''}`}
+          className={`cf-ai-window ${minimized ? 'is-minimized' : ''}`}
           role="dialog"
-          aria-label="Careflow AI Patient Assistant"
+          aria-label="Careflow Assistant"
           data-testid="careflow-ai-window"
         >
           <header className="cf-ai-header">
             <div className="cf-ai-title-wrap">
-              <span className="cf-ai-avatar" aria-hidden="true">
-                <Bot size={18} />
-              </span>
-              <div>
-                <strong>Careflow AI Assistant</strong>
-                <small>
-                  {boot?.selectedHospital?.name
-                    ? boot.selectedHospital.name
-                    : 'EN · हिन्दी · Hinglish'}
-                </small>
-              </div>
+              <strong>Careflow Assistant</strong>
+              {boot?.selectedHospital?.name && <small>{boot.selectedHospital.name}</small>}
             </div>
             <div className="cf-ai-controls">
+              {!portalSlug && Array.isArray(boot?.hospitals) && boot.hospitals.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Select hospital"
+                  data-testid="careflow-ai-hospital-toggle"
+                  onClick={() => setShowHospitalPicker((v) => !v)}
+                  title="Select hospital"
+                >
+                  <Building2 size={15} />
+                </button>
+              )}
               <button
                 type="button"
                 aria-label={minimized ? 'Restore chat' : 'Minimize chat'}
@@ -252,16 +247,6 @@ export default function CareflowAiAssistant({
               >
                 <Minus size={16} />
               </button>
-              {!minimized && (
-                <button
-                  type="button"
-                  aria-label={expanded ? 'Compact view' : 'Expand chat'}
-                  onClick={() => setExpanded((v) => !v)}
-                  title={expanded ? 'Restore size' : 'Expand'}
-                >
-                  {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                </button>
-              )}
               <button
                 type="button"
                 aria-label="Close chat"
@@ -276,12 +261,7 @@ export default function CareflowAiAssistant({
 
           {!minimized && (
             <>
-              <div className="cf-ai-disclosure">
-                {boot?.disclosure ||
-                  'AI Assistant for hospital info & guidance only — not a medical diagnosis.'}
-              </div>
-
-              {!portalSlug && Array.isArray(boot?.hospitals) && boot.hospitals.length > 0 && (
+              {showHospSelect && (
                 <div className="cf-ai-hospital-bar">
                   <label htmlFor="cf-ai-hosp-select">Hospital:</label>
                   <select
@@ -290,7 +270,7 @@ export default function CareflowAiAssistant({
                     onChange={(e) => setSelectedSlug(e.target.value)}
                     data-testid="careflow-ai-hospital-select"
                   >
-                    <option value="">All Careflow Hospitals</option>
+                    <option value="">Select hospital...</option>
                     {boot.hospitals.map((h) => (
                       <option key={h.id} value={h.publicSlug}>
                         {h.name}
@@ -308,31 +288,17 @@ export default function CareflowAiAssistant({
                   >
                     {m.emergency && (
                       <div className="cf-ai-emergency-badge">
-                        <AlertTriangle size={14} /> Urgent Emergency Guidance
+                        <AlertTriangle size={13} /> Urgent Emergency Guidance
                       </div>
                     )}
                     <div className="cf-ai-bubble">
                       {m.role === 'user' ? m.text : <SafeMarkdown text={m.text} />}
                     </div>
                     {m.disclaimer && <div className="cf-ai-disclaimer">{m.disclaimer}</div>}
-                    {m.supportContact?.phone && (
+                    {m.emergency && m.supportContact?.phone && (
                       <a className="cf-ai-support-link" href={`tel:${m.supportContact.phone}`}>
-                        <PhoneCall size={12} /> Call Support: {m.supportContact.phone}
+                        <PhoneCall size={12} /> {m.supportContact.phone}
                       </a>
-                    )}
-                    {Array.isArray(m.quickActions) && m.quickActions.length > 0 && (
-                      <div className="cf-ai-quick-actions">
-                        {m.quickActions.map((qa, idx) => (
-                          <button
-                            key={`${m.id}-qa-${idx}`}
-                            type="button"
-                            className="cf-ai-qa-btn"
-                            onClick={() => handleQuickAction(qa)}
-                          >
-                            {qa.label}
-                          </button>
-                        ))}
-                      </div>
                     )}
                     <span className="cf-ai-time">{formatTime(m.ts)}</span>
                   </div>
@@ -350,9 +316,9 @@ export default function CareflowAiAssistant({
                 <div ref={endRef} />
               </div>
 
-              {Array.isArray(boot?.quickQuestions) && boot.quickQuestions.length > 0 && (
+              {showInitialSuggestions && (
                 <div className="cf-ai-suggestions">
-                  {boot.quickQuestions.slice(0, 4).map((q) => (
+                  {boot.quickQuestions.slice(0, 3).map((q) => (
                     <button
                       key={q}
                       type="button"
@@ -376,11 +342,11 @@ export default function CareflowAiAssistant({
                 <input
                   type="text"
                   maxLength={1000}
-                  placeholder="Ask in English, हिंदी, or Hinglish..."
+                  placeholder="Ask a question..."
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   disabled={sending}
-                  aria-label="Ask Careflow AI Assistant"
+                  aria-label="Ask Careflow Assistant"
                   data-testid="careflow-ai-input"
                 />
                 <button
@@ -393,6 +359,9 @@ export default function CareflowAiAssistant({
                   <Send size={16} />
                 </button>
               </form>
+              <div className="cf-ai-micro-note">
+                AI guidance only · Not a medical diagnosis
+              </div>
             </>
           )}
         </section>
@@ -400,4 +369,3 @@ export default function CareflowAiAssistant({
     </div>
   )
 }
-

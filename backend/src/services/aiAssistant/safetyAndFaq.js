@@ -24,7 +24,7 @@ const MEDICAL_DIAGNOSIS_PATTERNS = [
 function detectLanguageStyle(text = '') {
   const s = String(text || '')
   if (/[\u0900-\u097F]/.test(s)) return 'hi'
-  if (/\b(hai|hain|kya|kaise|kitna|kitni|chahiye|batao|karna|karein|dikhao|mera|meri|dard|dawai|samay|bharti|paisa|rupaye)\b/i.test(s)) {
+  if (/\b(hai|hain|kya|kaise|kitna|kitni|chahiye|batao|karna|karein|dikhao|mera|meri|dard|dawai|samay|bharti|paisa|rupaye|namaste|namaskar)\b/i.test(s)) {
     return 'hinglish'
   }
   return 'en'

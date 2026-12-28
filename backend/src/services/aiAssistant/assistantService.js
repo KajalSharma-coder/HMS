@@ -19,6 +19,7 @@ const {
   getHospitalSlotSummary,
 } = require('./hospitalReadTools')
 const { generateGeminiReply, isGeminiConfigured } = require('./geminiClient')
+const { normalizeText, retrieveKnowledge } = require('./hmsKnowledgeBase')
 
 function currentPeriods(timeZone = 'Asia/Kolkata') {
   const now = new Date()
@@ -35,25 +36,33 @@ function currentPeriods(timeZone = 'Asia/Kolkata') {
 }
 
 async function getOrInitPlatformConfig() {
-  let doc = await AiPlatformConfig.findOne({ key: 'global' })
-  if (!doc) {
-    doc = await AiPlatformConfig.create({
-      key: 'global',
-      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-    })
-  }
-  return doc
+  return AiPlatformConfig.findOneAndUpdate(
+    { key: 'global' },
+    {
+      $setOnInsert: {
+        key: 'global',
+        model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+      },
+    },
+    { upsert: true, returnDocument: 'after' }
+  )
 }
 
 async function getOrInitHospitalConfig(hospitalId) {
   let doc = await AiHospitalConfig.findOne({ hospital: hospitalId })
   if (!doc) {
     const hosp = await Hospital.findById(hospitalId).select('phone email').lean()
-    doc = await AiHospitalConfig.create({
-      hospital: hospitalId,
-      supportPhone: hosp?.phone || '',
-      supportEmail: hosp?.email || '',
-    })
+    doc = await AiHospitalConfig.findOneAndUpdate(
+      { hospital: hospitalId },
+      {
+        $setOnInsert: {
+          hospital: hospitalId,
+          supportPhone: hosp?.phone || '',
+          supportEmail: hosp?.email || '',
+        },
+      },
+      { upsert: true, returnDocument: 'after' }
+    )
   }
   return doc
 }
@@ -153,76 +162,104 @@ function buildQuickActions({ hospital, isPortal = false, intent = '' }) {
   return actions
 }
 
-function formatVerifiedHospitalFallback({ langStyle, hospital, hospitalCfg, doctors, departments, tests, slots, intent }) {
+function isGreeting(text = '') {
+  const s = normalizeText(text)
+  return /^(hi|hii|hello|hey|namaste|namaskar|good morning|good afternoon|good evening|hlw|hlo)$/.test(s)
+}
+
+function shouldAttachDisclaimer(intent, ragDocs = []) {
+  if (['doctors_lookup', 'slots', 'lab_tests', 'departments', 'emergency', 'medical_safety_refusal'].includes(intent)) {
+    return true
+  }
+  const medicalTopics = new Set(['doctors_fees', 'laboratory_tests', 'radiology_imaging', 'prescriptions_records', 'pharmacy', 'emergency_casualty'])
+  return ragDocs.some((d) => medicalTopics.has(d.id))
+}
+
+function formatVerifiedHospitalFallback({ langStyle, hospital, hospitalCfg, doctors, departments, tests, slots, intent, ragDocs = [] }) {
   const hospName = hospital?.settings?.branding?.displayName || hospital?.name || 'Careflow HMS'
   const lines = []
 
-  if (intent === 'doctors_lookup' && doctors.length) {
-    lines.push(
-      langStyle === 'hi'
-        ? `${hospName} में उपलब्ध डॉक्टर:`
-        : `Verified doctors at ${hospName}:`
-    )
-    for (const d of doctors.slice(0, 6)) {
-      lines.push(`- **${d.name}** (${d.specialization}${d.department ? `, ${d.department}` : ''}) — Fee: INR ${d.consultationFeeInr}`)
+  if (intent === 'doctors_lookup' && hospital) {
+    if (doctors.length) {
+      lines.push(
+        langStyle === 'hi'
+          ? `${hospName} में उपलब्ध डॉक्टर:`
+          : langStyle === 'hinglish'
+            ? `${hospName} mein available doctors:`
+            : `Doctors at ${hospName}:`
+      )
+      for (const d of doctors.slice(0, 6)) {
+        lines.push(`- **${d.name}** (${d.specialization}${d.department ? `, ${d.department}` : ''}) — ₹${d.consultationFeeInr}`)
+      }
+    } else {
+      lines.push(`No matching active doctors were found at ${hospName} right now.`)
     }
-  } else if (intent === 'departments' && departments.length) {
-    lines.push(
-      langStyle === 'hi'
-        ? `${hospName} के विभाग:`
-        : `Departments at ${hospName}:`
-    )
+  } else if (intent === 'departments' && hospital && departments.length) {
+    lines.push(langStyle === 'hi' ? `${hospName} के विभाग:` : `Departments at ${hospName}:`)
     lines.push(departments.slice(0, 10).map((d) => `- **${d.name}**`).join('\n'))
-  } else if (intent === 'lab_tests' && tests.length) {
-    lines.push(
-      langStyle === 'hi'
-        ? `${hospName} में उपलब्ध लैब टेस्ट:`
-        : `Laboratory tests at ${hospName}:`
-    )
-    for (const t of tests.slice(0, 8)) {
-      lines.push(`- **${t.name}** (${t.category}) — INR ${t.priceInr}`)
+  } else if (intent === 'lab_tests' && hospital) {
+    if (tests.length) {
+      lines.push(langStyle === 'hi' ? `${hospName} में उपलब्ध लैब टेस्ट:` : `Medical tests at ${hospName}:`)
+      for (const t of tests.slice(0, 8)) {
+        lines.push(`- **${t.name}** (${t.category}) — ₹${t.priceInr}`)
+      }
+    } else {
+      lines.push(`No matching active tests were found in ${hospName}'s catalog.`)
     }
-  } else if (intent === 'slots' && slots.length) {
+  } else if (intent === 'slots' && hospital && slots.length) {
     lines.push(`Open appointment slots at ${hospName} (${slots[0]?.date || 'today'}):`)
     for (const s of slots.slice(0, 4)) {
       lines.push(`- **${s.doctor}** (${s.specialization}): ${s.openSlots.length ? s.openSlots.join(', ') : 'No open slots'}`)
     }
-  } else if (intent === 'payments_refunds') {
+  } else if (ragDocs.length) {
+    const top = ragDocs[0]
+    lines.push(top.summary)
+    if (top.details && top.details !== top.summary) {
+      lines.push(top.details)
+    }
+    if (hospital && (top.id === 'hospital_info' || top.id === 'emergency_casualty')) {
+      lines.push(
+        `- **${hospName}**${hospital.address ? ` · ${hospital.address}` : ''}${hospitalCfg?.supportPhone || hospital?.phone ? ` · ${hospitalCfg?.supportPhone || hospital?.phone}` : ''}`
+      )
+    }
+  } else if (hospital) {
     lines.push(
       langStyle === 'hi'
-        ? `${hospName} में आप Patient Portal के माध्यम से ऑनलाइन भुगतान कर सकते हैं और रसीद PDF डाउनलोड कर सकते हैं। रिफंड अनुरोध अस्पताल के Accounts विभाग द्वारा सत्यापित किए जाते हैं।`
-        : `At ${hospName}, you can pay consultation, lab, and hospital bills online via the Patient Portal and download PDF receipts. Refund requests are processed through the hospital's Accounts team to your original payment method.`
-    )
-  } else if (intent === 'admission_discharge') {
-    lines.push(
-      `At ${hospName}, admissions can be requested via the Patient Portal or Reception desk. Discharge billing summarizes room, consultation, lab, and pharmacy charges before final settlement.`
-    )
-  } else {
-    lines.push(
-      langStyle === 'hi'
-        ? `${hospName} जानकारी: ${hospitalCfg?.timings || 'Mon–Sat 9:00 AM – 6:00 PM'}`
-        : `Here is verified information for **${hospName}**:\n- Timings: ${hospitalCfg?.timings || 'Mon–Sat: 9:00 AM – 6:00 PM (Emergency 24x7)'}`
+        ? `${hospName} की जानकारी — समय: ${hospitalCfg?.timings || 'सोम–शनि 9:00 AM – 6:00 PM'}`
+        : `**${hospName}** — Timings: ${hospitalCfg?.timings || 'Mon–Sat: 9:00 AM – 6:00 PM (Emergency 24x7)'}`
     )
     if (hospitalCfg?.supportPhone || hospital?.phone) {
-      lines.push(`- Contact: ${hospitalCfg?.supportPhone || hospital?.phone}`)
+      lines.push(`Contact: ${hospitalCfg?.supportPhone || hospital?.phone}`)
     }
-    if (departments.length) {
-      lines.push(`- Departments (${departments.length}): ${departments.slice(0, 5).map((d) => d.name).join(', ')}`)
-    }
+  } else {
+    lines.push(
+      'I can help with Careflow HMS plans, Patient Portal login/registration, doctor fees, lab tests, billing, refunds, and hospital workflows. What would you like to check?'
+    )
   }
-  return lines.join('\n')
+  return lines.join('\n\n')
 }
 
-function classifyIntent(text = '') {
-  const q = String(text || '').toLowerCase()
+function classifyIntent(text = '', history = []) {
+  const q = normalizeText(text)
+  const lastUser = (Array.isArray(history) ? history : [])
+    .filter((m) => m && m.role === 'user' && typeof m.text === 'string')
+    .slice(-1)
+    .map((m) => normalizeText(m.text))
+    .join(' ')
+
   if (/\b(slot|available|timing|schedule|aaj|kal|today|tomorrow)\b/.test(q) && /\b(slot|book|doctor|appointment)\b/.test(q)) return 'slots'
-  if (/\b(doctor|dr\.|specialist|cardio|ortho|pediatric|physician|fee|fees|consultation|daktar)\b/.test(q)) return 'doctors_lookup'
-  if (/\b(test|lab|pathology|blood|cbc|x-ray|radiology|mri|ct|scan|jaanch|price)\b/.test(q)) return 'lab_tests'
-  if (/\b(department|vibhag|ward|specialit)\b/.test(q)) return 'departments'
-  if (/\b(pay|payment|razorpay|receipt|invoice|refund|bill|paisa|bhugtan)\b/.test(q)) return 'payments_refunds'
-  if (/\b(admit|admission|discharge|bharti|chhutti|room|bed)\b/.test(q)) return 'admission_discharge'
-  if (/\b(book|appointment|revisit|opd)\b/.test(q)) return 'booking_guidance'
+  if (/\b(doctor|dr|specialist|cardio|cardiologist|ortho|pediatric|gynec|neuro|physician|general physician|fee|fees|consultation|kitni)\b/.test(q)) return 'doctors_lookup'
+  if (/\b(admit|admission|discharge|room|bed|icu|ot|operation|surgery|blood bank)\b/.test(q) || (/\bblood\b/.test(q) && /\b(availability|donor|plasma|platelets|bank)\b/.test(q))) return 'admission_discharge'
+  if (/\b(test|lab|pathology|blood|urine|cbc|x ray|xray|radiology|mri|ct|scan|ultrasound|price)\b/.test(q)) return 'lab_tests'
+  if (/\b(departments?|vibhag|wards?|specialit)\b/.test(q)) return 'departments'
+  if (/\b(pay|payment|razorpay|receipt|invoice|refund|bill|upi|card|cash|neft|insurance|tpa)\b/.test(q)) return 'payments_refunds'
+  if (/\b(admit|admission|discharge|room|bed|icu|ot|operation|surgery|blood bank)\b/.test(q)) return 'admission_discharge'
+  if (/\b(plan|pricing|saas|basic|pro|premium|lifetime|quotation|subscription)\b/.test(q)) return 'saas_pricing'
+  if (/\b(book|appointment|revisit|opd|cancel|reschedule)\b/.test(q)) return 'booking_guidance'
   if (/\b(hospital|hospitals|branch|location|address|contact|phone)\b/.test(q)) return 'hospital_info'
+  if (lastUser && /\b(appointment|doctor|fee|specialist)\b/.test(lastUser) && /\b(cardio|ortho|neuro|physician|general|pediatric|ent|skin|dental|gynec)\b/.test(q)) {
+    return 'doctors_lookup'
+  }
   return 'general'
 }
 
@@ -424,12 +461,36 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
     }
   }
 
-  const intent = classifyIntent(message)
+  const intent = classifyIntent(message, history)
+  const ragDocs = retrieveKnowledge(message, history, { topK: 4 })
 
-  // 6. Homepage with no hospital selected yet: list available hospitals or guide selection
+  // 5b. Fast conversational greeting (no Gemini tokens wasted, no generic hospital dump)
+  if (isGreeting(message)) {
+    await recordUsage({ hospitalId: hospital?._id || null, intent: 'greeting', faqCacheHit: true, retentionDays: platformCfg.retentionDays })
+    const greeting =
+      langStyle === 'hi'
+        ? 'नमस्ते! मैं आपकी क्या मदद कर सकता हूँ?'
+        : langStyle === 'hinglish'
+          ? 'Hello! Main aapki kya madad kar sakta hoon?'
+          : 'Hello! How can I help you today?'
+    return {
+      status: 200,
+      payload: {
+        enabled: true,
+        reply: greeting,
+        disclaimer: '',
+        source: 'greeting',
+        hospital: hospital ? { id: String(hospital._id), name: hospital.name, publicSlug: hospital.publicSlug } : null,
+        quickActions: [],
+      },
+    }
+  }
+
+  // 6. Homepage with no hospital selected yet: list available hospitals only when live hospital data is requested
   if (!hospital) {
     const hospitals = await listAvailableHospitals(15)
-    if (['doctors_lookup', 'lab_tests', 'departments', 'slots'].includes(intent)) {
+    const isGeneralFeatureQuestion = /\b(do you support|does careflow|how does|what is|explain|workflow)\b/i.test(message)
+    if (['doctors_lookup', 'lab_tests', 'departments', 'slots'].includes(intent) && !isGeneralFeatureQuestion) {
       await recordUsage({ intent: 'select_hospital_prompt', faqCacheHit: true, retentionDays: platformCfg.retentionDays })
       const names = hospitals.slice(0, 6).map((h) => `- **${h.name}** (${h.address || h.code})`).join('\n')
       return {
@@ -438,8 +499,8 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
           enabled: true,
           needsHospitalSelection: true,
           hospitals,
-          reply: `Please select a hospital from the dropdown above so I can check verified doctors, fees, departments, and lab tests for that hospital.\n\nAvailable hospitals:\n${names || 'No active hospitals found.'}`,
-          disclaimer: medicalDisclaimer(langStyle),
+          reply: `Please select a hospital from the list so I can check verified doctors, fees, departments, and lab tests for that hospital.\n\nAvailable hospitals:\n${names || 'No active hospitals found.'}`,
+          disclaimer: '',
           source: 'hospital_data',
           quickActions: [{ label: 'Select Hospital', action: 'focus_hospital' }],
         },
@@ -502,7 +563,7 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
     }
   }
 
-  // 9. Call Gemini API if configured; fall back cleanly to verified DB response on missing key or error
+  // 9. Call Gemini API if configured; fall back cleanly to verified DB + RAG response on missing key or error
   const geminiRes = await generateGeminiReply({
     model: platformCfg.model,
     maxOutputTokens: platformCfg.maxOutputTokens,
@@ -511,8 +572,11 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
     history,
     langStyle,
     hospitalContext,
+    retrievedKnowledge: ragDocs,
     isAuthenticatedPortal,
   })
+
+  const attachDisclaimer = shouldAttachDisclaimer(intent, ragDocs)
 
   if (geminiRes.ok) {
     await recordUsage({
@@ -529,7 +593,7 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
       payload: {
         enabled: true,
         reply: geminiRes.text,
-        disclaimer: medicalDisclaimer(langStyle),
+        disclaimer: attachDisclaimer ? medicalDisclaimer(langStyle) : '',
         source: 'gemini',
         hospital: hospital ? { id: String(hospital._id), name: hospital.name, publicSlug: hospital.publicSlug } : null,
         supportContact: hospital
@@ -540,8 +604,16 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
     }
   }
 
-  // Graceful fallback (Gemini missing/timeout/error)
+  // Graceful fallback (Gemini missing/timeout/error) using verified DB + RAG knowledge base
   const hadApiError = geminiRes.reason && geminiRes.reason !== 'missing_api_key'
+  if (hadApiError) {
+    console.warn('[ai-assistant] Gemini fallback triggered', {
+      reason: geminiRes.reason,
+      statusCode: geminiRes.statusCode || null,
+      model: platformCfg.model,
+      errorMessage: geminiRes.errorMessage || '',
+    })
+  }
   await recordUsage({
     hospitalId: hospital?._id || null,
     intent,
@@ -550,16 +622,24 @@ async function handleChat({ message, slug = '', hospitalId = '', history = [], i
     retentionDays: platformCfg.retentionDays,
   })
 
-  const fallbackReply = hospital
-    ? formatVerifiedHospitalFallback({ langStyle, hospital, hospitalCfg, doctors, departments, tests, slots, intent })
-    : `Here are the active hospitals on Careflow HMS:\n${(hospitalContext.availableHospitals || []).slice(0, 8).map((h) => `- **${h.name}**${h.address ? ` (${h.address})` : ''}`).join('\n')}\n\nSelect a hospital above to view doctors, fees, lab tests, or book an appointment.`
+  const fallbackReply = formatVerifiedHospitalFallback({
+    langStyle,
+    hospital,
+    hospitalCfg,
+    doctors,
+    departments,
+    tests,
+    slots,
+    intent,
+    ragDocs,
+  })
 
   return {
     status: 200,
     payload: {
       enabled: true,
       reply: fallbackReply,
-      disclaimer: medicalDisclaimer(langStyle),
+      disclaimer: attachDisclaimer ? medicalDisclaimer(langStyle) : '',
       source: hadApiError ? 'fallback' : 'hospital_data',
       hospital: hospital ? { id: String(hospital._id), name: hospital.name, publicSlug: hospital.publicSlug } : null,
       supportContact: hospital
