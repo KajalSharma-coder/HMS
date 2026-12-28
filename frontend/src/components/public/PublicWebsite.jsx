@@ -3,7 +3,16 @@ import { Link } from 'react-router-dom'
 import CareflowAiAssistant from '../common/CareflowAiAssistant'
 import LanguageSelector from '../common/LanguageSelector'
 import { isSupportedLanguage } from '../../i18n/messages'
-import { pickLang, PUBLIC_TEXT, PUBLIC_SLIDES_REGIONAL, PUBLIC_FLOW_REGIONAL } from './publicI18n'
+import {
+  pickLang,
+  PUBLIC_TEXT,
+  PUBLIC_SLIDES_REGIONAL,
+  PUBLIC_FLOW_REGIONAL,
+  PUBLIC_PILLARS_REGIONAL,
+  PUBLIC_MODULES_REGIONAL,
+  CORE_CAPABILITIES_LOCALIZED,
+  OPTIONAL_INTEGRATIONS_LOCALIZED,
+} from './publicI18n'
 import {
   Activity,
   ArrowRight,
@@ -152,17 +161,12 @@ export default function PublicWebsite({ page = 'home' }) {
     } catch (err) {
       setInquirySent('')
       setInquiryError(
-        err?.response?.data?.message ||
-          (lang === 'hi'
-            ? 'पूछताछ सबमिट नहीं हो सकी। कृपया सभी आवश्यक विवरण जांचें।'
-            : 'Could not submit enquiry. Please check all required fields and try again.'),
+        err?.response?.data?.message || pickLang(lang, PUBLIC_TEXT.enquirySubmitError),
       )
     } finally {
       setInquiryBusy(false)
     }
   }
-
-  const toggleLanguage = () => setLanguage(lang === 'hi' ? 'en' : 'hi')
 
   return (
     <div className="pub-shell">
@@ -223,11 +227,7 @@ export default function PublicWebsite({ page = 'home' }) {
               <span className="pub-brand-badge"><Activity size={18} /></span>
               <span>care<span className="pub-brand-sub">flow</span> HMS</span>
             </Link>
-            <p>
-              {lang === 'hi'
-                ? 'अस्पताल संचालन, क्लिनिकल वर्कफ़्लो और QR पेशेंट पोर्टल के लिए सॉफ्टवेयर प्लेटफॉर्म। चिकित्सा सेवाएं सहभागी अस्पतालों द्वारा स्वतंत्र रूप से प्रदान की जाती हैं।'
-                : 'Hospital management software for clinical operations and QR patient portals. Medical services are delivered independently by participating hospitals.'}
-            </p>
+            <p>{pickLang(lang, PUBLIC_TEXT.footerIntro)}</p>
           </div>
           <div>
             <h3>{pickLang(lang, PUBLIC_TEXT.footerPlatform)}</h3>
@@ -259,11 +259,7 @@ export default function PublicWebsite({ page = 'home' }) {
         </div>
         <div className="pub-footer-bottom">
           <span>© {YEAR} Careflow HMS</span>
-          <span>
-            {lang === 'hi'
-              ? '23, प्रथम तल, गजानंद क्लॉथ्स मार्केट, श्योपुर रोड, प्रताप नगर, जयपुर, राजस्थान – 302033, भारत'
-              : '23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India'}
-          </span>
+          <span>{pickLang(lang, PUBLIC_TEXT.correspondenceAddressValue)}</span>
         </div>
       </footer>
       {inquiryOpen && (
@@ -275,13 +271,9 @@ export default function PublicWebsite({ page = 'home' }) {
             </div>
             {inquirySent ? (
               <div style={{ padding: '16px 0' }}>
-                <p><strong>{lang === 'hi' ? `पूछताछ सफलतापूर्वक प्राप्त हुई (${inquirySent})` : `Enquiry Received (${inquirySent})`}</strong></p>
-                <p>
-                  {lang === 'hi'
-                    ? 'DIGISKY की कमर्शियल टीम जल्द ही आपसे संपर्क करेगी। आपके ईमेल पर एक पुष्टिकरण संदेश भेजा गया है।'
-                    : 'Our commercial team at DIGISKY has received your enquiry and will respond shortly. An acknowledgement email has been sent to your email address.'}
-                </p>
-                <button type="button" className="pub-btn-primary" onClick={() => setInquiryOpen(false)}>{lang === 'hi' ? 'पूर्ण' : 'Done'}</button>
+                <p><strong>{`${pickLang(lang, PUBLIC_TEXT.enquiryReceivedPrefix)} (${inquirySent})`}</strong></p>
+                <p>{pickLang(lang, PUBLIC_TEXT.enquiryReceivedDesc)}</p>
+                <button type="button" className="pub-btn-primary" onClick={() => setInquiryOpen(false)}>{pickLang(lang, PUBLIC_TEXT.doneBtn)}</button>
               </div>
             ) : (
               <form onSubmit={submitInquiry} style={{ display: 'grid', gap: 12 }}>
@@ -290,50 +282,50 @@ export default function PublicWebsite({ page = 'home' }) {
                     <input tabIndex={-1} autoComplete="off" value={inquiryForm.website} onChange={(e) => setInquiryForm({ ...inquiryForm, website: e.target.value })} />
                   </label>
                 </div>
-                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'अस्पताल / संगठन का नाम *' : 'Hospital / Organization Name *'}
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{pickLang(lang, PUBLIC_TEXT.hospitalOrgNameLabel)}
                   <input className="onb-input" required value={inquiryForm.hospitalName} onChange={(e) => setInquiryForm({ ...inquiryForm, hospitalName: e.target.value })} />
                 </label>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
-                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'संपर्क व्यक्ति *' : 'Contact Person *'}
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{pickLang(lang, PUBLIC_TEXT.contactPersonLabel)}
                     <input className="onb-input" required value={inquiryForm.contactName} onChange={(e) => setInquiryForm({ ...inquiryForm, contactName: e.target.value })} />
                   </label>
-                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'शहर / स्थान' : 'City / Location'}
-                    <input className="onb-input" value={inquiryForm.city} onChange={(e) => setInquiryForm({ ...inquiryForm, city: e.target.value })} placeholder={lang === 'hi' ? 'जैसे जयपुर' : 'e.g., Jaipur'} />
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{pickLang(lang, PUBLIC_TEXT.cityLocationLabel)}
+                    <input className="onb-input" value={inquiryForm.city} onChange={(e) => setInquiryForm({ ...inquiryForm, city: e.target.value })} placeholder={pickLang(lang, PUBLIC_TEXT.cityPlaceholder)} />
                   </label>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
-                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'ईमेल पता *' : 'Email *'}
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{pickLang(lang, PUBLIC_TEXT.emailRequiredLabel)}
                     <input className="onb-input" type="email" required value={inquiryForm.email} onChange={(e) => setInquiryForm({ ...inquiryForm, email: e.target.value })} />
                   </label>
-                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'मोबाइल / फोन *' : 'Mobile / Phone *'}
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{pickLang(lang, PUBLIC_TEXT.mobileRequiredLabel)}
                     <input className="onb-input" required value={inquiryForm.phone} onChange={(e) => setInquiryForm({ ...inquiryForm, phone: e.target.value })} />
                   </label>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
-                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'चयनित प्लान' : 'Selected Plan'}
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{pickLang(lang, PUBLIC_TEXT.selectedPlanLabel)}
                     <input className="onb-input" value={inquiryForm.selectedPlan} onChange={(e) => setInquiryForm({ ...inquiryForm, selectedPlan: e.target.value })} />
                   </label>
-                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'पसंदीदा बिलिंग चक्र' : 'Preferred Billing Cycle'}
+                  <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{pickLang(lang, PUBLIC_TEXT.billingCycleLabel)}
                     <select className="onb-select" value={inquiryForm.preferredBillingCycle} onChange={(e) => setInquiryForm({ ...inquiryForm, preferredBillingCycle: e.target.value })}>
-                      <option value="monthly">{lang === 'hi' ? 'मासिक (Monthly)' : 'Monthly'}</option>
-                      <option value="quarterly">{lang === 'hi' ? 'त्रैमासिक (Quarterly)' : 'Quarterly'}</option>
-                      <option value="yearly">{lang === 'hi' ? 'वार्षिक (Yearly)' : 'Yearly'}</option>
-                      <option value="one_time">{lang === 'hi' ? 'एकमुश्त / लाइफटाइम' : 'One-Time / Lifetime'}</option>
-                      <option value="custom">{lang === 'hi' ? 'कस्टम एंटरप्राइज' : 'Custom Enterprise'}</option>
+                      <option value="monthly">{pickLang(lang, PUBLIC_TEXT.cycleMonthly)}</option>
+                      <option value="quarterly">{pickLang(lang, PUBLIC_TEXT.cycleQuarterly)}</option>
+                      <option value="yearly">{pickLang(lang, PUBLIC_TEXT.cycleYearly)}</option>
+                      <option value="one_time">{pickLang(lang, PUBLIC_TEXT.cycleOneTime)}</option>
+                      <option value="custom">{pickLang(lang, PUBLIC_TEXT.cycleCustom)}</option>
                     </select>
                   </label>
                 </div>
-                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'लाइसेंसिंग मॉडल' : 'Preferred Licensing Model'}
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{pickLang(lang, PUBLIC_TEXT.licensingModelLabel)}
                   <select className="onb-select" value={inquiryForm.preferredLicensingModel} onChange={(e) => setInquiryForm({ ...inquiryForm, preferredLicensingModel: e.target.value })}>
-                    <option value="lifetime_perpetual">Lifetime / Perpetual Software License</option>
-                    <option value="custom_enterprise">Custom Enterprise Agreement</option>
-                    <option value="fixed_term">Fixed-Term Custom License</option>
-                    <option value="yearly_subscription">Yearly Subscription</option>
-                    <option value="monthly_subscription">Monthly Subscription</option>
+                    <option value="lifetime_perpetual">{pickLang(lang, PUBLIC_TEXT.modelLifetime)}</option>
+                    <option value="custom_enterprise">{pickLang(lang, PUBLIC_TEXT.modelCustomEnterprise)}</option>
+                    <option value="fixed_term">{pickLang(lang, PUBLIC_TEXT.modelFixedTerm)}</option>
+                    <option value="yearly_subscription">{pickLang(lang, PUBLIC_TEXT.modelYearlySub)}</option>
+                    <option value="monthly_subscription">{pickLang(lang, PUBLIC_TEXT.modelMonthlySub)}</option>
                   </select>
                 </label>
-                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{lang === 'hi' ? 'आवश्यकताएं / संदेश' : 'Requirements / Message'}
-                  <input className="onb-input" value={inquiryForm.requirements} onChange={(e) => setInquiryForm({ ...inquiryForm, requirements: e.target.value })} placeholder={lang === 'hi' ? 'डॉक्टर, बेड, मॉड्यूल, होस्टिंग या AMC आवश्यकता...' : 'Doctors, beds, modules, hosting or AMC preference...'} />
+                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{pickLang(lang, PUBLIC_TEXT.requirementsLabel)}
+                  <input className="onb-input" value={inquiryForm.requirements} onChange={(e) => setInquiryForm({ ...inquiryForm, requirements: e.target.value })} placeholder={pickLang(lang, PUBLIC_TEXT.requirementsPlaceholder)} />
                 </label>
                 {inquiryError && <p style={{ color: '#b91c1c', margin: 0, fontSize: 13 }}>{inquiryError}</p>}
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
@@ -612,7 +604,7 @@ function HeroSlider({ lang, nav, isAuthenticated }) {
     <section
       className="pub-hero-slider"
       aria-roledescription="carousel"
-      aria-label={lang === 'hi' ? 'केयरफ्लो एचएमएस मुख्य विशेषताएं' : 'Careflow HMS Highlights'}
+      aria-label={pickLang(lang, PUBLIC_TEXT.sliderAria)}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       data-testid="hero-slider"
@@ -674,7 +666,7 @@ function HeroSlider({ lang, nav, isAuthenticated }) {
         type="button"
         className="pub-slider-arrow prev"
         onClick={() => goTo(active - 1)}
-        aria-label={lang === 'hi' ? 'पिछली स्लाइड' : 'Previous slide'}
+        aria-label={pickLang(lang, PUBLIC_TEXT.prevSlide)}
         data-testid="slider-prev-btn"
       >
         <ChevronLeft size={20} />
@@ -683,21 +675,21 @@ function HeroSlider({ lang, nav, isAuthenticated }) {
         type="button"
         className="pub-slider-arrow next"
         onClick={() => goTo(active + 1)}
-        aria-label={lang === 'hi' ? 'अगली स्लाइड' : 'Next slide'}
+        aria-label={pickLang(lang, PUBLIC_TEXT.nextSlide)}
         data-testid="slider-next-btn"
       >
         <ChevronRight size={20} />
       </button>
 
       <div className="pub-slider-controls">
-        <div className="pub-slider-dots" role="tablist" aria-label={lang === 'hi' ? 'स्लाइड चुनें' : 'Select slide'}>
+        <div className="pub-slider-dots" role="tablist" aria-label={pickLang(lang, PUBLIC_TEXT.selectSlide)}>
           {slides.map((s, idx) => (
             <button
               key={s.image}
               type="button"
               role="tab"
               aria-selected={idx === active}
-              aria-label={`${lang === 'hi' ? 'स्लाइड' : 'Slide'} ${idx + 1}: ${s.title}`}
+              aria-label={`${pickLang(lang, PUBLIC_TEXT.slideWord)} ${idx + 1}: ${s.title}`}
               className={`pub-slider-dot ${idx === active ? 'active' : ''}`}
               onClick={() => goTo(idx)}
               data-testid={`slider-dot-${idx + 1}`}
@@ -708,7 +700,7 @@ function HeroSlider({ lang, nav, isAuthenticated }) {
           type="button"
           className="pub-slider-pause"
           onClick={() => setPaused((p) => !p)}
-          aria-label={paused ? (lang === 'hi' ? 'स्लाइडशो चलाएं' : 'Play slideshow') : (lang === 'hi' ? 'स्लाइडशो रोकें' : 'Pause slideshow')}
+          aria-label={paused ? pickLang(lang, PUBLIC_TEXT.playSlideshow) : pickLang(lang, PUBLIC_TEXT.pauseSlideshow)}
           data-testid="slider-pause-btn"
         >
           {paused ? <Play size={14} /> : <Pause size={14} />}
@@ -719,7 +711,9 @@ function HeroSlider({ lang, nav, isAuthenticated }) {
 }
 
 function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
-  const pillars = PILLARS[lang] || PILLARS.en
+  const pillars = PUBLIC_PILLARS_REGIONAL[lang]
+    ? PUBLIC_PILLARS_REGIONAL[lang].map((item, idx) => ({ ...PILLARS.en[idx], ...item }))
+    : (PILLARS[lang] || PILLARS.en)
   const flow = PUBLIC_FLOW_REGIONAL[lang] || CONNECTED_FLOW[lang] || CONNECTED_FLOW.en
 
   return (
@@ -763,7 +757,7 @@ function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
               <div className="pub-signature-glow" aria-hidden="true" />
               <img
                 src="/images/careflow-connected-care-doctor.webp"
-                alt={lang === 'hi' ? 'केयरफ्लो एचएमएस कनेक्टेड केयर चिकित्सक' : 'Careflow HMS Connected Care Physician'}
+                alt={pickLang(lang, PUBLIC_TEXT.doctorImageAlt)}
                 width={1000}
                 height={750}
                 loading="lazy"
@@ -968,6 +962,9 @@ function TermsOfServicePage({ lang }) {
   return (
     <div className="pub-container">
       <article className="pub-doc">
+        {PUBLIC_TEXT.legalReviewNotice[lang] && (
+          <div className="pub-info-box">{PUBLIC_TEXT.legalReviewNotice[lang]}</div>
+        )}
         <h1>{lang === 'hi' ? 'सेवा की शर्तें (Terms and Conditions)' : 'Terms and Conditions'}</h1>
         <p className="pub-doc-meta">
           {lang === 'hi'
@@ -1011,6 +1008,9 @@ function RefundPolicyPage({ lang }) {
   return (
     <div className="pub-container">
       <article className="pub-doc">
+        {PUBLIC_TEXT.legalReviewNotice[lang] && (
+          <div className="pub-info-box">{PUBLIC_TEXT.legalReviewNotice[lang]}</div>
+        )}
         <h1>{lang === 'hi' ? 'रद्दीकरण और रिफंड नीति (Cancellation & Refund Policy)' : 'Cancellation and Refund Policy'}</h1>
         <p className="pub-doc-meta">
           {lang === 'hi'
@@ -1047,32 +1047,30 @@ function ContactPage({ lang, onOpenEnquiry }) {
   return (
     <div className="pub-container">
       <article className="pub-doc">
-        <h1>{lang === 'hi' ? 'संपर्क और सहायता (Contact & Support)' : 'Contact and Support'}</h1>
-        <p className="pub-doc-meta">
-          {lang === 'hi' ? 'तकनीकी सहायता, गोपनीयता पूछताछ और अस्पताल मार्गदर्शन' : 'Technical support, privacy inquiries, and hospital guidance'}
-        </p>
+        <h1>{pickLang(lang, PUBLIC_TEXT.contactTitle)}</h1>
+        <p className="pub-doc-meta">{pickLang(lang, PUBLIC_TEXT.contactSub)}</p>
 
         <div className="pub-grid-2">
           <div className="pub-card">
             <div className="pub-card-icon"><Mail size={20} /></div>
             <h3>{pickLang(lang, PUBLIC_TEXT.contactTechTitle)}</h3>
             <p>
-              <strong>Business Structure: </strong>
-              Sole Proprietorship — Proprietor: Deepak Dixit
+              <strong>{pickLang(lang, PUBLIC_TEXT.businessStructureLabel)}</strong>
+              {pickLang(lang, PUBLIC_TEXT.soleProprietorshipValue)}
               <br />
               <strong>GSTIN: </strong>08BZHPD6066J1Z4
               <br />
-              <strong>Official &amp; Privacy Email: </strong>
+              <strong>{pickLang(lang, PUBLIC_TEXT.officialEmailLabel)}</strong>
               <a href="mailto:info@digiskyit.com">info@digiskyit.com</a>
               <br />
-              <strong>Customer Support Email: </strong>
+              <strong>{pickLang(lang, PUBLIC_TEXT.customerSupportEmailLabel)}</strong>
               <a href="mailto:support@digiskyit.com">support@digiskyit.com</a>
               <br />
-              <strong>Phone: </strong>
+              <strong>{pickLang(lang, PUBLIC_TEXT.phoneLabel)}</strong>
               <a href="tel:+919119115813">+91 9119115813</a>
               <br />
-              <strong>Correspondence Address: </strong>
-              23, First Floor, Gajanand Clothes Market, Sheopur Road, Pratap Nagar, Jaipur, Rajasthan – 302033, India
+              <strong>{pickLang(lang, PUBLIC_TEXT.correspondenceAddressLabel)}</strong>
+              {pickLang(lang, PUBLIC_TEXT.correspondenceAddressValue)}
             </p>
             <div style={{ marginTop: 14 }}>
               <button
@@ -1105,10 +1103,8 @@ function AboutPage({ lang }) {
   return (
     <div className="pub-container">
       <article className="pub-doc">
-        <h1>{lang === 'hi' ? 'Careflow HMS के बारे में' : 'About Careflow HMS'}</h1>
-        <p className="pub-doc-meta">
-          {lang === 'hi' ? 'आधुनिक अस्पतालों के लिए सरल, सुरक्षित और भूमिका-केंद्रित सॉफ्टवेयर' : 'Simple, secure, role-focused software for modern hospitals'}
-        </p>
+        <h1>{pickLang(lang, PUBLIC_TEXT.aboutTitle)}</h1>
+        <p className="pub-doc-meta">{pickLang(lang, PUBLIC_TEXT.aboutSub)}</p>
 
         <h2>{pickLang(lang, PUBLIC_TEXT.aboutFocusTitle)}</h2>
         <p>{pickLang(lang, PUBLIC_TEXT.aboutFocusBody)}</p>
@@ -1160,7 +1156,11 @@ const OPTIONAL_INTEGRATIONS = [
 ]
 
 function ServicesPage({ lang, onOpenEnquiry }) {
-  const cards = HOME_MODULES[lang] || HOME_MODULES.en
+  const cards = PUBLIC_MODULES_REGIONAL[lang]
+    ? PUBLIC_MODULES_REGIONAL[lang].map((item, idx) => ({ ...HOME_MODULES.en[idx], ...item }))
+    : (HOME_MODULES[lang] || HOME_MODULES.en)
+  const coreCapabilities = CORE_CAPABILITIES_LOCALIZED[lang] || CORE_CAPABILITIES_LOCALIZED.en
+  const optionalIntegrations = OPTIONAL_INTEGRATIONS_LOCALIZED[lang] || OPTIONAL_INTEGRATIONS_LOCALIZED.en
   const [plans, setPlans] = useState([])
   const [plansLoading, setPlansLoading] = useState(true)
   const [plansError, setPlansError] = useState('')
@@ -1238,14 +1238,14 @@ function ServicesPage({ lang, onOpenEnquiry }) {
             <div className="pub-pricing-grid">
               {[1, 2, 3].map((k) => (
                 <div key={k} className="pub-price-card" style={{ minHeight: 280, opacity: 0.65 }}>
-                  <strong>Loading plan...</strong>
+                  <strong>{pickLang(lang, PUBLIC_TEXT.loadingPlan)}</strong>
                 </div>
               ))}
             </div>
           ) : plansError ? (
             <div className="pub-price-card">
-              <p className="pub-price-desc">{plansError}</p>
-              <button type="button" className="pub-btn-primary" onClick={loadPlans}>Retry Loading Plans</button>
+              <p className="pub-price-desc">{pickLang(lang, PUBLIC_TEXT.plansLoadError)}</p>
+              <button type="button" className="pub-btn-primary" onClick={loadPlans}>{pickLang(lang, PUBLIC_TEXT.retryPlans)}</button>
             </div>
           ) : plans.length === 0 ? (
             <div className="pub-enterprise-banner" style={{ marginTop: 0 }}>
@@ -1291,27 +1291,33 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                     <div className="pub-price-amount">
                       <strong>{formatPublicInr(activePaise)}</strong>
                       <span>
-                        {isOneTime ? 'one-time license' : cycle === 'yearly' ? '/ year' : cycle === 'quarterly' ? '/ quarter' : '/ month'}
-                        {!isOneTime && cycle === 'yearly' && p.pricing?.annualSavingsPercent > 0 ? ` · Save ${p.pricing.annualSavingsPercent}%` : ''}
-                        {!isOneTime && cycle === 'quarterly' && p.pricing?.quarterlySavingsPercent > 0 ? ` · Save ${p.pricing.quarterlySavingsPercent}%` : ''}
+                        {isOneTime
+                          ? pickLang(lang, PUBLIC_TEXT.oneTimeLicenseUnit)
+                          : cycle === 'yearly'
+                            ? pickLang(lang, PUBLIC_TEXT.perYearUnit)
+                            : cycle === 'quarterly'
+                              ? pickLang(lang, PUBLIC_TEXT.perQuarterUnit)
+                              : pickLang(lang, PUBLIC_TEXT.perMonthUnit)}
+                        {!isOneTime && cycle === 'yearly' && p.pricing?.annualSavingsPercent > 0 ? ` · ${pickLang(lang, PUBLIC_TEXT.saveWord)} ${p.pricing.annualSavingsPercent}%` : ''}
+                        {!isOneTime && cycle === 'quarterly' && p.pricing?.quarterlySavingsPercent > 0 ? ` · ${pickLang(lang, PUBLIC_TEXT.saveWord)} ${p.pricing.quarterlySavingsPercent}%` : ''}
                       </span>
                     </div>
                     <div className="pub-price-meta">
                       {isOneTime ? (
                         <>
-                          <span>+{gstRate}% GST ({formatPublicInr(Math.round(Number(activePaise || 0) * (gstRate / 100)))}) · Total {formatPublicInr(renewalWithGstPaise)}</span>
-                          <span>Additional Setup Fee: ₹0 · Perpetual License</span>
+                          <span>+{gstRate}% {pickLang(lang, PUBLIC_TEXT.gstWord)} ({formatPublicInr(Math.round(Number(activePaise || 0) * (gstRate / 100)))}) · {pickLang(lang, PUBLIC_TEXT.totalWord)} {formatPublicInr(renewalWithGstPaise)}</span>
+                          <span>{pickLang(lang, PUBLIC_TEXT.zeroSetupPerpetual)}</span>
                         </>
                       ) : (
                         <>
-                          <span>+{gstRate}% GST applicable {p.pricing?.setupFeePaise > 0 ? `· One-time Setup: ${formatPublicInr(p.pricing.setupFeePaise)}` : ''}</span>
+                          <span>+{gstRate}% {pickLang(lang, PUBLIC_TEXT.gstApplicable)} {p.pricing?.setupFeePaise > 0 ? `· ${pickLang(lang, PUBLIC_TEXT.oneTimeSetupWord)}: ${formatPublicInr(p.pricing.setupFeePaise)}` : ''}</span>
                           {activePaise > 0 && (
-                            <span>Renewal total: {formatPublicInr(renewalWithGstPaise)} incl. {gstRate}% GST</span>
+                            <span>{pickLang(lang, PUBLIC_TEXT.renewalTotalWord)}: {formatPublicInr(renewalWithGstPaise)} {pickLang(lang, PUBLIC_TEXT.inclWord)} {gstRate}% {pickLang(lang, PUBLIC_TEXT.gstWord)}</span>
                           )}
                         </>
                       )}
-                      <span>Limits: {p.limits?.maxDoctors} Doctors · {p.limits?.maxUsers} Staff · {p.limits?.maxBeds > 0 ? `${p.limits.maxBeds} Beds` : 'Unlimited Beds'}</span>
-                      {!isOneTime && p.trialDays > 0 && <span>Includes {p.trialDays}-day free trial</span>}
+                      <span>{pickLang(lang, PUBLIC_TEXT.limitsWord)}: {p.limits?.maxDoctors} {pickLang(lang, PUBLIC_TEXT.doctorsWord)} · {p.limits?.maxUsers} {pickLang(lang, PUBLIC_TEXT.staffWord)} · {p.limits?.maxBeds > 0 ? `${p.limits.maxBeds} ${pickLang(lang, PUBLIC_TEXT.bedsWord)}` : pickLang(lang, PUBLIC_TEXT.unlimitedBeds)}</span>
+                      {!isOneTime && p.trialDays > 0 && <span>{pickLang(lang, PUBLIC_TEXT.includesFreeTrialPrefix)} {p.trialDays}{pickLang(lang, PUBLIC_TEXT.dayFreeTrialSuffix)}</span>}
                     </div>
                     <ul className="pub-price-features" style={{ flex: 1 }}>
                       {(p.publicFeatures?.length ? p.publicFeatures : p.enabledModules?.slice(0, 6) || []).map((feat) => (
@@ -1389,10 +1395,8 @@ function ServicesPage({ lang, onOpenEnquiry }) {
 
           <div className="pub-enterprise-banner">
             <div>
-              <h3>Custom Enterprise Agreements &amp; Managed Services</h3>
-              <p>
-                Need a fixed-term agreement, custom multi-hospital deployment, installment schedule, or optional Annual Maintenance Contract (AMC) &amp; managed cloud hosting? Request a tailored commercial quotation.
-              </p>
+              <h3>{pickLang(lang, PUBLIC_TEXT.enterpriseBannerTitle)}</h3>
+              <p>{pickLang(lang, PUBLIC_TEXT.enterpriseBannerDesc)}</p>
             </div>
             <button
               type="button"
@@ -1404,7 +1408,7 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                 sourceSection: 'enterprise_banner',
               })}
             >
-              Request Quotation / Contact Sales
+              {pickLang(lang, PUBLIC_TEXT.enterpriseBannerCta)}
             </button>
           </div>
         </div>
@@ -1413,11 +1417,9 @@ function ServicesPage({ lang, onOpenEnquiry }) {
       <section className="pub-section pub-section-ivory">
         <div className="pub-container">
           <div className="pub-section-head">
-            <span className="pub-kicker">{lang === 'hi' ? 'प्लेटफॉर्म मॉड्यूल और सेवाएं' : 'Complete Hospital Capabilities'}</span>
-            <h2>{lang === 'hi' ? 'उपलब्ध सेवाएं और मॉड्यूल' : 'Core HMS Modules & Optional Integrations'}</h2>
-            <p>
-              Core clinical and administrative modules are built directly into Careflow HMS. External messaging, email, and cloud storage integrations require hospital or deployment credentials.
-            </p>
+            <span className="pub-kicker">{pickLang(lang, PUBLIC_TEXT.servicesModulesKicker)}</span>
+            <h2>{pickLang(lang, PUBLIC_TEXT.servicesModulesTitle)}</h2>
+            <p>{pickLang(lang, PUBLIC_TEXT.servicesModulesSub)}</p>
           </div>
 
           <div className="pub-grid-2" style={{ marginBottom: 32 }}>
@@ -1433,13 +1435,13 @@ function ServicesPage({ lang, onOpenEnquiry }) {
           <div className="pub-grid-2" style={{ marginBottom: 32 }}>
             <article className="pub-card">
               <div className="pub-card-icon"><ShieldCheck size={20} /></div>
-              <h3>All 15 Core Platform Capabilities</h3>
-              <p>{CORE_CAPABILITIES.join(' · ')}</p>
+              <h3>{pickLang(lang, PUBLIC_TEXT.allCoreCapTitle)}</h3>
+              <p>{coreCapabilities.join(' · ')}</p>
             </article>
             <article className="pub-card">
               <div className="pub-card-icon blue"><FileText size={20} /></div>
-              <h3>Optional Externally-Dependent Integrations</h3>
-              <p>{OPTIONAL_INTEGRATIONS.join(' · ')}</p>
+              <h3>{pickLang(lang, PUBLIC_TEXT.optionalIntegrationsTitle)}</h3>
+              <p>{optionalIntegrations.join(' · ')}</p>
             </article>
           </div>
 
@@ -1448,21 +1450,21 @@ function ServicesPage({ lang, onOpenEnquiry }) {
               <table className="pub-compare-table">
                 <thead>
                   <tr>
-                    <th>Plan Comparison</th>
+                    <th>{pickLang(lang, PUBLIC_TEXT.planComparisonCol)}</th>
                     {plans.map((p) => <th key={p.id}>{p.name}</th>)}
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td><strong>Licensing Model</strong></td>
+                    <td><strong>{pickLang(lang, PUBLIC_TEXT.licensingModelCol)}</strong></td>
                     {plans.map((p) => <td key={p.id} style={{ textTransform: 'capitalize' }}>{p.licensingModel.replace(/_/g, ' ')}</td>)}
                   </tr>
                   <tr>
-                    <td><strong>Doctor / Staff / Bed Limits</strong></td>
-                    {plans.map((p) => <td key={p.id}>{p.limits?.maxDoctors} Docs · {p.limits?.maxUsers} Staff · {p.limits?.maxBeds} Beds</td>)}
+                    <td><strong>{pickLang(lang, PUBLIC_TEXT.limitsCol)}</strong></td>
+                    {plans.map((p) => <td key={p.id}>{p.limits?.maxDoctors} {pickLang(lang, PUBLIC_TEXT.doctorsWord)} · {p.limits?.maxUsers} {pickLang(lang, PUBLIC_TEXT.staffWord)} · {p.limits?.maxBeds} {pickLang(lang, PUBLIC_TEXT.bedsWord)}</td>)}
                   </tr>
                   <tr>
-                    <td><strong>Support Level</strong></td>
+                    <td><strong>{pickLang(lang, PUBLIC_TEXT.supportLevelCol)}</strong></td>
                     {plans.map((p) => <td key={p.id}>{p.supportLevel}</td>)}
                   </tr>
                 </tbody>
@@ -1477,7 +1479,7 @@ function ServicesPage({ lang, onOpenEnquiry }) {
           className="pub-tutorial-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Subscription Tutorial"
+          aria-label={pickLang(lang, PUBLIC_TEXT.tutorialModalTitle)}
           onClick={(e) => { if (e.target === e.currentTarget) closeTutorial() }}
           data-testid="subscription-tutorial-modal"
         >
@@ -1485,7 +1487,7 @@ function ServicesPage({ lang, onOpenEnquiry }) {
             <div className="pub-tutorial-header">
               <div>
                 <span className="pub-kicker dark" style={{ marginBottom: 4, display: 'inline-block' }}>Careflow HMS</span>
-                <h2>Subscription Tutorial</h2>
+                <h2>{pickLang(lang, PUBLIC_TEXT.tutorialModalTitle)}</h2>
               </div>
               <div className="pub-tutorial-controls">
                 <div className="pub-tutorial-lang-switch" role="group" aria-label="Tutorial language">

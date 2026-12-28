@@ -37,21 +37,20 @@
 .pub-header {
   position: sticky;
   top: 0;
-  z-index: 50;
-  background: rgba(11, 21, 37, 0.94);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  z-index: 100;
+  background: var(--pub-navy);
   border-bottom: 1px solid var(--pub-border-dark);
+  box-shadow: 0 4px 20px rgba(4, 10, 20, 0.28);
 }
 
 .pub-header-inner {
-  max-width: 1200px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 14px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 16px;
 }
 
 .pub-brand {
