@@ -27,6 +27,7 @@ const Hospital = require('../src/models/Hospital')
 const User = require('../src/models/User')
 const StoredFile = require('../src/models/StoredFile')
 const { BackupJob, RestoreVerification, RestoreRequest } = require('../src/models/Backup')
+const SchedulerLock = require('../src/models/SchedulerLock')
 const {
   encryptFileToFile,
   decryptFileToFile,
@@ -34,7 +35,7 @@ const {
   resolveEncryptionKeyring,
   getEncryptionStatus,
 } = require('../src/services/backupCrypto')
-const { executeBackupJob, verifyBackupRestore, detectMongoTool, assertIsolatedRestoreDb, generateIsolatedRestoreDbName, extractConciseToolError } = require('../src/services/backupExecutor')
+const { executeBackupJob, verifyBackupRestore, detectMongoTool, assertIsolatedRestoreDb, generateIsolatedRestoreDbName, resolveRestoreTargetConfig, extractConciseToolError } = require('../src/services/backupExecutor')
 const { emitBackupAlert } = require('../src/services/backupScheduler')
 const { putObject } = require('../src/services/persistentStorage')
 
@@ -320,5 +321,87 @@ describe('Phase 58B — Backup & DR Production Hardening', () => {
     assert.match(concise, /Failed:.*AtlasError/)
     assert.ok(!concise.includes('SuperSecret123'))
     assert.ok(!concise.includes('reading metadata'))
+  })
+
+  it('enforces dedicated BACKUP_RESTORE_MONGODB_URI in cloud runtime, distributed lock, and clean target check', async () => {
+    const prevNodeEnv = process.env.NODE_ENV
+    const prevDeployEnv = process.env.HMS_DEPLOY_ENV
+    const prevRestoreUri = process.env.BACKUP_RESTORE_MONGODB_URI
+    const prevRestoreDb = process.env.BACKUP_RESTORE_DB_NAME
+    try {
+      process.env.NODE_ENV = 'production'
+      process.env.HMS_DEPLOY_ENV = 'staging'
+      delete process.env.BACKUP_RESTORE_MONGODB_URI
+      delete process.env.BACKUP_RESTORE_DB_NAME
+      assert.throws(() => resolveRestoreTargetConfig(), (err) => err.code === 'RESTORE_TARGET_NOT_CONFIGURED')
+
+      process.env.BACKUP_RESTORE_MONGODB_URI = 'mongodb://127.0.0.1:27018/careflow_hms_restorecheck_staging?replicaSet=hmsP7'
+      process.env.BACKUP_RESTORE_DB_NAME = 'careflow_hms_staging'
+      assert.throws(() => resolveRestoreTargetConfig(), (err) => err.code === 'UNSAFE_RESTORE_TARGET')
+
+      process.env.BACKUP_RESTORE_DB_NAME = 'careflow_hms_restorecheck_staging'
+      const cfg = resolveRestoreTargetConfig()
+      assert.equal(cfg.dedicated, true)
+      assert.equal(cfg.dbName, 'careflow_hms_restorecheck_staging')
+      assert.ok(Buffer.byteLength(cfg.dbName, 'utf8') <= 38)
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv
+      if (prevDeployEnv === undefined) delete process.env.HMS_DEPLOY_ENV
+      else process.env.HMS_DEPLOY_ENV = prevDeployEnv
+      if (prevRestoreUri === undefined) delete process.env.BACKUP_RESTORE_MONGODB_URI
+      else process.env.BACKUP_RESTORE_MONGODB_URI = prevRestoreUri
+      if (prevRestoreDb === undefined) delete process.env.BACKUP_RESTORE_DB_NAME
+      else process.env.BACKUP_RESTORE_DB_NAME = prevRestoreDb
+    }
+
+    // Distributed lock & non-empty target check on dedicated restore DB
+    const hasTools = Boolean(detectMongoTool('mongodump') && detectMongoTool('mongorestore'))
+    if (!hasTools) return
+
+    // Clean up missing-file test fixture from previous test so full_object_archive is verified
+    await StoredFile.deleteMany({ hospital: hospital._id, fileId: /^FILE-P58B-MISS-/ })
+    const dedicatedDb = 'careflow_hms_restorecheck_staging'
+    const dedicatedUri = 'mongodb://127.0.0.1:27018/careflow_hms_restorecheck_staging?replicaSet=hmsP7'
+    process.env.BACKUP_RESTORE_MONGODB_URI = dedicatedUri
+    process.env.BACKUP_RESTORE_DB_NAME = dedicatedDb
+
+    const job = await BackupJob.create({
+      backupId: `BKP-DED-${Date.now()}`,
+      environment: 'synthetic_test',
+      databaseName: dbName,
+      status: 'requested',
+      requestedBy: superAdmin._id,
+    })
+    await executeBackupJob(job._id, { backupDir: tempBackupDir, sourceDbOverride: dbName })
+
+    // 1. Distributed lock held by another worker -> 409 RESTORE_LOCKED
+    await SchedulerLock.findOneAndUpdate(
+      { lockKey: `backup_restore:${dedicatedDb}` },
+      { $set: { lockKey: `backup_restore:${dedicatedDb}`, ownerInstance: 'other-worker', lockedUntil: new Date(Date.now() + 60_000) } },
+      { upsert: true }
+    )
+    await assert.rejects(
+      () => verifyBackupRestore(job._id, { actorId: superAdmin._id, backupDir: tempBackupDir, sourceDbOverride: dbName }),
+      (err) => err.code === 'RESTORE_LOCKED'
+    )
+    await SchedulerLock.deleteOne({ lockKey: `backup_restore:${dedicatedDb}` })
+
+    // 2. Non-empty target DB -> 409 RESTORE_TARGET_NOT_EMPTY and unexpected collection preserved
+    const dirtyConn = await mongoose.createConnection(dedicatedUri).asPromise()
+    await dirtyConn.db.collection('unexpected_data').insertOne({ keep: true })
+    await assert.rejects(
+      () => verifyBackupRestore(job._id, { actorId: superAdmin._id, backupDir: tempBackupDir, sourceDbOverride: dbName }),
+      (err) => err.code === 'RESTORE_TARGET_NOT_EMPTY'
+    )
+    assert.equal(await dirtyConn.db.collection('unexpected_data').countDocuments(), 1)
+    await dirtyConn.dropDatabase()
+    await dirtyConn.close()
+
+    // 3. Clean dedicated target DB succeeds and cleans up
+    const drill = await verifyBackupRestore(job._id, { actorId: superAdmin._id, backupDir: tempBackupDir, sourceDbOverride: dbName })
+    assert.equal(drill.verification.status, 'verified')
+    assert.equal(drill.verification.targetDatabase, dedicatedDb)
+    delete process.env.BACKUP_RESTORE_MONGODB_URI
+    delete process.env.BACKUP_RESTORE_DB_NAME
   })
 })

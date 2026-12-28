@@ -31,7 +31,7 @@ const { resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
 const { toSafeCsv, toSafeXlsx, toSafePdf, sha256Hex, getEncryptionStatus } = require('../services/backupCrypto')
-const { executeBackupJob, verifyBackupRestore, detectMongoTool, getMongoToolInfo, getBackupS3Config, resolveBackupStorageMode } = require('../services/backupExecutor')
+const { executeBackupJob, verifyBackupRestore, detectMongoTool, getMongoToolInfo, getBackupS3Config, resolveBackupStorageMode, resolveRestoreTargetConfig } = require('../services/backupExecutor')
 const {
   resolveActiveBackupEnvironment,
   isValidTimeZone,
@@ -292,6 +292,13 @@ router.get('/dr-status', requireRoles('super_admin'), async (req, res, next) => 
       backupStorageError = err.message
     }
     const missedBackupAlert = detectMissedBackup(activeSchedule)
+    let restoreTarget = { dedicated: false, dbName: '' }
+    let restoreTargetError = ''
+    try {
+      restoreTarget = resolveRestoreTargetConfig()
+    } catch (err) {
+      restoreTargetError = err.message
+    }
     const configuredReady = Boolean((backupS3.configured || storageStatus.s3Configured) && encryptionStatus.configured && mongodumpPath && mongorestorePath)
     const testedReady = Boolean(latestRestore && latestRestore.status === 'verified')
     const alertEmail = String(process.env.BACKUP_ALERT_EMAIL || process.env.SUPER_ADMIN_EMAIL || 'info@digiskyit.com').trim()
@@ -341,6 +348,9 @@ router.get('/dr-status', requireRoles('super_admin'), async (req, res, next) => 
           encryptionKeyringCount: encryptionStatus.keyringCount || 0,
           encryptionVersion: encryptionStatus.version,
           schedulerTokenConfigured: Boolean(String(process.env.BACKUP_SCHEDULER_TOKEN || '').trim().length >= 24),
+          restoreTargetConfigured: Boolean(restoreTarget.dedicated && restoreTarget.dbName),
+          restoreDbName: restoreTarget.dbName || '',
+          restoreTargetError,
           unattendedSchedulingReady: Boolean((backupS3.configured || storageStatus.s3Configured) && encryptionStatus.configured && mongodumpPath),
         },
         rpoTargetHours: Math.round(Number(activeSchedule.rpoTargetMinutes || 1440) / 60),

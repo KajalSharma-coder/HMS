@@ -8,6 +8,7 @@ const { execFileSync, spawn } = require('node:child_process')
 const zlib = require('node:zlib')
 const mongoose = require('mongoose')
 const { BackupJob, RestoreVerification } = require('../models/Backup')
+const SchedulerLock = require('../models/SchedulerLock')
 const {
   encryptFileToFile,
   decryptFileToFile,
@@ -363,6 +364,79 @@ function resolveBaseMongoUri() {
   return parsed.toString()
 }
 
+function resolveRestoreTargetConfig() {
+  const restoreUriRaw = String(process.env.BACKUP_RESTORE_MONGODB_URI || '').trim()
+  const restoreDbEnv = String(process.env.BACKUP_RESTORE_DB_NAME || '').trim()
+  const cloud = isCloudRuntime()
+
+  if (cloud) {
+    if (!restoreUriRaw || !restoreDbEnv) {
+      throw Object.assign(
+        new Error('Dedicated restore target (BACKUP_RESTORE_MONGODB_URI and BACKUP_RESTORE_DB_NAME) must be configured in staging/production.'),
+        { status: 503, code: 'RESTORE_TARGET_NOT_CONFIGURED' }
+      )
+    }
+    assertIsolatedRestoreDb(restoreDbEnv)
+    const parsed = new URL(restoreUriRaw)
+    parsed.pathname = '/'
+    return {
+      baseUri: parsed.toString(),
+      dbName: restoreDbEnv,
+      dedicated: true,
+    }
+  }
+
+  if (restoreUriRaw && restoreDbEnv) {
+    assertIsolatedRestoreDb(restoreDbEnv)
+    const parsed = new URL(restoreUriRaw)
+    parsed.pathname = '/'
+    return {
+      baseUri: parsed.toString(),
+      dbName: restoreDbEnv,
+      dedicated: true,
+    }
+  }
+
+  return {
+    baseUri: resolveBaseMongoUri(),
+    dbName: '',
+    dedicated: false,
+  }
+}
+
+async function acquireDistributedRestoreLock(restoreDb, ownerId, ttlMs = 10 * 60_000) {
+  const now = new Date()
+  const lockKey = `backup_restore:${restoreDb}`
+  try {
+    const doc = await SchedulerLock.findOneAndUpdate(
+      {
+        lockKey,
+        $or: [{ lockedUntil: null }, { lockedUntil: { $lte: now } }],
+      },
+      {
+        $set: {
+          lockKey,
+          ownerInstance: ownerId,
+          lockedUntil: new Date(now.getTime() + ttlMs),
+        },
+      },
+      { upsert: true, returnDocument: 'after' }
+    ).lean()
+    return Boolean(doc && doc.ownerInstance === ownerId)
+  } catch (err) {
+    if (err?.code === 11000) return false
+    throw err
+  }
+}
+
+async function releaseDistributedRestoreLock(restoreDb, ownerId) {
+  const lockKey = `backup_restore:${restoreDb}`
+  await SchedulerLock.updateOne(
+    { lockKey, ownerInstance: ownerId },
+    { $set: { lockedUntil: null, lastRunAt: new Date() } }
+  ).catch(() => {})
+}
+
 async function collectAndBackupStoredAssets({ conn, job, fenceId, storageMode, backupDir, tempFiles }) {
   const storedFiles = await conn.db.collection('storedfiles').find({ status: 'active' }).toArray()
   if (storedFiles.length === 0) {
@@ -648,7 +722,10 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     throw Object.assign(new Error('Restore verification is already running for this backup job'), { status: 409, code: 'RESTORE_ALREADY_RUNNING' })
   }
   activeRestoreJobs.add(jobKey)
+  const lockOwnerId = `${process.pid}:${crypto.randomUUID().slice(0, 8)}`
   let restoreDb = ''
+  let restoreBaseUri = ''
+  let distributedLockHeld = false
   let ownedByThisJob = false
   let tempFiles = []
   let isolatedAssetDir = ''
@@ -670,23 +747,55 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
       throw Object.assign(new Error('Cannot verify restore for metadata-only or unencrypted backup job'), { status: 409, code: 'METADATA_ONLY_BACKUP' })
     }
 
-    const baseUri = resolveBaseMongoUri()
-    const existingDbs = new Set()
-    if (mongoose.connection?.readyState === 1 && mongoose.connection?.db) {
-      const listed = await mongoose.connection.db.admin().listDatabases({ nameOnly: true }).catch(() => ({ databases: [] }))
-      for (const d of listed.databases || []) existingDbs.add(d.name)
-    }
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const candidate = generateIsolatedRestoreDbName()
-      if (!existingDbs.has(candidate)) {
-        restoreDb = candidate
-        break
+    const targetCfg = resolveRestoreTargetConfig()
+    restoreBaseUri = targetCfg.baseUri
+
+    if (targetCfg.dedicated) {
+      restoreDb = targetCfg.dbName
+      assertIsolatedRestoreDb(restoreDb)
+      distributedLockHeld = await acquireDistributedRestoreLock(restoreDb, lockOwnerId)
+      if (!distributedLockHeld) {
+        throw Object.assign(
+          new Error(`Another restore verification is currently running on ${restoreDb}`),
+          { status: 409, code: 'RESTORE_LOCKED' }
+        )
+      }
+      // Fail closed if the dedicated restore DB cannot be inspected or already contains unexpected collections
+      const inspectUri = new URL(restoreBaseUri)
+      inspectUri.pathname = `/${restoreDb}`
+      dstConn = await mongoose.createConnection(inspectUri.toString()).asPromise()
+      const existingCols = (await dstConn.db.listCollections({}, { nameOnly: true }).toArray())
+        .filter((c) => !String(c.name || '').startsWith('system.'))
+      if (existingCols.length > 0) {
+        throw Object.assign(
+          new Error(`Restore target ${restoreDb} contains ${existingCols.length} unexpected collection(s); refusing to overwrite`),
+          { status: 409, code: 'RESTORE_TARGET_NOT_EMPTY' }
+        )
+      }
+      await dstConn.close().catch(() => {})
+      dstConn = null
+    } else {
+      const existingDbs = new Set()
+      if (mongoose.connection?.readyState === 1 && mongoose.connection?.db) {
+        const listed = await mongoose.connection.db.admin().listDatabases({ nameOnly: true }).catch(() => ({ databases: [] }))
+        for (const d of listed.databases || []) existingDbs.add(d.name)
+      }
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const candidate = generateIsolatedRestoreDbName()
+        if (!existingDbs.has(candidate)) {
+          restoreDb = candidate
+          break
+        }
+      }
+      if (!restoreDb) {
+        throw Object.assign(new Error('Could not allocate a unique temporary restore database name'), { status: 409, code: 'RESTORE_DB_COLLISION' })
+      }
+      assertIsolatedRestoreDb(restoreDb)
+      distributedLockHeld = await acquireDistributedRestoreLock(restoreDb, lockOwnerId)
+      if (!distributedLockHeld) {
+        throw Object.assign(new Error(`Restore target ${restoreDb} is locked`), { status: 409, code: 'RESTORE_LOCKED' })
       }
     }
-    if (!restoreDb) {
-      throw Object.assign(new Error('Could not allocate a unique temporary restore database name'), { status: 409, code: 'RESTORE_DB_COLLISION' })
-    }
-    assertIsolatedRestoreDb(restoreDb)
 
     const tempEnc = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz.cfbk`)
     const tempPlain = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz`)
@@ -706,7 +815,7 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     await decryptFileToFile(tempEnc, tempPlain, { keyId: job.encryptionKeyId })
 
     const restoreTimeoutMs = resolveTimeoutMs('BACKUP_RESTORE_TIMEOUT_MS', 300_000)
-    writeMongoConfigFile(tempCfg, baseUri)
+    writeMongoConfigFile(tempCfg, restoreBaseUri)
     ownedByThisJob = true
     await runChildProcess(mongorestore, [
       `--config=${tempCfg}`,
@@ -717,7 +826,7 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
       '--drop',
     ], { timeoutMs: restoreTimeoutMs, signal })
 
-    const dstUri = new URL(baseUri)
+    const dstUri = new URL(restoreBaseUri)
     dstUri.pathname = `/${restoreDb}`
     dstConn = await mongoose.createConnection(dstUri.toString()).asPromise()
 
@@ -816,15 +925,18 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     if (dstConn) {
       if (ownedByThisJob) await dstConn.dropDatabase().catch(() => {})
       await dstConn.close().catch(() => {})
-    } else if (ownedByThisJob && restoreDb) {
+    } else if (ownedByThisJob && restoreDb && restoreBaseUri) {
       try {
         assertIsolatedRestoreDb(restoreDb)
-        const cleanupUri = new URL(resolveBaseMongoUri())
+        const cleanupUri = new URL(restoreBaseUri)
         cleanupUri.pathname = `/${restoreDb}`
         const c = await mongoose.createConnection(cleanupUri.toString()).asPromise()
         await c.dropDatabase().catch(() => {})
         await c.close().catch(() => {})
       } catch { /* ignore cleanup errors */ }
+    }
+    if (distributedLockHeld && restoreDb) {
+      await releaseDistributedRestoreLock(restoreDb, lockOwnerId)
     }
   }
 }
@@ -839,6 +951,7 @@ module.exports = {
   getMongoToolInfo,
   assertIsolatedRestoreDb,
   generateIsolatedRestoreDbName,
+  resolveRestoreTargetConfig,
   extractConciseToolError,
   DEFAULT_BACKUP_DIR,
 }
