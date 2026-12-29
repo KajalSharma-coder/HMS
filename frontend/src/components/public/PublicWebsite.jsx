@@ -877,31 +877,7 @@ function ClientTestimonialsSection({ lang }) {
     <section className="pub-testimonials-section" aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsHeading)}>
       <div className="pub-container">
         <div className="pub-testimonials-head">
-          <div>
-            <span className="pub-kicker">{pickLang(lang, PUBLIC_TEXT.testimonialsEyebrow)}</span>
-            <h2>{pickLang(lang, PUBLIC_TEXT.testimonialsHeading)}</h2>
-            <p>{pickLang(lang, PUBLIC_TEXT.testimonialsSub)}</p>
-          </div>
-          {hasMultiple && (
-            <div className="pub-testimonials-controls">
-              <button
-                type="button"
-                className="pub-testimonials-nav"
-                aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsPrev)}
-                onClick={() => setActiveIndex((i) => (i - 1 + items.length) % items.length)}
-              >
-                <ChevronLeft size={18} />
-              </button>
-              <button
-                type="button"
-                className="pub-testimonials-nav"
-                aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsNext)}
-                onClick={() => setActiveIndex((i) => (i + 1) % items.length)}
-              >
-                <ChevronRight size={18} />
-              </button>
-            </div>
-          )}
+          <h2>{pickLang(lang, PUBLIC_TEXT.testimonialsHeading)}</h2>
         </div>
 
         <div className={`pub-testimonials-grid ${items.length === 1 ? 'is-single' : ''}`}>
@@ -971,18 +947,36 @@ function ClientTestimonialsSection({ lang }) {
         </div>
 
         {hasMultiple && (
-          <div className="pub-testimonials-dots" role="tablist" aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsHeading)}>
-            {items.map((item, idx) => (
-              <button
-                key={item._id}
-                type="button"
-                role="tab"
-                aria-selected={idx === safeIndex}
-                aria-label={`${idx + 1}`}
-                className={`pub-testimonials-dot ${idx === safeIndex ? 'active' : ''}`}
-                onClick={() => setActiveIndex(idx)}
-              />
-            ))}
+          <div className="pub-testimonials-footer">
+            <button
+              type="button"
+              className="pub-testimonials-nav"
+              aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsPrev)}
+              onClick={() => setActiveIndex((i) => (i - 1 + items.length) % items.length)}
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <div className="pub-testimonials-dots" role="tablist" aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsHeading)}>
+              {items.map((item, idx) => (
+                <button
+                  key={item._id}
+                  type="button"
+                  role="tab"
+                  aria-selected={idx === safeIndex}
+                  aria-label={`${idx + 1}`}
+                  className={`pub-testimonials-dot ${idx === safeIndex ? 'active' : ''}`}
+                  onClick={() => setActiveIndex(idx)}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              className="pub-testimonials-nav"
+              aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsNext)}
+              onClick={() => setActiveIndex((i) => (i + 1) % items.length)}
+            >
+              <ChevronRight size={16} />
+            </button>
           </div>
         )}
       </div>

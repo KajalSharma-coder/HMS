@@ -528,11 +528,11 @@ export const PUBLIC_TEXT = {
     te: 'క్లయింట్ల అభిప్రాయాలు',
   },
   testimonialsHeading: {
-    en: 'What Our Clients Say',
-    hi: 'हमारे ग्राहक क्या कहते हैं',
-    mr: 'आमचे ग्राहक काय म्हणतात',
-    gu: 'અમારા ગ્રાહકો શું કહે છે',
-    te: 'మా క్లయింట్లు ఏమంటున్నారు',
+    en: 'Testimonials',
+    hi: 'प्रशंसापत्र',
+    mr: 'अभिप्राय',
+    gu: 'પ્રતિભાવો',
+    te: 'అభిప్రాయాలు',
   },
   testimonialsSub: {
     en: 'Perspectives from hospital leaders and healthcare teams running Careflow HMS.',
