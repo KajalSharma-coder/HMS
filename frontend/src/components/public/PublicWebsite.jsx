@@ -1043,33 +1043,47 @@ function RefundPolicyPage({ lang }) {
 function ContactPage({ lang, onOpenEnquiry }) {
   return (
     <div className="pub-container">
-      <article className="pub-doc">
+      <article className="pub-doc pub-contact-doc">
         <h1>{pickLang(lang, PUBLIC_TEXT.contactTitle)}</h1>
         <p className="pub-doc-meta">{pickLang(lang, PUBLIC_TEXT.contactSub)}</p>
 
-        <div className="pub-grid-2">
-          <div className="pub-card">
-            <div className="pub-card-icon"><Mail size={20} /></div>
-            <h3>{pickLang(lang, PUBLIC_TEXT.contactTechTitle)}</h3>
-            <p>
-              <strong>{pickLang(lang, PUBLIC_TEXT.businessStructureLabel)}</strong>
-              {pickLang(lang, PUBLIC_TEXT.soleProprietorshipValue)}
-              <br />
-              <strong>GSTIN: </strong>08BZHPD6066J1Z4
-              <br />
-              <strong>{pickLang(lang, PUBLIC_TEXT.officialEmailLabel)}</strong>
-              <a href="mailto:info@digiskyit.com">info@digiskyit.com</a>
-              <br />
-              <strong>{pickLang(lang, PUBLIC_TEXT.customerSupportEmailLabel)}</strong>
-              <a href="mailto:support@digiskyit.com">support@digiskyit.com</a>
-              <br />
-              <strong>{pickLang(lang, PUBLIC_TEXT.phoneLabel)}</strong>
-              <a href="tel:+919119115813">+91 9119115813</a>
-              <br />
-              <strong>{pickLang(lang, PUBLIC_TEXT.correspondenceAddressLabel)}</strong>
-              {pickLang(lang, PUBLIC_TEXT.correspondenceAddressValue)}
-            </p>
-            <div style={{ marginTop: 14 }}>
+        <div className="pub-contact-grid">
+          <div className="pub-card pub-contact-card">
+            <div className="pub-card-icon"><Mail size={18} /></div>
+            <h3>{pickLang(lang, PUBLIC_TEXT.contactSupportCardTitle)}</h3>
+            <ul className="pub-contact-list">
+              <li>
+                <span className="pub-contact-label">{pickLang(lang, PUBLIC_TEXT.contactEmailLabel)}</span>
+                <a href="mailto:support@digiskyit.com">support@digiskyit.com</a>
+              </li>
+              <li>
+                <span className="pub-contact-label">{pickLang(lang, PUBLIC_TEXT.phoneLabel)}</span>
+                <a href="tel:+919119115813">+91 9119115813</a>
+              </li>
+              <li>
+                <span className="pub-contact-label">{pickLang(lang, PUBLIC_TEXT.contactLocationLabel)}</span>
+                <span>{pickLang(lang, PUBLIC_TEXT.contactLocationValue)}</span>
+              </li>
+            </ul>
+          </div>
+
+          <div className="pub-card pub-contact-card">
+            <div className="pub-card-icon blue"><Building2 size={18} /></div>
+            <h3>{pickLang(lang, PUBLIC_TEXT.contactSalesCardTitle)}</h3>
+            <ul className="pub-contact-list">
+              <li>
+                <span className="pub-contact-label">{pickLang(lang, PUBLIC_TEXT.contactEmailLabel)}</span>
+                <span>
+                  <a href="mailto:info@digiskyit.com">info@digiskyit.com</a>
+                  <span className="pub-contact-hint"> ({pickLang(lang, PUBLIC_TEXT.contactPrivacyNote)})</span>
+                </span>
+              </li>
+              <li>
+                <span className="pub-contact-label">{pickLang(lang, PUBLIC_TEXT.phoneLabel)}</span>
+                <a href="tel:+919119115813">+91 9119115813</a>
+              </li>
+            </ul>
+            <div className="pub-contact-cta">
               <button
                 type="button"
                 className="pub-btn-primary"
@@ -1084,13 +1098,15 @@ function ContactPage({ lang, onOpenEnquiry }) {
               </button>
             </div>
           </div>
-
-          <div className="pub-card">
-            <div className="pub-card-icon blue"><Stethoscope size={20} /></div>
-            <h3>{pickLang(lang, PUBLIC_TEXT.contactPatientTitle)}</h3>
-            <p>{pickLang(lang, PUBLIC_TEXT.contactPatientBody)}</p>
-          </div>
         </div>
+
+        <aside className="pub-contact-notice" role="note">
+          <Stethoscope size={17} className="pub-contact-notice-icon" aria-hidden="true" />
+          <p>
+            <strong>{pickLang(lang, PUBLIC_TEXT.contactPatientNoticeTitle)}</strong>{' '}
+            {pickLang(lang, PUBLIC_TEXT.contactPatientNoticeBody)}
+          </p>
+        </aside>
       </article>
     </div>
   )
