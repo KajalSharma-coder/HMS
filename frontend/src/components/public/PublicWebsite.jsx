@@ -1291,13 +1291,15 @@ function AboutPage({ lang, nav, onOpenEnquiry }) {
           </div>
           <div className="pub-about-hero-visual">
             <div className="pub-about-hero-glow" aria-hidden="true" />
-            <img
-              src="/images/careflow-connected-care-doctor.webp"
-              alt={pickLang(lang, PUBLIC_TEXT.doctorImageAlt)}
-              width={440}
-              height={440}
-              loading="eager"
-            />
+            <div className="pub-about-hero-media">
+              <img
+                src="/images/about-command-centre.webp"
+                alt={pickLang(lang, PUBLIC_TEXT.aboutWhatWeDoImgAlt)}
+                width={1200}
+                height={675}
+                loading="eager"
+              />
+            </div>
           </div>
         </div>
       </section>
