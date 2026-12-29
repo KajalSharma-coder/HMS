@@ -605,4 +605,63 @@ describe('Phase 43B — DIGISKY SaaS Subscription, Licensing & Billing (Mocked G
       Hospital.deleteMany({ _id: demoHosp._id }),
     ])
   })
+
+  it('supports plan-level freeTrialEnabled toggle and preserves existing subscription trial dates', async () => {
+    const code = `TRIAL_TEST_${Date.now()}`
+    const created = await req('POST', '/saas/plans', {
+      cookie: superCookie,
+      body: {
+        planCode: code,
+        name: 'Trial Toggle Plan',
+        monthlyPaise: 200000,
+        freeTrialEnabled: true,
+        trialDays: 10,
+        publicationStatus: 'published',
+        isPublic: true,
+      },
+    })
+    assert.equal(created.status, 201)
+    assert.equal(created.json.data.plan.trialDays, 10)
+
+    const assigned = await req('POST', '/saas/subscriptions/assign', {
+      cookie: superCookie,
+      body: {
+        hospitalId: String(hospitalA._id),
+        planId: String(created.json.data.plan._id),
+        billingCycle: 'monthly',
+        startWithTrial: true,
+      },
+    })
+    assert.equal(assigned.status, 201)
+    const origTrialStart = assigned.json.data.subscription.trialStartAt
+    const origTrialEnd = assigned.json.data.subscription.trialEndAt
+    assert.ok(origTrialStart && origTrialEnd)
+
+    // Disable free trial on the plan
+    const disabled = await req('PATCH', `/saas/plans/${created.json.data.plan._id}`, {
+      cookie: superCookie,
+      body: {
+        freeTrialEnabled: false,
+        trialDays: 10,
+      },
+    })
+    assert.equal(disabled.status, 200)
+    assert.equal(disabled.json.data.plan.trialDays, 0)
+
+    // Existing subscription trial dates remain untouched
+    const existingSub = await HospitalSubscription.findById(assigned.json.data.subscription._id)
+    assert.equal(new Date(existingSub.trialStartAt).toISOString(), new Date(origTrialStart).toISOString())
+    assert.equal(new Date(existingSub.trialEndAt).toISOString(), new Date(origTrialEnd).toISOString())
+
+    // Re-enable with 5-day trial
+    const reenabled = await req('PATCH', `/saas/plans/${created.json.data.plan._id}`, {
+      cookie: superCookie,
+      body: {
+        freeTrialEnabled: true,
+        trialDays: 5,
+      },
+    })
+    assert.equal(reenabled.status, 200)
+    assert.equal(reenabled.json.data.plan.trialDays, 5)
+  })
 })

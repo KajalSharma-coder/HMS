@@ -537,7 +537,9 @@ router.post('/plans', requireRoles('super_admin'), async (req, res, next) => {
       implementationFeePaise: Math.max(0, Math.round(Number(b.implementationFeePaise || 0))),
       annualAmcPaise: Math.max(0, Math.round(Number(b.annualAmcPaise || 0))),
       supportedBillingCycles: Array.isArray(b.supportedBillingCycles) ? b.supportedBillingCycles : undefined,
-      trialDays: Math.max(0, Math.min(365, Number(b.trialDays ?? 7))),
+      trialDays: b.licensingModel === 'lifetime_perpetual' || b.freeTrialEnabled === false
+        ? 0
+        : Math.max(0, Math.min(365, Number(b.trialDays ?? 7))),
       graceDays: Math.max(0, Math.min(90, Number(b.graceDays ?? 7))),
       gstRatePercent: Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18))),
       gstLabel: String(b.gstLabel || 'GST').trim(),
@@ -613,7 +615,11 @@ router.patch('/plans/:id', requireRoles('super_admin'), async (req, res, next) =
     if (b.setupFeePaise !== undefined) { plan.setupFeePaise = Math.max(0, Math.round(Number(b.setupFeePaise))); pricingChanged = true }
     if (b.implementationFeePaise !== undefined) { plan.implementationFeePaise = Math.max(0, Math.round(Number(b.implementationFeePaise))); pricingChanged = true }
     if (b.annualAmcPaise !== undefined) plan.annualAmcPaise = Math.max(0, Math.round(Number(b.annualAmcPaise)))
-    if (b.trialDays !== undefined) plan.trialDays = Math.max(0, Math.min(365, Number(b.trialDays)))
+    if (b.freeTrialEnabled === false || plan.licensingModel === 'lifetime_perpetual') {
+      plan.trialDays = 0
+    } else if (b.trialDays !== undefined) {
+      plan.trialDays = Math.max(0, Math.min(365, Number(b.trialDays)))
+    }
     if (b.graceDays !== undefined) plan.graceDays = Math.max(0, Math.min(90, Number(b.graceDays)))
     if (b.gstRatePercent !== undefined) { plan.gstRatePercent = Math.max(0, Math.min(28, Number(b.gstRatePercent))); pricingChanged = true }
     if (Array.isArray(b.supportedBillingCycles)) {

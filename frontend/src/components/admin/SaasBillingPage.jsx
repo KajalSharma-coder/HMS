@@ -191,6 +191,7 @@ export default function SaasBillingPage() {
     setupFeeRupees: 20000,
     implementationFeeRupees: 0,
     annualAmcRupees: 0,
+    freeTrialEnabled: true,
     trialDays: 7,
     graceDays: 7,
     gstRatePercent: 18,
@@ -419,7 +420,10 @@ export default function SaasBillingPage() {
         setupFeePaise: Math.round(Number(planForm.setupFeeRupees || 0) * 100),
         implementationFeePaise: Math.round(Number(planForm.implementationFeeRupees || 0) * 100),
         annualAmcPaise: Math.round(Number(planForm.annualAmcRupees || 0) * 100),
-        trialDays: Number(planForm.trialDays ?? 7),
+        freeTrialEnabled: planForm.licensingModel !== 'lifetime_perpetual' && Boolean(planForm.freeTrialEnabled),
+        trialDays: planForm.licensingModel === 'lifetime_perpetual' || !planForm.freeTrialEnabled
+          ? 0
+          : Math.max(1, Number(planForm.trialDays || 7)),
         graceDays: Number(planForm.graceDays || 7),
         gstRatePercent: Number(planForm.gstRatePercent || 18),
         maxUsers: Number(planForm.maxUsers || 25),
@@ -468,7 +472,10 @@ export default function SaasBillingPage() {
         yearlyPaise: Math.round(Number(editingPlan.yearlyRupees || 0) * 100),
         oneTimePaise: Math.round(Number(editingPlan.oneTimeRupees || 0) * 100),
         setupFeePaise: Math.round(Number(editingPlan.setupFeeRupees || 0) * 100),
-        trialDays: Number(editingPlan.trialDays ?? 7),
+        freeTrialEnabled: editingPlan.licensingModel !== 'lifetime_perpetual' && Boolean(editingPlan.freeTrialEnabled),
+        trialDays: editingPlan.licensingModel === 'lifetime_perpetual' || !editingPlan.freeTrialEnabled
+          ? 0
+          : Math.max(1, Number(editingPlan.trialDays || 7)),
         graceDays: Number(editingPlan.graceDays ?? 7),
         gstRatePercent: Number(editingPlan.gstRatePercent ?? 18),
         maxDoctors: Number(editingPlan.maxDoctors ?? 10),
@@ -1359,7 +1366,15 @@ export default function SaasBillingPage() {
                           </td>
                           <td><StatusBadge value={s.status} /></td>
                           <td><StatusBadge value={s.mandateStatus || 'none'} /></td>
-                          <td>{formatDate(s.nextRenewalAt || s.currentPeriodEnd)}</td>
+                          <td>
+                            {formatDate(s.nextRenewalAt || s.currentPeriodEnd)}
+                            {s.trialStartAt && (
+                              <span className="saas-subtext">{t('Trial Start')}: {formatDate(s.trialStartAt)}</span>
+                            )}
+                            {s.trialEndAt && (
+                              <span className="saas-subtext">{t('Trial Expiry')}: {formatDate(s.trialEndAt)}</span>
+                            )}
+                          </td>
                           <td>
                             <button
                               type="button"
@@ -1465,10 +1480,34 @@ export default function SaasBillingPage() {
                     <label htmlFor="plan-storage">{t('Cloud Storage (GB, 0 = Unlimited)')}</label>
                     <input id="plan-storage" type="number" min={0} className="saas-input" value={planForm.maxStorageGb} onChange={(e) => setPlanForm({ ...planForm, maxStorageGb: e.target.value })} />
                   </div>
-                  <div className="saas-field">
-                    <label htmlFor="plan-trial">{t('Free Trial (Days)')}</label>
-                    <input id="plan-trial" type="number" min={0} className="saas-input" value={planForm.trialDays} onChange={(e) => setPlanForm({ ...planForm, trialDays: e.target.value })} />
-                  </div>
+                  {planForm.licensingModel !== 'lifetime_perpetual' && (
+                    <div className="saas-section-box">
+                      <h4>{t('Free Trial Settings')}</h4>
+                      <div className="saas-form-grid">
+                        <div className="saas-field">
+                          <label className="saas-checkbox-label" style={{ marginTop: 6 }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(planForm.freeTrialEnabled)}
+                              onChange={(e) => setPlanForm({ ...planForm, freeTrialEnabled: e.target.checked })}
+                            />
+                            <span>{t('Enable Free Trial')}</span>
+                          </label>
+                          <span className="saas-field-hint">{t('Applies only to new trials; existing hospital subscriptions and contracts remain unchanged.')}</span>
+                        </div>
+                        {planForm.freeTrialEnabled ? (
+                          <div className="saas-field">
+                            <label htmlFor="plan-trial">{t('Free Trial (Days)')}</label>
+                            <input id="plan-trial" type="number" min={1} max={365} className="saas-input" value={planForm.trialDays} onChange={(e) => setPlanForm({ ...planForm, trialDays: e.target.value })} />
+                          </div>
+                        ) : (
+                          <div className="saas-field">
+                            <span className="saas-field-hint" style={{ marginTop: 8 }}>{t('No free trial; new subscriptions start with immediate payment.')}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <div className="saas-section-box">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                       <h4>{t('Included Modules')} ({Array.isArray(planForm.enabledModules) ? planForm.enabledModules.length : 0})</h4>
@@ -1620,7 +1659,10 @@ export default function SaasBillingPage() {
                               ) : (
                                 <span>{formatInr(p.billingCycles?.monthlyPaise)} / {formatInr(p.billingCycles?.quarterlyPaise)} / {formatInr(p.billingCycles?.yearlyPaise)}</span>
                               )}
-                              <span className="saas-subtext">{t('Setup')}: {formatInr(p.setupFeePaise)} · GST {p.gstRatePercent ?? 18}%</span>
+                              <span className="saas-subtext">
+                                {t('Setup')}: {formatInr(p.setupFeePaise)} · GST {p.gstRatePercent ?? 18}%
+                                {!isLife && ` · ${Number(p.trialDays || 0) > 0 ? `${p.trialDays}d ${t('Free Trial')}` : t('No free trial')}`}
+                              </span>
                             </td>
                             <td>
                               <span className={`saas-badge ${p.publicationStatus === 'published' ? 'active' : 'pending'}`}>
@@ -1646,7 +1688,8 @@ export default function SaasBillingPage() {
                                       yearlyRupees: (p.billingCycles?.yearlyPaise || 0) / 100,
                                       oneTimeRupees: (p.oneTimePaise || 0) / 100,
                                       setupFeeRupees: (p.setupFeePaise || 0) / 100,
-                                      trialDays: p.trialDays ?? 7,
+                                      freeTrialEnabled: p.licensingModel !== 'lifetime_perpetual' && Number(p.trialDays ?? 0) > 0,
+                                      trialDays: Number(p.trialDays ?? 0) > 0 ? Number(p.trialDays) : 7,
                                       maxDoctors: p.limits?.maxDoctors ?? 10,
                                       maxUsers: p.limits?.maxUsers ?? 25,
                                       maxBeds: p.limits?.maxBeds ?? 50,
@@ -3339,11 +3382,36 @@ export default function SaasBillingPage() {
                     <label>{t('GST (%)')}</label>
                     <input type="number" min={0} max={28} className="saas-input" value={editingPlan.gstRatePercent} onChange={(e) => setEditingPlan({ ...editingPlan, gstRatePercent: e.target.value })} />
                   </div>
-                  <div className="saas-field">
-                    <label>{t('Free Trial (Days)')}</label>
-                    <input type="number" min={0} max={365} className="saas-input" value={editingPlan.trialDays ?? 7} onChange={(e) => setEditingPlan({ ...editingPlan, trialDays: e.target.value })} />
-                  </div>
                 </>
+              )}
+
+              {editingPlan.licensingModel !== 'lifetime_perpetual' && (
+                <div className="saas-section-box">
+                  <h4>{t('Free Trial Settings')}</h4>
+                  <div className="saas-form-grid">
+                    <div className="saas-field">
+                      <label className="saas-checkbox-label" style={{ marginTop: 6 }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(editingPlan.freeTrialEnabled)}
+                          onChange={(e) => setEditingPlan({ ...editingPlan, freeTrialEnabled: e.target.checked })}
+                        />
+                        <span>{t('Enable Free Trial')}</span>
+                      </label>
+                      <span className="saas-field-hint">{t('Applies only to new trials; existing hospital subscriptions and contracts remain unchanged.')}</span>
+                    </div>
+                    {editingPlan.freeTrialEnabled ? (
+                      <div className="saas-field">
+                        <label>{t('Free Trial (Days)')}</label>
+                        <input type="number" min={1} max={365} className="saas-input" value={editingPlan.trialDays ?? 7} onChange={(e) => setEditingPlan({ ...editingPlan, trialDays: e.target.value })} />
+                      </div>
+                    ) : (
+                      <div className="saas-field">
+                        <span className="saas-field-hint" style={{ marginTop: 8 }}>{t('No free trial; new subscriptions start with immediate payment.')}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
               )}
 
               <div className="saas-field">
@@ -3517,6 +3585,25 @@ export default function SaasBillingPage() {
                 <label>{t('Grace End Date')}</label>
                 <input type="date" className="saas-input" value={managingSub.graceEndsAtDate} onChange={(e) => setManagingSub({ ...managingSub, graceEndsAtDate: e.target.value })} />
               </div>
+              {(managingSub.trialStartAt || managingSub.trialEndAt) && (
+                <div className="saas-section-box">
+                  <h4>{t('Free Trial Settings')}</h4>
+                  <div className="saas-form-grid">
+                    <div className="saas-field">
+                      <label>{t('Trial Start')}</label>
+                      <div className="saas-input" style={{ display: 'flex', alignItems: 'center', background: '#f8fafc' }}>
+                        {managingSub.trialStartAt ? formatDate(managingSub.trialStartAt) : '—'}
+                      </div>
+                    </div>
+                    <div className="saas-field">
+                      <label>{t('Trial Expiry')}</label>
+                      <div className="saas-input" style={{ display: 'flex', alignItems: 'center', background: '#f8fafc' }}>
+                        {managingSub.trialEndAt ? formatDate(managingSub.trialEndAt) : '—'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
               <div className="saas-form-actions">
                 <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setManagingSub(null)}>{t('Cancel')}</button>
                 <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Saving...' : 'Update Subscription')}</button>
