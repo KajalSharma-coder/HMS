@@ -211,7 +211,7 @@ export default function PublicWebsite({ page = 'home' }) {
         {page === 'terms' && <TermsOfServicePage lang={lang} />}
         {page === 'refund' && <RefundPolicyPage lang={lang} />}
         {page === 'contact' && <ContactPage lang={lang} onOpenEnquiry={openSalesEnquiry} />}
-        {page === 'about' && <AboutPage lang={lang} />}
+        {page === 'about' && <AboutPage lang={lang} nav={nav} onOpenEnquiry={openSalesEnquiry} />}
         {page === 'services' && <ServicesPage lang={lang} onOpenEnquiry={openSalesEnquiry} />}
         {page === 'onboarding' && (
           <Suspense fallback={<div className="pub-container" style={{ padding: '48px 20px' }}>Loading registration wizard...</div>}>
@@ -1112,29 +1112,123 @@ function ContactPage({ lang, onOpenEnquiry }) {
   )
 }
 
-function AboutPage({ lang }) {
+function AboutPage({ lang, nav, onOpenEnquiry }) {
+  const pillars = [
+    { icon: Lock, title: PUBLIC_TEXT.aboutDiff1Title, body: PUBLIC_TEXT.aboutDiff1Body },
+    { icon: Activity, title: PUBLIC_TEXT.aboutDiff2Title, body: PUBLIC_TEXT.aboutDiff2Body },
+    { icon: Languages, title: PUBLIC_TEXT.aboutDiff3Title, body: PUBLIC_TEXT.aboutDiff3Body },
+    { icon: ShieldCheck, title: PUBLIC_TEXT.aboutDiff4Title, body: PUBLIC_TEXT.aboutDiff4Body },
+    { icon: CreditCard, title: PUBLIC_TEXT.aboutDiff5Title, body: PUBLIC_TEXT.aboutDiff5Body },
+    { icon: Building2, title: PUBLIC_TEXT.aboutDiff6Title, body: PUBLIC_TEXT.aboutDiff6Body },
+  ]
+
   return (
-    <div className="pub-container">
-      <article className="pub-doc">
-        <h1>{pickLang(lang, PUBLIC_TEXT.aboutTitle)}</h1>
-        <p className="pub-doc-meta">{pickLang(lang, PUBLIC_TEXT.aboutSub)}</p>
-
-        <h2>{pickLang(lang, PUBLIC_TEXT.aboutFocusTitle)}</h2>
-        <p>{pickLang(lang, PUBLIC_TEXT.aboutFocusBody)}</p>
-
-        <div className="pub-grid-2" style={{ marginTop: 20 }}>
-          <div className="pub-card">
-            <div className="pub-card-icon"><Building2 size={20} /></div>
-            <h3>{pickLang(lang, PUBLIC_TEXT.aboutIsolationTitle)}</h3>
-            <p>{pickLang(lang, PUBLIC_TEXT.aboutIsolationBody)}</p>
+    <div className="pub-about-page">
+      {/* 1. Premium Dark Navy Hero */}
+      <section className="pub-about-hero">
+        <div className="pub-about-hero-inner">
+          <div className="pub-about-hero-copy">
+            <span className="pub-about-eyebrow">{pickLang(lang, PUBLIC_TEXT.aboutHeroEyebrow)}</span>
+            <h1>{pickLang(lang, PUBLIC_TEXT.aboutHeroHeading)}</h1>
+            <p>{pickLang(lang, PUBLIC_TEXT.aboutHeroIntro)}</p>
           </div>
-          <div className="pub-card">
-            <div className="pub-card-icon blue"><Lock size={20} /></div>
-            <h3>{pickLang(lang, PUBLIC_TEXT.aboutSecurityTitle)}</h3>
-            <p>{pickLang(lang, PUBLIC_TEXT.aboutSecurityBody)}</p>
+          <div className="pub-about-hero-visual">
+            <div className="pub-about-hero-glow" aria-hidden="true" />
+            <img
+              src="/images/careflow-connected-care-doctor.webp"
+              alt={pickLang(lang, PUBLIC_TEXT.doctorImageAlt)}
+              width={440}
+              height={440}
+              loading="eager"
+            />
           </div>
         </div>
-      </article>
+      </section>
+
+      {/* 2. Our Purpose */}
+      <section className="pub-about-section pub-about-purpose">
+        <div className="pub-about-container pub-about-purpose-grid">
+          <div className="pub-about-purpose-lead">
+            <span className="pub-about-section-tag">{pickLang(lang, PUBLIC_TEXT.aboutPurposeEyebrow)}</span>
+            <h2>{pickLang(lang, PUBLIC_TEXT.aboutPurposeHeading)}</h2>
+          </div>
+          <div className="pub-about-purpose-body">
+            <p>{pickLang(lang, PUBLIC_TEXT.aboutPurposeBody1)}</p>
+            <p>{pickLang(lang, PUBLIC_TEXT.aboutPurposeBody2)}</p>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. What We Do */}
+      <section className="pub-about-section pub-about-overview">
+        <div className="pub-about-container pub-about-overview-grid">
+          <div className="pub-about-overview-media">
+            <img
+              src="/slider/slide-1-hospital-management.webp"
+              alt={pickLang(lang, PUBLIC_TEXT.aboutWhatWeDoImgAlt)}
+              width={640}
+              height={400}
+              loading="lazy"
+            />
+          </div>
+          <div className="pub-about-overview-copy">
+            <span className="pub-about-section-tag">{pickLang(lang, PUBLIC_TEXT.aboutWhatWeDoEyebrow)}</span>
+            <h2>{pickLang(lang, PUBLIC_TEXT.aboutWhatWeDoHeading)}</h2>
+            <p>{pickLang(lang, PUBLIC_TEXT.aboutWhatWeDoBody)}</p>
+          </div>
+        </div>
+      </section>
+
+      {/* 4. What Makes Us Different */}
+      <section className="pub-about-section pub-about-pillars">
+        <div className="pub-about-container">
+          <div className="pub-about-pillars-head">
+            <span className="pub-about-section-tag">{pickLang(lang, PUBLIC_TEXT.aboutDiffEyebrow)}</span>
+            <h2>{pickLang(lang, PUBLIC_TEXT.aboutDiffHeading)}</h2>
+          </div>
+          <div className="pub-about-pillars-grid">
+            {pillars.map((item) => {
+              const Icon = item.icon
+              return (
+                <article key={item.title.en} className="pub-about-pillar">
+                  <div className="pub-about-pillar-icon" aria-hidden="true">
+                    <Icon size={18} />
+                  </div>
+                  <h3>{pickLang(lang, item.title)}</h3>
+                  <p>{pickLang(lang, item.body)}</p>
+                </article>
+              )
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 5. Closing CTA */}
+      <section className="pub-about-cta">
+        <div className="pub-about-container pub-about-cta-inner">
+          <div className="pub-about-cta-copy">
+            <h2>{pickLang(lang, PUBLIC_TEXT.aboutCtaHeading)}</h2>
+            <p>{pickLang(lang, PUBLIC_TEXT.aboutCtaSub)}</p>
+          </div>
+          <div className="pub-about-cta-actions">
+            <button type="button" className="pub-btn-primary" onClick={() => nav('/services')}>
+              {pickLang(lang, PUBLIC_TEXT.aboutCtaPricing)}
+            </button>
+            <button
+              type="button"
+              className="pub-about-btn-ghost"
+              onClick={() => onOpenEnquiry({
+                selectedPlan: 'General Enquiry',
+                preferredBillingCycle: 'custom',
+                preferredLicensingModel: 'custom_enterprise',
+                sourceSection: 'about_page',
+              })}
+            >
+              {pickLang(lang, PUBLIC_TEXT.contactSales)}
+            </button>
+          </div>
+        </div>
+      </section>
     </div>
   )
 }
