@@ -878,6 +878,7 @@ function ClientTestimonialsSection({ lang }) {
       <div className="pub-container">
         <div className="pub-testimonials-head">
           <h2>{pickLang(lang, PUBLIC_TEXT.testimonialsHeading)}</h2>
+          <p className="pub-testimonials-sub">{pickLang(lang, PUBLIC_TEXT.testimonialsSub)}</p>
         </div>
 
         <div className={`pub-testimonials-grid ${items.length === 1 ? 'is-single' : ''}`}>
