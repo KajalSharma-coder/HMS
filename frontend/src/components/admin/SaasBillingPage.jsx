@@ -419,7 +419,7 @@ export default function SaasBillingPage() {
         setupFeePaise: Math.round(Number(planForm.setupFeeRupees || 0) * 100),
         implementationFeePaise: Math.round(Number(planForm.implementationFeeRupees || 0) * 100),
         annualAmcPaise: Math.round(Number(planForm.annualAmcRupees || 0) * 100),
-        trialDays: Number(planForm.trialDays || 14),
+        trialDays: Number(planForm.trialDays ?? 7),
         graceDays: Number(planForm.graceDays || 7),
         gstRatePercent: Number(planForm.gstRatePercent || 18),
         maxUsers: Number(planForm.maxUsers || 25),
@@ -468,7 +468,7 @@ export default function SaasBillingPage() {
         yearlyPaise: Math.round(Number(editingPlan.yearlyRupees || 0) * 100),
         oneTimePaise: Math.round(Number(editingPlan.oneTimeRupees || 0) * 100),
         setupFeePaise: Math.round(Number(editingPlan.setupFeeRupees || 0) * 100),
-        trialDays: Number(editingPlan.trialDays ?? 14),
+        trialDays: Number(editingPlan.trialDays ?? 7),
         graceDays: Number(editingPlan.graceDays ?? 7),
         gstRatePercent: Number(editingPlan.gstRatePercent ?? 18),
         maxDoctors: Number(editingPlan.maxDoctors ?? 10),
@@ -1646,6 +1646,7 @@ export default function SaasBillingPage() {
                                       yearlyRupees: (p.billingCycles?.yearlyPaise || 0) / 100,
                                       oneTimeRupees: (p.oneTimePaise || 0) / 100,
                                       setupFeeRupees: (p.setupFeePaise || 0) / 100,
+                                      trialDays: p.trialDays ?? 7,
                                       maxDoctors: p.limits?.maxDoctors ?? 10,
                                       maxUsers: p.limits?.maxUsers ?? 25,
                                       maxBeds: p.limits?.maxBeds ?? 50,
@@ -3337,6 +3338,10 @@ export default function SaasBillingPage() {
                   <div className="saas-field">
                     <label>{t('GST (%)')}</label>
                     <input type="number" min={0} max={28} className="saas-input" value={editingPlan.gstRatePercent} onChange={(e) => setEditingPlan({ ...editingPlan, gstRatePercent: e.target.value })} />
+                  </div>
+                  <div className="saas-field">
+                    <label>{t('Free Trial (Days)')}</label>
+                    <input type="number" min={0} max={365} className="saas-input" value={editingPlan.trialDays ?? 7} onChange={(e) => setEditingPlan({ ...editingPlan, trialDays: e.target.value })} />
                   </div>
                 </>
               )}

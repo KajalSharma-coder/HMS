@@ -537,7 +537,7 @@ router.post('/plans', requireRoles('super_admin'), async (req, res, next) => {
       implementationFeePaise: Math.max(0, Math.round(Number(b.implementationFeePaise || 0))),
       annualAmcPaise: Math.max(0, Math.round(Number(b.annualAmcPaise || 0))),
       supportedBillingCycles: Array.isArray(b.supportedBillingCycles) ? b.supportedBillingCycles : undefined,
-      trialDays: Math.max(0, Math.min(365, Number(b.trialDays ?? 14))),
+      trialDays: Math.max(0, Math.min(365, Number(b.trialDays ?? 7))),
       graceDays: Math.max(0, Math.min(90, Number(b.graceDays ?? 7))),
       gstRatePercent: Math.max(0, Math.min(28, Number(b.gstRatePercent ?? 18))),
       gstLabel: String(b.gstLabel || 'GST').trim(),
@@ -661,7 +661,7 @@ router.post('/subscriptions/assign', requireRoles('super_admin'), async (req, re
       : (billingCycle === 'one_time' ? 'lifetime_perpetual' : 'subscription')
     const isPerpetual = licenseType === 'lifetime_perpetual'
     const now = b.effectiveDate ? new Date(b.effectiveDate) : new Date()
-    const trialDays = !isPerpetual && b.startWithTrial !== false ? Number(b.trialDays ?? plan.trialDays ?? 14) : 0
+    const trialDays = !isPerpetual && b.startWithTrial !== false ? Number(b.trialDays ?? plan.trialDays ?? 7) : 0
     const trialEndAt = trialDays > 0 ? new Date(now.getTime() + trialDays * 86400_000) : null
     const fixedExpiry = licenseType === 'fixed_term' && b.expiryDate ? new Date(b.expiryDate) : null
     const periodEnd = isPerpetual
