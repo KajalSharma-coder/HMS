@@ -257,5 +257,65 @@ describe('Phase 64 — Discharge Status Queue, Clearances, Hold/Resume/Cancel, R
     const auditCount = await AuditLog.countDocuments({ hospital: hospital._id, resource: 'DischargeRequest', resourceId: disAfter._id })
     assert.ok(auditCount >= 3)
   })
+
+  test('4. Enforces mandatory clearances when enabled, blocks clinical override, supports exceptional override & role-specific queues', async () => {
+    // Enable strict department & billing clearances on hospital and create a second active admission
+    await Hospital.updateOne({ _id: hospital._id }, { $set: { 'settings.requireDepartmentClearances': true, 'settings.requireBillingClearance': true } })
+    const doc = await Doctor.findOne({ hospital: hospital._id })
+    const pt = await Patient.findOne({ hospital: hospital._id })
+    const rm = await Room.findOne({ hospital: hospital._id })
+    const bed2 = await Bed.create({ hospital: hospital._id, room: rm._id, bedNumber: `B64B-${Date.now().toString().slice(-4)}`, category: 'general_ward', status: 'occupied' })
+    const adm2 = await Admission.create({
+      admissionId: `ADM64B-${Date.now().toString().slice(-5)}`,
+      hospital: hospital._id,
+      patient: pt._id,
+      assignedDoctor: doc._id,
+      room: rm._id,
+      bed: bed2._id,
+      preferredCategory: 'general_ward',
+      billingCategory: 'health_insurance',
+      reason: 'Post-op monitoring',
+      status: 'admitted',
+      admissionDate: new Date(Date.now() - 86400_000),
+      roomRatePaise: 150000,
+    })
+    await Bed.updateOne({ _id: bed2._id }, { $set: { currentAdmission: adm2._id } })
+
+    const disRes = await api('/discharges', 'POST', { admissionId: adm2.admissionId, proposedDate: new Date().toISOString().slice(0, 10), reason: 'Ready for discharge' })
+    assert.equal(disRes.status, 201)
+    const dis2Id = (await disRes.json()).data.discharge.dischargeId
+
+    // Role-specific queue: doctor sees it awaiting clinical approval
+    const docQ = await api('/discharges?myQueue=true', 'GET', null, doctorCookie)
+    assert.equal(docQ.status, 200)
+    assert.ok((await docQ.json()).data.discharges.some((d) => d.dischargeId === dis2Id))
+
+    // Cannot override clinical authorization
+    const clinOv = await api(`/discharges/${dis2Id}/override`, 'PATCH', { department: 'clinical', reason: 'Admin trying to bypass doctor' }, adminCookie)
+    assert.equal(clinOv.status, 403)
+
+    // Accountant cannot override nursing
+    const acctOv = await api(`/discharges/${dis2Id}/override`, 'PATCH', { department: 'nursing', reason: 'Accountant override attempt' }, acctCookie)
+    assert.equal(acctOv.status, 403)
+
+    // Doctor approves & finalizes summary
+    assert.equal((await api(`/discharges/${dis2Id}/doctor-approval`, 'PATCH', { decision: 'approved' }, doctorCookie)).status, 200)
+    assert.equal((await api(`/discharges/${dis2Id}/documentation`, 'PATCH', { documentsComplete: true, treatmentsSummary: 'Stable' }, doctorCookie)).status, 200)
+
+    // Complete blocked while nursing/insurance/handover clearances are pending
+    const blocked = await api(`/discharges/${dis2Id}/complete`, 'PATCH', {})
+    assert.equal(blocked.status, 409)
+
+    // Clear nursing & handover, override insurance & medically necessary billing
+    assert.equal((await api(`/discharges/${dis2Id}/clearance`, 'PATCH', { department: 'nursing', status: 'cleared' }, nurseCookie)).status, 200)
+    assert.equal((await api(`/discharges/${dis2Id}/clearance`, 'PATCH', { department: 'handover', status: 'cleared' }, nurseCookie)).status, 200)
+    assert.equal((await api(`/discharges/${dis2Id}/override`, 'PATCH', { department: 'insurance', reason: 'TPA verbal pre-auth confirmed' }, adminCookie)).status, 200)
+    assert.equal((await api(`/discharges/${dis2Id}/override`, 'PATCH', { department: 'billing', reason: 'Medically necessary discharge; deferred payment', medicallyNecessary: true }, adminCookie)).status, 200)
+
+    // Now completion succeeds even with unpaid bill
+    const done = await api(`/discharges/${dis2Id}/complete`, 'PATCH', {})
+    assert.equal(done.status, 200)
+    assert.equal((await done.json()).data.status, 'completed')
+  })
 })
 

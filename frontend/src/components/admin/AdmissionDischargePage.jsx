@@ -140,6 +140,8 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const canClearBilling = ['super_admin', 'hospital_admin', 'accountant'].includes(user?.role) || hasPerm('accounts:edit')
   const canClearInsurance = ['super_admin', 'hospital_admin', 'accountant'].includes(user?.role) || hasPerm('insurance:claims') || hasPerm('insurance:adjudicate') || hasPerm('insurance:manage')
   const canHoldOrCancel = ['super_admin', 'hospital_admin', 'ward_manager', 'doctor'].includes(user?.role) || canEditDischarge || canManageDischarge
+  const canOverrideClearance = ['super_admin', 'hospital_admin', 'accountant'].includes(user?.role)
+  const isDepartmentRole = ['doctor', 'nursing_staff', 'ward_manager', 'pharmacist', 'accountant'].includes(user?.role)
 
   const [tab, setTab] = useState(initialTab)
   useEffect(() => {
@@ -329,8 +331,17 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
     const discharged_today = discharges.filter((d) => d.status === 'completed' && d.dischargedAt && new Date(d.dischargedAt).toISOString().slice(0, 10) === todayIso)
     const completed = discharges.filter((d) => d.status === 'completed')
     const cancelled = discharges.filter((d) => ['cancelled', 'rejected'].includes(d.status))
-    return { requested, clinical_pending, clearance_pending, summary_pending, ready, on_hold, discharged_today, completed, cancelled, all: discharges }
-  }, [discharges])
+    const my_queue = discharges.filter((d) => {
+      if (['completed', 'cancelled', 'rejected'].includes(d.status)) return false
+      const role = user?.role
+      if (role === 'doctor') return d.doctorApproval === 'pending' || (d.status === 'approved' && !d.documentsComplete && !d.isFinalizedSummary)
+      if (role === 'nursing_staff' || role === 'ward_manager') return (d.clearances?.nursing?.status || 'pending') === 'pending' || (d.clearances?.handover?.status || 'pending') === 'pending'
+      if (role === 'pharmacist') return d.clearances?.pharmacy?.status === 'pending'
+      if (role === 'accountant') return (d.clearances?.billing?.status || (Number(d.billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending')) === 'pending' || d.clearances?.insurance?.status === 'pending'
+      return true
+    })
+    return { requested, clinical_pending, clearance_pending, summary_pending, ready, on_hold, discharged_today, completed, cancelled, my_queue, all: discharges }
+  }, [discharges, user?.role])
 
   const filteredDischarges = useMemo(() => {
     const source = dischargeQueues[disQueue] || discharges
@@ -703,6 +714,30 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
       await refreshSelectedDischarge(dischargeModal.dischargeId)
     } catch (err) {
       toast.error(err.response?.data?.message || t('Could not update clearance'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function overrideDepartmentClearance(department) {
+    if (!dischargeModal || busy) return
+    if (clearanceNote.trim().length < 5) {
+      toast.error(t('Enter an override reason (min 5 characters) in the note box above'))
+      return
+    }
+    setBusy(true)
+    try {
+      await api.patch(`/discharges/${dischargeModal.dischargeId}/override`, {
+        department,
+        reason: clearanceNote.trim(),
+        medicallyNecessary: department === 'billing',
+        ...tenantParams,
+      })
+      toast.success(t('Exceptional override recorded'))
+      setClearanceNote('')
+      await refreshSelectedDischarge(dischargeModal.dischargeId)
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Could not apply override'))
     } finally {
       setBusy(false)
     }
@@ -1453,6 +1488,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
               <div className="ad-queue-pills" role="tablist">
                 {[
                   { key: 'all', label: t('All'), count: dischargeQueues.all.length },
+                  ...(isDepartmentRole ? [{ key: 'my_queue', label: t('My Department Queue'), count: dischargeQueues.my_queue.length }] : []),
                   { key: 'completed', label: t('Completed'), count: dischargeQueues.completed.length },
                   { key: 'cancelled', label: t('Cancelled / Rejected'), count: dischargeQueues.cancelled.length },
                 ].map((q) => (
@@ -2107,8 +2143,9 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                   { key: 'final', label: t('8. Final discharge'), st: dischargeModal.status === 'completed' ? 'cleared' : (dischargeModal.status === 'on_hold' ? 'on_hold' : 'pending'), detail: dischargeModal.dischargedAt ? new Date(dischargeModal.dischargedAt).toLocaleString() : t('Authorized completion') },
                   { key: 'bed', label: t('9. Bed release & housekeeping'), st: dischargeModal.status === 'completed' ? (dischargeModal.admission?.bed?.status || dischargeModal.bedReleaseStatus || 'cleaning') : 'pending', detail: dischargeModal.status === 'completed' ? t(titleFromKey(dischargeModal.admission?.bed?.status || dischargeModal.bedReleaseStatus || 'cleaning')) : t('Bed remains occupied until final discharge') },
                 ].map((step) => {
-                  const isDone = ['cleared', 'approved', 'available'].includes(step.st)
+                  const isDone = ['cleared', 'approved', 'available', 'exceptional_override'].includes(step.st)
                   const isOpen = ['requested', 'approved', 'on_hold'].includes(dischargeModal.status)
+                  const canOverrideThis = canOverrideClearance && step.dept && step.st === 'pending' && (user?.role !== 'accountant' || ['billing', 'insurance'].includes(step.dept))
                   return (
                     <div key={step.key} className={`ad-timeline-step ${isDone ? 'done' : step.st === 'on_hold' ? 'hold' : ''}`}>
                       <div className="ad-timeline-meta">
@@ -2129,6 +2166,9 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                               <button type="button" className="admin-action-btn" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'pending')}>{t('Reopen')}</button>
                             )}
                           </>
+                        )}
+                        {canOverrideThis && isOpen && (
+                          <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={() => overrideDepartmentClearance(step.dept)}>{t('Override')}</button>
                         )}
                       </div>
                     </div>
