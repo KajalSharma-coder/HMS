@@ -258,9 +258,15 @@ describe('Phase 64 — Discharge Status Queue, Clearances, Hold/Resume/Cancel, R
     assert.ok(auditCount >= 3)
   })
 
-  test('4. Enforces mandatory clearances when enabled, blocks clinical override, supports exceptional override & role-specific queues', async () => {
-    // Enable strict department & billing clearances on hospital and create a second active admission
-    await Hospital.updateOne({ _id: hospital._id }, { $set: { 'settings.requireDepartmentClearances': true, 'settings.requireBillingClearance': true } })
+  test('4. Enforces mandatory clearances when enabled via Hospital Admin settings, blocks clinical override, supports exceptional override & concurrent completion safety', async () => {
+    // Non-admin cannot change hospital discharge policy
+    const nursePolicy = await api(`/hospitals/${hospital._id}`, 'PUT', { settings: { requireDepartmentClearances: true } }, nurseCookie)
+    assert.equal(nursePolicy.status, 403)
+
+    // Hospital Admin enables strict department & billing clearances via PUT /hospitals/:id
+    const adminPolicy = await api(`/hospitals/${hospital._id}`, 'PUT', { settings: { requireDepartmentClearances: true, requireBillingClearance: true } }, adminCookie)
+    assert.equal(adminPolicy.status, 200)
+    assert.equal((await adminPolicy.json()).data.hospital.settings.requireDepartmentClearances, true)
     const doc = await Doctor.findOne({ hospital: hospital._id })
     const pt = await Patient.findOne({ hospital: hospital._id })
     const rm = await Room.findOne({ hospital: hospital._id })
@@ -312,10 +318,14 @@ describe('Phase 64 — Discharge Status Queue, Clearances, Hold/Resume/Cancel, R
     assert.equal((await api(`/discharges/${dis2Id}/override`, 'PATCH', { department: 'insurance', reason: 'TPA verbal pre-auth confirmed' }, adminCookie)).status, 200)
     assert.equal((await api(`/discharges/${dis2Id}/override`, 'PATCH', { department: 'billing', reason: 'Medically necessary discharge; deferred payment', medicallyNecessary: true }, adminCookie)).status, 200)
 
-    // Now completion succeeds even with unpaid bill
-    const done = await api(`/discharges/${dis2Id}/complete`, 'PATCH', {})
-    assert.equal(done.status, 200)
-    assert.equal((await done.json()).data.status, 'completed')
+    // Concurrent completion safety: only one succeeds, bed is released atomically once
+    const [c1, c2] = await Promise.all([
+      api(`/discharges/${dis2Id}/complete`, 'PATCH', {}),
+      api(`/discharges/${dis2Id}/complete`, 'PATCH', {}),
+    ])
+    const statuses = [c1.status, c2.status].sort((a, b) => a - b)
+    assert.equal(statuses[0], 200)
+    assert.ok([404, 409].includes(statuses[1]))
   })
 })
 

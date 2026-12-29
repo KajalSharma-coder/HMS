@@ -174,6 +174,13 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const [cancelReason, setCancelReason] = useState('')
   const [billingOverrideReason, setBillingOverrideReason] = useState('')
   const [clearanceNote, setClearanceNote] = useState('')
+  const [policyOpen, setPolicyOpen] = useState(false)
+  const [policyForm, setPolicyForm] = useState({
+    requireDepartmentClearances: false,
+    requireBillingClearance: true,
+    allowBillingOverride: false,
+    bedReleaseStatus: 'cleaning',
+  })
   const [selectedRoomId, setSelectedRoomId] = useState('')
 
   // Modals
@@ -245,7 +252,16 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
       setDischarges(disRes.data.data.discharges || [])
       setDisSummary(disRes.data.data.summary || null)
       setDoctors(docRes.data.data?.doctors || [])
-      setHospitalDoc(hospRes.data.data?.hospital || null)
+      const loadedHosp = hospRes.data.data?.hospital || null
+      setHospitalDoc(loadedHosp)
+      if (loadedHosp?.settings) {
+        setPolicyForm({
+          requireDepartmentClearances: Boolean(loadedHosp.settings.requireDepartmentClearances),
+          requireBillingClearance: loadedHosp.settings.requireBillingClearance !== false,
+          allowBillingOverride: Boolean(loadedHosp.settings.allowBillingOverride),
+          bedReleaseStatus: loadedHosp.settings.bedReleaseStatus === 'available' ? 'available' : 'cleaning',
+        })
+      }
     } catch (err) {
       toast.error(err.response?.data?.message || t('Could not load admission & discharge data'))
     } finally {
@@ -774,6 +790,21 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
       await refreshSelectedDischarge(dischargeModal.dischargeId)
     } catch (err) {
       toast.error(err.response?.data?.message || t('Could not resume discharge workflow'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveDischargePolicy(e) {
+    e.preventDefault()
+    if (!hospitalDoc?._id || busy) return
+    setBusy(true)
+    try {
+      const res = await api.put(`/hospitals/${hospitalDoc._id}`, { settings: policyForm })
+      setHospitalDoc(res.data?.data?.hospital || hospitalDoc)
+      toast.success(t('Discharge policy updated'))
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Could not update discharge policy'))
     } finally {
       setBusy(false)
     }
@@ -1440,6 +1471,11 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                   <p>{t('Coordinate clinical clearance, department sign-offs, billing reconciliation, and atomic bed release.')}</p>
                 </div>
                 <div className="admin-actions-row">
+                  {['super_admin', 'hospital_admin'].includes(user?.role) && hospitalDoc?._id && (
+                    <button type="button" className="btn-secondary" onClick={() => setPolicyOpen((v) => !v)}>
+                      {t('Discharge Policy')}
+                    </button>
+                  )}
                   <button type="button" className="btn-secondary" onClick={loadAll} disabled={loading}>
                     {t('Refresh')}
                   </button>
@@ -1462,6 +1498,41 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                   )}
                 </div>
               </div>
+
+              {policyOpen && ['super_admin', 'hospital_admin'].includes(user?.role) && hospitalDoc?._id && (
+                <form className="ad-summary-box" style={{ marginBottom: 14 }} onSubmit={saveDischargePolicy}>
+                  <div className="ad-panel-head">
+                    <div>
+                      <strong>{t('Discharge Policy Settings')}</strong>
+                      <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>{t('Configure mandatory department clearances, billing controls, and post-discharge bed status for this hospital.')}</p>
+                    </div>
+                  </div>
+                  <div className="ad-form-grid">
+                    <label className="ad-check-row">
+                      <input type="checkbox" checked={policyForm.requireDepartmentClearances} onChange={(e) => setPolicyForm({ ...policyForm, requireDepartmentClearances: e.target.checked })} />
+                      <span>{t('Require Department Clearances')}</span>
+                    </label>
+                    <label className="ad-check-row">
+                      <input type="checkbox" checked={policyForm.requireBillingClearance} onChange={(e) => setPolicyForm({ ...policyForm, requireBillingClearance: e.target.checked })} />
+                      <span>{t('Require billing clearance')}</span>
+                    </label>
+                    <label className="ad-check-row">
+                      <input type="checkbox" checked={policyForm.allowBillingOverride} onChange={(e) => setPolicyForm({ ...policyForm, allowBillingOverride: e.target.checked })} />
+                      <span>{t('Allow documented billing override')}</span>
+                    </label>
+                    <div className="ad-field">
+                      <label>{t('Bed status after discharge')}</label>
+                      <select className="ad-select" value={policyForm.bedReleaseStatus} onChange={(e) => setPolicyForm({ ...policyForm, bedReleaseStatus: e.target.value })}>
+                        <option value="cleaning">{t('Cleaning')}</option>
+                        <option value="available">{t('Available')}</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="admin-actions-row">
+                    <button type="submit" className="primary-btn" disabled={busy}>{busy ? t('Saving...') : t('Save policy')}</button>
+                  </div>
+                </form>
+              )}
 
               <div className="ad-dis-kpi-grid">
                 {[
