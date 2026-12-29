@@ -2148,6 +2148,55 @@
   color: #94a3b8;
 }
 
+.pub-price-top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pub-save-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: #10b981;
+  color: #ffffff;
+  box-shadow: 0 6px 16px -6px rgba(16, 185, 129, 0.7);
+}
+
+.pub-price-strike {
+  font-size: 18px;
+  font-weight: 600;
+  color: #64748b;
+  text-decoration: line-through;
+  margin-right: 2px;
+}
+
+.pub-price-quarterly-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: #cbd5e1;
+  margin-top: -6px;
+}
+
+.pub-price-quarterly-note strong {
+  color: #ffffff;
+}
+
+.pub-price-saved-amount {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 700;
+  color: #34d399;
+}
+
 .pub-price-meta {
   font-size: 12.5px;
   color: #cbd5e1;

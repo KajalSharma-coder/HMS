@@ -1548,26 +1548,61 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                 const activeCycle = isOneTime ? 'one_time' : cycle
                 const gstRate = p.pricing?.gstRatePercent ?? 18
                 const renewalWithGstPaise = Math.round(Number(activePaise || 0) * (1 + gstRate / 100))
+                const monthlyPaise = Number(p.pricing?.monthlyPaise || 0)
+                const quarterlyPaise = Number(p.pricing?.quarterlyPaise || 0)
+                const isQuarterly = !isOneTime && cycle === 'quarterly' && quarterlyPaise > 0
+                const effectiveMonthlyPaise = isQuarterly ? Math.round(quarterlyPaise / 3) : Number(activePaise || 0)
+                const quarterlyBaselinePaise = monthlyPaise * 3
+                const quarterlySavedPaise = isQuarterly && monthlyPaise > 0 && quarterlyBaselinePaise > quarterlyPaise
+                  ? quarterlyBaselinePaise - quarterlyPaise
+                  : 0
+                const quarterlySavePercent = quarterlySavedPaise > 0
+                  ? Math.round((quarterlySavedPaise / quarterlyBaselinePaise) * 100)
+                  : 0
                 return (
                   <article key={p.id} className={`pub-price-card ${p.isRecommended ? 'recommended' : ''}`}>
-                    {p.isRecommended && <span className="pub-price-badge">{pickLang(lang, PUBLIC_TEXT.recommendedBadge)}</span>}
-                    {!p.isRecommended && p.targetCategory && <span className="pub-price-badge">{p.targetCategory}</span>}
+                    {(p.isRecommended || p.targetCategory || (isQuarterly && quarterlySavePercent > 0)) && (
+                      <div className="pub-price-top-row">
+                        {p.isRecommended ? (
+                          <span className="pub-price-badge">{pickLang(lang, PUBLIC_TEXT.recommendedBadge)}</span>
+                        ) : p.targetCategory ? (
+                          <span className="pub-price-badge">{p.targetCategory}</span>
+                        ) : (
+                          <span />
+                        )}
+                        {isQuarterly && quarterlySavePercent > 0 && (
+                          <span className="pub-save-badge" data-testid="quarterly-save-badge">
+                            {pickLang(lang, PUBLIC_TEXT.saveUpperPrefix)} {quarterlySavePercent}%
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <h3>{p.name}</h3>
                     <p className="pub-price-desc">{p.shortDescription || 'Complete multi-department hospital management suite.'}</p>
                     <div className="pub-price-amount">
-                      <strong>{formatPublicInr(activePaise)}</strong>
+                      {isQuarterly && quarterlySavedPaise > 0 && (
+                        <del className="pub-price-strike">{formatPublicInr(monthlyPaise)}</del>
+                      )}
+                      <strong>{formatPublicInr(isQuarterly ? effectiveMonthlyPaise : activePaise)}</strong>
                       <span>
                         {isOneTime
                           ? pickLang(lang, PUBLIC_TEXT.oneTimeLicenseUnit)
                           : cycle === 'yearly'
                             ? pickLang(lang, PUBLIC_TEXT.perYearUnit)
-                            : cycle === 'quarterly'
-                              ? pickLang(lang, PUBLIC_TEXT.perQuarterUnit)
-                              : pickLang(lang, PUBLIC_TEXT.perMonthUnit)}
+                            : pickLang(lang, PUBLIC_TEXT.perMonthUnit)}
                         {!isOneTime && cycle === 'yearly' && p.pricing?.annualSavingsPercent > 0 ? ` · ${pickLang(lang, PUBLIC_TEXT.saveWord)} ${p.pricing.annualSavingsPercent}%` : ''}
-                        {!isOneTime && cycle === 'quarterly' && p.pricing?.quarterlySavingsPercent > 0 ? ` · ${pickLang(lang, PUBLIC_TEXT.saveWord)} ${p.pricing.quarterlySavingsPercent}%` : ''}
                       </span>
                     </div>
+                    {isQuarterly && (
+                      <div className="pub-price-quarterly-note" data-testid="quarterly-billing-note">
+                        <span>{pickLang(lang, PUBLIC_TEXT.billedPrefix)} <strong>{formatPublicInr(quarterlyPaise)}</strong> {pickLang(lang, PUBLIC_TEXT.every3MonthsSuffix)}</span>
+                        {quarterlySavedPaise > 0 && (
+                          <span className="pub-price-saved-amount">
+                            {pickLang(lang, PUBLIC_TEXT.saveWord)} {formatPublicInr(quarterlySavedPaise)} {pickLang(lang, PUBLIC_TEXT.everyQuarterSuffix)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <div className="pub-price-meta">
                       {isOneTime ? (
                         <>
