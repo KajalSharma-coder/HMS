@@ -191,7 +191,7 @@ export default function SaasBillingPage() {
     setupFeeRupees: 20000,
     implementationFeeRupees: 0,
     annualAmcRupees: 0,
-    trialDays: 14,
+    trialDays: 7,
     graceDays: 7,
     gstRatePercent: 18,
     maxUsers: 25,

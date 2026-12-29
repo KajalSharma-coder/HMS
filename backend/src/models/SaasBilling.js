@@ -34,7 +34,7 @@ const subscriptionPlanSchema = new Schema({
   implementationFeePaise: { type: Number, default: 0, min: 0 },
   annualAmcPaise: { type: Number, default: 0, min: 0 },
   supportedBillingCycles: [{ type: String, enum: ['monthly', 'quarterly', 'yearly', 'one_time', 'fixed_term', 'custom'] }],
-  trialDays: { type: Number, default: 14, min: 0, max: 365 },
+  trialDays: { type: Number, default: 7, min: 0, max: 365 },
   graceDays: { type: Number, default: 7, min: 0, max: 90 },
   gstRatePercent: { type: Number, default: 18, min: 0, max: 28 },
   gstLabel: { type: String, default: 'GST', trim: true },
