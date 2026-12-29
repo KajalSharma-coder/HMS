@@ -179,7 +179,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const categoryLabel = useCallback((key) => {
     const c = categoryByKey.get(key)
     if (!c) return titleFromKey(key)
-    return lang === 'hi' && c.labelHi ? c.labelHi : c.label
+    return lang === 'hi' && c.labelHi ? c.labelHi : t(c.label)
   }, [categoryByKey, lang])
 
   // Real bed & overview aggregations
@@ -795,7 +795,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                         <tr key={w.key}>
                           <td>
                             <div className="ad-cell-main">
-                              <b>{lang === 'hi' && w.labelHi ? w.labelHi : w.label}</b>
+                              <b>{lang === 'hi' && w.labelHi ? w.labelHi : t(w.label)}</b>
                               {w.description && <small>{w.description}</small>}
                             </div>
                           </td>
@@ -1046,7 +1046,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                         <tr key={c.key}>
                           <td>
                             <div className="ad-cell-main">
-                              <b>{lang === 'hi' && c.labelHi ? c.labelHi : c.label}</b>
+                              <b>{lang === 'hi' && c.labelHi ? c.labelHi : t(c.label)}</b>
                               {c.description && <small>{c.description}</small>}
                             </div>
                           </td>
@@ -1392,7 +1392,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                 }}
               >
                 {categories.filter((c) => c.isActive || c.key === roomModal.data.category).map((c) => (
-                  <option key={c.key} value={c.key}>{lang === 'hi' && c.labelHi ? c.labelHi : c.label}</option>
+                  <option key={c.key} value={c.key}>{lang === 'hi' && c.labelHi ? c.labelHi : t(c.label)}</option>
                 ))}
               </select>
             </div>
@@ -1573,7 +1573,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                   const avail = availableBedsList.filter((b) => b.category === c.key).length
                   return (
                     <option key={c.key} value={c.key}>
-                      {lang === 'hi' && c.labelHi ? c.labelHi : c.label} · {formatCurrency(c.dailyCharge, lang, currency)}/{t('day')} · {avail} {t('available')}
+                      {lang === 'hi' && c.labelHi ? c.labelHi : t(c.label)} · {formatCurrency(c.dailyCharge, lang, currency)}/{t('day')} · {avail} {t('available')}
                     </option>
                   )
                 })}

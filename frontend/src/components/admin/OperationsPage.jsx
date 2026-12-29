@@ -188,10 +188,10 @@ export default function OperationsPage({ view, navIntent = null }) {
     const purchasePrice = Number(invEditForm?.purchasePrice ?? 0)
     const sellingPrice = Number(invEditForm?.sellingPrice ?? 0)
     const reorderLevel = Number(invEditForm?.reorderLevel ?? 0)
-    if (!name) { setInvEditError(language === 'hi' ? 'आइटम का नाम आवश्यक है।' : 'Item name is required.'); return }
-    if (!unit) { setInvEditError(language === 'hi' ? 'माप की इकाई आवश्यक है।' : 'Unit of measurement is required.'); return }
+    if (!name) { setInvEditError(tr('Item name is required.')); return }
+    if (!unit) { setInvEditError(tr('Unit of measurement is required.')); return }
     if (!Number.isFinite(purchasePrice) || purchasePrice < 0 || !Number.isFinite(sellingPrice) || sellingPrice < 0 || !Number.isFinite(reorderLevel) || reorderLevel < 0) {
-      setInvEditError(language === 'hi' ? 'कीमत और रीऑर्डर स्तर 0 या उससे अधिक होने चाहिए।' : 'Prices and reorder level must be non-negative numbers.')
+      setInvEditError(tr('Prices and reorder level must be non-negative numbers.'))
       return
     }
     setInvEditBusy(true)
@@ -211,12 +211,12 @@ export default function OperationsPage({ view, navIntent = null }) {
         isActive: Boolean(invEditForm.isActive),
         ...(hospitalId ? { hospital: hospitalId } : {}),
       })
-      toast.success(language === 'hi' ? 'इन्वेंटरी आइटम अपडेट किया गया' : 'Inventory item updated')
+      toast.success(tr('Inventory item updated'))
       setInvEditItem(null)
       setInvEditForm(null)
       await load()
     } catch (err) {
-      const msg = err?.response?.data?.message || (language === 'hi' ? 'इन्वेंटरी आइटम अपडेट नहीं हो सका।' : 'Failed to update inventory item.')
+      const msg = err?.response?.data?.message || tr('Failed to update inventory item.')
       setInvEditError(msg)
       toast.error(msg)
     } finally {
@@ -228,9 +228,9 @@ export default function OperationsPage({ view, navIntent = null }) {
     if (!invEditItem || invAdjBusy) return
     const delta = Number(invAdjForm.quantityDelta)
     const reason = String(invAdjForm.reason || '').trim()
-    if (!invAdjForm.warehouse) { setInvEditError(language === 'hi' ? 'स्टॉक समायोजन के लिए गोदाम चुनें।' : 'Select a warehouse for stock adjustment.'); return }
-    if (!Number.isInteger(delta) || delta === 0) { setInvEditError(language === 'hi' ? 'शून्य से अलग पूर्ण संख्या दर्ज करें।' : 'Enter a non-zero whole number for quantity delta.'); return }
-    if (!reason) { setInvEditError(language === 'hi' ? 'स्टॉक समायोजन के लिए कारण अनिवार्य है।' : 'A mandatory reason is required for stock adjustments.'); return }
+    if (!invAdjForm.warehouse) { setInvEditError(tr('Select a warehouse for stock adjustment.')); return }
+    if (!Number.isInteger(delta) || delta === 0) { setInvEditError(tr('Enter a non-zero whole number for quantity delta.')); return }
+    if (!reason) { setInvEditError(tr('A mandatory reason is required for stock adjustments.')); return }
     setInvAdjBusy(true)
     setInvEditError('')
     try {
@@ -240,13 +240,13 @@ export default function OperationsPage({ view, navIntent = null }) {
         reason,
         ...(hospitalId ? { hospital: hospitalId } : {}),
       }, { headers: { 'Idempotency-Key': crypto.randomUUID() } })
-      toast.success(language === 'hi' ? 'स्टॉक समायोजन ऑडिट लॉग के साथ सहेजा गया' : 'Stock adjustment recorded with audit trail')
+      toast.success(tr('Stock adjustment recorded with audit trail'))
       setInvAdjForm((prev) => ({ ...prev, quantityDelta: '', reason: '' }))
       setInvEditItem(null)
       setInvEditForm(null)
       await load()
     } catch (err) {
-      const msg = err?.response?.data?.message || (language === 'hi' ? 'स्टॉक समायोजन विफल रहा।' : 'Stock adjustment failed.')
+      const msg = err?.response?.data?.message || tr('Stock adjustment failed.')
       setInvEditError(msg)
       toast.error(msg)
     } finally {
@@ -380,15 +380,13 @@ export default function OperationsPage({ view, navIntent = null }) {
     {view === 'Purchase Orders' && <StockRequestsPanel hospitalId={hospitalId} user={user} onDone={load} />}
     {view === 'General Inventory' && <GeneralInventoryActions items={items} hospitalId={hospitalId} onDone={load} timeZone={timeZone} />}
     {invEditItem && invEditForm && (
-      <div className="inv-modal-backdrop" role="dialog" aria-modal="true" aria-label={language === 'hi' ? 'इन्वेंटरी आइटम संपादित करें' : 'Edit Inventory Item'} onClick={(e) => { if (e.target === e.currentTarget && !invEditBusy) { setInvEditItem(null); setInvEditForm(null) } }}>
+      <div className="inv-modal-backdrop" role="dialog" aria-modal="true" aria-label={tr('Edit Inventory Item')} onClick={(e) => { if (e.target === e.currentTarget && !invEditBusy) { setInvEditItem(null); setInvEditForm(null) } }}>
         <div className="inv-modal">
           <div className="inv-modal-header">
             <div>
-              <h3>{language === 'hi' ? 'इन्वेंटरी आइटम संपादित करें' : 'Edit Inventory Item'}</h3>
+              <h3>{tr('Edit Inventory Item')}</h3>
               <p className="inv-modal-sub">
-                {language === 'hi'
-                  ? 'आइटम कोड और ऐतिहासिक वित्तीय रिकॉर्ड अपरिवर्तित रहते हैं।'
-                  : 'Item code, historical stock movements, purchase orders, and invoices are preserved.'}
+                {tr('Item code, historical stock movements, purchase orders, and invoices are preserved.')}
               </p>
             </div>
             <button type="button" className="inv-modal-close" aria-label={tr('Cancel')} onClick={() => { if (!invEditBusy) { setInvEditItem(null); setInvEditForm(null) } }}>
@@ -399,63 +397,61 @@ export default function OperationsPage({ view, navIntent = null }) {
           <form onSubmit={saveGeneralInventoryEdit}>
             <div className="inv-form-grid">
               <div className="inv-field">
-                <label htmlFor="inv-edit-code">{language === 'hi' ? 'आइटम कोड (अपरिवर्तनीय)' : 'Item Code (Immutable)'}</label>
+                <label htmlFor="inv-edit-code">{tr('Item Code (Immutable)')}</label>
                 <input id="inv-edit-code" className="inv-input" value={invEditForm.code} disabled readOnly />
               </div>
               <div className="inv-field">
-                <label htmlFor="inv-edit-name">{language === 'hi' ? 'आइटम का नाम *' : 'Item Name *'}</label>
+                <label htmlFor="inv-edit-name">{tr('Item Name *')}</label>
                 <input id="inv-edit-name" className="inv-input" required value={invEditForm.name} onChange={(e) => setInvEditForm({ ...invEditForm, name: e.target.value })} />
               </div>
               <div className="inv-field">
-                <label htmlFor="inv-edit-category">{language === 'hi' ? 'श्रेणी' : 'Category'}</label>
+                <label htmlFor="inv-edit-category">{tr('Category')}</label>
                 <input id="inv-edit-category" className="inv-input" value={invEditForm.category} onChange={(e) => setInvEditForm({ ...invEditForm, category: e.target.value })} />
               </div>
               <div className="inv-field">
-                <label htmlFor="inv-edit-unit">{language === 'hi' ? 'माप की इकाई *' : 'Unit of Measurement *'}</label>
+                <label htmlFor="inv-edit-unit">{tr('Unit of Measurement *')}</label>
                 <input id="inv-edit-unit" className="inv-input" required value={invEditForm.unit} onChange={(e) => setInvEditForm({ ...invEditForm, unit: e.target.value })} />
               </div>
               <div className="inv-field">
-                <label htmlFor="inv-edit-supplier">{language === 'hi' ? 'आपूर्तिकर्ता' : 'Supplier'}</label>
+                <label htmlFor="inv-edit-supplier">{tr('Supplier')}</label>
                 <select id="inv-edit-supplier" className="inv-select" value={invEditForm.supplier} onChange={(e) => setInvEditForm({ ...invEditForm, supplier: e.target.value })}>
-                  <option value="">{language === 'hi' ? 'कोई आपूर्तिकर्ता नहीं' : 'No supplier linked'}</option>
+                  <option value="">{tr('No supplier linked')}</option>
                   {invSuppliers.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
                 </select>
               </div>
               <div className="inv-field">
-                <label htmlFor="inv-edit-location">{language === 'hi' ? 'भंडारण स्थान' : 'Storage Location'}</label>
-                <input id="inv-edit-location" className="inv-input" value={invEditForm.storageLocation} onChange={(e) => setInvEditForm({ ...invEditForm, storageLocation: e.target.value })} placeholder={language === 'hi' ? 'जैसे रैक A-12' : 'e.g., Rack A-12 / Central Store'} />
+                <label htmlFor="inv-edit-location">{tr('Storage Location')}</label>
+                <input id="inv-edit-location" className="inv-input" value={invEditForm.storageLocation} onChange={(e) => setInvEditForm({ ...invEditForm, storageLocation: e.target.value })} placeholder={tr('e.g., Rack A-12 / Central Store')} />
               </div>
               <div className="inv-field">
-                <label htmlFor="inv-edit-purchase">{language === 'hi' ? 'क्रय मूल्य' : 'Purchase Price'}</label>
+                <label htmlFor="inv-edit-purchase">{tr('Purchase Price')}</label>
                 <input id="inv-edit-purchase" className="inv-input" type="number" min="0" step="0.01" value={invEditForm.purchasePrice} onChange={(e) => setInvEditForm({ ...invEditForm, purchasePrice: e.target.value })} />
               </div>
               <div className="inv-field">
-                <label htmlFor="inv-edit-selling">{language === 'hi' ? 'विक्रय मूल्य' : 'Selling Price'}</label>
+                <label htmlFor="inv-edit-selling">{tr('Selling Price')}</label>
                 <input id="inv-edit-selling" className="inv-input" type="number" min="0" step="0.01" value={invEditForm.sellingPrice} onChange={(e) => setInvEditForm({ ...invEditForm, sellingPrice: e.target.value })} />
               </div>
               <div className="inv-field">
-                <label htmlFor="inv-edit-reorder">{language === 'hi' ? 'रीऑर्डर स्तर' : 'Reorder Level'}</label>
+                <label htmlFor="inv-edit-reorder">{tr('Reorder Level')}</label>
                 <input id="inv-edit-reorder" className="inv-input" type="number" min="0" step="1" value={invEditForm.reorderLevel} onChange={(e) => setInvEditForm({ ...invEditForm, reorderLevel: e.target.value })} />
               </div>
               <div className="inv-field">
-                <label htmlFor="inv-edit-status">{language === 'hi' ? 'स्थिति' : 'Status'}</label>
+                <label htmlFor="inv-edit-status">{tr('Status')}</label>
                 <select id="inv-edit-status" className="inv-select" value={invEditForm.isActive ? 'active' : 'inactive'} onChange={(e) => setInvEditForm({ ...invEditForm, isActive: e.target.value === 'active' })}>
                   <option value="active">{tr('Active')}</option>
                   <option value="inactive">{tr('Inactive')}</option>
                 </select>
               </div>
               <div className="inv-field full">
-                <label htmlFor="inv-edit-desc">{language === 'hi' ? 'विवरण' : 'Description'}</label>
+                <label htmlFor="inv-edit-desc">{tr('Description')}</label>
                 <textarea id="inv-edit-desc" className="inv-textarea" value={invEditForm.description} onChange={(e) => setInvEditForm({ ...invEditForm, description: e.target.value })} />
               </div>
             </div>
 
             <div className="inv-stock-box">
-              <h4>{language === 'hi' ? 'स्टॉक मात्रा (केवल ऑडिट समायोजन द्वारा)' : 'Stock Quantity (Audit-Tracked Adjustment Only)'}</h4>
+              <h4>{tr('Stock Quantity (Audit-Tracked Adjustment Only)')}</h4>
               <p className="inv-stock-hint">
-                {language === 'hi'
-                  ? 'स्टॉक मात्रा सीधे बदली नहीं जा सकती। परिवर्तन के लिए अनिवार्य कारण के साथ स्टॉक समायोजन दर्ज करें।'
-                  : 'Stock quantity cannot be overwritten directly. Use an audited stock adjustment with a mandatory reason.'}
+                {tr('Stock quantity cannot be overwritten directly. Use an audited stock adjustment with a mandatory reason.')}
               </p>
               <div className="inv-stock-chips">
                 {(invEditItem.stock || []).length > 0
@@ -468,22 +464,22 @@ export default function OperationsPage({ view, navIntent = null }) {
               </div>
               <div className="inv-form-grid">
                 <div className="inv-field">
-                  <label htmlFor="inv-adj-wh">{language === 'hi' ? 'गोदाम' : 'Warehouse'}</label>
+                  <label htmlFor="inv-adj-wh">{tr('Warehouse')}</label>
                   <select id="inv-adj-wh" className="inv-select" value={invAdjForm.warehouse} onChange={(e) => setInvAdjForm({ ...invAdjForm, warehouse: e.target.value })}>
                     <option value="">{tr('Select warehouse')}</option>
                     {invWarehouses.map((w) => <option key={w._id} value={w._id}>{w.name}</option>)}
                   </select>
                 </div>
                 <div className="inv-field">
-                  <label htmlFor="inv-adj-delta">{language === 'hi' ? 'मात्रा परिवर्तन (+/-)' : 'Quantity Delta (+/-)'}</label>
+                  <label htmlFor="inv-adj-delta">{tr('Quantity Delta (+/-)')}</label>
                   <input id="inv-adj-delta" className="inv-input" type="number" step="1" placeholder="e.g. 5 or -2" value={invAdjForm.quantityDelta} onChange={(e) => setInvAdjForm({ ...invAdjForm, quantityDelta: e.target.value })} />
                 </div>
                 <div className="inv-field full">
-                  <label htmlFor="inv-adj-reason">{language === 'hi' ? 'समायोजन कारण (अनिवार्य)' : 'Adjustment Reason (Mandatory)'}</label>
+                  <label htmlFor="inv-adj-reason">{tr('Adjustment Reason (Mandatory)')}</label>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <input id="inv-adj-reason" className="inv-input" style={{ flex: '1 1 220px' }} placeholder={language === 'hi' ? 'भौतिक गणना मिलान / क्षति सुधार' : 'Physical count reconciliation / correction'} value={invAdjForm.reason} onChange={(e) => setInvAdjForm({ ...invAdjForm, reason: e.target.value })} />
+                    <input id="inv-adj-reason" className="inv-input" style={{ flex: '1 1 220px' }} placeholder={tr('Physical count reconciliation / correction')} value={invAdjForm.reason} onChange={(e) => setInvAdjForm({ ...invAdjForm, reason: e.target.value })} />
                     <button type="button" className="btn-secondary" disabled={invAdjBusy || invEditBusy} onClick={submitInlineStockAdjustment}>
-                      {invAdjBusy ? tr('Saving…') : (language === 'hi' ? 'स्टॉक समायोजित करें' : 'Adjust Stock')}
+                      {invAdjBusy ? tr('Saving…') : tr('Adjust Stock')}
                     </button>
                   </div>
                 </div>
@@ -497,7 +493,7 @@ export default function OperationsPage({ view, navIntent = null }) {
                 {tr('Cancel')}
               </button>
               <button type="submit" className="primary-btn" disabled={invEditBusy}>
-                {invEditBusy ? tr('Saving…') : (language === 'hi' ? 'परिवर्तन सहेजें' : 'Save Changes')}
+                {invEditBusy ? tr('Saving…') : tr('Save Changes')}
               </button>
             </div>
           </form>

@@ -3,6 +3,7 @@ import { Plus, RefreshCw, ShieldAlert, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
+import { useCustomization } from '../../customization/useCustomization'
 import './EmergencyPage.css'
 
 const PRIORITY_LABELS = {
@@ -26,6 +27,37 @@ const STATUS_LABELS = {
   transferred: 'Transferred',
   discharged: 'Discharged',
   closed: 'Closed',
+}
+
+const ARRIVAL_MODE_LABELS = {
+  walk_in: 'Walk-in',
+  ambulance: 'Ambulance',
+  referral: 'Referral',
+  police: 'Police',
+  other: 'Other',
+}
+
+const CATEGORY_LABELS = {
+  trauma: 'Trauma',
+  cardiac: 'Cardiac',
+  respiratory: 'Respiratory',
+  neurological: 'Neurological',
+  pediatric: 'Pediatric',
+  obstetric: 'Obstetric',
+  toxicology: 'Toxicology',
+  burn: 'Burn',
+  surgical: 'Surgical',
+  general_emergency: 'General Emergency',
+  other: 'Other',
+}
+
+const NOTE_TYPE_LABELS = {
+  examination: 'Examination',
+  reassessment: 'Reassessment',
+  nursing: 'Nursing note',
+  handover: 'Clinical handover',
+  procedure: 'Procedure',
+  amendment: 'Amendment',
 }
 
 const ARRIVAL_MODES = ['walk_in', 'ambulance', 'referral', 'police', 'other']
@@ -54,6 +86,7 @@ const EMPTY_REG = {
 
 export default function EmergencyPage() {
   const { user } = useAuth()
+  const { t } = useCustomization()
   const superAdmin = user?.role === 'super_admin'
   const hasPerm = useCallback(
     (p) => superAdmin || user?.role === 'hospital_admin' || user?.permissions?.includes('*') || user?.permissions?.includes(p),
@@ -96,11 +129,11 @@ export default function EmergencyPage() {
       setSummary(sumRes.data.data)
       setCases(listRes.data.data.cases || [])
     } catch {
-      toast.error('Could not load emergency workspace')
+      toast.error(t('Could not load emergency workspace'))
     } finally {
       setLoading(false)
     }
-  }, [filters])
+  }, [filters, t])
 
   useEffect(() => { void loadData() }, [loadData])
 
@@ -110,9 +143,9 @@ export default function EmergencyPage() {
       const res = await api.get('/emergency/reports')
       setReports(res.data.data)
     } catch {
-      toast.error('Could not load emergency reports')
+      toast.error(t('Could not load emergency reports'))
     }
-  }, [canReports])
+  }, [canReports, t])
 
   useEffect(() => {
     if (tab === 'reports') void loadReports()
@@ -155,7 +188,7 @@ export default function EmergencyPage() {
           .catch(() => setAvailableBeds([]))
       }
     } catch {
-      toast.error('Could not open emergency case details')
+      toast.error(t('Could not open emergency case details'))
     }
   }
 
@@ -164,12 +197,12 @@ export default function EmergencyPage() {
     setSaving(true)
     try {
       await api.post('/emergency/cases', regForm)
-      toast.success('Emergency case registered')
+      toast.success(t('Emergency case registered'))
       setRegForm(EMPTY_REG)
       setTab('queue')
       await loadData()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Registration failed')
+      toast.error(t(err.response?.data?.message || 'Registration failed'))
     } finally {
       setSaving(false)
     }
@@ -194,10 +227,10 @@ export default function EmergencyPage() {
         },
       })
       setSelected(res.data.data.emergencyCase)
-      toast.success('Triage recorded')
+      toast.success(t('Triage recorded'))
       await loadData()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Triage update failed')
+      toast.error(t(err.response?.data?.message || 'Triage update failed'))
     } finally {
       setSaving(false)
     }
@@ -210,10 +243,10 @@ export default function EmergencyPage() {
     try {
       await api.post(`/emergency/cases/${selected._id}/notes`, noteForm)
       setNoteForm({ noteType: 'examination', content: '', amendmentReason: '' })
-      toast.success('Clinical note appended')
+      toast.success(t('Clinical note appended'))
       await openCase(selected)
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not save note')
+      toast.error(t(err.response?.data?.message || 'Could not save note'))
     } finally {
       setSaving(false)
     }
@@ -226,9 +259,9 @@ export default function EmergencyPage() {
     try {
       const res = await api.patch(`/emergency/cases/${selected._id}/clinical`, clinicalForm)
       setSelected(res.data.data.emergencyCase)
-      toast.success('Clinical details saved')
+      toast.success(t('Clinical details saved'))
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not update clinical record')
+      toast.error(t(err.response?.data?.message || 'Could not update clinical record'))
     } finally {
       setSaving(false)
     }
@@ -241,10 +274,10 @@ export default function EmergencyPage() {
       const res = await api.post(`/emergency/cases/${selected._id}/allocate-bed`, { bedId: selectedBedId })
       setSelected(res.data.data.emergencyCase)
       setSelectedBedId('')
-      toast.success('Bed allocated')
+      toast.success(t('Bed allocated'))
       await loadData()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not allocate bed')
+      toast.error(t(err.response?.data?.message || 'Could not allocate bed'))
     } finally {
       setSaving(false)
     }
@@ -255,11 +288,11 @@ export default function EmergencyPage() {
     setSaving(true)
     try {
       const res = await api.post(`/emergency/cases/${selected._id}/convert-to-admission`, {})
-      toast.success(`Converted to IPD Admission ${res.data.data.admission.admissionId}`)
+      toast.success(t('Converted to IPD Admission {id}', { id: res.data.data.admission.admissionId }))
       setSelected(res.data.data.emergencyCase)
       await loadData()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not convert to IPD admission')
+      toast.error(t(err.response?.data?.message || 'Could not convert to IPD admission'))
     } finally {
       setSaving(false)
     }
@@ -272,10 +305,10 @@ export default function EmergencyPage() {
     try {
       const res = await api.post(`/emergency/cases/${selected._id}/disposition`, dispForm)
       setSelected(res.data.data.emergencyCase)
-      toast.success('Disposition recorded')
+      toast.success(t('Disposition recorded'))
       await loadData()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Disposition failed')
+      toast.error(t(err.response?.data?.message || 'Disposition failed'))
     } finally {
       setSaving(false)
     }
@@ -289,10 +322,10 @@ export default function EmergencyPage() {
       const res = await api.patch(`/emergency/cases/${selected._id}/mlc`, mlcForm)
       setSelected(res.data.data.emergencyCase)
       setMlcForm((prev) => ({ ...prev, note: '' }))
-      toast.success('MLC record updated')
+      toast.success(t('MLC record updated'))
       await loadData()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not update MLC record')
+      toast.error(t(err.response?.data?.message || 'Could not update MLC record'))
     } finally {
       setSaving(false)
     }
@@ -302,16 +335,16 @@ export default function EmergencyPage() {
     <div className="emg-page">
       <div className="emg-header">
         <div>
-          <h1>Emergency &amp; Casualty</h1>
-          <p>Rapid registration, clinician-led triage, observation beds, IPD conversion, and restricted MLC documentation.</p>
+          <h1>{t('Emergency & Casualty')}</h1>
+          <p>{t('Rapid registration, clinician-led triage, observation beds, IPD conversion, and restricted MLC documentation.')}</p>
         </div>
         <div className="emg-actions">
           <button type="button" className="btn-secondary" onClick={loadData} disabled={loading}>
-            <RefreshCw size={15} /> Refresh
+            <RefreshCw size={15} /> {t('Refresh')}
           </button>
           {canCreate && (
             <button type="button" className="primary-btn" onClick={() => setTab('register')}>
-              <Plus size={15} /> Quick Registration
+              <Plus size={15} /> {t('Quick Registration')}
             </button>
           )}
         </div>
@@ -319,41 +352,41 @@ export default function EmergencyPage() {
 
       {summary && (
         <div className="emg-kpi-grid">
-          <div className="emg-kpi"><span>Active Cases</span><strong>{summary.activeCases}</strong></div>
-          <div className="emg-kpi"><span>Awaiting Triage</span><strong>{summary.awaitingTriage}</strong></div>
-          <div className="emg-kpi"><span>Awaiting Assessment</span><strong>{summary.awaitingAssessment}</strong></div>
-          <div className="emg-kpi"><span>Under Treatment</span><strong>{summary.underTreatment}</strong></div>
-          <div className="emg-kpi"><span>Under Observation</span><strong>{summary.underObservation}</strong></div>
-          <div className="emg-kpi"><span>Available Beds</span><strong>{summary.beds?.availableBeds ?? 0}</strong></div>
+          <div className="emg-kpi"><span>{t('Active Cases')}</span><strong>{summary.activeCases}</strong></div>
+          <div className="emg-kpi"><span>{t('Awaiting Triage')}</span><strong>{summary.awaitingTriage}</strong></div>
+          <div className="emg-kpi"><span>{t('Awaiting Assessment')}</span><strong>{summary.awaitingAssessment}</strong></div>
+          <div className="emg-kpi"><span>{t('Under Treatment')}</span><strong>{summary.underTreatment}</strong></div>
+          <div className="emg-kpi"><span>{t('Under Observation')}</span><strong>{summary.underObservation}</strong></div>
+          <div className="emg-kpi"><span>{t('Available Beds')}</span><strong>{summary.beds?.availableBeds ?? 0}</strong></div>
         </div>
       )}
 
-      <div className="emg-tabs" role="tablist" aria-label="Emergency sections">
-        <button type="button" role="tab" aria-selected={tab === 'queue'} className={`emg-tab ${tab === 'queue' ? 'active' : ''}`} onClick={() => setTab('queue')}>Queue &amp; Cases</button>
-        {canCreate && <button type="button" role="tab" aria-selected={tab === 'register'} className={`emg-tab ${tab === 'register' ? 'active' : ''}`} onClick={() => setTab('register')}>Quick Registration</button>}
-        {canReports && <button type="button" role="tab" aria-selected={tab === 'reports'} className={`emg-tab ${tab === 'reports' ? 'active' : ''}`} onClick={() => setTab('reports')}>Reports</button>}
+      <div className="emg-tabs" role="tablist" aria-label={t('Emergency sections')}>
+        <button type="button" role="tab" aria-selected={tab === 'queue'} className={`emg-tab ${tab === 'queue' ? 'active' : ''}`} onClick={() => setTab('queue')}>{t('Queue & Cases')}</button>
+        {canCreate && <button type="button" role="tab" aria-selected={tab === 'register'} className={`emg-tab ${tab === 'register' ? 'active' : ''}`} onClick={() => setTab('register')}>{t('Quick Registration')}</button>}
+        {canReports && <button type="button" role="tab" aria-selected={tab === 'reports'} className={`emg-tab ${tab === 'reports' ? 'active' : ''}`} onClick={() => setTab('reports')}>{t('Reports')}</button>}
       </div>
 
       {tab === 'queue' && (
         <>
           <div className="emg-filters">
             <input
-              placeholder="Search case #, patient, complaint..."
+              placeholder={t('Search case #, patient, complaint...')}
               value={filters.search}
               onChange={(e) => setFilters({ ...filters, search: e.target.value })}
             />
-            <select aria-label="Filter by status" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
-              <option value="active">Active cases</option>
-              <option value="">All statuses</option>
-              {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            <select aria-label={t('Filter by status')} value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+              <option value="active">{t('Active cases')}</option>
+              <option value="">{t('All statuses')}</option>
+              {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{t(v)}</option>)}
             </select>
-            <select aria-label="Filter by triage priority" value={filters.priority} onChange={(e) => setFilters({ ...filters, priority: e.target.value })}>
-              <option value="">All priorities</option>
-              {Object.entries(PRIORITY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            <select aria-label={t('Filter by triage priority')} value={filters.priority} onChange={(e) => setFilters({ ...filters, priority: e.target.value })}>
+              <option value="">{t('All priorities')}</option>
+              {Object.entries(PRIORITY_LABELS).map(([k, v]) => <option key={k} value={k}>{t(v)}</option>)}
             </select>
-            <select aria-label="Filter by category" value={filters.category} onChange={(e) => setFilters({ ...filters, category: e.target.value })}>
-              <option value="">All categories</option>
-              {CATEGORIES.map((c) => <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>)}
+            <select aria-label={t('Filter by category')} value={filters.category} onChange={(e) => setFilters({ ...filters, category: e.target.value })}>
+              <option value="">{t('All categories')}</option>
+              {CATEGORIES.map((c) => <option key={c} value={c}>{t(CATEGORY_LABELS[c] || c.replace(/_/g, ' '))}</option>)}
             </select>
           </div>
 
@@ -361,47 +394,47 @@ export default function EmergencyPage() {
             <table className="emg-table">
               <thead>
                 <tr>
-                  <th>Case #</th>
-                  <th>Patient</th>
-                  <th>Priority</th>
-                  <th>Complaint</th>
-                  <th>Status</th>
-                  <th>Bed / Doctor</th>
-                  <th>Wait (min)</th>
-                  <th>Actions</th>
+                  <th>{t('Case #')}</th>
+                  <th>{t('Patient')}</th>
+                  <th>{t('Priority')}</th>
+                  <th>{t('Complaint')}</th>
+                  <th>{t('Status')}</th>
+                  <th>{t('Bed / Doctor')}</th>
+                  <th>{t('Wait (min)')}</th>
+                  <th>{t('Actions')}</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
-                  <tr><td colSpan={8}>Loading emergency cases...</td></tr>
+                  <tr><td colSpan={8}>{t('Loading emergency cases...')}</td></tr>
                 ) : cases.length === 0 ? (
-                  <tr><td colSpan={8}>No emergency cases match the selected filters.</td></tr>
+                  <tr><td colSpan={8}>{t('No emergency cases match the selected filters.')}</td></tr>
                 ) : cases.map((c) => (
                   <tr key={c._id}>
                     <td>
                       <strong>{c.caseNumber}</strong>
-                      {c.isMlc && canMlc && <div><span className="emg-badge emg-p-immediate"><ShieldAlert size={11} /> MLC</span></div>}
+                      {c.isMlc && canMlc && <div><span className="emg-badge emg-p-immediate"><ShieldAlert size={11} /> {t('MLC')}</span></div>}
                     </td>
                     <td>
-                      {c.patient?.fullName || c.temporaryIdentityLabel || 'Unidentified'}
+                      {c.patient?.fullName || c.temporaryIdentityLabel || t('Unidentified')}
                       <div style={{ fontSize: 11, color: '#64748b' }}>
-                        {c.patient?.patientId}{c.isUnidentifiedPatient ? ' · Temp ID' : ''}
+                        {c.patient?.patientId}{c.isUnidentifiedPatient ? ` · ${t('Temp ID')}` : ''}
                       </div>
                     </td>
                     <td>
                       <span className={`emg-badge emg-p-${c.triagePriority}`}>
-                        {PRIORITY_LABELS[c.triagePriority] || c.triagePriority}
+                        {t(PRIORITY_LABELS[c.triagePriority] || c.triagePriority)}
                       </span>
                     </td>
                     <td>{c.presentingComplaint}</td>
-                    <td><span className="emg-status-pill">{STATUS_LABELS[c.status] || c.status}</span></td>
+                    <td><span className="emg-status-pill">{t(STATUS_LABELS[c.status] || c.status)}</span></td>
                     <td>
-                      <div>{c.bed ? `${c.room?.roomNumber || ''} · ${c.bed.bedNumber}` : 'Unassigned bed'}</div>
-                      <div style={{ fontSize: 11, color: '#64748b' }}>{c.assignedDoctor?.fullName || 'No doctor yet'}</div>
+                      <div>{c.bed ? `${c.room?.roomNumber || ''} · ${c.bed.bedNumber}` : t('Unassigned bed')}</div>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>{c.assignedDoctor?.fullName || t('No doctor yet')}</div>
                     </td>
                     <td>{c.waitingMinutes ?? 0}</td>
                     <td>
-                      <button type="button" className="btn-secondary" onClick={() => openCase(c)}>Open</button>
+                      <button type="button" className="btn-secondary" onClick={() => openCase(c)}>{t('Open')}</button>
                     </td>
                   </tr>
                 ))}
@@ -413,79 +446,79 @@ export default function EmergencyPage() {
 
       {tab === 'register' && canCreate && (
         <form className="emg-card emg-form" onSubmit={handleRegister}>
-          <h3 style={{ marginTop: 0 }}>Emergency Registration (No OTP or advance payment required)</h3>
+          <h3 style={{ marginTop: 0 }}>{t('Emergency Registration (No OTP or advance payment required)')}</h3>
           <div className="emg-grid-3">
             <label className="emg-field">
-              Existing Patient ID (optional)
+              {t('Existing Patient ID (optional)')}
               <input value={regForm.patientId} onChange={(e) => setRegForm({ ...regForm, patientId: e.target.value })} placeholder="HMS-2026-000001" />
             </label>
             <label className="emg-field">
-              New Patient Name
+              {t('New Patient Name')}
               <input value={regForm.patientName} disabled={regForm.isUnidentifiedPatient || Boolean(regForm.patientId)} onChange={(e) => setRegForm({ ...regForm, patientName: e.target.value })} />
             </label>
             <label className="emg-field" style={{ justifyContent: 'center' }}>
               <span>
                 <input type="checkbox" style={{ width: 'auto', marginRight: 6 }} checked={regForm.isUnidentifiedPatient} onChange={(e) => setRegForm({ ...regForm, isUnidentifiedPatient: e.target.checked })} />
-                Unidentified / unconscious patient
+                {t('Unidentified / unconscious patient')}
               </span>
             </label>
             <label className="emg-field">
-              Arrival mode
+              {t('Arrival mode')}
               <select value={regForm.arrivalMode} onChange={(e) => setRegForm({ ...regForm, arrivalMode: e.target.value })}>
-                {ARRIVAL_MODES.map((m) => <option key={m} value={m}>{m.replace(/_/g, ' ')}</option>)}
+                {ARRIVAL_MODES.map((m) => <option key={m} value={m}>{t(ARRIVAL_MODE_LABELS[m] || m.replace(/_/g, ' '))}</option>)}
               </select>
             </label>
             <label className="emg-field">
-              Emergency category
+              {t('Emergency category')}
               <select value={regForm.emergencyCategory} onChange={(e) => setRegForm({ ...regForm, emergencyCategory: e.target.value })}>
-                {CATEGORIES.map((c) => <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>)}
+                {CATEGORIES.map((c) => <option key={c} value={c}>{t(CATEGORY_LABELS[c] || c.replace(/_/g, ' '))}</option>)}
               </select>
             </label>
             <label className="emg-field">
-              Mobile (optional)
+              {t('Mobile (optional)')}
               <input value={regForm.mobile} onChange={(e) => setRegForm({ ...regForm, mobile: e.target.value })} />
             </label>
           </div>
           <div style={{ marginTop: 12 }}>
             <label className="emg-field">
-              Presenting complaint *
+              {t('Presenting complaint *')}
               <textarea required rows={2} value={regForm.presentingComplaint} onChange={(e) => setRegForm({ ...regForm, presentingComplaint: e.target.value })} />
             </label>
           </div>
           <div className="emg-grid-3" style={{ marginTop: 12 }}>
             <label className="emg-field">
-              Incident location
+              {t('Incident location')}
               <input value={regForm.incidentLocation} onChange={(e) => setRegForm({ ...regForm, incidentLocation: e.target.value })} />
             </label>
             <label className="emg-field">
-              Referring facility
+              {t('Referring facility')}
               <input value={regForm.referringFacility} onChange={(e) => setRegForm({ ...regForm, referringFacility: e.target.value })} />
             </label>
             <label className="emg-field" style={{ justifyContent: 'center' }}>
               <span>
                 <input type="checkbox" style={{ width: 'auto', marginRight: 6 }} checked={regForm.isMlc} onChange={(e) => setRegForm({ ...regForm, isMlc: e.target.checked })} />
-                Medico-Legal Case (MLC)
+                {t('Medico-Legal Case (MLC)')}
               </span>
             </label>
           </div>
           <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
-            <button type="submit" className="primary-btn" disabled={saving}>{saving ? 'Registering...' : 'Register Emergency Case'}</button>
-            <button type="button" className="btn-secondary" onClick={() => setTab('queue')}>Cancel</button>
+            <button type="submit" className="primary-btn" disabled={saving}>{saving ? t('Registering...') : t('Register Emergency Case')}</button>
+            <button type="button" className="btn-secondary" onClick={() => setTab('queue')}>{t('Cancel')}</button>
           </div>
         </form>
       )}
 
       {tab === 'reports' && canReports && (
         <div className="emg-card">
-          <h3 style={{ marginTop: 0 }}>Emergency Operational Reports (Database Aggregations)</h3>
-          {!reports ? <p>Loading reports...</p> : (
+          <h3 style={{ marginTop: 0 }}>{t('Emergency Operational Reports (Database Aggregations)')}</h3>
+          {!reports ? <p>{t('Loading reports...')}</p> : (
             <div className="emg-grid-3">
-              <div className="emg-kpi"><span>Total Cases</span><strong>{reports.totalCases}</strong></div>
-              <div className="emg-kpi"><span>Avg Triage Wait</span><strong>{reports.triageWaitStats.avgWaitMinutes} min</strong></div>
-              <div className="emg-kpi"><span>Max Triage Wait</span><strong>{reports.triageWaitStats.maxWaitMinutes} min</strong></div>
-              <div className="emg-note-item"><strong>By Priority</strong><pre style={{ margin: '6px 0 0', fontSize: 12 }}>{JSON.stringify(reports.byPriority, null, 2)}</pre></div>
-              <div className="emg-note-item"><strong>By Arrival Mode</strong><pre style={{ margin: '6px 0 0', fontSize: 12 }}>{JSON.stringify(reports.byArrivalMode, null, 2)}</pre></div>
-              <div className="emg-note-item"><strong>By Status</strong><pre style={{ margin: '6px 0 0', fontSize: 12 }}>{JSON.stringify(reports.byStatus, null, 2)}</pre></div>
+              <div className="emg-kpi"><span>{t('Total Cases')}</span><strong>{reports.totalCases}</strong></div>
+              <div className="emg-kpi"><span>{t('Avg Triage Wait')}</span><strong>{reports.triageWaitStats.avgWaitMinutes} {t('min')}</strong></div>
+              <div className="emg-kpi"><span>{t('Max Triage Wait')}</span><strong>{reports.triageWaitStats.maxWaitMinutes} {t('min')}</strong></div>
+              <div className="emg-note-item"><strong>{t('By Priority')}</strong><pre style={{ margin: '6px 0 0', fontSize: 12 }}>{JSON.stringify(reports.byPriority, null, 2)}</pre></div>
+              <div className="emg-note-item"><strong>{t('By Arrival Mode')}</strong><pre style={{ margin: '6px 0 0', fontSize: 12 }}>{JSON.stringify(reports.byArrivalMode, null, 2)}</pre></div>
+              <div className="emg-note-item"><strong>{t('By Status')}</strong><pre style={{ margin: '6px 0 0', fontSize: 12 }}>{JSON.stringify(reports.byStatus, null, 2)}</pre></div>
             </div>
           )}
         </div>
@@ -493,56 +526,56 @@ export default function EmergencyPage() {
 
       {selected && (
         <div className="emg-drawer-backdrop" onClick={() => setSelected(null)}>
-          <div className="emg-drawer" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`Emergency case ${selected.caseNumber}`}>
+          <div className="emg-drawer" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={t('Emergency case {number}', { number: selected.caseNumber })}>
             <div className="emg-drawer-head">
               <div>
                 <strong>{selected.caseNumber}</strong> · {selected.patient?.fullName || selected.temporaryIdentityLabel}
                 <div style={{ fontSize: 12, color: '#64748b' }}>
-                  {PRIORITY_LABELS[selected.triagePriority]} · {STATUS_LABELS[selected.status]}
+                  {t(PRIORITY_LABELS[selected.triagePriority] || selected.triagePriority)} · {t(STATUS_LABELS[selected.status] || selected.status)}
                 </div>
               </div>
-              <button type="button" className="btn-secondary" onClick={() => setSelected(null)} aria-label="Close case drawer"><X size={16} /></button>
+              <button type="button" className="btn-secondary" onClick={() => setSelected(null)} aria-label={t('Close case drawer')}><X size={16} /></button>
             </div>
             <div className="emg-tabs" style={{ padding: '0 18px' }}>
-              <button type="button" className={`emg-tab ${drawerTab === 'triage' ? 'active' : ''}`} onClick={() => setDrawerTab('triage')}>Triage</button>
-              {canClinical && <button type="button" className={`emg-tab ${drawerTab === 'clinical' ? 'active' : ''}`} onClick={() => setDrawerTab('clinical')}>Clinical</button>}
-              {canBeds && <button type="button" className={`emg-tab ${drawerTab === 'beds' ? 'active' : ''}`} onClick={() => setDrawerTab('beds')}>Beds &amp; IPD</button>}
-              {canDispose && <button type="button" className={`emg-tab ${drawerTab === 'disposition' ? 'active' : ''}`} onClick={() => setDrawerTab('disposition')}>Disposition</button>}
-              {canMlc && <button type="button" className={`emg-tab ${drawerTab === 'mlc' ? 'active' : ''}`} onClick={() => setDrawerTab('mlc')}>MLC</button>}
+              <button type="button" className={`emg-tab ${drawerTab === 'triage' ? 'active' : ''}`} onClick={() => setDrawerTab('triage')}>{t('Triage')}</button>
+              {canClinical && <button type="button" className={`emg-tab ${drawerTab === 'clinical' ? 'active' : ''}`} onClick={() => setDrawerTab('clinical')}>{t('Clinical')}</button>}
+              {canBeds && <button type="button" className={`emg-tab ${drawerTab === 'beds' ? 'active' : ''}`} onClick={() => setDrawerTab('beds')}>{t('Beds & IPD')}</button>}
+              {canDispose && <button type="button" className={`emg-tab ${drawerTab === 'disposition' ? 'active' : ''}`} onClick={() => setDrawerTab('disposition')}>{t('Disposition')}</button>}
+              {canMlc && <button type="button" className={`emg-tab ${drawerTab === 'mlc' ? 'active' : ''}`} onClick={() => setDrawerTab('mlc')}>{t('MLC')}</button>}
             </div>
             <div className="emg-drawer-body emg-form">
               {drawerTab === 'triage' && (
                 <>
                   {canTriage && (
                     <form onSubmit={handleTriage} className="emg-card">
-                      <h4 style={{ marginTop: 0 }}>Record Clinician Triage / Reassessment</h4>
+                      <h4 style={{ marginTop: 0 }}>{t('Record Clinician Triage / Reassessment')}</h4>
                       <div className="emg-grid-3">
                         <label className="emg-field">
-                          Priority
+                          {t('Priority')}
                           <select value={triageForm.priority} onChange={(e) => setTriageForm({ ...triageForm, priority: e.target.value })}>
-                            {Object.entries(PRIORITY_LABELS).filter(([k]) => k !== 'not_yet_assessed').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                            {Object.entries(PRIORITY_LABELS).filter(([k]) => k !== 'not_yet_assessed').map(([k, v]) => <option key={k} value={k}>{t(v)}</option>)}
                           </select>
                         </label>
-                        <label className="emg-field">BP Sys<input type="number" value={triageForm.bpSystolic} onChange={(e) => setTriageForm({ ...triageForm, bpSystolic: e.target.value })} /></label>
-                        <label className="emg-field">SpO2 (%)<input type="number" value={triageForm.spo2} onChange={(e) => setTriageForm({ ...triageForm, spo2: e.target.value })} /></label>
+                        <label className="emg-field">{t('BP Sys')}<input type="number" value={triageForm.bpSystolic} onChange={(e) => setTriageForm({ ...triageForm, bpSystolic: e.target.value })} /></label>
+                        <label className="emg-field">{t('SpO2 (%)')}<input type="number" value={triageForm.spo2} onChange={(e) => setTriageForm({ ...triageForm, spo2: e.target.value })} /></label>
                       </div>
                       <label className="emg-field" style={{ marginTop: 8 }}>
-                        Clinical observations / triage notes
+                        {t('Clinical observations / triage notes')}
                         <textarea rows={2} value={triageForm.observations} onChange={(e) => setTriageForm({ ...triageForm, observations: e.target.value })} />
                       </label>
                       <label className="emg-field" style={{ marginTop: 8 }}>
-                        Priority-change reason (required if changing priority)
+                        {t('Priority-change reason (required if changing priority)')}
                         <input value={triageForm.changeReason} onChange={(e) => setTriageForm({ ...triageForm, changeReason: e.target.value })} />
                       </label>
-                      <button type="submit" className="primary-btn" style={{ marginTop: 10 }} disabled={saving}>Save Triage Assessment</button>
+                      <button type="submit" className="primary-btn" style={{ marginTop: 10 }} disabled={saving}>{t('Save Triage Assessment')}</button>
                     </form>
                   )}
                   <div>
-                    <h4>Triage History ({selected.triageHistory?.length || 0})</h4>
-                    {(selected.triageHistory || []).map((t) => (
-                      <div key={t._id} className="emg-note-item" style={{ marginBottom: 8 }}>
-                        <small>{new Date(t.assessedAt).toLocaleString()} · {t.assessedBy?.name || 'Clinician'} · {PRIORITY_LABELS[t.priority]}</small>
-                        <div>{t.observations || t.notes || 'Assessment recorded.'}</div>
+                    <h4>{t('Triage History')} ({selected.triageHistory?.length || 0})</h4>
+                    {(selected.triageHistory || []).map((th) => (
+                      <div key={th._id} className="emg-note-item" style={{ marginBottom: 8 }}>
+                        <small>{new Date(th.assessedAt).toLocaleString()} · {th.assessedBy?.name || t('Clinician')} · {t(PRIORITY_LABELS[th.priority] || th.priority)}</small>
+                        <div>{th.observations || th.notes || t('Assessment recorded.')}</div>
                       </div>
                     ))}
                   </div>
@@ -552,48 +585,48 @@ export default function EmergencyPage() {
               {drawerTab === 'clinical' && canClinical && (
                 <>
                   <form onSubmit={handleSaveClinical} className="emg-card">
-                    <h4 style={{ marginTop: 0 }}>Clinical Summary</h4>
+                    <h4 style={{ marginTop: 0 }}>{t('Clinical Summary')}</h4>
                     <div className="emg-grid-2">
                       <label className="emg-field">
-                        Allergy status
+                        {t('Allergy status')}
                         <select value={clinicalForm.allergyStatus} onChange={(e) => setClinicalForm({ ...clinicalForm, allergyStatus: e.target.value })}>
-                          <option value="unknown">Unknown</option>
-                          <option value="none_known">No known allergies</option>
-                          <option value="confirmed">Confirmed allergies</option>
+                          <option value="unknown">{t('Unknown')}</option>
+                          <option value="none_known">{t('No known allergies')}</option>
+                          <option value="confirmed">{t('Confirmed allergies')}</option>
                         </select>
                       </label>
                       <label className="emg-field">
-                        Clinician diagnosis
+                        {t('Clinician diagnosis')}
                         <input value={clinicalForm.diagnosis} disabled={!canDispose || selected.isClinicalFinalized} onChange={(e) => setClinicalForm({ ...clinicalForm, diagnosis: e.target.value })} />
                       </label>
                     </div>
                     <label className="emg-field" style={{ marginTop: 8 }}>
-                      Treatment plan
+                      {t('Treatment plan')}
                       <textarea rows={2} value={clinicalForm.treatmentPlan} disabled={selected.isClinicalFinalized} onChange={(e) => setClinicalForm({ ...clinicalForm, treatmentPlan: e.target.value })} />
                     </label>
                     {!selected.isClinicalFinalized && (
-                      <button type="submit" className="primary-btn" style={{ marginTop: 10 }} disabled={saving}>Save Clinical Summary</button>
+                      <button type="submit" className="primary-btn" style={{ marginTop: 10 }} disabled={saving}>{t('Save Clinical Summary')}</button>
                     )}
                   </form>
                   <form onSubmit={handleAddNote} className="emg-card">
-                    <h4 style={{ marginTop: 0 }}>Append Clinical / Nursing Note</h4>
+                    <h4 style={{ marginTop: 0 }}>{t('Append Clinical / Nursing Note')}</h4>
                     <select value={noteForm.noteType} onChange={(e) => setNoteForm({ ...noteForm, noteType: e.target.value })} style={{ marginBottom: 8 }}>
-                      <option value="examination">Examination</option>
-                      <option value="reassessment">Reassessment</option>
-                      <option value="nursing">Nursing note</option>
-                      <option value="handover">Clinical handover</option>
-                      <option value="procedure">Procedure</option>
-                      <option value="amendment">Amendment</option>
+                      <option value="examination">{t('Examination')}</option>
+                      <option value="reassessment">{t('Reassessment')}</option>
+                      <option value="nursing">{t('Nursing note')}</option>
+                      <option value="handover">{t('Clinical handover')}</option>
+                      <option value="procedure">{t('Procedure')}</option>
+                      <option value="amendment">{t('Amendment')}</option>
                     </select>
-                    <textarea required rows={2} placeholder="Enter note..." value={noteForm.content} onChange={(e) => setNoteForm({ ...noteForm, content: e.target.value })} />
+                    <textarea required rows={2} placeholder={t('Enter note...')} value={noteForm.content} onChange={(e) => setNoteForm({ ...noteForm, content: e.target.value })} />
                     {(noteForm.noteType === 'amendment' || selected.isClinicalFinalized) && (
-                      <input required placeholder="Amendment reason" style={{ marginTop: 8 }} value={noteForm.amendmentReason} onChange={(e) => setNoteForm({ ...noteForm, amendmentReason: e.target.value })} />
+                      <input required placeholder={t('Amendment reason')} style={{ marginTop: 8 }} value={noteForm.amendmentReason} onChange={(e) => setNoteForm({ ...noteForm, amendmentReason: e.target.value })} />
                     )}
-                    <button type="submit" className="btn-secondary" style={{ marginTop: 8 }} disabled={saving}>Append Note</button>
+                    <button type="submit" className="btn-secondary" style={{ marginTop: 8 }} disabled={saving}>{t('Append Note')}</button>
                   </form>
                   {(selected.clinicalNotes || []).map((n) => (
                     <div key={n._id} className="emg-note-item">
-                      <small>{n.noteType} · {new Date(n.recordedAt).toLocaleString()} · {n.recordedBy?.name || n.recordedByRole}</small>
+                      <small>{t(NOTE_TYPE_LABELS[n.noteType] || n.noteType)} · {new Date(n.recordedAt).toLocaleString()} · {n.recordedBy?.name || n.recordedByRole}</small>
                       <div>{n.content}</div>
                     </div>
                   ))}
@@ -602,18 +635,18 @@ export default function EmergencyPage() {
 
               {drawerTab === 'beds' && canBeds && (
                 <div className="emg-card">
-                  <h4 style={{ marginTop: 0 }}>Emergency Bed Allocation &amp; IPD Conversion</h4>
-                  <p style={{ fontSize: 13 }}>Current bed: <strong>{selected.bed ? `${selected.room?.roomNumber || ''} · ${selected.bed.bedNumber}` : 'Unassigned'}</strong></p>
+                  <h4 style={{ marginTop: 0 }}>{t('Emergency Bed Allocation & IPD Conversion')}</h4>
+                  <p style={{ fontSize: 13 }}>{t('Current bed')}: <strong>{selected.bed ? `${selected.room?.roomNumber || ''} · ${selected.bed.bedNumber}` : t('Unassigned')}</strong></p>
                   <div className="emg-grid-2">
                     <select value={selectedBedId} onChange={(e) => setSelectedBedId(e.target.value)}>
-                      <option value="">Select available bed...</option>
+                      <option value="">{t('Select available bed...')}</option>
                       {availableBeds.map((b) => <option key={b._id} value={b._id}>{b.label}</option>)}
                     </select>
-                    <button type="button" className="primary-btn" onClick={handleAllocateBed} disabled={!selectedBedId || saving}>Allocate Bed</button>
+                    <button type="button" className="primary-btn" onClick={handleAllocateBed} disabled={!selectedBedId || saving}>{t('Allocate Bed')}</button>
                   </div>
                   {canDispose && !selected.linkedAdmission && !['closed', 'discharged', 'transferred', 'admitted'].includes(selected.status) && (
                     <button type="button" className="btn-secondary" style={{ marginTop: 14 }} onClick={handleConvertIpd} disabled={saving}>
-                      Convert to Inpatient Admission (IPD)
+                      {t('Convert to Inpatient Admission (IPD)')}
                     </button>
                   )}
                 </div>
@@ -621,51 +654,51 @@ export default function EmergencyPage() {
 
               {drawerTab === 'disposition' && canDispose && (
                 <form onSubmit={handleDisposition} className="emg-card">
-                  <h4 style={{ marginTop: 0 }}>Clinical Disposition / Transfer / Discharge</h4>
+                  <h4 style={{ marginTop: 0 }}>{t('Clinical Disposition / Transfer / Discharge')}</h4>
                   <label className="emg-field">
-                    Disposition type
+                    {t('Disposition type')}
                     <select value={dispForm.type} onChange={(e) => setDispForm({ ...dispForm, type: e.target.value })}>
-                      <option value="discharged">Discharged</option>
-                      <option value="transferred">Transferred</option>
-                      <option value="referred">Referred</option>
-                      <option value="ama">Left Against Medical Advice (AMA)</option>
+                      <option value="discharged">{t('Discharged')}</option>
+                      <option value="transferred">{t('Transferred')}</option>
+                      <option value="referred">{t('Referred')}</option>
+                      <option value="ama">{t('Left Against Medical Advice (AMA)')}</option>
                     </select>
                   </label>
                   <label className="emg-field" style={{ marginTop: 8 }}>
-                    Receiving facility (if transferred/referred)
+                    {t('Receiving facility (if transferred/referred)')}
                     <input value={dispForm.receivingFacility} onChange={(e) => setDispForm({ ...dispForm, receivingFacility: e.target.value })} />
                   </label>
                   <label className="emg-field" style={{ marginTop: 8 }}>
-                    Discharge / referral summary
+                    {t('Discharge / referral summary')}
                     <textarea rows={3} value={dispForm.dischargeSummary} onChange={(e) => setDispForm({ ...dispForm, dischargeSummary: e.target.value })} />
                   </label>
                   <label className="emg-field" style={{ marginTop: 8 }}>
-                    Follow-up instructions
+                    {t('Follow-up instructions')}
                     <textarea rows={2} value={dispForm.followUpInstructions} onChange={(e) => setDispForm({ ...dispForm, followUpInstructions: e.target.value })} />
                   </label>
-                  <button type="submit" className="primary-btn" style={{ marginTop: 10 }} disabled={saving}>Finalize Disposition</button>
+                  <button type="submit" className="primary-btn" style={{ marginTop: 10 }} disabled={saving}>{t('Finalize Disposition')}</button>
                 </form>
               )}
 
               {drawerTab === 'mlc' && canMlc && (
                 <form onSubmit={handleSaveMlc} className="emg-card">
-                  <h4 style={{ marginTop: 0 }}>Restricted Medico-Legal Case (MLC) Record</h4>
+                  <h4 style={{ marginTop: 0 }}>{t('Restricted Medico-Legal Case (MLC) Record')}</h4>
                   <label className="emg-field">
-                    <span><input type="checkbox" style={{ width: 'auto', marginRight: 6 }} checked={mlcForm.isMlc} onChange={(e) => setMlcForm({ ...mlcForm, isMlc: e.target.checked })} /> Flagged as MLC</span>
+                    <span><input type="checkbox" style={{ width: 'auto', marginRight: 6 }} checked={mlcForm.isMlc} onChange={(e) => setMlcForm({ ...mlcForm, isMlc: e.target.checked })} /> {t('Flagged as MLC')}</span>
                   </label>
                   <div className="emg-grid-2" style={{ marginTop: 8 }}>
-                    <label className="emg-field">MLC Reference #<input value={mlcForm.mlcReference} onChange={(e) => setMlcForm({ ...mlcForm, mlcReference: e.target.value })} /></label>
-                    <label className="emg-field">Incident Category<input value={mlcForm.incidentCategory} onChange={(e) => setMlcForm({ ...mlcForm, incidentCategory: e.target.value })} /></label>
+                    <label className="emg-field">{t('MLC Reference #')}<input value={mlcForm.mlcReference} onChange={(e) => setMlcForm({ ...mlcForm, mlcReference: e.target.value })} /></label>
+                    <label className="emg-field">{t('Incident Category')}<input value={mlcForm.incidentCategory} onChange={(e) => setMlcForm({ ...mlcForm, incidentCategory: e.target.value })} /></label>
                   </div>
                   <label className="emg-field" style={{ marginTop: 8 }}>
-                    Factual circumstances
+                    {t('Factual circumstances')}
                     <textarea rows={2} value={mlcForm.circumstances} onChange={(e) => setMlcForm({ ...mlcForm, circumstances: e.target.value })} />
                   </label>
                   <label className="emg-field" style={{ marginTop: 8 }}>
-                    Append amendment / MLC note
+                    {t('Append amendment / MLC note')}
                     <input value={mlcForm.note} onChange={(e) => setMlcForm({ ...mlcForm, note: e.target.value })} />
                   </label>
-                  <button type="submit" className="primary-btn" style={{ marginTop: 10 }} disabled={saving}>Save MLC Record</button>
+                  <button type="submit" className="primary-btn" style={{ marginTop: 10 }} disabled={saving}>{t('Save MLC Record')}</button>
                 </form>
               )}
             </div>
