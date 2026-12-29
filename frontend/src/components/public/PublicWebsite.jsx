@@ -1441,33 +1441,6 @@ function ServicesPage({ lang, onOpenEnquiry }) {
               <p>{optionalIntegrations.join(' · ')}</p>
             </article>
           </div>
-
-          {plans.length > 0 && (
-            <div className="pub-compare-wrap">
-              <table className="pub-compare-table">
-                <thead>
-                  <tr>
-                    <th>{pickLang(lang, PUBLIC_TEXT.planComparisonCol)}</th>
-                    {plans.map((p) => <th key={p.id}>{p.name}</th>)}
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><strong>{pickLang(lang, PUBLIC_TEXT.licensingModelCol)}</strong></td>
-                    {plans.map((p) => <td key={p.id} style={{ textTransform: 'capitalize' }}>{p.licensingModel.replace(/_/g, ' ')}</td>)}
-                  </tr>
-                  <tr>
-                    <td><strong>{pickLang(lang, PUBLIC_TEXT.limitsCol)}</strong></td>
-                    {plans.map((p) => <td key={p.id}>{p.limits?.maxDoctors} {pickLang(lang, PUBLIC_TEXT.doctorsWord)} · {p.limits?.maxUsers} {pickLang(lang, PUBLIC_TEXT.staffWord)} · {p.limits?.maxBeds} {pickLang(lang, PUBLIC_TEXT.bedsWord)}</td>)}
-                  </tr>
-                  <tr>
-                    <td><strong>{pickLang(lang, PUBLIC_TEXT.supportLevelCol)}</strong></td>
-                    {plans.map((p) => <td key={p.id}>{p.supportLevel}</td>)}
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          )}
         </div>
       </section>
 
