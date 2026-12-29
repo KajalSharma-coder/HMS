@@ -324,9 +324,6 @@ export default function PublicWebsite({ page = 'home' }) {
                     <option value="monthly_subscription">{pickLang(lang, PUBLIC_TEXT.modelMonthlySub)}</option>
                   </select>
                 </label>
-                <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>{pickLang(lang, PUBLIC_TEXT.requirementsLabel)}
-                  <input className="onb-input" value={inquiryForm.requirements} onChange={(e) => setInquiryForm({ ...inquiryForm, requirements: e.target.value })} placeholder={pickLang(lang, PUBLIC_TEXT.requirementsPlaceholder)} />
-                </label>
                 {inquiryError && <p style={{ color: '#b91c1c', margin: 0, fontSize: 13 }}>{inquiryError}</p>}
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
                   <button type="button" className="pub-btn-secondary" onClick={() => setInquiryOpen(false)}>{pickLang(lang, PUBLIC_TEXT.cancel)}</button>
