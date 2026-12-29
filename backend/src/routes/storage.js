@@ -447,4 +447,32 @@ router.get('/admin/archives/:batchId/records', protect, requireRoles('super_admi
   }
 })
 
+router.get('/admin/index-analysis', protect, requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const analysis = await storageOptimization.analyzeDatabaseIndexes()
+    return res.json({ success: true, data: analysis })
+  } catch (err) {
+    return next(err)
+  }
+})
+
+router.get('/admin/r2-reconcile', protect, requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const [overview, liveR2] = await Promise.all([
+      storageOptimization.getSuperAdminStorageOverview(),
+      storageOptimization.reconcileR2BucketUsage(),
+    ])
+    return res.json({
+      success: true,
+      data: {
+        reportedMetadataBytes: overview.r2.totalR2Bytes,
+        reportedObjectsCount: overview.r2.storedFilesCount,
+        liveR2,
+      },
+    })
+  } catch (err) {
+    return next(err)
+  }
+})
+
 module.exports = router

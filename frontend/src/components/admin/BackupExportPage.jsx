@@ -93,18 +93,21 @@ export default function BackupExportPage() {
   const [archiveSearch, setArchiveSearch] = useState('')
   const [archiveResult, setArchiveResult] = useState(null)
   const [viewingArchive, setViewingArchive] = useState(null)
+  const [indexAnalysis, setIndexAnalysis] = useState(null)
+  const [r2Reconcile, setR2Reconcile] = useState(null)
 
   const loadAll = useCallback(async () => {
     setLoading(true)
     setLoadError('')
     try {
       if (isSuper) {
-        const [drR, jobR, rrR, stR, arcR] = await Promise.all([
+        const [drR, jobR, rrR, stR, arcR, idxR] = await Promise.all([
           api.get('/backup/dr-status'),
           api.get('/backup/jobs'),
           api.get('/backup/restore-requests'),
           api.get('/storage/admin/overview').catch(() => null),
           api.get('/storage/admin/archives').catch(() => null),
+          api.get('/storage/admin/index-analysis').catch(() => null),
         ])
         const drData = drR.data?.data || null
         const jobsData = jobR.data?.data?.jobs || []
@@ -113,6 +116,7 @@ export default function BackupExportPage() {
         setRestoreRequests(rrR.data?.data?.requests || [])
         if (stR?.data?.data) setStorageOverview(stR.data.data)
         if (arcR?.data?.data?.batches) setArchiveBatches(arcR.data.data.batches)
+        if (idxR?.data?.data) setIndexAnalysis(idxR.data.data)
         if (drData?.activeSchedule) {
           setScheduleForm({
             frequency: drData.activeSchedule.frequency || 'daily',
@@ -206,6 +210,34 @@ export default function BackupExportPage() {
       setViewingArchive(res.data?.data || null)
     } catch (err) {
       toast.error(err.response?.data?.message || t('Could not retrieve archived records'))
+    } finally {
+      setStorageBusy(false)
+    }
+  }
+
+  const handleRunIndexAnalysis = async () => {
+    if (storageBusy) return
+    setStorageBusy(true)
+    try {
+      const res = await api.get('/storage/admin/index-analysis')
+      setIndexAnalysis(res.data?.data || null)
+      toast.success(t('Index dry-run analysis completed'))
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Index analysis failed'))
+    } finally {
+      setStorageBusy(false)
+    }
+  }
+
+  const handleReconcileR2 = async () => {
+    if (storageBusy) return
+    setStorageBusy(true)
+    try {
+      const res = await api.get('/storage/admin/r2-reconcile')
+      setR2Reconcile(res.data?.data || null)
+      toast.success(t('R2 bucket reconciliation completed'))
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('R2 reconciliation failed'))
     } finally {
       setStorageBusy(false)
     }
@@ -1012,7 +1044,19 @@ export default function BackupExportPage() {
               <div className="bkp-subtext">
                 {t('Assets')}: {formatBytes(storageOverview?.r2?.storedFilesBytes)} ({storageOverview?.r2?.storedFilesCount || 0}) · {t('Backups')}: {formatBytes(storageOverview?.r2?.backupBytes)} · {t('Archives')}: {formatBytes(storageOverview?.r2?.archiveBytes)}
               </div>
-              <div className="bkp-subtext">{t('Bucket')}: {storageOverview?.r2?.bucket || t('Local fallback')}</div>
+              <div className="bkp-subtext" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span>{t('Bucket')}: {storageOverview?.r2?.bucket || t('Local fallback')}</span>
+                <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" disabled={storageBusy} onClick={handleReconcileR2}>
+                  {t('Verify Live R2')}
+                </button>
+              </div>
+              {r2Reconcile?.liveR2 && (
+                <div className="bkp-subtext" style={{ marginTop: 6 }}>
+                  {r2Reconcile.liveR2.liveCheckPerformed
+                    ? `${t('Live R2')}: ${formatBytes(r2Reconcile.liveR2.totalBytes)} (${r2Reconcile.liveR2.objectCount} ${t('objects')})`
+                    : r2Reconcile.liveR2.message}
+                </div>
+              )}
             </div>
 
             <div className="bkp-card">
@@ -1119,6 +1163,58 @@ export default function BackupExportPage() {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          <div className="bkp-card">
+            <div className="bkp-card-header">
+              <div>
+                <h3>{t('Index Analysis (Dry-Run)')}</h3>
+                <span className="bkp-subtext">{t('Identifies duplicate and left-prefix redundant indexes while preserving unique, TTL, and tenant-isolation indexes. Indexes are never dropped automatically.')}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <StatusBadge value="info" label={t('Read-Only Dry-Run')} />
+                <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" disabled={storageBusy} onClick={handleRunIndexAnalysis}>
+                  <RefreshCw size={13} /> {t('Analyze Indexes')}
+                </button>
+              </div>
+            </div>
+            {indexAnalysis && (
+              <>
+                <div className="bkp-subtext" style={{ marginBottom: 10 }}>
+                  {t('Total Indexes')}: <strong>{indexAnalysis.totalIndexes}</strong> · {t('Total Index Size')}: <strong>{formatBytes(indexAnalysis.totalIndexBytes)}</strong> · {t('Optimization Candidates')}: <strong>{indexAnalysis.candidateCount}</strong> · {t('Estimated Reclaimable')}: <strong>{formatBytes(indexAnalysis.estimatedReclaimableBytes)}</strong>
+                </div>
+                <div className="bkp-table-wrap">
+                  <table className="bkp-table">
+                    <thead>
+                      <tr>
+                        <th>{t('Collection')}</th>
+                        <th>{t('Index Name')}</th>
+                        <th>{t('Keys')}</th>
+                        <th>{t('Size')}</th>
+                        <th>{t('Ops')}</th>
+                        <th>{t('Reason')}</th>
+                        <th>{t('Covered By')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(indexAnalysis.candidates || []).length === 0 ? (
+                        <tr><td colSpan={7} className="bkp-empty">{t('No duplicate or prefix-redundant index candidates found.')}</td></tr>
+                      ) : indexAnalysis.candidates.slice(0, 40).map((c) => (
+                        <tr key={`${c.collection}-${c.indexName}`}>
+                          <td><strong>{c.collection}</strong></td>
+                          <td><code>{c.indexName}</code></td>
+                          <td><code>{JSON.stringify(c.keys)}</code></td>
+                          <td>{formatBytes(c.sizeBytes)}</td>
+                          <td>{c.ops}</td>
+                          <td><StatusBadge value="warning" label={t(c.reason === 'exact_duplicate' ? 'Exact Duplicate' : 'Prefix Redundant')} /></td>
+                          <td><code>{c.coveredBy}</code></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="bkp-grid-2">

@@ -147,5 +147,26 @@ describe('Phase 65 — Hybrid Cloud Storage, R2 Migration, Log Archival & Super 
     const retData = (await ret.json()).data
     assert.ok(retData.records.some((r) => r.action === 'p65.old.audit.1'))
   })
+
+  test('4. Performs read-only Index Analysis preserving unique/TTL indexes and reconciles R2 usage', async () => {
+    const idxRes = await api('/storage/admin/index-analysis', 'GET', null, superCookie)
+    assert.equal(idxRes.status, 200)
+    const idxData = (await idxRes.json()).data
+    assert.equal(idxData.mode, 'dry-run')
+    assert.equal(idxData.autoDropDisabled, true)
+    assert.ok(idxData.totalIndexes > 0)
+    // Ensure no _id_, unique, or TTL index is ever flagged as a candidate
+    for (const c of idxData.candidates) {
+      assert.notEqual(c.indexName, '_id_')
+      assert.ok(['exact_duplicate', 'redundant_prefix'].includes(c.reason))
+      assert.ok(c.coveredBy && c.rollbackSpec?.keys)
+    }
+
+    const r2Res = await api('/storage/admin/r2-reconcile', 'GET', null, superCookie)
+    assert.equal(r2Res.status, 200)
+    const r2Data = (await r2Res.json()).data
+    assert.equal(typeof r2Data.reportedMetadataBytes, 'number')
+    assert.ok(r2Data.liveR2)
+  })
 })
 

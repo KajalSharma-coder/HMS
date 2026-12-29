@@ -199,7 +199,7 @@ function formatAmzDate(date = new Date()) {
   return { amzDate: iso, dateStamp: iso.slice(0, 8) }
 }
 
-function signRequestHeaders(s3, method, canonicalUri, host, payloadHash, extraHeaders = {}) {
+function signRequestHeaders(s3, method, canonicalUri, host, payloadHash, extraHeaders = {}, canonicalQuery = '') {
   const { amzDate, dateStamp } = formatAmzDate()
   const headers = {
     host,
@@ -211,7 +211,7 @@ function signRequestHeaders(s3, method, canonicalUri, host, payloadHash, extraHe
   const headerMap = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v).trim()]))
   const canonicalHeaders = sortedKeys.map((k) => `${k}:${headerMap[k]}\n`).join('')
   const signedHeaders = sortedKeys.join(';')
-  const canonicalRequest = [method, canonicalUri, '', canonicalHeaders, signedHeaders, payloadHash].join('\n')
+  const canonicalRequest = [method, canonicalUri, canonicalQuery, canonicalHeaders, signedHeaders, payloadHash].join('\n')
   const scope = `${dateStamp}/${s3.region}/s3/aws4_request`
   const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256Hex(canonicalRequest)].join('\n')
   const signature = crypto.createHmac('sha256', signingKey(s3.secretAccessKey, dateStamp, s3.region)).update(stringToSign).digest('hex')

@@ -483,6 +483,188 @@ async function retrieveArchivedLogBatch(batchId) {
   return { batch, records }
 }
 
+function isStrictKeyPrefix(prefixKey, fullKey) {
+  const pEntries = Object.entries(prefixKey || {})
+  const fEntries = Object.entries(fullKey || {})
+  if (pEntries.length === 0 || pEntries.length >= fEntries.length) return false
+  return pEntries.every(([k, v], i) => fEntries[i][0] === k && fEntries[i][1] === v)
+}
+
+function isSameKeyPattern(keyA, keyB) {
+  const a = Object.entries(keyA || {})
+  const b = Object.entries(keyB || {})
+  if (a.length !== b.length) return false
+  return a.every(([k, v], i) => b[i][0] === k && b[i][1] === v)
+}
+
+async function analyzeDatabaseIndexes() {
+  const db = mongoose.connection.db
+  if (!db) throw new Error('MongoDB connection is not ready')
+
+  const collectionInfos = await db.listCollections().toArray()
+  let totalIndexes = 0
+  let totalIndexBytes = 0
+  let estimatedReclaimableBytes = 0
+  const candidates = []
+  const collectionsSummary = []
+
+  for (const info of collectionInfos) {
+    const name = info.name
+    if (name.startsWith('system.')) continue
+    try {
+      const col = db.collection(name)
+      const [stats, indexes, indexStats] = await Promise.all([
+        db.command({ collStats: name }).catch(() => null),
+        col.indexes().catch(() => []),
+        col.aggregate([{ $indexStats: {} }]).toArray().catch(() => []),
+      ])
+      const sizeMap = stats?.indexSizes || {}
+      const opsMap = new Map(indexStats.map((s) => [s.name, { ops: Number(s.accesses?.ops || 0), since: s.accesses?.since || null }]))
+
+      const colTotalBytes = Number(stats?.totalIndexSize || Object.values(sizeMap).reduce((s, v) => s + Number(v || 0), 0))
+      totalIndexes += indexes.length
+      totalIndexBytes += colTotalBytes
+
+      let colCandidateCount = 0
+      for (const idx of indexes) {
+        if (!idx || idx.name === '_id_') continue
+        const isUnique = Boolean(idx.unique)
+        const isTtl = idx.expireAfterSeconds !== undefined
+        const isPartial = Boolean(idx.partialFilterExpression)
+        const isSparse = Boolean(idx.sparse)
+        const sizeBytes = Number(sizeMap[idx.name] || 0)
+        const usage = opsMap.get(idx.name) || { ops: 0, since: null }
+
+        // Preserve unique, TTL, partial, and sparse indexes strictly
+        if (isUnique || isTtl || isPartial || isSparse) continue
+
+        // Check exact duplicate (covered by another index with identical key pattern, e.g. unique index)
+        const exactDup = indexes.find((other) => other.name !== idx.name && !other.partialFilterExpression && !other.sparse && isSameKeyPattern(idx.key, other.key) && (other.unique || other.name < idx.name))
+        if (exactDup) {
+          colCandidateCount += 1
+          estimatedReclaimableBytes += sizeBytes
+          candidates.push({
+            collection: name,
+            indexName: idx.name,
+            keys: idx.key,
+            sizeBytes,
+            ops: usage.ops,
+            opsSince: usage.since,
+            reason: 'exact_duplicate',
+            coveredBy: exactDup.name,
+            coveredByKeys: exactDup.key,
+            impact: 'Safe to remove after approval; identical key pattern already enforced by covering index.',
+            rollbackSpec: { collection: name, keys: idx.key, options: { name: idx.name } },
+          })
+          continue
+        }
+
+        // Check strict left-prefix redundancy against non-partial, non-sparse compound indexes
+        const covering = indexes.find((other) => other.name !== idx.name && !other.partialFilterExpression && !other.sparse && isStrictKeyPrefix(idx.key, other.key))
+        if (covering) {
+          colCandidateCount += 1
+          estimatedReclaimableBytes += sizeBytes
+          candidates.push({
+            collection: name,
+            indexName: idx.name,
+            keys: idx.key,
+            sizeBytes,
+            ops: usage.ops,
+            opsSince: usage.since,
+            reason: 'redundant_prefix',
+            coveredBy: covering.name,
+            coveredByKeys: covering.key,
+            impact: 'Left-prefix queries are served by the covering compound index; review write vs read trade-off before dropping.',
+            rollbackSpec: { collection: name, keys: idx.key, options: { name: idx.name } },
+          })
+        }
+      }
+
+      collectionsSummary.push({
+        collection: name,
+        indexCount: indexes.length,
+        totalIndexBytes: colTotalBytes,
+        candidateCount: colCandidateCount,
+      })
+    } catch {
+      // Skip restricted collections cleanly
+    }
+  }
+
+  candidates.sort((a, b) => b.sizeBytes - a.sizeBytes)
+  collectionsSummary.sort((a, b) => b.totalIndexBytes - a.totalIndexBytes)
+
+  return {
+    mode: 'dry-run',
+    autoDropDisabled: true,
+    totalCollections: collectionsSummary.length,
+    totalIndexes,
+    totalIndexBytes,
+    candidateCount: candidates.length,
+    estimatedReclaimableBytes,
+    candidates,
+    topIndexedCollections: collectionsSummary.slice(0, 15),
+  }
+}
+
+async function reconcileR2BucketUsage() {
+  const s3 = persistentStorage.getS3Config()
+  if (!s3.configured) {
+    return {
+      configured: false,
+      liveCheckPerformed: false,
+      objectCount: 0,
+      totalBytes: 0,
+      message: 'Cloudflare R2 / S3 credentials are not configured in this environment.',
+    }
+  }
+
+  let continuationToken = ''
+  let objectCount = 0
+  let totalBytes = 0
+  let pages = 0
+
+  do {
+    const base = s3.endpoint || `https://s3.${s3.region}.amazonaws.com`
+    const u = new URL(base)
+    const canonicalUri = s3.forcePathStyle ? `/${encodeURIComponent(s3.bucket)}` : '/'
+    const host = s3.forcePathStyle ? u.host : `${s3.bucket}.${u.host}`
+    const queryParts = ['list-type=2', 'max-keys=1000']
+    if (continuationToken) queryParts.push(`continuation-token=${encodeURIComponent(continuationToken)}`)
+    const query = queryParts.sort().join('&')
+    const url = `${u.protocol}//${host}${canonicalUri}?${query}`
+
+    const headers = persistentStorage.signRequestHeaders(s3, 'GET', canonicalUri, host, 'UNSIGNED-PAYLOAD', {}, query)
+    const resp = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(15000) }).catch(() => null)
+    if (!resp || !resp.ok) {
+      return {
+        configured: true,
+        liveCheckPerformed: false,
+        bucket: s3.bucket,
+        objectCount,
+        totalBytes,
+        message: resp ? `R2 ListObjectsV2 returned HTTP ${resp.status}` : 'R2 ListObjectsV2 request failed',
+      }
+    }
+    const xml = await resp.text()
+    const sizeMatches = [...xml.matchAll(/<Size>(\d+)<\/Size>/g)]
+    objectCount += sizeMatches.length
+    for (const m of sizeMatches) totalBytes += Number(m[1] || 0)
+    const nextMatch = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)
+    continuationToken = nextMatch ? nextMatch[1] : ''
+    pages += 1
+  } while (continuationToken && pages < 5)
+
+  return {
+    configured: true,
+    liveCheckPerformed: true,
+    bucket: s3.bucket,
+    objectCount,
+    totalBytes,
+    truncated: Boolean(continuationToken),
+  }
+}
+
 module.exports = {
   QUOTA_THRESHOLDS,
   ARCHIVABLE_MODELS: Object.keys(ARCHIVABLE_MODELS),
@@ -492,4 +674,6 @@ module.exports = {
   migrateBrandingAssetsToR2,
   archiveHistoricalLogs,
   retrieveArchivedLogBatch,
+  analyzeDatabaseIndexes,
+  reconcileR2BucketUsage,
 }
