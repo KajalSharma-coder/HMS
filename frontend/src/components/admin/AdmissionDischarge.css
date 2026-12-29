@@ -461,3 +461,165 @@
   margin-top: 16px;
 }
 
+/* Phase 64: Discharge Status Queue & Progress Tracker */
+.ad-dis-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.ad-dis-kpi-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--hms-border, #dce5ee);
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.ad-dis-kpi-card:hover {
+  border-color: var(--hms-primary, #176c75);
+  transform: translateY(-1px);
+}
+
+.ad-dis-kpi-card.active {
+  border-color: var(--hms-primary, #176c75);
+  background: color-mix(in srgb, var(--hms-primary, #176c75) 6%, #fff);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--hms-primary, #176c75) 14%, transparent);
+}
+
+.ad-dis-kpi-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--hms-text-secondary, #64748b);
+  line-height: 1.3;
+}
+
+.ad-dis-kpi-val {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--hms-text, #0f172a);
+  line-height: 1.1;
+}
+
+.ad-dis-kpi-card.tone-warning .ad-dis-kpi-val { color: #b45309; }
+.ad-dis-kpi-card.tone-info .ad-dis-kpi-val { color: #0369a1; }
+.ad-dis-kpi-card.tone-success .ad-dis-kpi-val { color: #047857; }
+.ad-dis-kpi-card.tone-danger .ad-dis-kpi-val { color: #b91c1c; }
+
+.ad-clearance-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ad-clearance-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+  white-space: nowrap;
+}
+
+.ad-clearance-chip.done {
+  background: #d1fae5;
+  color: #065f46;
+  border-color: #a7f3d0;
+}
+
+.ad-clearance-chip.na {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: #e2e8f0;
+}
+
+.ad-timeline {
+  display: grid;
+  gap: 10px;
+}
+
+.ad-timeline-step {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--hms-border, #e2e8f0);
+  border-radius: 9px;
+  background: #fff;
+}
+
+.ad-timeline-step.done {
+  border-color: #a7f3d0;
+  background: #f0fdf4;
+}
+
+.ad-timeline-step.hold {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.ad-timeline-meta {
+  display: grid;
+  gap: 2px;
+}
+
+.ad-timeline-meta strong {
+  font-size: 13px;
+  color: var(--hms-text, #0f172a);
+}
+
+.ad-timeline-meta small {
+  font-size: 11.5px;
+  color: var(--hms-text-secondary, #64748b);
+}
+
+.ad-timeline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ad-history-list {
+  display: grid;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ad-history-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 12px;
+}
+
+.ad-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: var(--hms-text-secondary, #64748b);
+}
+

@@ -2,16 +2,18 @@ const { Router } = require('express')
 const crypto = require('node:crypto')
 const mongoose = require('mongoose')
 const { body, validationResult } = require('express-validator')
-const { protect, requireAnyPermission } = require('../middleware/auth')
+const { protect, requireAnyPermission, requireRoles } = require('../middleware/auth')
 const { requirePatientPortal } = require('../middleware/patientPortal')
 const { resolveHospital, hospitalFilter } = require('../services/tenant')
 const { recordAudit } = require('../utils/audit')
 const StoredFile = require('../models/StoredFile')
+const ArchivedLogBatch = require('../models/ArchivedLogBatch')
 const Hospital = require('../models/Hospital')
 const Patient = require('../models/Patient')
 const AuditLog = require('../models/AuditLog')
 const { RadiologyImageAsset } = require('../models/Radiology')
 const storage = require('../services/persistentStorage')
+const storageOptimization = require('../services/storageOptimization')
 
 const router = Router()
 
@@ -337,6 +339,108 @@ router.get('/portal/:slug/files/:fileId/download', requirePatientPortal, async (
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Content-Disposition', `attachment; filename="${storage.sanitizeFilename(fileDoc.originalFilename)}"`)
     return res.send(obj.buffer)
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  }
+})
+
+// Super Admin: Storage Management & Database Optimization
+router.get('/admin/overview', protect, requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const overview = await storageOptimization.getSuperAdminStorageOverview()
+    return res.json({ success: true, data: overview })
+  } catch (err) {
+    return next(err)
+  }
+})
+
+router.post('/admin/migrate', protect, requireRoles('super_admin'), [
+  body('mode').optional().isIn(['dry-run', 'apply', 'rollback']),
+  body('purgeVerifiedSource').optional().isBoolean(),
+  body('batchSize').optional().isInt({ min: 1, max: 500 }),
+], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) {
+      return res.status(400).json({ success: false, message: 'Invalid migration parameters' })
+    }
+    const mode = req.body.mode || 'dry-run'
+    const purgeVerifiedSource = Boolean(req.body.purgeVerifiedSource)
+    const batchSize = Number(req.body.batchSize || 50)
+    const result = await storageOptimization.migrateBrandingAssetsToR2({ mode, purgeVerifiedSource, batchSize })
+    await recordAudit(req, {
+      action: `storage.migration.${mode}`,
+      resource: 'StorageMigration',
+      details: { mode, purgeVerifiedSource, migrated: result.migrated || 0, verifiedPurged: result.verifiedPurged || 0, rolledBack: result.rolledBack || 0 },
+    })
+    return res.json({ success: true, data: result })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  }
+})
+
+router.get('/admin/archives', protect, requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const filter = { status: 'archived' }
+    if (storageOptimization.ARCHIVABLE_MODELS.includes(req.query.sourceCollection)) {
+      filter.sourceCollection = req.query.sourceCollection
+    }
+    if (req.query.search) {
+      const term = String(req.query.search).trim().slice(0, 60).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      filter.$or = [
+        { batchId: new RegExp(term, 'i') },
+        { sampleActions: new RegExp(term, 'i') },
+      ]
+    }
+    const batches = await ArchivedLogBatch.find(filter).sort({ createdAt: -1 }).limit(100).lean()
+    return res.json({ success: true, data: { batches } })
+  } catch (err) {
+    return next(err)
+  }
+})
+
+router.post('/admin/archives', protect, requireRoles('super_admin'), [
+  body('mode').optional().isIn(['dry-run', 'apply']),
+  body('sourceCollection').isIn(storageOptimization.ARCHIVABLE_MODELS),
+  body('olderThanDays').optional().isInt({ min: 30, max: 3650 }),
+  body('limit').optional().isInt({ min: 1, max: 2000 }),
+], async (req, res, next) => {
+  try {
+    if (!validationResult(req).isEmpty()) {
+      return res.status(400).json({ success: false, message: 'Invalid archive parameters (minimum retention is 30 days)' })
+    }
+    const mode = req.body.mode || 'dry-run'
+    const result = await storageOptimization.archiveHistoricalLogs({
+      mode,
+      sourceCollection: req.body.sourceCollection,
+      olderThanDays: Number(req.body.olderThanDays || 90),
+      limit: Number(req.body.limit || 500),
+      userId: req.user._id,
+    })
+    await recordAudit(req, {
+      action: `storage.archive.${mode}`,
+      resource: 'ArchivedLogBatch',
+      details: { sourceCollection: req.body.sourceCollection, mode, archived: result.archived || 0, batchId: result.batchId || '' },
+    })
+    return res.json({ success: true, data: result })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  }
+})
+
+router.get('/admin/archives/:batchId/records', protect, requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const data = await storageOptimization.retrieveArchivedLogBatch(req.params.batchId)
+    if (!data) return res.status(404).json({ success: false, message: 'Archived log batch not found' })
+    await recordAudit(req, {
+      action: 'storage.archive.retrieve',
+      resource: 'ArchivedLogBatch',
+      resourceId: String(data.batch._id),
+      details: { batchId: data.batch.batchId },
+    })
+    return res.json({ success: true, data: { batch: data.batch, records: data.records.slice(0, 200), totalRecords: data.records.length } })
   } catch (err) {
     if (err.status) return res.status(err.status).json({ success: false, message: err.message })
     return next(err)

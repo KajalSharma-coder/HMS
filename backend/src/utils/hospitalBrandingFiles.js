@@ -132,14 +132,6 @@ async function storeDurableImage({ buffer, claimedMime, hospitalId, kind = 'hosp
   const filename = `${id}${safeImage.extension}`
   if (mongoose.connection.readyState === 1 && hospitalId) {
     const sha256 = persistentStorage.sha256Hex(safeImage.data)
-    await BrandingAsset.create({
-      filename,
-      hospital: hospitalId,
-      kind,
-      mime: safeImage.mime,
-      data: safeImage.data,
-      sizeBytes: safeImage.data.length,
-    })
     if (persistentStorage.getS3Config().configured) {
       const mod = kind === 'doctor_photo' ? 'staff_photo' : 'branding'
       const ext = safeImage.extension.replace('.', '')
@@ -167,6 +159,15 @@ async function storeDurableImage({ buffer, claimedMime, hospitalId, kind = 'hosp
         storageKey,
         status: 'active',
       })
+    } else {
+      await BrandingAsset.create({
+        filename,
+        hospital: hospitalId,
+        kind,
+        mime: safeImage.mime,
+        data: safeImage.data,
+        sizeBytes: safeImage.data.length,
+      })
     }
   }
   if (!persistentStorage.isCloudRuntime()) {
@@ -191,6 +192,18 @@ async function readHospitalImage(filename) {
     if (asset?.data) {
       const buf = Buffer.isBuffer(asset.data) ? asset.data : Buffer.from(asset.data.buffer || asset.data)
       return { data: buf, mime: asset.mime }
+    }
+    const stored = await StoredFile.findOne({ originalFilename: filename, status: 'active' })
+      .select('hospital storageKey storageProvider sha256 contentType')
+      .lean()
+    if (stored) {
+      const obj = await persistentStorage.getObjectStream({
+        hospitalId: stored.hospital,
+        storageKey: stored.storageKey,
+        storageProvider: stored.storageProvider,
+        expectedSha256: stored.sha256,
+      }).catch(() => null)
+      if (obj?.buffer) return { data: obj.buffer, mime: stored.contentType }
     }
   }
   const directory = uploadDirectory()

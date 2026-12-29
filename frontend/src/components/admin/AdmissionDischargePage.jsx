@@ -30,14 +30,78 @@ const statusTone = {
   requested: 'warning',
   under_review: 'info',
   approved: 'info',
+  on_hold: 'danger',
   admitted: 'success',
   discharged: 'neutral',
   completed: 'success',
+  cleared: 'success',
+  not_applicable: 'neutral',
+  exceptional_override: 'warning',
   rejected: 'danger',
   cancelled: 'neutral',
   pending: 'warning',
   paid: 'success',
   partially_paid: 'info',
+}
+
+function getPendingClearanceKeys(d) {
+  const c = d?.clearances || {}
+  const pending = []
+  if (d?.doctorApproval === 'pending') pending.push('clinical')
+  if ((c.nursing?.status || 'pending') === 'pending') pending.push('nursing')
+  if (c.pharmacy?.status === 'pending') pending.push('pharmacy')
+  const billSt = c.billing?.status || (Number(d?.billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending')
+  if (billSt === 'pending') pending.push('billing')
+  if (c.insurance?.status === 'pending') pending.push('insurance')
+  if (!d?.documentsComplete && !d?.isFinalizedSummary) pending.push('summary')
+  if ((c.handover?.status || 'pending') === 'pending') pending.push('handover')
+  return pending
+}
+
+function getResponsibleDepartment(d) {
+  if (!d) return 'Hospital Admin'
+  if (d.status === 'completed') return 'Completed'
+  if (d.status === 'cancelled' || d.status === 'rejected') return 'Closed'
+  if (d.status === 'on_hold') return 'Hospital Admin'
+  if (d.doctorApproval === 'pending') return 'Doctor'
+  const c = d.clearances || {}
+  if ((c.nursing?.status || 'pending') === 'pending') return 'Nursing'
+  if (c.pharmacy?.status === 'pending') return 'Pharmacy'
+  if (c.insurance?.status === 'pending') return 'Insurance'
+  const billSt = c.billing?.status || (Number(d.billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending')
+  if (billSt === 'pending') return 'Accounts'
+  if (!d.documentsComplete && !d.isFinalizedSummary) return 'Doctor'
+  if ((c.handover?.status || 'pending') === 'pending') return 'Nursing'
+  return 'Hospital Admin'
+}
+
+function getNextActionLabel(d) {
+  if (!d) return 'Review'
+  if (d.status === 'completed') return 'Download summary'
+  if (d.status === 'cancelled') return 'Cancelled'
+  if (d.status === 'rejected') return 'Rejected'
+  if (d.status === 'on_hold') return 'Resume workflow'
+  if (d.doctorApproval === 'pending') return 'Clinical approval'
+  const c = d.clearances || {}
+  if ((c.nursing?.status || 'pending') === 'pending') return 'Nursing checklist'
+  if (c.pharmacy?.status === 'pending') return 'Pharmacy clearance'
+  if (c.insurance?.status === 'pending') return 'Insurance clearance'
+  const billSt = c.billing?.status || (Number(d.billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending')
+  if (billSt === 'pending') return 'Billing reconciliation'
+  if (!d.documentsComplete && !d.isFinalizedSummary) return 'Finalize summary'
+  if ((c.handover?.status || 'pending') === 'pending') return 'Patient handover'
+  return 'Complete discharge'
+}
+
+function formatWaitingDuration(createdAt) {
+  if (!createdAt) return '—'
+  const diffMs = Math.max(0, Date.now() - new Date(createdAt).getTime())
+  const mins = Math.floor(diffMs / 60000)
+  const hrs = Math.floor(mins / 60)
+  const days = Math.floor(hrs / 24)
+  if (days > 0) return `${days}d ${hrs % 24}h`
+  if (hrs > 0) return `${hrs}h ${mins % 60}m`
+  return `${Math.max(1, mins)}m`
 }
 
 const titleFromKey = (value) => String(value || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
@@ -55,7 +119,13 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
     [superAdmin, user?.permissions]
   )
   const canViewAdmissions = hasPerm('admissions:view')
-  const canViewDischarges = hasPerm('discharges:view')
+  const canViewDischarges =
+    hasPerm('discharges:view') ||
+    hasPerm('nursing:handover') ||
+    hasPerm('nursing:manage') ||
+    hasPerm('pharmacy:dispense') ||
+    hasPerm('accounts:view') ||
+    hasPerm('insurance:claims')
   const canCreateAdmission = hasPerm('admissions:create')
   const canEditAdmission = hasPerm('admissions:edit')
   const canManageAdmission = hasPerm('admissions:manage')
@@ -65,6 +135,11 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const canApproveDischarge = hasPerm('discharges:approve') || canEditDischarge
   const canManageDischarge = hasPerm('discharges:manage')
   const canEditBilling = hasPerm('accounts:edit') && ['super_admin', 'hospital_admin', 'accountant'].includes(user?.role)
+  const canClearNursing = ['super_admin', 'hospital_admin', 'nursing_staff', 'ward_manager', 'doctor'].includes(user?.role) || hasPerm('nursing:handover') || hasPerm('nursing:manage')
+  const canClearPharmacy = ['super_admin', 'hospital_admin', 'pharmacist'].includes(user?.role) || hasPerm('pharmacy:dispense') || hasPerm('pharmacy:manage')
+  const canClearBilling = ['super_admin', 'hospital_admin', 'accountant'].includes(user?.role) || hasPerm('accounts:edit')
+  const canClearInsurance = ['super_admin', 'hospital_admin', 'accountant'].includes(user?.role) || hasPerm('insurance:claims') || hasPerm('insurance:adjudicate') || hasPerm('insurance:manage')
+  const canHoldOrCancel = ['super_admin', 'hospital_admin', 'ward_manager', 'doctor'].includes(user?.role) || canEditDischarge || canManageDischarge
 
   const [tab, setTab] = useState(initialTab)
   useEffect(() => {
@@ -80,6 +155,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const [rooms, setRooms] = useState([])
   const [admissions, setAdmissions] = useState([])
   const [discharges, setDischarges] = useState([])
+  const [disSummary, setDisSummary] = useState(null)
   const [doctors, setDoctors] = useState([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -88,7 +164,14 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const [admSearch, setAdmSearch] = useState(initialAdmissionId || '')
   const [admStatus, setAdmStatus] = useState(initialStatus)
   const [disSearch, setDisSearch] = useState(initialDischargeId || '')
-  const [disQueue, setDisQueue] = useState(initialDischargeId ? 'all' : 'requested')
+  const [disQueue, setDisQueue] = useState('all')
+  const [disDeptFilter, setDisDeptFilter] = useState('all')
+  const [disSort, setDisSort] = useState('newest')
+  const [disPage, setDisPage] = useState(1)
+  const [holdReason, setHoldReason] = useState('')
+  const [cancelReason, setCancelReason] = useState('')
+  const [billingOverrideReason, setBillingOverrideReason] = useState('')
+  const [clearanceNote, setClearanceNote] = useState('')
   const [selectedRoomId, setSelectedRoomId] = useState('')
 
   // Modals
@@ -158,6 +241,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
       setSelectedRoomId((prev) => (prev && loadedRooms.some((r) => r._id === prev) ? prev : loadedRooms[0]?._id || ''))
       setAdmissions(admRes.data.data.admissions || [])
       setDischarges(disRes.data.data.discharges || [])
+      setDisSummary(disRes.data.data.summary || null)
       setDoctors(docRes.data.data?.doctors || [])
       setHospitalDoc(hospRes.data.data?.hospital || null)
     } catch (err) {
@@ -232,25 +316,50 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
 
   // Discharge queues
   const dischargeQueues = useMemo(() => {
+    const todayIso = new Date().toISOString().slice(0, 10)
     const requested = discharges.filter((d) => d.status === 'requested')
-    const awaitingApproval = discharges.filter((d) => d.status === 'requested' && d.doctorApproval === 'pending')
-    const billingPending = discharges.filter((d) => !['completed', 'rejected'].includes(d.status) && Number(d.billing?.pendingAmount || 0) > 0)
-    const ready = discharges.filter((d) => d.status === 'approved' && d.doctorApproval === 'approved' && d.documentsComplete)
+    const clinical_pending = discharges.filter((d) => d.status === 'requested' && d.doctorApproval === 'pending')
+    const clearance_pending = discharges.filter((d) => {
+      if (['completed', 'rejected', 'cancelled', 'on_hold'].includes(d.status)) return false
+      return getPendingClearanceKeys(d).some((k) => ['nursing', 'pharmacy', 'billing', 'insurance', 'handover'].includes(k))
+    })
+    const summary_pending = discharges.filter((d) => d.status === 'approved' && d.doctorApproval === 'approved' && !d.documentsComplete && !d.isFinalizedSummary)
+    const ready = discharges.filter((d) => d.status === 'approved' && d.doctorApproval === 'approved' && Boolean(d.documentsComplete))
+    const on_hold = discharges.filter((d) => d.status === 'on_hold')
+    const discharged_today = discharges.filter((d) => d.status === 'completed' && d.dischargedAt && new Date(d.dischargedAt).toISOString().slice(0, 10) === todayIso)
     const completed = discharges.filter((d) => d.status === 'completed')
-    return { requested, awaitingApproval, billingPending, ready, completed, all: discharges }
+    const cancelled = discharges.filter((d) => ['cancelled', 'rejected'].includes(d.status))
+    return { requested, clinical_pending, clearance_pending, summary_pending, ready, on_hold, discharged_today, completed, cancelled, all: discharges }
   }, [discharges])
 
   const filteredDischarges = useMemo(() => {
     const source = dischargeQueues[disQueue] || discharges
     const q = disSearch.trim().toLowerCase()
-    if (!q) return source
-    return source.filter((d) => (
-      d.dischargeId?.toLowerCase().includes(q) ||
-      d.patient?.fullName?.toLowerCase().includes(q) ||
-      d.patient?.patientId?.toLowerCase().includes(q) ||
-      d.admission?.admissionId?.toLowerCase().includes(q)
-    ))
-  }, [dischargeQueues, disQueue, disSearch, discharges])
+    const rows = source.filter((d) => {
+      if (disDeptFilter !== 'all' && getResponsibleDepartment(d) !== disDeptFilter) return false
+      if (!q) return true
+      return (
+        d.dischargeId?.toLowerCase().includes(q) ||
+        d.patient?.fullName?.toLowerCase().includes(q) ||
+        d.patient?.patientId?.toLowerCase().includes(q) ||
+        d.admission?.admissionId?.toLowerCase().includes(q) ||
+        d.doctor?.fullName?.toLowerCase().includes(q) ||
+        d.admission?.bed?.bedNumber?.toLowerCase().includes(q)
+      )
+    })
+    return [...rows].sort((a, b) => {
+      const ta = new Date(a.createdAt || 0).getTime()
+      const tb = new Date(b.createdAt || 0).getTime()
+      return disSort === 'waiting_desc' ? ta - tb : tb - ta
+    })
+  }, [dischargeQueues, disQueue, disSearch, disDeptFilter, disSort, discharges])
+
+  const DIS_PAGE_SIZE = 15
+  const disTotalPages = Math.max(1, Math.ceil(filteredDischarges.length / DIS_PAGE_SIZE))
+  const pagedDischarges = useMemo(
+    () => filteredDischarges.slice((disPage - 1) * DIS_PAGE_SIZE, disPage * DIS_PAGE_SIZE),
+    [filteredDischarges, disPage]
+  )
 
   // Handlers
   async function saveCategory(e) {
@@ -548,6 +657,10 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
 
   function openDischargeWorkflow(item) {
     setDischargeModal(item)
+    setHoldReason('')
+    setCancelReason('')
+    setBillingOverrideReason('')
+    setClearanceNote('')
     setDocApprovalForm({
       decision: item.doctorApproval === 'rejected' ? 'rejected' : 'approved',
       doctorNotes: item.doctorNotes || '',
@@ -563,6 +676,94 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
       otherCharges: Number(item.billing?.otherCharges || 0),
       discounts: Number(item.billing?.discounts || 0),
     })
+  }
+
+  async function refreshSelectedDischarge(dischargeId) {
+    try {
+      const res = await api.get(`/discharges/${dischargeId}`, { params: tenantParams })
+      if (res.data?.data?.discharge) setDischargeModal(res.data.data.discharge)
+    } catch {
+      // ignore
+    }
+    await loadAll()
+  }
+
+  async function updateDepartmentClearance(department, status) {
+    if (!dischargeModal || busy) return
+    setBusy(true)
+    try {
+      await api.patch(`/discharges/${dischargeModal.dischargeId}/clearance`, {
+        department,
+        status,
+        notes: clearanceNote.trim(),
+        ...tenantParams,
+      })
+      toast.success(t('Clearance status updated'))
+      setClearanceNote('')
+      await refreshSelectedDischarge(dischargeModal.dischargeId)
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Could not update clearance'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function placeDischargeOnHold() {
+    if (!dischargeModal || busy) return
+    if (holdReason.trim().length < 3) {
+      toast.error(t('Enter a hold reason (min 3 characters)'))
+      return
+    }
+    setBusy(true)
+    try {
+      await api.patch(`/discharges/${dischargeModal.dischargeId}/hold`, {
+        reason: holdReason.trim(),
+        ...tenantParams,
+      })
+      toast.success(t('Discharge request placed on hold'))
+      setHoldReason('')
+      await refreshSelectedDischarge(dischargeModal.dischargeId)
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Could not place discharge on hold'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resumeDischargeWorkflow() {
+    if (!dischargeModal || busy) return
+    setBusy(true)
+    try {
+      await api.patch(`/discharges/${dischargeModal.dischargeId}/resume`, tenantParams)
+      toast.success(t('Discharge workflow resumed'))
+      await refreshSelectedDischarge(dischargeModal.dischargeId)
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Could not resume discharge workflow'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function cancelDischargeRequest() {
+    if (!dischargeModal || busy) return
+    if (cancelReason.trim().length < 3) {
+      toast.error(t('Enter a cancellation reason (min 3 characters)'))
+      return
+    }
+    setBusy(true)
+    try {
+      await api.patch(`/discharges/${dischargeModal.dischargeId}/cancel`, {
+        reason: cancelReason.trim(),
+        ...tenantParams,
+      })
+      toast.success(t('Discharge request cancelled'))
+      setDischargeModal(null)
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Could not cancel discharge request'))
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function saveDoctorDischargeDecision(decision) {
@@ -625,7 +826,10 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
     if (!dischargeModal || busy) return
     setBusy(true)
     try {
-      await api.patch(`/discharges/${dischargeModal.dischargeId}/complete`, tenantParams)
+      await api.patch(`/discharges/${dischargeModal.dischargeId}/complete`, {
+        ...tenantParams,
+        ...(billingOverrideReason.trim() ? { billingOverrideReason: billingOverrideReason.trim() } : {}),
+      })
       toast.success(t('Discharge completed and bed released'))
       setDischargeModal(null)
       await loadAll()
@@ -1197,42 +1401,66 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
             <section className="ad-panel">
               <div className="ad-panel-head">
                 <div>
-                  <h2>{t('Discharge queues')}</h2>
-                  <p>{t('Coordinate clinical clearance, documentation, itemized billing, and atomic bed release.')}</p>
+                  <h2>{t('Discharge Status Queue')}</h2>
+                  <p>{t('Coordinate clinical clearance, department sign-offs, billing reconciliation, and atomic bed release.')}</p>
                 </div>
-                {canCreateDischarge && (
+                <div className="admin-actions-row">
+                  <button type="button" className="btn-secondary" onClick={loadAll} disabled={loading}>
+                    {t('Refresh')}
+                  </button>
+                  {canCreateDischarge && (
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={() => {
+                        setInitDischargeForm({
+                          admissionId: admittedPatientsForDischarge[0]?.admissionId || '',
+                          proposedDate: new Date().toISOString().slice(0, 10),
+                          reason: '',
+                          notes: '',
+                        })
+                        setInitDischargeOpen(true)
+                      }}
+                    >
+                      <Plus size={15} /> {t('Initiate discharge')}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="ad-dis-kpi-grid">
+                {[
+                  { key: 'requested', label: t('Discharge requested'), val: disSummary?.requested ?? dischargeQueues.requested.length, tone: 'warning' },
+                  { key: 'clinical_pending', label: t('Clinical approval pending'), val: disSummary?.clinicalPending ?? dischargeQueues.clinical_pending.length, tone: 'warning' },
+                  { key: 'clearance_pending', label: t('Department clearance pending'), val: disSummary?.clearancePending ?? dischargeQueues.clearance_pending.length, tone: 'info' },
+                  { key: 'summary_pending', label: t('Discharge summary pending'), val: disSummary?.summaryPending ?? dischargeQueues.summary_pending.length, tone: 'info' },
+                  { key: 'ready', label: t('Ready for discharge'), val: disSummary?.ready ?? dischargeQueues.ready.length, tone: 'success' },
+                  { key: 'on_hold', label: t('On hold'), val: disSummary?.onHold ?? dischargeQueues.on_hold.length, tone: 'danger' },
+                  { key: 'discharged_today', label: t('Discharged today'), val: disSummary?.dischargedToday ?? dischargeQueues.discharged_today.length, tone: 'success' },
+                ].map((card) => (
                   <button
                     type="button"
-                    className="primary-btn"
-                    onClick={() => {
-                      setInitDischargeForm({
-                        admissionId: admittedPatientsForDischarge[0]?.admissionId || '',
-                        proposedDate: new Date().toISOString().slice(0, 10),
-                        reason: '',
-                        notes: '',
-                      })
-                      setInitDischargeOpen(true)
-                    }}
+                    key={card.key}
+                    className={`ad-dis-kpi-card tone-${card.tone} ${disQueue === card.key ? 'active' : ''}`}
+                    onClick={() => { setDisQueue(card.key); setDisPage(1) }}
                   >
-                    <Plus size={15} /> {t('Initiate discharge')}
+                    <span className="ad-dis-kpi-label">{card.label}</span>
+                    <strong className="ad-dis-kpi-val">{formatNumber(card.val, lang)}</strong>
                   </button>
-                )}
+                ))}
               </div>
 
               <div className="ad-queue-pills" role="tablist">
                 {[
-                  { key: 'requested', label: t('Discharge requested'), count: dischargeQueues.requested.length },
-                  { key: 'awaitingApproval', label: t('Awaiting clinical approval'), count: dischargeQueues.awaitingApproval.length },
-                  { key: 'billingPending', label: t('Billing pending'), count: dischargeQueues.billingPending.length },
-                  { key: 'ready', label: t('Ready for discharge'), count: dischargeQueues.ready.length },
-                  { key: 'completed', label: t('Completed'), count: dischargeQueues.completed.length },
                   { key: 'all', label: t('All'), count: dischargeQueues.all.length },
+                  { key: 'completed', label: t('Completed'), count: dischargeQueues.completed.length },
+                  { key: 'cancelled', label: t('Cancelled / Rejected'), count: dischargeQueues.cancelled.length },
                 ].map((q) => (
                   <button
                     type="button"
                     key={q.key}
                     className={`ad-queue-pill ${disQueue === q.key ? 'active' : ''}`}
-                    onClick={() => setDisQueue(q.key)}
+                    onClick={() => { setDisQueue(q.key); setDisPage(1) }}
                   >
                     <span>{q.label}</span>
                     <span>({formatNumber(q.count, lang)})</span>
@@ -1243,59 +1471,107 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
               <div className="ad-toolbar">
                 <label className="ad-search">
                   <Search size={15} />
-                  <input placeholder={t('Search Discharge ID, Admission ID, Patient ID, or name')} value={disSearch} onChange={(e) => setDisSearch(e.target.value)} />
+                  <input placeholder={t('Search Discharge ID, Admission ID, Patient ID, name, doctor, or bed')} value={disSearch} onChange={(e) => { setDisSearch(e.target.value); setDisPage(1) }} />
                 </label>
+                <select className="ad-select" style={{ width: 'auto', minWidth: 160 }} aria-label={t('Responsible department')} value={disDeptFilter} onChange={(e) => { setDisDeptFilter(e.target.value); setDisPage(1) }}>
+                  <option value="all">{t('All departments')}</option>
+                  <option value="Doctor">{t('Doctor')}</option>
+                  <option value="Nursing">{t('Nursing')}</option>
+                  <option value="Pharmacy">{t('Pharmacy')}</option>
+                  <option value="Accounts">{t('Accounts')}</option>
+                  <option value="Insurance">{t('Insurance')}</option>
+                  <option value="Hospital Admin">{t('Hospital Admin')}</option>
+                </select>
+                <select className="ad-select" style={{ width: 'auto', minWidth: 150 }} aria-label={t('Sort order')} value={disSort} onChange={(e) => { setDisSort(e.target.value); setDisPage(1) }}>
+                  <option value="newest">{t('Newest first')}</option>
+                  <option value="waiting_desc">{t('Longest waiting')}</option>
+                </select>
               </div>
 
-              {filteredDischarges.length ? (
-                <div className="ad-table-wrap">
-                  <table className="ad-table">
-                    <thead>
-                      <tr>
-                        <th>{t('Discharge ID')}</th>
-                        <th>{t('Patient')}</th>
-                        <th>{t('Doctor')}</th>
-                        <th>{t('Clinical approval')}</th>
-                        <th>{t('Documents')}</th>
-                        <th>{t('Bill / Pending')}</th>
-                        <th>{t('Status')}</th>
-                        <th>{t('Actions')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredDischarges.map((d) => (
-                        <tr key={d.dischargeId}>
-                          <td><div className="ad-cell-main"><b>{d.dischargeId}</b><small>{d.admission?.admissionId}</small></div></td>
-                          <td><div className="ad-cell-main"><b>{d.patient?.fullName}</b><small>{d.patient?.patientId}</small></div></td>
-                          <td>{d.doctor?.fullName || '—'}</td>
-                          <td><span className={`ad-badge ${statusTone[d.doctorApproval] || 'neutral'}`}>{titleFromKey(d.doctorApproval)}</span></td>
-                          <td><span className={`ad-badge ${d.documentsComplete ? 'success' : 'warning'}`}>{d.documentsComplete ? t('Complete') : t('Pending')}</span></td>
-                          <td>
-                            <div className="ad-cell-main">
-                              <b>{formatCurrency(d.billing?.totalAmount || 0, lang, currency)}</b>
-                              <small>{t('Pending')}: {formatCurrency(d.billing?.pendingAmount || 0, lang, currency)}</small>
-                            </div>
-                          </td>
-                          <td><span className={`ad-badge ${statusTone[d.status] || 'neutral'}`}>{titleFromKey(d.status)}</span></td>
-                          <td>
-                            <div className="admin-actions-row">
-                              {d.status !== 'completed' && d.status !== 'rejected' && (
-                                <button type="button" className="admin-action-btn activate" onClick={() => openDischargeWorkflow(d)}>
-                                  <FileText size={12} /> {t('Manage')}
-                                </button>
-                              )}
-                              {d.status === 'completed' && (
-                                <button type="button" className="admin-action-btn" onClick={() => downloadDischargePdf(d.dischargeId)}>
-                                  <Download size={12} /> {t('Summary PDF')}
-                                </button>
-                              )}
-                            </div>
-                          </td>
+              {pagedDischarges.length ? (
+                <>
+                  <div className="ad-table-wrap">
+                    <table className="ad-table">
+                      <thead>
+                        <tr>
+                          <th>{t('Discharge ID')}</th>
+                          <th>{t('Patient')}</th>
+                          <th>{t('Doctor & Bed')}</th>
+                          <th>{t('Requested / Wait')}</th>
+                          <th>{t('Status')}</th>
+                          <th>{t('Pending Clearances')}</th>
+                          <th>{t('Bill / Pending')}</th>
+                          <th>{t('Responsible & Next')}</th>
+                          <th>{t('Actions')}</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {pagedDischarges.map((d) => {
+                          const pendingKeys = getPendingClearanceKeys(d)
+                          const respDept = getResponsibleDepartment(d)
+                          const nextAct = getNextActionLabel(d)
+                          const bedText = d.admission?.bed?.bedNumber
+                            ? `${d.admission?.room?.roomNumber || d.admission?.preferredCategory || ''} · ${d.admission.bed.bedNumber}`
+                            : (d.admission?.preferredCategory || '—')
+                          return (
+                            <tr key={d.dischargeId}>
+                              <td><div className="ad-cell-main"><b>{d.dischargeId}</b><small>{d.admission?.admissionId}</small></div></td>
+                              <td><div className="ad-cell-main"><b>{d.patient?.fullName}</b><small>{d.patient?.patientId}</small></div></td>
+                              <td><div className="ad-cell-main"><b>{d.doctor?.fullName || '—'}</b><small>{bedText}</small></div></td>
+                              <td>
+                                <div className="ad-cell-main">
+                                  <b>{d.createdAt ? new Date(d.createdAt).toLocaleString(lang === 'en' ? 'en-IN' : lang, { dateStyle: 'short', timeStyle: 'short' }) : '—'}</b>
+                                  <small>{d.status === 'completed' ? t('Completed') : formatWaitingDuration(d.createdAt)}</small>
+                                </div>
+                              </td>
+                              <td><span className={`ad-badge ${statusTone[d.status] || 'neutral'}`}>{t(titleFromKey(d.status))}</span></td>
+                              <td>
+                                {d.status === 'completed' ? (
+                                  <span className="ad-clearance-chip done">{t('All clear')}</span>
+                                ) : pendingKeys.length ? (
+                                  <div className="ad-clearance-chips">
+                                    {pendingKeys.map((k) => (
+                                      <span key={k} className="ad-clearance-chip">{t(titleFromKey(k))}</span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span className="ad-clearance-chip done">{t('All clear')}</span>
+                                )}
+                              </td>
+                              <td>
+                                <div className="ad-cell-main">
+                                  <b>{formatCurrency(d.billing?.totalAmount || 0, lang, currency)}</b>
+                                  <small>{t('Pending')}: {formatCurrency(d.billing?.pendingAmount || 0, lang, currency)}</small>
+                                </div>
+                              </td>
+                              <td><div className="ad-cell-main"><b>{t(respDept)}</b><small>{t(nextAct)}</small></div></td>
+                              <td>
+                                <div className="admin-actions-row">
+                                  <button type="button" className="admin-action-btn activate" onClick={() => openDischargeWorkflow(d)}>
+                                    <FileText size={12} /> {d.status === 'completed' ? t('View') : t('Manage')}
+                                  </button>
+                                  {d.status === 'completed' && (
+                                    <button type="button" className="admin-action-btn" onClick={() => downloadDischargePdf(d.dischargeId)}>
+                                      <Download size={12} /> {t('Summary PDF')}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="ad-pagination">
+                    <span>{t('Showing')} {pagedDischarges.length} {t('of')} {filteredDischarges.length}</span>
+                    <div className="admin-actions-row">
+                      <button type="button" className="btn-secondary" disabled={disPage <= 1} onClick={() => setDisPage((p) => Math.max(1, p - 1))}>{t('Previous')}</button>
+                      <span>{disPage} / {disTotalPages}</span>
+                      <button type="button" className="btn-secondary" disabled={disPage >= disTotalPages} onClick={() => setDisPage((p) => Math.min(disTotalPages, p + 1))}>{t('Next')}</button>
+                    </div>
+                  </div>
+                </>
               ) : <div className="ad-empty">{t('No discharge records in this queue.')}</div>}
             </section>
           )}
@@ -1785,21 +2061,80 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
         </form>
       </Modal>
 
-      {/* MODAL: DISCHARGE WORKFLOW */}
+      {/* MODAL: DISCHARGE WORKFLOW & PROGRESS TRACKER */}
       <Modal
         isOpen={Boolean(dischargeModal)}
         onClose={() => setDischargeModal(null)}
-        title={dischargeModal ? `${t('Discharge workflow')} · ${dischargeModal.dischargeId}` : ''}
+        title={dischargeModal ? `${t('Discharge Progress Tracker')} · ${dischargeModal.dischargeId}` : ''}
         size="lg"
       >
         {dischargeModal && (
           <div style={{ display: 'grid', gap: 16 }}>
             <div className="ad-summary-box">
               <div className="ad-summary-row"><span>{t('Patient')}</span><strong>{dischargeModal.patient?.fullName} ({dischargeModal.patient?.patientId})</strong></div>
-              <div className="ad-summary-row"><span>{t('Admission ID')}</span><strong>{dischargeModal.admission?.admissionId}</strong></div>
+              <div className="ad-summary-row"><span>{t('Admission & Bed')}</span><strong>{dischargeModal.admission?.admissionId} · {dischargeModal.admission?.room?.roomNumber || dischargeModal.admission?.preferredCategory || '—'} {dischargeModal.admission?.bed?.bedNumber ? `(${dischargeModal.admission.bed.bedNumber})` : ''}</strong></div>
+              <div className="ad-summary-row"><span>{t('Treating doctor')}</span><strong>{dischargeModal.doctor?.fullName || '—'}</strong></div>
               <div className="ad-summary-row"><span>{t('Room charges')}</span><strong>{formatCurrency(dischargeModal.billing?.roomCharges || 0, lang, currency)}</strong></div>
-              <div className="ad-summary-row"><span>{t('Tests & consultations')}</span><strong>{formatCurrency((dischargeModal.billing?.testCharges || 0) + (dischargeModal.billing?.consultationCharges || 0), lang, currency)}</strong></div>
+              <div className="ad-summary-row"><span>{t('Tests, consultations & pharmacy')}</span><strong>{formatCurrency((dischargeModal.billing?.testCharges || 0) + (dischargeModal.billing?.consultationCharges || 0) + (dischargeModal.billing?.pharmacyCharges || 0), lang, currency)}</strong></div>
               <div className="ad-summary-row"><span>{t('Total / Verified paid / Pending')}</span><strong>{formatCurrency(dischargeModal.billing?.totalAmount || 0, lang, currency)} / {formatCurrency(dischargeModal.billing?.amountPaid || 0, lang, currency)} / {formatCurrency(dischargeModal.billing?.pendingAmount || 0, lang, currency)}</strong></div>
+              {dischargeModal.status === 'on_hold' && dischargeModal.holdReason && (
+                <div className="ad-summary-row"><span>{t('Hold reason')}</span><strong style={{ color: '#b91c1c' }}>{dischargeModal.holdReason}</strong></div>
+              )}
+              {dischargeModal.status === 'cancelled' && dischargeModal.cancelReason && (
+                <div className="ad-summary-row"><span>{t('Cancellation reason')}</span><strong style={{ color: '#b91c1c' }}>{dischargeModal.cancelReason}</strong></div>
+              )}
+            </div>
+
+            <div className="ad-panel" style={{ padding: 14 }}>
+              <div className="ad-panel-head" style={{ marginBottom: 10 }}>
+                <h3>{t('Discharge Progress Tracker')}</h3>
+                <span className={`ad-badge ${statusTone[dischargeModal.status] || 'neutral'}`}>{t(titleFromKey(dischargeModal.status))}</span>
+              </div>
+              {['requested', 'approved', 'on_hold'].includes(dischargeModal.status) && (
+                <div className="ad-field" style={{ marginBottom: 10 }}>
+                  <input className="ad-input" placeholder={t('Optional department clearance note...')} value={clearanceNote} onChange={(e) => setClearanceNote(e.target.value)} />
+                </div>
+              )}
+              <div className="ad-timeline">
+                {[
+                  { key: 'clinical', label: t('1. Clinical authorization'), st: dischargeModal.doctorApproval || 'pending', detail: dischargeModal.doctorApprovedAt ? new Date(dischargeModal.doctorApprovedAt).toLocaleString() : t('Assigned doctor approval required') },
+                  { key: 'nursing', label: t('2. Nursing checklist'), st: dischargeModal.clearances?.nursing?.status || 'pending', canAct: canClearNursing, dept: 'nursing', detail: dischargeModal.clearances?.nursing?.notes || t('Vitals, IV removal & ward checklist') },
+                  { key: 'pharmacy', label: t('3. Pharmacy clearance'), st: dischargeModal.clearances?.pharmacy?.status || 'not_applicable', canAct: canClearPharmacy, dept: 'pharmacy', detail: dischargeModal.clearances?.pharmacy?.notes || t('Medication return & pharmacy settlement') },
+                  { key: 'billing', label: t('4. Billing reconciliation'), st: dischargeModal.clearances?.billing?.status || (Number(dischargeModal.billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending'), canAct: canClearBilling, dept: 'billing', detail: `${t('Pending')}: ${formatCurrency(dischargeModal.billing?.pendingAmount || 0, lang, currency)}` },
+                  { key: 'insurance', label: t('5. Insurance / TPA clearance'), st: dischargeModal.clearances?.insurance?.status || 'not_applicable', canAct: canClearInsurance, dept: 'insurance', detail: dischargeModal.clearances?.insurance?.notes || t('Pre-auth & claim settlement') },
+                  { key: 'summary', label: t('6. Discharge summary'), st: (dischargeModal.documentsComplete || dischargeModal.isFinalizedSummary) ? 'cleared' : 'pending', detail: dischargeModal.isFinalizedSummary ? t('Finalized') : t('Clinical summary & medications') },
+                  { key: 'handover', label: t('7. Discharge instructions & handover'), st: dischargeModal.clearances?.handover?.status || 'pending', canAct: canClearNursing, dept: 'handover', detail: dischargeModal.clearances?.handover?.notes || t('Patient education & handover') },
+                  { key: 'final', label: t('8. Final discharge'), st: dischargeModal.status === 'completed' ? 'cleared' : (dischargeModal.status === 'on_hold' ? 'on_hold' : 'pending'), detail: dischargeModal.dischargedAt ? new Date(dischargeModal.dischargedAt).toLocaleString() : t('Authorized completion') },
+                  { key: 'bed', label: t('9. Bed release & housekeeping'), st: dischargeModal.status === 'completed' ? (dischargeModal.admission?.bed?.status || dischargeModal.bedReleaseStatus || 'cleaning') : 'pending', detail: dischargeModal.status === 'completed' ? t(titleFromKey(dischargeModal.admission?.bed?.status || dischargeModal.bedReleaseStatus || 'cleaning')) : t('Bed remains occupied until final discharge') },
+                ].map((step) => {
+                  const isDone = ['cleared', 'approved', 'available'].includes(step.st)
+                  const isOpen = ['requested', 'approved', 'on_hold'].includes(dischargeModal.status)
+                  return (
+                    <div key={step.key} className={`ad-timeline-step ${isDone ? 'done' : step.st === 'on_hold' ? 'hold' : ''}`}>
+                      <div className="ad-timeline-meta">
+                        <strong>{step.label}</strong>
+                        <small>{step.detail}</small>
+                      </div>
+                      <div className="ad-timeline-actions">
+                        <span className={`ad-badge ${statusTone[step.st] || 'neutral'}`}>{t(titleFromKey(step.st))}</span>
+                        {step.canAct && isOpen && (
+                          <>
+                            {step.st !== 'cleared' && (
+                              <button type="button" className="admin-action-btn activate" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'cleared')}>{t('Mark cleared')}</button>
+                            )}
+                            {step.st !== 'not_applicable' && ['pharmacy', 'insurance'].includes(step.dept) && (
+                              <button type="button" className="admin-action-btn" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'not_applicable')}>{t('N/A')}</button>
+                            )}
+                            {step.st === 'cleared' && (
+                              <button type="button" className="admin-action-btn" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'pending')}>{t('Reopen')}</button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
 
             {user?.role === 'doctor' && canApproveDischarge && dischargeModal.status === 'requested' && (
@@ -1815,7 +2150,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
               </div>
             )}
 
-            {canEditBilling && ['requested', 'approved'].includes(dischargeModal.status) && (
+            {canEditBilling && ['requested', 'approved', 'on_hold'].includes(dischargeModal.status) && (
               <div className="ad-panel" style={{ padding: 14 }}>
                 <h3>{t('Billing & deposit adjustments')}</h3>
                 <div className="ad-form-grid">
@@ -1832,12 +2167,71 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                 <div className="ad-field"><label>{t('Treatments summary')}</label><textarea className="ad-textarea" value={docForm.treatmentsSummary} onChange={(e) => setDocForm({ ...docForm, treatmentsSummary: e.target.value })} /></div>
                 <div className="ad-field"><label>{t('Medication instructions')}</label><textarea className="ad-textarea" value={docForm.medicationInstructions} onChange={(e) => setDocForm({ ...docForm, medicationInstructions: e.target.value })} /></div>
                 <label className="ad-check-row"><input type="checkbox" checked={docForm.documentsComplete} onChange={(e) => setDocForm({ ...docForm, documentsComplete: e.target.checked })} /><span>{t('Discharge documents complete')}</span></label>
+                {canManageDischarge && ['super_admin', 'hospital_admin'].includes(user?.role) && dischargeModal.documentsComplete && Number(dischargeModal.billing?.pendingAmount || 0) > 0 && (
+                  <div className="ad-field" style={{ marginTop: 8 }}>
+                    <label>{t('Exceptional billing override reason (if hospital requires clearance)')}</label>
+                    <input className="ad-input" placeholder={t('e.g. Approved deferred settlement / humanitarian waiver')} value={billingOverrideReason} onChange={(e) => setBillingOverrideReason(e.target.value)} />
+                  </div>
+                )}
                 <div className="admin-actions-row">
                   <button type="button" className="btn-secondary" disabled={busy} onClick={saveDischargeDocumentation}>{t('Save documentation')}</button>
                   {canManageDischarge && ['super_admin', 'hospital_admin'].includes(user?.role) && dischargeModal.documentsComplete && (
                     <button type="button" className="primary-btn" disabled={busy} onClick={completeDischarge}>{t('Complete discharge & release bed')}</button>
                   )}
                 </div>
+              </div>
+            )}
+
+            {canHoldOrCancel && ['requested', 'approved', 'on_hold'].includes(dischargeModal.status) && (
+              <div className="ad-panel" style={{ padding: 14 }}>
+                <h3>{t('Workflow controls')}</h3>
+                <div className="ad-form-grid">
+                  {dischargeModal.status === 'on_hold' ? (
+                    <div className="ad-field full">
+                      <button type="button" className="admin-action-btn activate" disabled={busy} onClick={resumeDischargeWorkflow}>{t('Resume workflow')}</button>
+                    </div>
+                  ) : (
+                    <div className="ad-field">
+                      <label>{t('Put on hold reason')}</label>
+                      <div className="admin-actions-row">
+                        <input className="ad-input" placeholder={t('Reason for hold...')} value={holdReason} onChange={(e) => setHoldReason(e.target.value)} />
+                        <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={placeDischargeOnHold}>{t('Put on hold')}</button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="ad-field">
+                    <label>{t('Cancel request reason')}</label>
+                    <div className="admin-actions-row">
+                      <input className="ad-input" placeholder={t('Reason for cancellation...')} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+                      <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={cancelDischargeRequest}>{t('Cancel request')}</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {Array.isArray(dischargeModal.workflowHistory) && dischargeModal.workflowHistory.length > 0 && (
+              <div className="ad-panel" style={{ padding: 14 }}>
+                <h3>{t('Audit & workflow history')}</h3>
+                <div className="ad-history-list">
+                  {[...dischargeModal.workflowHistory].reverse().map((h, i) => (
+                    <div key={`${h.action}-${i}`} className="ad-history-row">
+                      <div>
+                        <strong>{h.action}</strong> {h.note ? `· ${h.note}` : ''}
+                        <div style={{ color: '#64748b' }}>{h.actorName || h.actorRole || 'System'}</div>
+                      </div>
+                      <span style={{ color: '#64748b', whiteSpace: 'nowrap' }}>{h.at ? new Date(h.at).toLocaleString() : ''}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {dischargeModal.status === 'completed' && (
+              <div className="admin-actions-row">
+                <button type="button" className="primary-btn" onClick={() => downloadDischargePdf(dischargeModal.dischargeId)}>
+                  <Download size={14} /> {t('Download Summary PDF')}
+                </button>
               </div>
             )}
           </div>

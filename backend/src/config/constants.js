@@ -37,7 +37,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'radiology:view', 'radiology:create', 'radiology:reports',
   ],
   nursing_staff: [
-    'dashboard:view', 'patients:view', 'admissions:view', 'tests:view', 'pharmacy:view',
+    'dashboard:view', 'patients:view', 'admissions:view', 'discharges:view', 'tests:view', 'pharmacy:view',
     'nursing:view', 'nursing:vitals', 'nursing:observations', 'nursing:mar', 'nursing:tasks', 'nursing:handover',
     'emergency:view', 'emergency:create', 'emergency:triage', 'emergency:clinical', 'emergency:beds',
     'radiology:view', 'radiology:create',
@@ -65,7 +65,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'ot:view', 'ot:recovery',
   ],
   pharmacist: [
-    'dashboard:view', 'patients:view', 'pharmacy:view', 'pharmacy:create', 'pharmacy:edit', 'pharmacy:manage', 'pharmacy:dispense', 'pharmacy:approve',
+    'dashboard:view', 'patients:view', 'discharges:view', 'pharmacy:view', 'pharmacy:create', 'pharmacy:edit', 'pharmacy:manage', 'pharmacy:dispense', 'pharmacy:approve',
     'inventory:view',
     'emergency:view',
   ],

@@ -84,22 +84,35 @@ export default function BackupExportPage() {
     retentionDays: 30,
     enabled: false,
   })
+  const [storageOverview, setStorageOverview] = useState(null)
+  const [storageBusy, setStorageBusy] = useState(false)
+  const [migrationResult, setMigrationResult] = useState(null)
+  const [archiveSource, setArchiveSource] = useState('AuditLog')
+  const [archiveDays, setArchiveDays] = useState(90)
+  const [archiveBatches, setArchiveBatches] = useState([])
+  const [archiveSearch, setArchiveSearch] = useState('')
+  const [archiveResult, setArchiveResult] = useState(null)
+  const [viewingArchive, setViewingArchive] = useState(null)
 
   const loadAll = useCallback(async () => {
     setLoading(true)
     setLoadError('')
     try {
       if (isSuper) {
-        const [drR, jobR, rrR] = await Promise.all([
+        const [drR, jobR, rrR, stR, arcR] = await Promise.all([
           api.get('/backup/dr-status'),
           api.get('/backup/jobs'),
           api.get('/backup/restore-requests'),
+          api.get('/storage/admin/overview').catch(() => null),
+          api.get('/storage/admin/archives').catch(() => null),
         ])
         const drData = drR.data?.data || null
         const jobsData = jobR.data?.data?.jobs || []
         setDr(drData)
         setJobs(jobsData)
         setRestoreRequests(rrR.data?.data?.requests || [])
+        if (stR?.data?.data) setStorageOverview(stR.data.data)
+        if (arcR?.data?.data?.batches) setArchiveBatches(arcR.data.data.batches)
         if (drData?.activeSchedule) {
           setScheduleForm({
             frequency: drData.activeSchedule.frequency || 'daily',
@@ -149,6 +162,64 @@ export default function BackupExportPage() {
     () => jobs.filter((j) => ['integrity_verified', 'restore_verified'].includes(j.status)),
     [jobs]
   )
+
+  const handleRunMigration = async (mode, purgeVerifiedSource = false) => {
+    if (storageBusy) return
+    setStorageBusy(true)
+    try {
+      const res = await api.post('/storage/admin/migrate', { mode, purgeVerifiedSource, batchSize: 100 })
+      setMigrationResult(res.data?.data || null)
+      toast.success(t(mode === 'dry-run' ? 'Migration dry-run completed' : mode === 'rollback' ? 'Migration rolled back' : 'Assets migrated to R2'))
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Migration operation failed'))
+    } finally {
+      setStorageBusy(false)
+    }
+  }
+
+  const handleRunArchive = async (mode) => {
+    if (storageBusy) return
+    setStorageBusy(true)
+    try {
+      const res = await api.post('/storage/admin/archives', {
+        mode,
+        sourceCollection: archiveSource,
+        olderThanDays: Number(archiveDays || 90),
+        limit: 500,
+      })
+      setArchiveResult(res.data?.data || null)
+      toast.success(t(mode === 'dry-run' ? 'Archival dry-run completed' : 'Historical logs archived to R2'))
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Log archival failed'))
+    } finally {
+      setStorageBusy(false)
+    }
+  }
+
+  const handleViewArchiveRecords = async (batchId) => {
+    if (storageBusy) return
+    setStorageBusy(true)
+    try {
+      const res = await api.get(`/storage/admin/archives/${batchId}/records`)
+      setViewingArchive(res.data?.data || null)
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Could not retrieve archived records'))
+    } finally {
+      setStorageBusy(false)
+    }
+  }
+
+  const filteredArchiveBatches = useMemo(() => {
+    const q = archiveSearch.trim().toLowerCase()
+    if (!q) return archiveBatches
+    return archiveBatches.filter((b) =>
+      String(b.batchId || '').toLowerCase().includes(q) ||
+      String(b.sourceCollection || '').toLowerCase().includes(q) ||
+      (b.sampleActions || []).some((a) => String(a).toLowerCase().includes(q))
+    )
+  }, [archiveBatches, archiveSearch])
 
   const handleSaveSchedule = async (e) => {
     e.preventDefault()
@@ -349,6 +420,11 @@ export default function BackupExportPage() {
         {isSuper && (
           <button type="button" role="tab" aria-selected={tab === 'restore'} className={`bkp-tab ${tab === 'restore' ? 'active' : ''}`} onClick={() => setTab('restore')}>
             {t('Restore Requests')} ({restoreRequests.length})
+          </button>
+        )}
+        {isSuper && (
+          <button type="button" role="tab" aria-selected={tab === 'storage'} className={`bkp-tab ${tab === 'storage' ? 'active' : ''}`} onClick={() => setTab('storage')}>
+            {t('Storage Management')}
           </button>
         )}
         {!isSuper && (
@@ -898,6 +974,261 @@ export default function BackupExportPage() {
         </div>
       )}
 
+      {isSuper && tab === 'storage' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          {storageOverview?.quotaAlerts?.length > 0 && (
+            <div className={`bkp-alert ${storageOverview.quotaAlerts.some((a) => a.threshold >= 85) ? 'danger' : 'warning'}`} role="alert">
+              <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+              <div style={{ display: 'grid', gap: 4 }}>
+                <strong>{t('Storage Quota Alerts')}</strong>
+                {storageOverview.quotaAlerts.map((a, idx) => (
+                  <span key={idx}>
+                    [{a.threshold}%+] {a.target}: {formatBytes(a.usedBytes)} / {formatBytes(a.quotaBytes)} ({a.usagePercent}%)
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="bkp-grid-3">
+            <div className="bkp-card">
+              <div className="bkp-card-header">
+                <h3><Database size={16} /> {t('MongoDB Storage Usage')}</h3>
+                <StatusBadge value={storageOverview?.mongo?.alertLevel ? 'warning' : 'ready'} label={storageOverview ? `${storageOverview.mongo.usagePercent}%` : '—'} />
+              </div>
+              <div className="bkp-stat-val">{formatBytes(storageOverview?.mongo?.totalSize)}</div>
+              <div className="bkp-subtext">
+                {t('Data')}: {formatBytes(storageOverview?.mongo?.dataSize)} · {t('Storage')}: {formatBytes(storageOverview?.mongo?.storageSize)} · {t('Indexes')}: {formatBytes(storageOverview?.mongo?.indexSize)}
+              </div>
+              <div className="bkp-subtext">{t('Quota')}: {formatBytes(storageOverview?.mongo?.quotaBytes)} ({storageOverview?.mongo?.collectionsCount || 0} {t('collections')})</div>
+            </div>
+
+            <div className="bkp-card">
+              <div className="bkp-card-header">
+                <h3><Cloud size={16} /> {t('Cloudflare R2 Usage')}</h3>
+                <StatusBadge value={storageOverview?.r2?.ready ? 'ready' : 'unconfigured'} label={storageOverview?.r2?.provider?.toUpperCase() || 'R2'} />
+              </div>
+              <div className="bkp-stat-val">{formatBytes(storageOverview?.r2?.totalR2Bytes)}</div>
+              <div className="bkp-subtext">
+                {t('Assets')}: {formatBytes(storageOverview?.r2?.storedFilesBytes)} ({storageOverview?.r2?.storedFilesCount || 0}) · {t('Backups')}: {formatBytes(storageOverview?.r2?.backupBytes)} · {t('Archives')}: {formatBytes(storageOverview?.r2?.archiveBytes)}
+              </div>
+              <div className="bkp-subtext">{t('Bucket')}: {storageOverview?.r2?.bucket || t('Local fallback')}</div>
+            </div>
+
+            <div className="bkp-card">
+              <div className="bkp-card-header">
+                <h3><HardDrive size={16} /> {t('Reclaimable MongoDB Bloat')}</h3>
+              </div>
+              <div className="bkp-stat-val">
+                {formatBytes((storageOverview?.bloatAudit?.brandingAssetBytes || 0) + (storageOverview?.bloatAudit?.base64Bytes || 0))}
+              </div>
+              <div className="bkp-subtext">
+                {t('Binary Branding')}: {storageOverview?.bloatAudit?.brandingAssetCount || 0} · {t('Base64 Fields')}: {storageOverview?.bloatAudit?.base64Count || 0}
+              </div>
+              <div className="bkp-subtext">
+                {t('Archivable Logs (>90d)')}: {Object.values(storageOverview?.bloatAudit?.archivableLogs || {}).reduce((s, v) => s + Number(v || 0), 0)}
+              </div>
+            </div>
+          </div>
+
+          <div className="bkp-grid-2">
+            <div className="bkp-card">
+              <div className="bkp-card-header">
+                <h3>{t('Resumable R2 Asset Migration')}</h3>
+              </div>
+              <p className="bkp-subtext" style={{ marginBottom: 10 }}>
+                {t('Safely migrate legacy MongoDB binary assets to Cloudflare R2 with SHA-256 checksum verification before optional cleanup.')}
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" disabled={storageBusy} onClick={() => handleRunMigration('dry-run', false)}>
+                  {t('Dry-Run Scan')}
+                </button>
+                <button type="button" className="bkp-btn bkp-btn-primary bkp-btn-sm" disabled={storageBusy} onClick={() => handleRunMigration('apply', false)}>
+                  {t('Migrate to R2 (Keep Source)')}
+                </button>
+                <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" disabled={storageBusy} onClick={() => handleRunMigration('apply', true)}>
+                  {t('Migrate & Purge Verified')}
+                </button>
+                <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" disabled={storageBusy} onClick={() => handleRunMigration('rollback', false)}>
+                  {t('Rollback')}
+                </button>
+              </div>
+              {migrationResult && (
+                <div className="bkp-subtext" style={{ marginTop: 10 }}>
+                  {t('Mode')}: <strong>{migrationResult.mode}</strong> · {t('Eligible')}: {migrationResult.eligible ?? 0} · {t('Migrated')}: {migrationResult.migrated ?? 0} · {t('Purged')}: {migrationResult.verifiedPurged ?? 0} · {t('Reclaimable')}: {formatBytes(migrationResult.reclaimableBytes)}
+                </div>
+              )}
+            </div>
+
+            <div className="bkp-card">
+              <div className="bkp-card-header">
+                <h3>{t('Historical Log Archival')}</h3>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                <select className="bkp-input" style={{ width: 'auto' }} aria-label={t('Source Collection')} value={archiveSource} onChange={(e) => setArchiveSource(e.target.value)}>
+                  <option value="AuditLog">AuditLog</option>
+                  <option value="NotificationOutbox">NotificationOutbox</option>
+                  <option value="WebhookEvent">WebhookEvent</option>
+                  <option value="StaffNotification">StaffNotification</option>
+                </select>
+                <input type="number" min={30} max={3650} className="bkp-input" style={{ width: 95 }} aria-label={t('Retention Days')} value={archiveDays} onChange={(e) => setArchiveDays(e.target.value)} />
+                <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" disabled={storageBusy} onClick={() => handleRunArchive('dry-run')}>
+                  {t('Dry-Run')}
+                </button>
+                <button type="button" className="bkp-btn bkp-btn-primary bkp-btn-sm" disabled={storageBusy} onClick={() => handleRunArchive('apply')}>
+                  {t('Archive Logs')}
+                </button>
+              </div>
+              {archiveResult && (
+                <div className="bkp-subtext" style={{ marginTop: 10 }}>
+                  {t('Collection')}: <strong>{archiveResult.sourceCollection}</strong> · {t('Eligible')}: {archiveResult.totalEligible ?? archiveResult.archived ?? 0} · {t('Archived')}: {archiveResult.archived ?? 0} {archiveResult.batchId ? `(${archiveResult.batchId})` : ''}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="bkp-card">
+            <div className="bkp-card-header">
+              <h3>{t('Collection-wise MongoDB Storage Breakdown')}</h3>
+            </div>
+            <div className="bkp-table-wrap">
+              <table className="bkp-table">
+                <thead>
+                  <tr>
+                    <th>{t('Collection')}</th>
+                    <th>{t('Documents')}</th>
+                    <th>{t('Data Size')}</th>
+                    <th>{t('Storage Size')}</th>
+                    <th>{t('Index Size')}</th>
+                    <th>{t('Indexes')}</th>
+                    <th>{t('Largest Fields')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(storageOverview?.mongo?.collections || []).map((c) => (
+                    <tr key={c.name}>
+                      <td><strong>{c.name}</strong></td>
+                      <td>{c.count}</td>
+                      <td>{formatBytes(c.dataSize)}</td>
+                      <td>{formatBytes(c.storageSize)}</td>
+                      <td>{formatBytes(c.indexSize)}</td>
+                      <td>{c.nindexes}</td>
+                      <td>{(c.largestFields || []).map((f) => `${f.field} (${formatBytes(f.approxBytes)})`).join(', ') || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="bkp-grid-2">
+            <div className="bkp-card">
+              <div className="bkp-card-header">
+                <h3>{t('Hospital-wise Storage Consumption')}</h3>
+              </div>
+              <div className="bkp-table-wrap">
+                <table className="bkp-table">
+                  <thead>
+                    <tr>
+                      <th>{t('Hospital')}</th>
+                      <th>{t('Files')}</th>
+                      <th>{t('R2 Used')}</th>
+                      <th>{t('Legacy MongoDB')}</th>
+                      <th>{t('Quota %')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(storageOverview?.hospitals || []).map((h) => (
+                      <tr key={h.hospitalId}>
+                        <td><strong>{h.name}</strong> <span className="bkp-subtext">({h.code})</span></td>
+                        <td>{h.filesCount}</td>
+                        <td>{formatBytes(h.r2Bytes)}</td>
+                        <td>{formatBytes(h.legacyMongoBytes)}</td>
+                        <td>
+                          {h.usagePercent}% {h.alertLevel ? <StatusBadge value="warning" label={`${h.alertLevel}%+`} /> : null}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="bkp-card">
+              <div className="bkp-card-header">
+                <h3>{t('Storage Growth Trends (30 Days)')}</h3>
+              </div>
+              {(storageOverview?.trends || []).length === 0 ? (
+                <p className="bkp-subtext">{t('No object uploads recorded in the last 30 days.')}</p>
+              ) : (
+                <div className="bkp-table-wrap">
+                  <table className="bkp-table">
+                    <thead>
+                      <tr>
+                        <th>{t('Date')}</th>
+                        <th>{t('Objects')}</th>
+                        <th>{t('Added Volume')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {storageOverview.trends.map((tr) => (
+                        <tr key={tr.date}>
+                          <td>{tr.date}</td>
+                          <td>{tr.count}</td>
+                          <td>{formatBytes(tr.bytes)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="bkp-card">
+            <div className="bkp-card-header">
+              <h3>{t('Archived Log Batches')} ({filteredArchiveBatches.length})</h3>
+              <div className="bkp-search-wrap" style={{ maxWidth: 260 }}>
+                <Search size={14} />
+                <input className="bkp-input" placeholder={t('Search batch ID or action...')} value={archiveSearch} onChange={(e) => setArchiveSearch(e.target.value)} />
+              </div>
+            </div>
+            <div className="bkp-table-wrap">
+              <table className="bkp-table">
+                <thead>
+                  <tr>
+                    <th>{t('Batch ID')}</th>
+                    <th>{t('Collection')}</th>
+                    <th>{t('Records')}</th>
+                    <th>{t('Raw / Compressed')}</th>
+                    <th>{t('Date Range')}</th>
+                    <th>{t('Actions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredArchiveBatches.length === 0 ? (
+                    <tr><td colSpan={6} className="bkp-empty">{t('No archived log batches yet.')}</td></tr>
+                  ) : filteredArchiveBatches.map((b) => (
+                    <tr key={b.batchId}>
+                      <td><strong>{b.batchId}</strong></td>
+                      <td>{b.sourceCollection}</td>
+                      <td>{b.recordCount}</td>
+                      <td>{formatBytes(b.rawBytes)} / {formatBytes(b.compressedBytes)}</td>
+                      <td>{formatDateTime(b.fromDate)} — {formatDateTime(b.toDate)}</td>
+                      <td>
+                        <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" disabled={storageBusy} onClick={() => handleViewArchiveRecords(b.batchId)}>
+                          <Eye size={13} /> {t('Retrieve')}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {!isSuper && tab === 'exports' && (
         <div className="bkp-grid-2">
           <div className="bkp-card">
@@ -1033,6 +1364,23 @@ export default function BackupExportPage() {
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {viewingArchive && (
+        <div className="bkp-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('Archived Log Records')}>
+          <div className="bkp-modal" style={{ maxWidth: 780 }}>
+            <div className="bkp-card-header">
+              <h3>{t('Archived Log Records')} — {viewingArchive.batch?.batchId}</h3>
+              <button type="button" className="bkp-btn bkp-btn-secondary bkp-btn-sm" onClick={() => setViewingArchive(null)}><X size={14} /></button>
+            </div>
+            <p className="bkp-subtext" style={{ marginBottom: 10 }}>
+              {viewingArchive.batch?.sourceCollection} · {viewingArchive.totalRecords} {t('records')} · SHA-256: {viewingArchive.batch?.sha256?.slice(0, 16)}...
+            </p>
+            <pre style={{ maxHeight: 340, overflow: 'auto', background: '#0f172a', color: '#e2e8f0', padding: 12, borderRadius: 8, fontSize: 12 }}>
+              {JSON.stringify(viewingArchive.records?.slice(0, 25), null, 2)}
+            </pre>
           </div>
         </div>
       )}

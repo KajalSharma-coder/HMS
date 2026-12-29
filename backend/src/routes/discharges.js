@@ -1,35 +1,1048 @@
-const {Router}=require('express')
-const mongoose=require('mongoose')
-const {body,validationResult}=require('express-validator')
-const Discharge=require('../models/DischargeRequest')
-const Admission=require('../models/Admission')
-const Bed=require('../models/Bed')
-const Room=require('../models/Room')
-const Hospital=require('../models/Hospital')
-const Doctor=require('../models/Doctor')
-const Patient=require('../models/Patient')
-const TestBooking=require('../models/TestBooking')
-const Appointment=require('../models/Appointment')
-const Payment=require('../models/Payment')
-const {protect,requirePermission,requireAnyPermission,requireRoles}=require('../middleware/auth')
+const { Router } = require('express')
+const mongoose = require('mongoose')
+const { body, validationResult } = require('express-validator')
+const Discharge = require('../models/DischargeRequest')
+const Admission = require('../models/Admission')
+const Bed = require('../models/Bed')
+const Room = require('../models/Room')
+const Hospital = require('../models/Hospital')
+const Doctor = require('../models/Doctor')
+const Patient = require('../models/Patient')
+const TestBooking = require('../models/TestBooking')
+const Appointment = require('../models/Appointment')
+const Payment = require('../models/Payment')
+const { protect, requirePermission, requireAnyPermission, requireRoles } = require('../middleware/auth')
 const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
-const {hospitalFilter,resolveHospital}=require('../services/tenant')
-const {nextIdentifier}=require('../services/sequence')
-const {recordAudit}=require('../utils/audit')
-const {createTextPdf}=require('../utils/pdf')
-const {notifyEvent}=require('../services/notifications')
-const router=Router();router.use(protect);router.use(enforceSubscriptionEntitlement({ featureModule: 'discharges' }))
-function filterFor(req){const filter=hospitalFilter(req,req.query.hospital);if(req.user.role==='doctor')filter.doctor=req.user.doctorProfileId||null;return filter}
-function populate(q){return q.populate('patient','patientId fullName age dateOfBirth gender').populate('admission','admissionId admissionDate diagnosis status').populate('doctor','doctorId fullName').populate('hospital','name logoUrl address phone')}
-async function initialBilling(admission){const room=admission.room?await Room.findById(admission.room).select('perDayCharge'):null;const now=Date.now();const days=Math.max(1,Math.ceil((now-admission.admissionDate.getTime())/86400000));let roomCharges;if(admission.bedHistory?.length){roomCharges=admission.bedHistory.reduce((sum,stay)=>{const start=new Date(stay.startedAt||admission.admissionDate).getTime();const end=new Date(stay.endedAt||now).getTime();const stayDays=Math.max(1,Math.ceil((end-start)/86400000));return sum+Math.round((stay.roomRatePaise||0)*stayDays)/100},0)}else roomCharges=Math.round((admission.roomRatePaise??Math.round((room?.perDayCharge||0)*100))*days)/100;const { DispensingEvent } = require('../models/Operations')
-const testBookings=await TestBooking.find({hospital:admission.hospital,patient:admission.patient,bookingStatus:{$ne:'cancelled'},bookingDate:{$gte:admission.admissionDate}}).select('totalAmount paymentStatus amountPaid');const testCharges=testBookings.reduce((sum,b)=>sum+(b.paymentStatus==='paid'?0:Math.max(0,b.totalAmount-(b.amountPaid||0))),0);const unpaidPharmacy=await DispensingEvent.find({hospital:admission.hospital,patient:admission.patient,admission:admission._id,settledByDischarge:null,paymentStatus:{$in:['pending','partially_paid']}}).select('totalAmount totalPaise returnedPaise amountPaidPaise').lean();const pharmacyCharges=unpaidPharmacy.reduce((sum,d)=>sum+Math.max(0,(d.totalPaise?d.totalPaise/100:d.totalAmount)-(d.returnedPaise||0)/100-(d.amountPaidPaise||0)/100),0);const visits=await Appointment.find({hospital:admission.hospital,patient:admission.patient,bookingStatus:'completed',appointmentDate:{$gte:admission.admissionDate}}).populate('doctor','consultationFees').select('doctor');const consultationCharges=visits.reduce((sum,a)=>sum+(a.doctor?.consultationFees||0),0);const totalAmount=roomCharges+testCharges+consultationCharges+pharmacyCharges;const captured=await Payment.aggregate([{$match:{hospital:admission.hospital,patient:admission.patient,serviceType:'admission',serviceReference:admission._id,status:'captured'}},{$group:{_id:null,total:{$sum:'$amountPaise'}}}]);const amountPaid=Math.min(totalAmount,(captured[0]?.total||0)/100);const pendingAmount=Math.max(0,totalAmount-amountPaid);return{roomCharges,occupiedDays:days,testCharges,consultationCharges,pharmacyCharges,otherCharges:0,discounts:0,totalAmount,amountPaid,pendingAmount,paymentStatus:amountPaid===0?'pending':pendingAmount===0?'paid':'partially_paid'}}
-router.get('/',requirePermission('discharges:view'),async(req,res,next)=>{try{if(req.user.role==='super_admin'&&req.query.hospital&&!mongoose.isValidObjectId(req.query.hospital))return res.status(400).json({success:false,message:'Invalid hospital id'});const filter=filterFor(req);if(['requested','approved','rejected','completed'].includes(req.query.status))filter.status=req.query.status;if(req.query.search){const term=String(req.query.search).trim().slice(0,80).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');const patients=await Patient.find({...hospitalFilter(req,req.query.hospital),patientId:new RegExp(`^${term}$`,'i')}).select('_id');filter.$or=[{dischargeId:new RegExp(`^${term}$`,'i')},{patient:{$in:patients.map(p=>p._id)}}]}const items=await populate(Discharge.find(filter).sort({createdAt:-1}).limit(100));return res.json({success:true,data:{discharges:items}})}catch(e){return next(e)}})
-router.post('/',requirePermission('discharges:create'),[body('admissionId').trim().isLength({min:5,max:40}),body('proposedDate').isISO8601().toDate(),body('reason').trim().isLength({min:3,max:1000}),body('notes').optional().trim().isLength({max:3000})],async(req,res,next)=>{try{if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Enter valid discharge request details'});const scope=await resolveHospital(req,req.body.hospital);if(scope.error)return res.status(scope.status).json({success:false,message:scope.error});const admission=await Admission.findOne({admissionId:req.body.admissionId.toUpperCase(),hospital:scope.hospitalId,status:'admitted'});if(!admission)return res.status(404).json({success:false,message:'Admitted patient not found'});if(req.user.role==='doctor'&&String(admission.assignedDoctor)!==String(req.user.doctorProfileId))return res.status(404).json({success:false,message:'Admitted patient not assigned to this doctor'});const doctor=admission.assignedDoctor?await Doctor.findById(admission.assignedDoctor):null;if(!doctor)return res.status(409).json({success:false,message:'Assign an attending doctor before initiating discharge'});const billing=await initialBilling(admission);const record=await Discharge.create({dischargeId:await nextIdentifier('DIS'),hospital:scope.hospitalId,admission:admission._id,patient:admission.patient,doctor:doctor._id,proposedDate:req.body.proposedDate,reason:req.body.reason,notes:req.body.notes||'',billing,initiatedBy:req.user._id});await recordAudit(req,{action:'discharge.request',hospital:scope.hospitalId,resource:'DischargeRequest',resourceId:record._id});return res.status(201).json({success:true,data:{discharge:record}})}catch(e){if(e.code===11000)return res.status(409).json({success:false,message:'A discharge request already exists for this admission'});return next(e)}})
-router.get('/:id',requirePermission('discharges:view'),async(req,res,next)=>{try{const record=await populate(Discharge.findOne({dischargeId:String(req.params.id).toUpperCase(),...filterFor(req)}));if(!record)return res.status(404).json({success:false,message:'Discharge request not found'});return res.json({success:true,data:{discharge:record}})}catch(e){return next(e)}})
-router.patch('/:id/doctor-approval',requireAnyPermission('discharges:approve','discharges:edit'),requireRoles('doctor'),[body('decision').isIn(['approved','rejected']),body('doctorNotes').optional().trim().isLength({max:2000}),body('dischargeInstructions').optional().trim().isLength({max:3000}),body('followUpRecommendations').optional().trim().isLength({max:2000})],async(req,res,next)=>{try{if(!req.user.doctorProfileId||!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Invalid discharge decision'});const record=await Discharge.findOne({dischargeId:String(req.params.id).toUpperCase(),hospital:req.user.hospital._id,doctor:req.user.doctorProfileId,status:'requested'});if(!record)return res.status(404).json({success:false,message:'Assigned discharge request not found'});record.doctorApproval=req.body.decision;record.doctorApprovedAt=new Date();record.doctorNotes=req.body.doctorNotes||'';record.dischargeInstructions=req.body.dischargeInstructions||'';record.followUpRecommendations=req.body.followUpRecommendations||'';record.status=req.body.decision;await record.save();await recordAudit(req,{action:`discharge.doctor_${req.body.decision}`,hospital:record.hospital,resource:'DischargeRequest',resourceId:record._id});void notifyEvent({hospitalId:record.hospital,patientId:record.patient,eventType:'discharge_status_update',idempotencyKey:'discharge:'+record._id+':'+req.body.decision,variables:{serviceName:record.dischargeId,status:req.body.decision}});return res.json({success:true,data:{discharge:record}})}catch(e){return next(e)}})
-router.patch('/:id/billing',requirePermission('accounts:edit'),requireRoles('super_admin','hospital_admin','accountant'),[body('otherCharges').optional().isFloat({min:0,max:100000000}).toFloat(),body('discounts').optional().isFloat({min:0,max:100000000}).toFloat(),body('amountPaid').optional().isFloat({min:0,max:100000000}).toFloat()],async(req,res,next)=>{try{if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Invalid billing values'});const scope=await resolveHospital(req,req.body.hospital||req.query.hospital);if(scope.error)return res.status(scope.status).json({success:false,message:scope.error});const record=await Discharge.findOne({dischargeId:String(req.params.id).toUpperCase(),hospital:scope.hospitalId,status:{$in:['requested','approved']}});if(!record)return res.status(404).json({success:false,message:'Open discharge request not found'});if(req.body.otherCharges!==undefined)record.billing.otherCharges=req.body.otherCharges;if(req.body.discounts!==undefined)record.billing.discounts=req.body.discounts;const b=record.billing;b.totalAmount=Math.max(0,b.roomCharges+b.testCharges+b.consultationCharges+(b.pharmacyCharges||0)+b.otherCharges-b.discounts);const captured=await Payment.aggregate([{$match:{hospital:record.hospital,patient:record.patient,status:'captured',$or:[{serviceType:'discharge',serviceReference:record._id},{serviceType:'admission',serviceReference:record.admission}]}},{$group:{_id:null,total:{$sum:'$amountPaise'}}}]);b.amountPaid=Math.min(b.totalAmount,(captured[0]?.total||0)/100);if(b.amountPaid>b.totalAmount)return res.status(400).json({success:false,message:'Amount paid cannot exceed the total bill'});b.pendingAmount=Math.max(0,b.totalAmount-b.amountPaid);b.paymentStatus=b.amountPaid===0?'pending':b.pendingAmount===0?'paid':'partially_paid';await record.save();await recordAudit(req,{action:'discharge.billing.update',hospital:scope.hospitalId,resource:'DischargeRequest',resourceId:record._id});return res.json({success:true,data:{billing:b,paymentStatus:b.paymentStatus}})}catch(e){return next(e)}})
-router.patch('/:id/documentation',requirePermission('discharges:edit'),requireRoles('super_admin','hospital_admin','doctor'),[body('documentsComplete').isBoolean().toBoolean(),body('treatmentsSummary').optional().trim().isLength({max:3000}),body('medicationInstructions').optional().trim().isLength({max:3000}),body('procedures').optional().trim().isLength({max:2000}),body('conditionAtDischarge').optional().trim().isLength({max:500}),body('clinicalPrecautions').optional().trim().isLength({max:2000})],async(req,res,next)=>{try{if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Invalid discharge documentation'});const scope=await resolveHospital(req,req.body.hospital||req.query.hospital);if(scope.error)return res.status(scope.status).json({success:false,message:scope.error});const filter={dischargeId:String(req.params.id).toUpperCase(),hospital:scope.hospitalId,status:'approved'};if(req.user.role==='doctor')filter.doctor=req.user.doctorProfileId;const record=await Discharge.findOne(filter);if(!record)return res.status(404).json({success:false,message:'Doctor-approved discharge request not found'});if(record.isFinalizedSummary)return res.status(409).json({success:false,message:'Finalized discharge summary cannot be overwritten; use amendment endpoint'});record.documentsComplete=req.body.documentsComplete;if(req.body.treatmentsSummary!==undefined)record.treatmentsSummary=req.body.treatmentsSummary;if(req.body.medicationInstructions!==undefined)record.medicationInstructions=req.body.medicationInstructions;if(req.body.procedures!==undefined)record.procedures=req.body.procedures;if(req.body.conditionAtDischarge!==undefined)record.conditionAtDischarge=req.body.conditionAtDischarge;if(req.body.clinicalPrecautions!==undefined)record.clinicalPrecautions=req.body.clinicalPrecautions;if(Array.isArray(req.body.dischargeMedications))record.dischargeMedications=req.body.dischargeMedications.slice(0,30);if(req.body.isFinalizedSummary===true&&req.user.role==='doctor')record.isFinalizedSummary=true;await record.save();await recordAudit(req,{action:'discharge.documentation.update',hospital:scope.hospitalId,resource:'DischargeRequest',resourceId:record._id});return res.json({success:true,data:{discharge:record}})}catch(e){return next(e)}})
-router.patch('/:id/complete',requirePermission('discharges:manage'),requireRoles('super_admin','hospital_admin'),async(req,res,next)=>{const session=await mongoose.startSession();let completed;let overrideReason='';try{const scope=await resolveHospital(req,req.body?.hospital||req.query.hospital);if(scope.error)return res.status(scope.status).json({success:false,message:scope.error});const hospital=await Hospital.findById(scope.hospitalId).select('settings.bedReleaseStatus settings.requireBillingClearance settings.allowBillingOverride');const bedStatus=hospital?.settings?.bedReleaseStatus==='available'?'available':'cleaning';await session.withTransaction(async()=>{const record=await Discharge.findOne({dischargeId:String(req.params.id).toUpperCase(),hospital:scope.hospitalId,status:'approved'}).session(session);if(!record)throw Object.assign(new Error('Approved discharge request not found'),{status:404});if(record.doctorApproval!=='approved')throw Object.assign(new Error('Attending doctor approval is required'),{status:409});if(!record.documentsComplete)throw Object.assign(new Error('Complete required discharge documentation first'),{status:409});const pendingBalance=Number(record.billing?.pendingAmount||0);if(hospital?.settings?.requireBillingClearance&&pendingBalance>0){overrideReason=String(req.body?.billingOverrideReason||'').trim();if(!hospital?.settings?.allowBillingOverride||overrideReason.length<5){throw Object.assign(new Error('Billing clearance is required before completing discharge'),{status:409})}}const admission=await Admission.findOne({_id:record.admission,hospital:scope.hospitalId,status:'admitted'}).session(session);if(!admission)throw Object.assign(new Error('Admission is no longer active'),{status:409});const bed=await Bed.findOneAndUpdate({_id:admission.bed,hospital:scope.hospitalId,status:'occupied',currentAdmission:admission._id},{$set:{status:bedStatus,currentAdmission:null}},{returnDocument: 'after',session});if(!bed)throw Object.assign(new Error('Assigned bed is no longer occupied by this admission'),{status:409});const admissionResult=await Admission.updateOne({_id:admission._id,hospital:scope.hospitalId,status:'admitted'},{$set:{status:'discharged',dischargeDate:new Date()}},{session});if(admissionResult.modifiedCount!==1)throw Object.assign(new Error('Admission state changed during discharge'),{status:409});const { MedicationAdministration, NursingCareTask } = require('../models/InpatientCare');await MedicationAdministration.updateMany({hospital:scope.hospitalId,admission:admission._id,status:'scheduled'},{$set:{status:'withheld',reason:'Patient discharged'}},{session});await NursingCareTask.updateMany({hospital:scope.hospitalId,admission:admission._id,status:'pending'},{$set:{status:'cancelled',notes:'Closed on discharge'}},{session});completed=await Discharge.findOneAndUpdate({_id:record._id,hospital:scope.hospitalId,status:'approved',doctorApproval:'approved',documentsComplete:true},{$set:{status:'completed',isFinalizedSummary:true,completedBy:req.user._id,dischargedAt:new Date()}},{returnDocument: 'after',session});if(!completed)throw Object.assign(new Error('Discharge state changed during confirmation'),{status:409})});await recordAudit(req,{action:'discharge.complete',hospital:scope.hospitalId,resource:'DischargeRequest',resourceId:completed._id,details:overrideReason?{billingOverrideReason:overrideReason}:{}});void notifyEvent({hospitalId:completed.hospital,patientId:completed.patient,eventType:'discharge_completed',idempotencyKey:'discharge:'+completed._id+':completed',variables:{serviceName:completed.dischargeId,portalLink:process.env.FRONTEND_URL?process.env.FRONTEND_URL+'/portal':'/portal'}});void notifyEvent({hospitalId:completed.hospital,patientId:completed.patient,eventType:'discharge_documents_available',idempotencyKey:'discharge:'+completed._id+':documents',variables:{serviceName:completed.dischargeId,portalLink:process.env.FRONTEND_URL?process.env.FRONTEND_URL+'/portal':'/portal'}});return res.json({success:true,data:{dischargeId:completed.dischargeId,status:completed.status,dischargedAt:completed.dischargedAt,bedStatus}})}catch(e){return next(e)}finally{await session.endSession()}})
-router.post('/:id/amend-summary',requirePermission('discharges:edit'),requireRoles('doctor'),[body('reason').trim().isLength({min:3,max:500}),body('treatmentsSummary').optional().trim().isLength({max:3000}),body('medicationInstructions').optional().trim().isLength({max:3000}),body('followUpRecommendations').optional().trim().isLength({max:2000}),body('clinicalPrecautions').optional().trim().isLength({max:2000})],async(req,res,next)=>{try{if(!validationResult(req).isEmpty())return res.status(400).json({success:false,message:'Amendment reason is required'});const record=await Discharge.findOne({dischargeId:String(req.params.id).toUpperCase(),hospital:req.user.hospital._id,doctor:req.user.doctorProfileId});if(!record)return res.status(404).json({success:false,message:'Assigned discharge record not found'});record.summaryAmendments.push({amendedBy:req.user._id,reason:req.body.reason.trim(),previousSummary:record.treatmentsSummary||'',amendedAt:new Date()});if(req.body.treatmentsSummary!==undefined)record.treatmentsSummary=req.body.treatmentsSummary;if(req.body.medicationInstructions!==undefined)record.medicationInstructions=req.body.medicationInstructions;if(req.body.followUpRecommendations!==undefined)record.followUpRecommendations=req.body.followUpRecommendations;if(req.body.clinicalPrecautions!==undefined)record.clinicalPrecautions=req.body.clinicalPrecautions;await record.save();await recordAudit(req,{action:'discharge.summary.amended',hospital:record.hospital,resource:'DischargeRequest',resourceId:record._id});return res.json({success:true,data:{discharge:record}})}catch(e){return next(e)}})
-router.get('/:id/summary.pdf',requirePermission('discharges:view'),async(req,res,next)=>{try{const record=await populate(Discharge.findOne({dischargeId:String(req.params.id).toUpperCase(),status:'completed',...filterFor(req)}));if(!record)return res.status(404).json({success:false,message:'Completed discharge summary not found'});const testBookings=await TestBooking.find({hospital:record.hospital._id,patient:record.patient._id,bookingStatus:'completed',bookingDate:{$gte:record.admission.admissionDate}}).select('bookingId items.name');const medsList=(record.dischargeMedications||[]).map(m=>`${m.name} ${m.dose||''} ${m.frequency||''} ${m.duration||''}`.trim()).join('; ');const lines=[`Hospital: ${record.hospital.name}`,`Logo: ${record.hospital.logoUrl||'Not configured'}`,`Address: ${record.hospital.address||'-'}`,`Patient: ${record.patient.fullName}`,`Patient ID: ${record.patient.patientId}`,`Admission ID: ${record.admission.admissionId}`,`Admission date: ${record.admission.admissionDate?.toLocaleDateString('en-IN')||'-'}`,`Discharge date: ${record.dischargedAt?.toLocaleDateString('en-IN')||'-'}`,`Diagnosis: ${record.admission.diagnosis||'-'}`,`Condition at discharge: ${record.conditionAtDischarge||'-'}`,`Treatment summary: ${record.treatmentsSummary||'-'}`,`Procedures: ${record.procedures||'-'}`,`Tests: ${testBookings.flatMap(b=>b.items.map(i=>i.name)).join(', ')||'-'}`,`Discharge medications: ${medsList||'-'}`,`Medication instructions: ${record.medicationInstructions||'-'}`,`Clinical precautions: ${record.clinicalPrecautions||'-'}`,`Doctor: ${record.doctor.fullName}`,`Doctor notes: ${record.doctorNotes||'-'}`,`Follow-up: ${record.followUpRecommendations||'-'}`,`Discharge instructions: ${record.dischargeInstructions||'-'}`,`Room charges: ${record.billing.roomCharges}`,`Test charges: ${record.billing.testCharges}`,`Consultation charges: ${record.billing.consultationCharges}`,`Pharmacy charges: ${record.billing.pharmacyCharges||0}`,`Other charges: ${record.billing.otherCharges}`,`Discounts: ${record.billing.discounts}`,`Total: ${record.billing.totalAmount}`,`Paid: ${record.billing.amountPaid}`,`Pending: ${record.billing.pendingAmount}`,`Payment status: ${record.billing.paymentStatus}`];const pdf=createTextPdf('Hospital Discharge Summary',lines);res.set({'Content-Type':'application/pdf','Content-Disposition':`attachment; filename="${record.dischargeId}-summary.pdf"`});return res.send(pdf)}catch(e){return next(e)}})
-module.exports=router
+const { hospitalFilter, resolveHospital } = require('../services/tenant')
+const { nextIdentifier } = require('../services/sequence')
+const { recordAudit } = require('../utils/audit')
+const { createTextPdf } = require('../utils/pdf')
+const { notifyEvent } = require('../services/notifications')
+
+const router = Router()
+router.use(protect)
+router.use(enforceSubscriptionEntitlement({ featureModule: 'discharges' }))
+
+function filterFor(req) {
+  const filter = hospitalFilter(req, req.query.hospital)
+  if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
+  return filter
+}
+
+function populate(q) {
+  return q
+    .populate('patient', 'patientId fullName age dateOfBirth gender mobile')
+    .populate({
+      path: 'admission',
+      select: 'admissionId admissionDate diagnosis status preferredCategory billingCategory room bed',
+      populate: [
+        { path: 'room', select: 'roomNumber category' },
+        { path: 'bed', select: 'bedNumber status' },
+      ],
+    })
+    .populate('doctor', 'doctorId fullName')
+    .populate('hospital', 'name logoUrl address phone settings.timezone')
+}
+
+function appendHistory(record, req, { action, fromStatus = '', toStatus = '', stage = '', note = '' }) {
+  if (!Array.isArray(record.workflowHistory)) record.workflowHistory = []
+  record.workflowHistory.push({
+    action,
+    fromStatus: String(fromStatus || ''),
+    toStatus: String(toStatus || ''),
+    stage: String(stage || ''),
+    note: String(note || '').slice(0, 1000),
+    actor: req.user?._id || null,
+    actorName: req.user?.fullName || req.user?.name || '',
+    actorRole: req.user?.role || '',
+    at: new Date(),
+  })
+}
+
+async function initialBilling(admission) {
+  const room = admission.room ? await Room.findById(admission.room).select('perDayCharge') : null
+  const now = Date.now()
+  const days = Math.max(1, Math.ceil((now - admission.admissionDate.getTime()) / 86400000))
+  let roomCharges
+  if (admission.bedHistory?.length) {
+    roomCharges = admission.bedHistory.reduce((sum, stay) => {
+      const start = new Date(stay.startedAt || admission.admissionDate).getTime()
+      const end = new Date(stay.endedAt || now).getTime()
+      const stayDays = Math.max(1, Math.ceil((end - start) / 86400000))
+      return sum + Math.round((stay.roomRatePaise || 0) * stayDays) / 100
+    }, 0)
+  } else {
+    roomCharges = Math.round((admission.roomRatePaise ?? Math.round((room?.perDayCharge || 0) * 100)) * days) / 100
+  }
+  const { DispensingEvent } = require('../models/Operations')
+  const testBookings = await TestBooking.find({
+    hospital: admission.hospital,
+    patient: admission.patient,
+    bookingStatus: { $ne: 'cancelled' },
+    bookingDate: { $gte: admission.admissionDate },
+  }).select('totalAmount paymentStatus amountPaid')
+  const testCharges = testBookings.reduce((sum, b) => sum + (b.paymentStatus === 'paid' ? 0 : Math.max(0, b.totalAmount - (b.amountPaid || 0))), 0)
+  const unpaidPharmacy = await DispensingEvent.find({
+    hospital: admission.hospital,
+    patient: admission.patient,
+    admission: admission._id,
+    settledByDischarge: null,
+    paymentStatus: { $in: ['pending', 'partially_paid'] },
+  }).select('totalAmount totalPaise returnedPaise amountPaidPaise').lean()
+  const pharmacyCharges = unpaidPharmacy.reduce((sum, d) => sum + Math.max(0, (d.totalPaise ? d.totalPaise / 100 : d.totalAmount) - (d.returnedPaise || 0) / 100 - (d.amountPaidPaise || 0) / 100), 0)
+  const visits = await Appointment.find({
+    hospital: admission.hospital,
+    patient: admission.patient,
+    bookingStatus: 'completed',
+    appointmentDate: { $gte: admission.admissionDate },
+  }).populate('doctor', 'consultationFees').select('doctor')
+  const consultationCharges = visits.reduce((sum, a) => sum + (a.doctor?.consultationFees || 0), 0)
+  const totalAmount = roomCharges + testCharges + consultationCharges + pharmacyCharges
+  const captured = await Payment.aggregate([
+    { $match: { hospital: admission.hospital, patient: admission.patient, serviceType: 'admission', serviceReference: admission._id, status: 'captured' } },
+    { $group: { _id: null, total: { $sum: '$amountPaise' } } },
+  ])
+  const amountPaid = Math.min(totalAmount, (captured[0]?.total || 0) / 100)
+  const pendingAmount = Math.max(0, totalAmount - amountPaid)
+  return {
+    roomCharges,
+    occupiedDays: days,
+    testCharges,
+    consultationCharges,
+    pharmacyCharges,
+    otherCharges: 0,
+    discounts: 0,
+    totalAmount,
+    amountPaid,
+    pendingAmount,
+    paymentStatus: amountPaid === 0 ? 'pending' : pendingAmount === 0 ? 'paid' : 'partially_paid',
+  }
+}
+
+async function initialClearances(admission, billing) {
+  const { DispensingEvent } = require('../models/Operations')
+  const hasUnpaidPharmacy = await DispensingEvent.exists({
+    hospital: admission.hospital,
+    patient: admission.patient,
+    admission: admission._id,
+    settledByDischarge: null,
+    paymentStatus: { $in: ['pending', 'partially_paid'] },
+  })
+  let hasInsurance = ['health_insurance', 'tpa_cashless', 'government_scheme', 'corporate_sponsored', 'charity_sponsored'].includes(admission.billingCategory)
+  if (!hasInsurance) {
+    try {
+      const InsuranceClaim = require('../models/InsuranceClaim')
+      hasInsurance = Boolean(await InsuranceClaim.exists({ hospital: admission.hospital, admission: admission._id }))
+    } catch {
+      hasInsurance = false
+    }
+  }
+  return {
+    nursing: { status: 'pending', notes: '' },
+    pharmacy: { status: hasUnpaidPharmacy ? 'pending' : 'not_applicable', notes: '' },
+    billing: { status: Number(billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending', notes: '' },
+    insurance: { status: hasInsurance ? 'pending' : 'not_applicable', notes: '' },
+    handover: { status: 'pending', notes: '' },
+  }
+}
+
+function getPendingClearances(d) {
+  const c = d.clearances || {}
+  const pending = []
+  if (d.doctorApproval === 'pending') pending.push('clinical')
+  if ((c.nursing?.status || 'pending') === 'pending') pending.push('nursing')
+  if (c.pharmacy?.status === 'pending') pending.push('pharmacy')
+  const billingStatus = c.billing?.status || (Number(d.billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending')
+  if (billingStatus === 'pending') pending.push('billing')
+  if (c.insurance?.status === 'pending') pending.push('insurance')
+  if (!d.documentsComplete && !d.isFinalizedSummary) pending.push('summary')
+  if ((c.handover?.status || 'pending') === 'pending') pending.push('handover')
+  return pending
+}
+
+function isSameDayInTz(date, tz = 'Asia/Kolkata') {
+  if (!date) return false
+  try {
+    const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })
+    return fmt.format(new Date(date)) === fmt.format(new Date())
+  } catch {
+    return new Date(date).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10)
+  }
+}
+
+function matchesQueue(d, queueKey, tz) {
+  if (!queueKey || queueKey === 'all') return true
+  const pending = getPendingClearances(d)
+  const deptPending = pending.some((k) => ['nursing', 'pharmacy', 'billing', 'insurance', 'handover'].includes(k))
+  switch (queueKey) {
+    case 'requested':
+      return d.status === 'requested'
+    case 'clinical_pending':
+    case 'awaitingApproval':
+      return d.status === 'requested' && d.doctorApproval === 'pending'
+    case 'clearance_pending':
+    case 'billingPending':
+      return !['completed', 'rejected', 'cancelled', 'on_hold'].includes(d.status) && deptPending
+    case 'summary_pending':
+      return d.status === 'approved' && d.doctorApproval === 'approved' && !d.documentsComplete && !d.isFinalizedSummary
+    case 'ready':
+      return d.status === 'approved' && d.doctorApproval === 'approved' && Boolean(d.documentsComplete)
+    case 'on_hold':
+      return d.status === 'on_hold'
+    case 'discharged_today':
+      return d.status === 'completed' && isSameDayInTz(d.dischargedAt, tz)
+    case 'completed':
+      return d.status === 'completed'
+    case 'cancelled':
+      return d.status === 'cancelled'
+    case 'rejected':
+      return d.status === 'rejected'
+    default:
+      return true
+  }
+}
+
+function hasPerm(user, perm) {
+  return Array.isArray(user?.permissions) && (user.permissions.includes('*') || user.permissions.includes(perm))
+}
+
+function canUpdateDepartment(user, dept) {
+  const role = user.role
+  if (['super_admin', 'hospital_admin'].includes(role)) return true
+  if (dept === 'nursing' || dept === 'handover') {
+    return ['nursing_staff', 'ward_manager', 'doctor'].includes(role) || hasPerm(user, 'nursing:handover') || hasPerm(user, 'nursing:manage')
+  }
+  if (dept === 'pharmacy') {
+    return role === 'pharmacist' || hasPerm(user, 'pharmacy:dispense') || hasPerm(user, 'pharmacy:manage')
+  }
+  if (dept === 'billing') {
+    return role === 'accountant' || hasPerm(user, 'accounts:edit')
+  }
+  if (dept === 'insurance') {
+    return role === 'accountant' || hasPerm(user, 'insurance:claims') || hasPerm(user, 'insurance:adjudicate') || hasPerm(user, 'insurance:manage')
+  }
+  return false
+}
+
+router.get(
+  '/',
+  requireAnyPermission('discharges:view', 'nursing:handover', 'nursing:manage', 'pharmacy:dispense', 'accounts:view', 'insurance:claims'),
+  async (req, res, next) => {
+    try {
+      if (req.user.role === 'super_admin' && req.query.hospital && !mongoose.isValidObjectId(req.query.hospital)) {
+        return res.status(400).json({ success: false, message: 'Invalid hospital id' })
+      }
+      const filter = filterFor(req)
+      if (['requested', 'approved', 'on_hold', 'cancelled', 'rejected', 'completed'].includes(req.query.status)) {
+        filter.status = req.query.status
+      }
+      const sortOrder = req.query.sort === 'oldest' || req.query.sort === 'waiting_desc' ? { createdAt: 1 } : { createdAt: -1 }
+      const allItems = await populate(Discharge.find(filter).sort(sortOrder).limit(500)).lean()
+      const tz = allItems[0]?.hospital?.settings?.timezone || 'Asia/Kolkata'
+
+      const summary = {
+        requested: 0,
+        clinicalPending: 0,
+        clearancePending: 0,
+        summaryPending: 0,
+        ready: 0,
+        onHold: 0,
+        dischargedToday: 0,
+        completed: 0,
+        all: allItems.length,
+      }
+      for (const d of allItems) {
+        if (matchesQueue(d, 'requested', tz)) summary.requested += 1
+        if (matchesQueue(d, 'clinical_pending', tz)) summary.clinicalPending += 1
+        if (matchesQueue(d, 'clearance_pending', tz)) summary.clearancePending += 1
+        if (matchesQueue(d, 'summary_pending', tz)) summary.summaryPending += 1
+        if (matchesQueue(d, 'ready', tz)) summary.ready += 1
+        if (matchesQueue(d, 'on_hold', tz)) summary.onHold += 1
+        if (matchesQueue(d, 'discharged_today', tz)) summary.dischargedToday += 1
+        if (d.status === 'completed') summary.completed += 1
+      }
+
+      const term = String(req.query.search || '').trim().toLowerCase()
+      const queueKey = String(req.query.queue || 'all')
+      const filtered = allItems.filter((d) => {
+        if (!matchesQueue(d, queueKey, tz)) return false
+        if (!term) return true
+        const hay = [
+          d.dischargeId,
+          d.admission?.admissionId,
+          d.patient?.patientId,
+          d.patient?.fullName,
+          d.doctor?.fullName,
+          d.admission?.bed?.bedNumber,
+          d.admission?.room?.roomNumber,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+        return hay.includes(term)
+      })
+
+      const page = Math.max(1, Number(req.query.page || 1))
+      const limit = Math.max(1, Math.min(200, Number(req.query.limit || 100)))
+      const total = filtered.length
+      const paged = filtered.slice((page - 1) * limit, page * limit)
+
+      return res.json({
+        success: true,
+        data: {
+          discharges: paged,
+          summary,
+          pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+        },
+      })
+    } catch (e) {
+      return next(e)
+    }
+  }
+)
+
+router.post(
+  '/',
+  requirePermission('discharges:create'),
+  [
+    body('admissionId').trim().isLength({ min: 5, max: 40 }),
+    body('proposedDate').isISO8601().toDate(),
+    body('reason').trim().isLength({ min: 3, max: 1000 }),
+    body('notes').optional().trim().isLength({ max: 3000 }),
+  ],
+  async (req, res, next) => {
+    try {
+      if (!validationResult(req).isEmpty()) {
+        return res.status(400).json({ success: false, message: 'Enter valid discharge request details' })
+      }
+      const scope = await resolveHospital(req, req.body.hospital)
+      if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+      const admission = await Admission.findOne({
+        admissionId: req.body.admissionId.toUpperCase(),
+        hospital: scope.hospitalId,
+        status: 'admitted',
+      })
+      if (!admission) return res.status(404).json({ success: false, message: 'Admitted patient not found' })
+      if (req.user.role === 'doctor' && String(admission.assignedDoctor) !== String(req.user.doctorProfileId)) {
+        return res.status(404).json({ success: false, message: 'Admitted patient not assigned to this doctor' })
+      }
+      const doctor = admission.assignedDoctor ? await Doctor.findById(admission.assignedDoctor) : null
+      if (!doctor) {
+        return res.status(409).json({ success: false, message: 'Assign an attending doctor before initiating discharge' })
+      }
+
+      const existing = await Discharge.findOne({ hospital: scope.hospitalId, admission: admission._id })
+      if (existing && !['cancelled', 'rejected'].includes(existing.status)) {
+        return res.status(409).json({ success: false, message: 'A discharge request already exists for this admission' })
+      }
+
+      const billing = await initialBilling(admission)
+      const clearances = await initialClearances(admission, billing)
+
+      let record
+      if (existing && ['cancelled', 'rejected'].includes(existing.status)) {
+        existing.doctor = doctor._id
+        existing.proposedDate = req.body.proposedDate
+        existing.reason = req.body.reason
+        existing.notes = req.body.notes || ''
+        existing.doctorApproval = 'pending'
+        existing.doctorApprovedAt = null
+        existing.doctorNotes = ''
+        existing.documentsComplete = false
+        existing.isFinalizedSummary = false
+        existing.status = 'requested'
+        existing.previousStatus = null
+        existing.holdReason = ''
+        existing.holdBy = null
+        existing.holdAt = null
+        existing.cancelReason = ''
+        existing.cancelledBy = null
+        existing.cancelledAt = null
+        existing.billing = billing
+        existing.clearances = clearances
+        existing.bedReleaseStatus = 'pending'
+        existing.initiatedBy = req.user._id
+        appendHistory(existing, req, {
+          action: 'discharge.reinitiated',
+          fromStatus: existing.status,
+          toStatus: 'requested',
+          stage: 'initiation',
+          note: req.body.reason,
+        })
+        await existing.save()
+        record = existing
+      } else {
+        record = await Discharge.create({
+          dischargeId: await nextIdentifier('DIS'),
+          hospital: scope.hospitalId,
+          admission: admission._id,
+          patient: admission.patient,
+          doctor: doctor._id,
+          proposedDate: req.body.proposedDate,
+          reason: req.body.reason,
+          notes: req.body.notes || '',
+          billing,
+          clearances,
+          bedReleaseStatus: 'pending',
+          workflowHistory: [{
+            action: 'discharge.requested',
+            fromStatus: '',
+            toStatus: 'requested',
+            stage: 'initiation',
+            note: req.body.reason,
+            actor: req.user._id,
+            actorName: req.user.fullName || req.user.name || '',
+            actorRole: req.user.role || '',
+            at: new Date(),
+          }],
+          initiatedBy: req.user._id,
+        })
+      }
+
+      await recordAudit(req, {
+        action: 'discharge.request',
+        hospital: scope.hospitalId,
+        resource: 'DischargeRequest',
+        resourceId: record._id,
+      })
+      void notifyEvent({
+        hospitalId: record.hospital,
+        patientId: record.patient,
+        eventType: 'discharge_status_update',
+        idempotencyKey: `discharge:${record._id}:requested:${record.workflowHistory.length}`,
+        variables: { serviceName: record.dischargeId, status: 'requested' },
+      })
+      return res.status(201).json({ success: true, data: { discharge: record } })
+    } catch (e) {
+      if (e.code === 11000) {
+        return res.status(409).json({ success: false, message: 'A discharge request already exists for this admission' })
+      }
+      return next(e)
+    }
+  }
+)
+
+router.get(
+  '/:id',
+  requireAnyPermission('discharges:view', 'nursing:handover', 'nursing:manage', 'pharmacy:dispense', 'accounts:view', 'insurance:claims'),
+  async (req, res, next) => {
+    try {
+      const record = await populate(Discharge.findOne({ dischargeId: String(req.params.id).toUpperCase(), ...filterFor(req) }))
+      if (!record) return res.status(404).json({ success: false, message: 'Discharge request not found' })
+      return res.json({ success: true, data: { discharge: record } })
+    } catch (e) {
+      return next(e)
+    }
+  }
+)
+
+router.patch(
+  '/:id/doctor-approval',
+  requireAnyPermission('discharges:approve', 'discharges:edit'),
+  requireRoles('doctor'),
+  [
+    body('decision').isIn(['approved', 'rejected']),
+    body('doctorNotes').optional().trim().isLength({ max: 2000 }),
+    body('dischargeInstructions').optional().trim().isLength({ max: 3000 }),
+    body('followUpRecommendations').optional().trim().isLength({ max: 2000 }),
+  ],
+  async (req, res, next) => {
+    try {
+      if (!req.user.doctorProfileId || !validationResult(req).isEmpty()) {
+        return res.status(400).json({ success: false, message: 'Invalid discharge decision' })
+      }
+      const record = await Discharge.findOne({
+        dischargeId: String(req.params.id).toUpperCase(),
+        hospital: req.user.hospital._id,
+        doctor: req.user.doctorProfileId,
+        status: 'requested',
+      })
+      if (!record) return res.status(404).json({ success: false, message: 'Assigned discharge request not found' })
+      const prevStatus = record.status
+      record.doctorApproval = req.body.decision
+      record.doctorApprovedAt = new Date()
+      record.doctorNotes = req.body.doctorNotes || ''
+      record.dischargeInstructions = req.body.dischargeInstructions || ''
+      record.followUpRecommendations = req.body.followUpRecommendations || ''
+      record.status = req.body.decision
+      appendHistory(record, req, {
+        action: `discharge.doctor_${req.body.decision}`,
+        fromStatus: prevStatus,
+        toStatus: req.body.decision,
+        stage: 'clinical_approval',
+        note: req.body.doctorNotes || '',
+      })
+      await record.save()
+      await recordAudit(req, {
+        action: `discharge.doctor_${req.body.decision}`,
+        hospital: record.hospital,
+        resource: 'DischargeRequest',
+        resourceId: record._id,
+      })
+      void notifyEvent({
+        hospitalId: record.hospital,
+        patientId: record.patient,
+        eventType: 'discharge_status_update',
+        idempotencyKey: `discharge:${record._id}:${req.body.decision}`,
+        variables: { serviceName: record.dischargeId, status: req.body.decision },
+      })
+      return res.json({ success: true, data: { discharge: record } })
+    } catch (e) {
+      return next(e)
+    }
+  }
+)
+
+router.patch(
+  '/:id/clearance',
+  requireAnyPermission('discharges:edit', 'discharges:manage', 'nursing:handover', 'nursing:manage', 'pharmacy:dispense', 'pharmacy:manage', 'accounts:edit', 'insurance:claims', 'insurance:adjudicate', 'insurance:manage'),
+  [
+    body('department').isIn(['nursing', 'pharmacy', 'billing', 'insurance', 'handover']),
+    body('status').isIn(['pending', 'cleared', 'not_applicable']),
+    body('notes').optional().trim().isLength({ max: 500 }),
+  ],
+  async (req, res, next) => {
+    try {
+      if (!validationResult(req).isEmpty()) {
+        return res.status(400).json({ success: false, message: 'Invalid clearance update payload' })
+      }
+      const dept = req.body.department
+      if (!canUpdateDepartment(req.user, dept)) {
+        return res.status(403).json({ success: false, message: `Not authorized to update ${dept} clearance` })
+      }
+      const scope = await resolveHospital(req, req.body.hospital || req.query.hospital)
+      if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+      const record = await Discharge.findOne({
+        dischargeId: String(req.params.id).toUpperCase(),
+        hospital: scope.hospitalId,
+        status: { $in: ['requested', 'approved', 'on_hold'] },
+      })
+      if (!record) return res.status(404).json({ success: false, message: 'Open discharge request not found' })
+      if (!record.clearances) record.clearances = {}
+      record.clearances[dept] = {
+        status: req.body.status,
+        updatedBy: req.user._id,
+        updatedAt: new Date(),
+        notes: req.body.notes || '',
+      }
+      appendHistory(record, req, {
+        action: `discharge.clearance.${dept}`,
+        fromStatus: record.status,
+        toStatus: record.status,
+        stage: dept,
+        note: `${dept}: ${req.body.status}${req.body.notes ? ` (${req.body.notes})` : ''}`,
+      })
+      await record.save()
+      await recordAudit(req, {
+        action: `discharge.clearance.${dept}`,
+        hospital: scope.hospitalId,
+        resource: 'DischargeRequest',
+        resourceId: record._id,
+        details: { department: dept, status: req.body.status, notes: req.body.notes || '' },
+      })
+      return res.json({ success: true, data: { discharge: record } })
+    } catch (e) {
+      return next(e)
+    }
+  }
+)
+
+router.patch(
+  '/:id/hold',
+  requireAnyPermission('discharges:edit', 'discharges:manage', 'discharges:approve'),
+  [body('reason').trim().isLength({ min: 3, max: 1000 })],
+  async (req, res, next) => {
+    try {
+      if (!validationResult(req).isEmpty()) {
+        return res.status(400).json({ success: false, message: 'Provide a reason (min 3 characters) to place discharge on hold' })
+      }
+      const scope = await resolveHospital(req, req.body.hospital || req.query.hospital)
+      if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+      const filter = {
+        dischargeId: String(req.params.id).toUpperCase(),
+        hospital: scope.hospitalId,
+        status: { $in: ['requested', 'approved'] },
+      }
+      if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
+      const record = await Discharge.findOne(filter)
+      if (!record) return res.status(404).json({ success: false, message: 'Active discharge request not found' })
+      const prevStatus = record.status
+      record.previousStatus = prevStatus
+      record.status = 'on_hold'
+      record.holdReason = req.body.reason.trim()
+      record.holdBy = req.user._id
+      record.holdAt = new Date()
+      appendHistory(record, req, {
+        action: 'discharge.hold',
+        fromStatus: prevStatus,
+        toStatus: 'on_hold',
+        stage: 'hold',
+        note: record.holdReason,
+      })
+      await record.save()
+      await recordAudit(req, {
+        action: 'discharge.hold',
+        hospital: scope.hospitalId,
+        resource: 'DischargeRequest',
+        resourceId: record._id,
+        details: { reason: record.holdReason },
+      })
+      void notifyEvent({
+        hospitalId: record.hospital,
+        patientId: record.patient,
+        eventType: 'discharge_status_update',
+        idempotencyKey: `discharge:${record._id}:on_hold:${record.workflowHistory.length}`,
+        variables: { serviceName: record.dischargeId, status: 'on_hold' },
+      })
+      return res.json({ success: true, data: { discharge: record } })
+    } catch (e) {
+      return next(e)
+    }
+  }
+)
+
+router.patch(
+  '/:id/resume',
+  requireAnyPermission('discharges:edit', 'discharges:manage', 'discharges:approve'),
+  [body('note').optional().trim().isLength({ max: 500 })],
+  async (req, res, next) => {
+    try {
+      const scope = await resolveHospital(req, req.body?.hospital || req.query.hospital)
+      if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+      const filter = {
+        dischargeId: String(req.params.id).toUpperCase(),
+        hospital: scope.hospitalId,
+        status: 'on_hold',
+      }
+      if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
+      const record = await Discharge.findOne(filter)
+      if (!record) return res.status(404).json({ success: false, message: 'On-hold discharge request not found' })
+      const targetStatus = record.previousStatus || (record.doctorApproval === 'approved' ? 'approved' : 'requested')
+      record.status = targetStatus
+      record.previousStatus = null
+      appendHistory(record, req, {
+        action: 'discharge.resume',
+        fromStatus: 'on_hold',
+        toStatus: targetStatus,
+        stage: 'resume',
+        note: req.body?.note || 'Workflow resumed',
+      })
+      await record.save()
+      await recordAudit(req, {
+        action: 'discharge.resume',
+        hospital: scope.hospitalId,
+        resource: 'DischargeRequest',
+        resourceId: record._id,
+        details: { restoredStatus: targetStatus },
+      })
+      void notifyEvent({
+        hospitalId: record.hospital,
+        patientId: record.patient,
+        eventType: 'discharge_status_update',
+        idempotencyKey: `discharge:${record._id}:resumed:${record.workflowHistory.length}`,
+        variables: { serviceName: record.dischargeId, status: targetStatus },
+      })
+      return res.json({ success: true, data: { discharge: record } })
+    } catch (e) {
+      return next(e)
+    }
+  }
+)
+
+router.patch(
+  '/:id/cancel',
+  requireAnyPermission('discharges:edit', 'discharges:manage', 'discharges:create'),
+  [body('reason').trim().isLength({ min: 3, max: 1000 })],
+  async (req, res, next) => {
+    try {
+      if (!validationResult(req).isEmpty()) {
+        return res.status(400).json({ success: false, message: 'Cancellation reason (min 3 characters) is required' })
+      }
+      const scope = await resolveHospital(req, req.body.hospital || req.query.hospital)
+      if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+      const filter = {
+        dischargeId: String(req.params.id).toUpperCase(),
+        hospital: scope.hospitalId,
+        status: { $in: ['requested', 'approved', 'on_hold'] },
+      }
+      if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId || null
+      const record = await Discharge.findOne(filter)
+      if (!record) return res.status(404).json({ success: false, message: 'Cancellable discharge request not found' })
+      const prevStatus = record.status
+      record.status = 'cancelled'
+      record.cancelReason = req.body.reason.trim()
+      record.cancelledBy = req.user._id
+      record.cancelledAt = new Date()
+      appendHistory(record, req, {
+        action: 'discharge.cancel',
+        fromStatus: prevStatus,
+        toStatus: 'cancelled',
+        stage: 'cancellation',
+        note: record.cancelReason,
+      })
+      await record.save()
+      await recordAudit(req, {
+        action: 'discharge.cancel',
+        hospital: scope.hospitalId,
+        resource: 'DischargeRequest',
+        resourceId: record._id,
+        details: { reason: record.cancelReason },
+      })
+      void notifyEvent({
+        hospitalId: record.hospital,
+        patientId: record.patient,
+        eventType: 'discharge_status_update',
+        idempotencyKey: `discharge:${record._id}:cancelled`,
+        variables: { serviceName: record.dischargeId, status: 'cancelled' },
+      })
+      return res.json({ success: true, data: { discharge: record } })
+    } catch (e) {
+      return next(e)
+    }
+  }
+)
+
+router.patch(
+  '/:id/billing',
+  requirePermission('accounts:edit'),
+  requireRoles('super_admin', 'hospital_admin', 'accountant'),
+  [
+    body('otherCharges').optional().isFloat({ min: 0, max: 100000000 }).toFloat(),
+    body('discounts').optional().isFloat({ min: 0, max: 100000000 }).toFloat(),
+    body('amountPaid').optional().isFloat({ min: 0, max: 100000000 }).toFloat(),
+  ],
+  async (req, res, next) => {
+    try {
+      if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid billing values' })
+      const scope = await resolveHospital(req, req.body.hospital || req.query.hospital)
+      if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+      const record = await Discharge.findOne({
+        dischargeId: String(req.params.id).toUpperCase(),
+        hospital: scope.hospitalId,
+        status: { $in: ['requested', 'approved', 'on_hold'] },
+      })
+      if (!record) return res.status(404).json({ success: false, message: 'Open discharge request not found' })
+      if (req.body.otherCharges !== undefined) record.billing.otherCharges = req.body.otherCharges
+      if (req.body.discounts !== undefined) record.billing.discounts = req.body.discounts
+      const b = record.billing
+      b.totalAmount = Math.max(0, b.roomCharges + b.testCharges + b.consultationCharges + (b.pharmacyCharges || 0) + b.otherCharges - b.discounts)
+      const captured = await Payment.aggregate([
+        {
+          $match: {
+            hospital: record.hospital,
+            patient: record.patient,
+            status: 'captured',
+            $or: [
+              { serviceType: 'discharge', serviceReference: record._id },
+              { serviceType: 'admission', serviceReference: record.admission },
+            ],
+          },
+        },
+        { $group: { _id: null, total: { $sum: '$amountPaise' } } },
+      ])
+      b.amountPaid = Math.min(b.totalAmount, (captured[0]?.total || 0) / 100)
+      if (b.amountPaid > b.totalAmount) return res.status(400).json({ success: false, message: 'Amount paid cannot exceed the total bill' })
+      b.pendingAmount = Math.max(0, b.totalAmount - b.amountPaid)
+      b.paymentStatus = b.amountPaid === 0 ? 'pending' : b.pendingAmount === 0 ? 'paid' : 'partially_paid'
+      if (!record.clearances) record.clearances = {}
+      if (b.pendingAmount === 0) {
+        record.clearances.billing = {
+          status: 'cleared',
+          updatedBy: req.user._id,
+          updatedAt: new Date(),
+          notes: 'Full payment reconciled',
+        }
+      }
+      appendHistory(record, req, {
+        action: 'discharge.billing.update',
+        fromStatus: record.status,
+        toStatus: record.status,
+        stage: 'billing',
+        note: `Total: ${b.totalAmount}, Paid: ${b.amountPaid}, Pending: ${b.pendingAmount}`,
+      })
+      await record.save()
+      await recordAudit(req, { action: 'discharge.billing.update', hospital: scope.hospitalId, resource: 'DischargeRequest', resourceId: record._id })
+      return res.json({ success: true, data: { billing: b, paymentStatus: b.paymentStatus } })
+    } catch (e) {
+      return next(e)
+    }
+  }
+)
+
+router.patch(
+  '/:id/documentation',
+  requirePermission('discharges:edit'),
+  requireRoles('super_admin', 'hospital_admin', 'doctor'),
+  [
+    body('documentsComplete').isBoolean().toBoolean(),
+    body('treatmentsSummary').optional().trim().isLength({ max: 3000 }),
+    body('medicationInstructions').optional().trim().isLength({ max: 3000 }),
+    body('procedures').optional().trim().isLength({ max: 2000 }),
+    body('conditionAtDischarge').optional().trim().isLength({ max: 500 }),
+    body('clinicalPrecautions').optional().trim().isLength({ max: 2000 }),
+  ],
+  async (req, res, next) => {
+    try {
+      if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid discharge documentation' })
+      const scope = await resolveHospital(req, req.body.hospital || req.query.hospital)
+      if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+      const filter = { dischargeId: String(req.params.id).toUpperCase(), hospital: scope.hospitalId, status: 'approved' }
+      if (req.user.role === 'doctor') filter.doctor = req.user.doctorProfileId
+      const record = await Discharge.findOne(filter)
+      if (!record) return res.status(404).json({ success: false, message: 'Doctor-approved discharge request not found' })
+      if (record.isFinalizedSummary) {
+        return res.status(409).json({ success: false, message: 'Finalized discharge summary cannot be overwritten; use amendment endpoint' })
+      }
+      record.documentsComplete = req.body.documentsComplete
+      if (req.body.treatmentsSummary !== undefined) record.treatmentsSummary = req.body.treatmentsSummary
+      if (req.body.medicationInstructions !== undefined) record.medicationInstructions = req.body.medicationInstructions
+      if (req.body.procedures !== undefined) record.procedures = req.body.procedures
+      if (req.body.conditionAtDischarge !== undefined) record.conditionAtDischarge = req.body.conditionAtDischarge
+      if (req.body.clinicalPrecautions !== undefined) record.clinicalPrecautions = req.body.clinicalPrecautions
+      if (Array.isArray(req.body.dischargeMedications)) record.dischargeMedications = req.body.dischargeMedications.slice(0, 30)
+      if (req.body.isFinalizedSummary === true && req.user.role === 'doctor') record.isFinalizedSummary = true
+      appendHistory(record, req, {
+        action: 'discharge.documentation.update',
+        fromStatus: record.status,
+        toStatus: record.status,
+        stage: 'discharge_summary',
+        note: req.body.documentsComplete ? 'Documentation marked complete' : 'Documentation updated',
+      })
+      await record.save()
+      await recordAudit(req, { action: 'discharge.documentation.update', hospital: scope.hospitalId, resource: 'DischargeRequest', resourceId: record._id })
+      return res.json({ success: true, data: { discharge: record } })
+    } catch (e) {
+      return next(e)
+    }
+  }
+)
+
+router.patch(
+  '/:id/complete',
+  requirePermission('discharges:manage'),
+  requireRoles('super_admin', 'hospital_admin'),
+  async (req, res, next) => {
+    const session = await mongoose.startSession()
+    let completed
+    let overrideReason = ''
+    try {
+      const scope = await resolveHospital(req, req.body?.hospital || req.query.hospital)
+      if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+      const hospital = await Hospital.findById(scope.hospitalId).select('settings.bedReleaseStatus settings.requireBillingClearance settings.allowBillingOverride')
+      const bedStatus = hospital?.settings?.bedReleaseStatus === 'available' ? 'available' : 'cleaning'
+
+      await session.withTransaction(async () => {
+        const record = await Discharge.findOne({
+          dischargeId: String(req.params.id).toUpperCase(),
+          hospital: scope.hospitalId,
+          status: 'approved',
+        }).session(session)
+        if (!record) throw Object.assign(new Error('Approved discharge request not found'), { status: 404 })
+        if (record.doctorApproval !== 'approved') throw Object.assign(new Error('Attending doctor approval is required'), { status: 409 })
+        if (!record.documentsComplete) throw Object.assign(new Error('Complete required discharge documentation first'), { status: 409 })
+
+        const pendingBalance = Number(record.billing?.pendingAmount || 0)
+        if (hospital?.settings?.requireBillingClearance && pendingBalance > 0) {
+          overrideReason = String(req.body?.billingOverrideReason || '').trim()
+          if (!hospital?.settings?.allowBillingOverride || overrideReason.length < 5) {
+            throw Object.assign(new Error('Billing clearance is required before completing discharge'), { status: 409 })
+          }
+        }
+
+        const admission = await Admission.findOne({ _id: record.admission, hospital: scope.hospitalId, status: 'admitted' }).session(session)
+        if (!admission) throw Object.assign(new Error('Admission is no longer active'), { status: 409 })
+
+        const bed = await Bed.findOneAndUpdate(
+          { _id: admission.bed, hospital: scope.hospitalId, status: 'occupied', currentAdmission: admission._id },
+          { $set: { status: bedStatus, currentAdmission: null } },
+          { returnDocument: 'after', session }
+        )
+        if (!bed) throw Object.assign(new Error('Assigned bed is no longer occupied by this admission'), { status: 409 })
+
+        const admissionResult = await Admission.updateOne(
+          { _id: admission._id, hospital: scope.hospitalId, status: 'admitted' },
+          { $set: { status: 'discharged', dischargeDate: new Date() } },
+          { session }
+        )
+        if (admissionResult.modifiedCount !== 1) throw Object.assign(new Error('Admission state changed during discharge'), { status: 409 })
+
+        const { MedicationAdministration, NursingCareTask } = require('../models/InpatientCare')
+        await MedicationAdministration.updateMany(
+          { hospital: scope.hospitalId, admission: admission._id, status: 'scheduled' },
+          { $set: { status: 'withheld', reason: 'Patient discharged' } },
+          { session }
+        )
+        await NursingCareTask.updateMany(
+          { hospital: scope.hospitalId, admission: admission._id, status: 'pending' },
+          { $set: { status: 'cancelled', notes: 'Closed on discharge' } },
+          { session }
+        )
+
+        const setFields = {
+          status: 'completed',
+          isFinalizedSummary: true,
+          completedBy: req.user._id,
+          dischargedAt: new Date(),
+          bedReleaseStatus: bedStatus,
+        }
+        if (overrideReason) {
+          setFields['billing.billingOverrideReason'] = overrideReason
+          setFields['billing.billingOverrideBy'] = req.user._id
+          setFields['billing.billingOverrideAt'] = new Date()
+          setFields['clearances.billing.status'] = 'exceptional_override'
+          setFields['clearances.billing.updatedBy'] = req.user._id
+          setFields['clearances.billing.updatedAt'] = new Date()
+          setFields['clearances.billing.notes'] = overrideReason
+        }
+
+        completed = await Discharge.findOneAndUpdate(
+          { _id: record._id, hospital: scope.hospitalId, status: 'approved', doctorApproval: 'approved', documentsComplete: true },
+          {
+            $set: setFields,
+            $push: {
+              workflowHistory: {
+                action: 'discharge.completed',
+                fromStatus: 'approved',
+                toStatus: 'completed',
+                stage: 'final_discharge',
+                note: overrideReason ? `Completed with billing override: ${overrideReason}` : `Completed; bed moved to ${bedStatus}`,
+                actor: req.user._id,
+                actorName: req.user.fullName || req.user.name || '',
+                actorRole: req.user.role || '',
+                at: new Date(),
+              },
+            },
+          },
+          { returnDocument: 'after', session }
+        )
+        if (!completed) throw Object.assign(new Error('Discharge state changed during confirmation'), { status: 409 })
+      })
+
+      await recordAudit(req, {
+        action: 'discharge.complete',
+        hospital: scope.hospitalId,
+        resource: 'DischargeRequest',
+        resourceId: completed._id,
+        details: overrideReason ? { billingOverrideReason: overrideReason } : {},
+      })
+      void notifyEvent({
+        hospitalId: completed.hospital,
+        patientId: completed.patient,
+        eventType: 'discharge_completed',
+        idempotencyKey: `discharge:${completed._id}:completed`,
+        variables: { serviceName: completed.dischargeId, portalLink: process.env.FRONTEND_URL ? `${process.env.FRONTEND_URL}/portal` : '/portal' },
+      })
+      void notifyEvent({
+        hospitalId: completed.hospital,
+        patientId: completed.patient,
+        eventType: 'discharge_documents_available',
+        idempotencyKey: `discharge:${completed._id}:documents`,
+        variables: { serviceName: completed.dischargeId, portalLink: process.env.FRONTEND_URL ? `${process.env.FRONTEND_URL}/portal` : '/portal' },
+      })
+      return res.json({ success: true, data: { dischargeId: completed.dischargeId, status: completed.status, dischargedAt: completed.dischargedAt, bedStatus } })
+    } catch (e) {
+      return next(e)
+    } finally {
+      await session.endSession()
+    }
+  }
+)
+
+router.post(
+  '/:id/amend-summary',
+  requirePermission('discharges:edit'),
+  requireRoles('doctor'),
+  [
+    body('reason').trim().isLength({ min: 3, max: 500 }),
+    body('treatmentsSummary').optional().trim().isLength({ max: 3000 }),
+    body('medicationInstructions').optional().trim().isLength({ max: 3000 }),
+    body('followUpRecommendations').optional().trim().isLength({ max: 2000 }),
+    body('clinicalPrecautions').optional().trim().isLength({ max: 2000 }),
+  ],
+  async (req, res, next) => {
+    try {
+      if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Amendment reason is required' })
+      const record = await Discharge.findOne({
+        dischargeId: String(req.params.id).toUpperCase(),
+        hospital: req.user.hospital._id,
+        doctor: req.user.doctorProfileId,
+      })
+      if (!record) return res.status(404).json({ success: false, message: 'Assigned discharge record not found' })
+      record.summaryAmendments.push({
+        amendedBy: req.user._id,
+        reason: req.body.reason.trim(),
+        previousSummary: record.treatmentsSummary || '',
+        amendedAt: new Date(),
+      })
+      if (req.body.treatmentsSummary !== undefined) record.treatmentsSummary = req.body.treatmentsSummary
+      if (req.body.medicationInstructions !== undefined) record.medicationInstructions = req.body.medicationInstructions
+      if (req.body.followUpRecommendations !== undefined) record.followUpRecommendations = req.body.followUpRecommendations
+      if (req.body.clinicalPrecautions !== undefined) record.clinicalPrecautions = req.body.clinicalPrecautions
+      appendHistory(record, req, {
+        action: 'discharge.summary.amended',
+        fromStatus: record.status,
+        toStatus: record.status,
+        stage: 'discharge_summary',
+        note: req.body.reason.trim(),
+      })
+      await record.save()
+      await recordAudit(req, { action: 'discharge.summary.amended', hospital: record.hospital, resource: 'DischargeRequest', resourceId: record._id })
+      return res.json({ success: true, data: { discharge: record } })
+    } catch (e) {
+      return next(e)
+    }
+  }
+)
+
+router.get('/:id/summary.pdf', requirePermission('discharges:view'), async (req, res, next) => {
+  try {
+    const record = await populate(Discharge.findOne({ dischargeId: String(req.params.id).toUpperCase(), status: 'completed', ...filterFor(req) }))
+    if (!record) return res.status(404).json({ success: false, message: 'Completed discharge summary not found' })
+    const testBookings = await TestBooking.find({
+      hospital: record.hospital._id,
+      patient: record.patient._id,
+      bookingStatus: 'completed',
+      bookingDate: { $gte: record.admission.admissionDate },
+    }).select('bookingId items.name')
+    const medsList = (record.dischargeMedications || []).map((m) => `${m.name} ${m.dose || ''} ${m.frequency || ''} ${m.duration || ''}`.trim()).join('; ')
+    const lines = [
+      `Hospital: ${record.hospital.name}`,
+      `Logo: ${record.hospital.logoUrl || 'Not configured'}`,
+      `Address: ${record.hospital.address || '-'}`,
+      `Patient: ${record.patient.fullName}`,
+      `Patient ID: ${record.patient.patientId}`,
+      `Admission ID: ${record.admission.admissionId}`,
+      `Admission date: ${record.admission.admissionDate?.toLocaleDateString('en-IN') || '-'}`,
+      `Discharge date: ${record.dischargedAt?.toLocaleDateString('en-IN') || '-'}`,
+      `Diagnosis: ${record.admission.diagnosis || '-'}`,
+      `Condition at discharge: ${record.conditionAtDischarge || '-'}`,
+      `Treatment summary: ${record.treatmentsSummary || '-'}`,
+      `Procedures: ${record.procedures || '-'}`,
+      `Tests: ${testBookings.flatMap((b) => b.items.map((i) => i.name)).join(', ') || '-'}`,
+      `Discharge medications: ${medsList || '-'}`,
+      `Medication instructions: ${record.medicationInstructions || '-'}`,
+      `Clinical precautions: ${record.clinicalPrecautions || '-'}`,
+      `Doctor: ${record.doctor.fullName}`,
+      `Doctor notes: ${record.doctorNotes || '-'}`,
+      `Follow-up: ${record.followUpRecommendations || '-'}`,
+      `Discharge instructions: ${record.dischargeInstructions || '-'}`,
+      `Room charges: ${record.billing.roomCharges}`,
+      `Test charges: ${record.billing.testCharges}`,
+      `Consultation charges: ${record.billing.consultationCharges}`,
+      `Pharmacy charges: ${record.billing.pharmacyCharges || 0}`,
+      `Other charges: ${record.billing.otherCharges}`,
+      `Discounts: ${record.billing.discounts}`,
+      `Total: ${record.billing.totalAmount}`,
+      `Paid: ${record.billing.amountPaid}`,
+      `Pending: ${record.billing.pendingAmount}`,
+      `Payment status: ${record.billing.paymentStatus}`,
+    ]
+    const pdf = createTextPdf('Hospital Discharge Summary', lines)
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${record.dischargeId}-summary.pdf"` })
+    return res.send(pdf)
+  } catch (e) {
+    return next(e)
+  }
+})
+
+module.exports = router

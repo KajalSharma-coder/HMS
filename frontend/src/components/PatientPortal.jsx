@@ -1723,24 +1723,45 @@ export default function PatientPortal() {
                 </div>
               )}
 
-              {dischargeBillingData.dischargeRequest ? (
+              {dischargeBillingData.dischargeRequest && !['cancelled', 'rejected'].includes(dischargeBillingData.dischargeRequest.status) ? (
                 <div className="portal-ticket">
                   <div className="portal-card-head">
                     <strong>{portalText(lang, 'Discharge Progress', 'डिस्चार्ज प्रगति')}: {dischargeBillingData.dischargeRequest.dischargeId}</strong>
-                    <span className="portal-badge is-amber">{formatLifecycleStatus(dischargeBillingData.dischargeRequest.status, lang)}</span>
+                    <span className={`portal-badge ${dischargeBillingData.dischargeRequest.status === 'on_hold' ? 'is-red' : dischargeBillingData.dischargeRequest.status === 'completed' ? 'is-teal' : 'is-amber'}`}>{formatLifecycleStatus(dischargeBillingData.dischargeRequest.status, lang)}</span>
                   </div>
+                  {dischargeBillingData.dischargeRequest.status === 'on_hold' && dischargeBillingData.dischargeRequest.holdReason && (
+                    <p className="portal-message" role="status">
+                      {portalText(lang, 'Discharge on hold', 'डिस्चार्ज होल्ड पर है')}: {dischargeBillingData.dischargeRequest.holdReason}
+                    </p>
+                  )}
                   <ol className="portal-progress-tracker">
                     {[
-                      { label: portalText(lang, '1. Request submitted', '1. अनुरोध सबमिट किया गया'), done: true },
-                      { label: portalText(lang, '2. Doctor review & clinical clearance', '2. डॉक्टर समीक्षा और क्लिनिकल स्वीकृति'), done: dischargeBillingData.dischargeRequest.doctorApproval === 'approved' || ['approved', 'completed'].includes(dischargeBillingData.dischargeRequest.status) },
-                      { label: portalText(lang, '3. Nursing & department clearances', '3. नर्सिंग एवं विभागीय स्वीकृतियां'), done: ['approved', 'completed'].includes(dischargeBillingData.dischargeRequest.status) || (dischargeBillingData.clearances?.pendingLabTests === 0 && dischargeBillingData.clearances?.unpaidPharmacyCount === 0 && dischargeBillingData.dischargeRequest.doctorApproval === 'approved') },
-                      { label: portalText(lang, '4. Final billing & payment review', '4. अंतिम बिलिंग और भुगतान समीक्षा'), done: dischargeBillingData.billing?.paymentStatus === 'paid' || dischargeBillingData.dischargeRequest.status === 'completed' },
-                      { label: portalText(lang, '5. Authorized discharge completion', '5. अधिकृत डिस्चार्ज पूर्ण'), done: dischargeBillingData.dischargeRequest.status === 'completed' },
-                      { label: portalText(lang, '6. Discharge documents available', '6. डिस्चार्ज दस्तावेज़ उपलब्ध'), done: dischargeBillingData.dischargeRequest.status === 'completed' },
-                    ].map((st) => (
-                      <li key={st.label} className={st.done ? 'done' : ''}>{st.label}</li>
+                      { label: portalText(lang, 'Request submitted', 'अनुरोध सबमिट किया गया'), done: true },
+                      { label: portalText(lang, 'Clinical authorization', 'क्लिनिकल स्वीकृति'), done: dischargeBillingData.dischargeRequest.doctorApproval === 'approved' || ['approved', 'completed'].includes(dischargeBillingData.dischargeRequest.status) },
+                      { label: portalText(lang, 'Nursing checklist', 'नर्सिंग चेकलिस्ट'), done: dischargeBillingData.dischargeRequest.clearances?.nursing?.status === 'cleared' || dischargeBillingData.dischargeRequest.status === 'completed' },
+                      ...(dischargeBillingData.dischargeRequest.clearances?.pharmacy?.status && dischargeBillingData.dischargeRequest.clearances.pharmacy.status !== 'not_applicable'
+                        ? [{ label: portalText(lang, 'Pharmacy clearance', 'फार्मेसी स्वीकृति'), done: dischargeBillingData.dischargeRequest.clearances.pharmacy.status === 'cleared' || dischargeBillingData.dischargeRequest.status === 'completed' }]
+                        : []),
+                      ...(dischargeBillingData.dischargeRequest.clearances?.insurance?.status && dischargeBillingData.dischargeRequest.clearances.insurance.status !== 'not_applicable'
+                        ? [{ label: portalText(lang, 'Insurance / TPA clearance', 'बीमा / टीपीए स्वीकृति'), done: dischargeBillingData.dischargeRequest.clearances.insurance.status === 'cleared' || dischargeBillingData.dischargeRequest.status === 'completed' }]
+                        : []),
+                      { label: portalText(lang, 'Final billing & payment review', 'अंतिम बिलिंग और भुगतान समीक्षा'), done: dischargeBillingData.billing?.paymentStatus === 'paid' || ['cleared', 'exceptional_override'].includes(dischargeBillingData.dischargeRequest.clearances?.billing?.status) || dischargeBillingData.dischargeRequest.status === 'completed' },
+                      { label: portalText(lang, 'Discharge summary & handover', 'डिस्चार्ज सारांश और हैंडओवर'), done: Boolean(dischargeBillingData.dischargeRequest.documentsComplete) || dischargeBillingData.dischargeRequest.status === 'completed' },
+                      { label: portalText(lang, 'Authorized discharge completion', 'अधिकृत डिस्चार्ज पूर्ण'), done: dischargeBillingData.dischargeRequest.status === 'completed' },
+                    ].map((st, idx) => (
+                      <li key={st.label} className={st.done ? 'done' : ''}>{idx + 1}. {st.label}</li>
                     ))}
                   </ol>
+                  {(dischargeBillingData.dischargeRequest.dischargeInstructions || dischargeBillingData.dischargeRequest.followUpRecommendations) && (
+                    <div className="portal-discharge-details">
+                      {dischargeBillingData.dischargeRequest.dischargeInstructions && (
+                        <div><b>{portalText(lang, 'Discharge instructions', 'डिस्चार्ज निर्देश')}:</b> {dischargeBillingData.dischargeRequest.dischargeInstructions}</div>
+                      )}
+                      {dischargeBillingData.dischargeRequest.followUpRecommendations && (
+                        <div><b>{portalText(lang, 'Follow-up instructions', 'फॉलो-अप निर्देश')}:</b> {dischargeBillingData.dischargeRequest.followUpRecommendations}</div>
+                      )}
+                    </div>
+                  )}
                   <small>{portalText(lang, 'Only authorized hospital personnel may approve and finalize discharge.', 'केवल अधिकृत अस्पताल कर्मचारी ही डिस्चार्ज को स्वीकृत और पूर्ण कर सकते हैं।')}</small>
                 </div>
               ) : (
