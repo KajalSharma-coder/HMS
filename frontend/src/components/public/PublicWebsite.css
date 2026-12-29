@@ -2158,15 +2158,19 @@
 }
 
 .pub-save-badge {
-  padding: 4px 10px;
+  margin-left: auto;
+  padding: 6px 14px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  background: #10b981;
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
   color: #ffffff;
-  box-shadow: 0 6px 16px -6px rgba(16, 185, 129, 0.7);
+  border: 1px solid rgba(167, 243, 208, 0.45);
+  box-shadow: 0 8px 20px -6px rgba(16, 185, 129, 0.75);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pub-price-strike {

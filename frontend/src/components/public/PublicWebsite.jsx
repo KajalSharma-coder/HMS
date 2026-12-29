@@ -1545,7 +1545,9 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                 const renewalWithGstPaise = Math.round(Number(activePaise || 0) * (1 + gstRate / 100))
                 const monthlyPaise = Number(p.pricing?.monthlyPaise || 0)
                 const quarterlyPaise = Number(p.pricing?.quarterlyPaise || 0)
+                const yearlyPaise = Number(p.pricing?.yearlyPaise || 0)
                 const isQuarterly = !isOneTime && cycle === 'quarterly' && quarterlyPaise > 0
+                const isYearly = !isOneTime && cycle === 'yearly' && yearlyPaise > 0
                 const effectiveMonthlyPaise = isQuarterly ? Math.round(quarterlyPaise / 3) : Number(activePaise || 0)
                 const quarterlyBaselinePaise = monthlyPaise * 3
                 const quarterlySavedPaise = isQuarterly && monthlyPaise > 0 && quarterlyBaselinePaise > quarterlyPaise
@@ -1554,9 +1556,17 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                 const quarterlySavePercent = quarterlySavedPaise > 0
                   ? Math.round((quarterlySavedPaise / quarterlyBaselinePaise) * 100)
                   : 0
+                const yearlyBaselinePaise = monthlyPaise * 12
+                const yearlySavedPaise = isYearly && monthlyPaise > 0 && yearlyBaselinePaise > yearlyPaise
+                  ? yearlyBaselinePaise - yearlyPaise
+                  : 0
+                const yearlySavePercent = yearlySavedPaise > 0
+                  ? Math.round((yearlySavedPaise / yearlyBaselinePaise) * 100)
+                  : 0
+                const activeSavePercent = isOneTime ? 0 : (isQuarterly ? quarterlySavePercent : (isYearly ? yearlySavePercent : 0))
                 return (
                   <article key={p.id} className={`pub-price-card ${p.isRecommended ? 'recommended' : ''}`}>
-                    {(p.isRecommended || p.targetCategory || (isQuarterly && quarterlySavePercent > 0)) && (
+                    {(p.isRecommended || p.targetCategory || activeSavePercent > 0) && (
                       <div className="pub-price-top-row">
                         {p.isRecommended ? (
                           <span className="pub-price-badge">{pickLang(lang, PUBLIC_TEXT.recommendedBadge)}</span>
@@ -1565,9 +1575,9 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                         ) : (
                           <span />
                         )}
-                        {isQuarterly && quarterlySavePercent > 0 && (
-                          <span className="pub-save-badge" data-testid="quarterly-save-badge">
-                            {pickLang(lang, PUBLIC_TEXT.saveUpperPrefix)} {quarterlySavePercent}%
+                        {activeSavePercent > 0 && (
+                          <span className="pub-save-badge" data-testid="pricing-save-badge">
+                            {pickLang(lang, PUBLIC_TEXT.saveUpperPrefix)} {activeSavePercent}%
                           </span>
                         )}
                       </div>
@@ -1589,7 +1599,6 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                           : cycle === 'yearly'
                             ? pickLang(lang, PUBLIC_TEXT.perYearUnit)
                             : pickLang(lang, PUBLIC_TEXT.perMonthUnit)}
-                        {!isOneTime && cycle === 'yearly' && p.pricing?.annualSavingsPercent > 0 ? ` · ${pickLang(lang, PUBLIC_TEXT.saveWord)} ${p.pricing.annualSavingsPercent}%` : ''}
                       </span>
                     </div>
                     {isQuarterly && (
