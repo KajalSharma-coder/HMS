@@ -153,6 +153,12 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
   const [resetPasswordInput, setResetPasswordInput] = useState('')
   const [resetIssuedPassword, setResetIssuedPassword] = useState('')
   const [resetting, setResetting] = useState(false)
+  const [createLoginOpen, setCreateLoginOpen] = useState(false)
+  const [createLoginEmail, setCreateLoginEmail] = useState('')
+  const [createLoginPassword, setCreateLoginPassword] = useState('')
+  const [creatingLogin, setCreatingLogin] = useState(false)
+  const [createdLoginCreds, setCreatedLoginCreds] = useState(null)
+  const [togglingLogin, setTogglingLogin] = useState(false)
   const [activityTarget, setActivityTarget] = useState(null)
   const [activityLogs, setActivityLogs] = useState([])
   const [activityLoading, setActivityLoading] = useState(false)
@@ -388,6 +394,73 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
     }
   }
 
+  function openCreateDoctorLogin() {
+    setCreateLoginEmail(String(form.email || editing?.email || '').trim())
+    setCreateLoginPassword('')
+    setCreatedLoginCreds(null)
+    setCreateLoginOpen(true)
+  }
+
+  async function submitCreateDoctorLogin(event) {
+    event.preventDefault()
+    const doctorId = editing?.id || editing?._id
+    if (!doctorId) return
+    const emailValue = createLoginEmail.trim()
+    if (!emailValue || !emailRegex.test(emailValue)) {
+      toast.error(t('Enter a valid email address'))
+      return
+    }
+    if (createLoginPassword && createLoginPassword.length < 10) {
+      toast.error(t('Temporary password must be at least 10 characters'))
+      return
+    }
+    setCreatingLogin(true)
+    try {
+      const payload = { email: emailValue, ...(createLoginPassword ? { temporaryPassword: createLoginPassword } : {}) }
+      const { data } = await doctorService.createLoginAccount(doctorId, payload, hospitalParams)
+      const updatedDoctor = data.data.doctor
+      const createdUser = data.data.user
+      const newUserId = createdUser?.id || createdUser?._id || updatedDoctor?.user?._id || updatedDoctor?.user?.id || ''
+      if (updatedDoctor) setEditing(updatedDoctor)
+      if (newUserId) {
+        setField('user', newUserId)
+        if (!form.email && createdUser?.email) setField('email', createdUser.email)
+        setDoctorUsers((current) => {
+          const exists = current.some(([id]) => id === newUserId)
+          if (exists) return current
+          return [[newUserId, `${createdUser.name} · ${createdUser.email}`, 'doctor'], ...current]
+        })
+      }
+      setCreatedLoginCreds({ email: createdUser?.email || emailValue, temporaryPassword: data.data.temporaryPassword })
+      toast.success(t('Doctor login account created and linked'))
+      await loadRows()
+    } catch (requestError) {
+      toast.error(requestError.response?.data?.message || t('Could not create doctor login account'))
+    } finally {
+      setCreatingLogin(false)
+    }
+  }
+
+  async function toggleDoctorLoginAccess(linkedUserId) {
+    if (!linkedUserId) return
+    setTogglingLogin(true)
+    try {
+      const { data } = await staffService.toggleStatus(linkedUserId, hospitalParams)
+      const updatedUser = data.data?.user
+      setEditing((current) => {
+        if (!current) return current
+        const nextActive = updatedUser?.isActive ?? !(current.user?.isActive !== false)
+        return { ...current, user: current.user && typeof current.user === 'object' ? { ...current.user, isActive: nextActive } : current.user }
+      })
+      toast.success(t(updatedUser?.isActive === false ? 'Login access deactivated' : 'Login access activated'))
+      await loadRows()
+    } catch (requestError) {
+      toast.error(requestError.response?.data?.message || t('Could not update login access'))
+    } finally {
+      setTogglingLogin(false)
+    }
+  }
+
   async function openActivity(row) {
     const targetId = row?.id || row?._id
     if (!targetId) return
@@ -583,7 +656,32 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
       <form id="directory-form" className="directory-form" noValidate={module === 'doctors'} onSubmit={submitForm}>
         {module === 'doctors' ? <div className="doctor-sections">{doctorSectionOrder.map(([sectionTitle, keys]) => {
           const sectionFields = keys.map((k) => config.fields.find(([fk]) => fk === k)).filter(Boolean)
-          return <fieldset className="doctor-form-section" key={sectionTitle}><legend>{t(sectionTitle)}</legend><div className="directory-form-grid">{sectionFields.map(renderField)}{editing && sectionTitle === 'Login Credentials' && hasPermission('users:manage') && <div className="field-wrap full-field" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 4 }}><small className="schedule-empty-hint" style={{ margin: 0 }}>{form.user ? t('Reset the linked staff account password. Active sessions will be ended immediately.') : t('Link or create a staff account first to enable password reset.')}</small><button type="button" className="btn-secondary" disabled={!form.user} onClick={() => { const linkedUser = editing?.user && (editing.user._id === form.user || editing.user.id === form.user) ? editing.user : null; setPendingDoctorReset({ _id: form.user, name: linkedUser?.name || form.fullName || editing.fullName, email: linkedUser?.email || form.email || editing.email }) }}><KeyRound size={14} /> {t('Reset Password')}</button></div>}</div></fieldset>
+          const linkedUserObj = editing?.user && typeof editing.user === 'object' && (editing.user._id === form.user || editing.user.id === form.user) ? editing.user : null
+          const linkedChoice = doctorUsers.find(([id]) => id === form.user)
+          const linkedEmail = linkedUserObj?.email || (linkedChoice ? String(linkedChoice[1]).split('·')[1]?.trim() : '') || form.email || editing?.email || ''
+          const linkedActive = linkedUserObj ? linkedUserObj.isActive !== false : true
+          return <fieldset className="doctor-form-section" key={sectionTitle}><legend>{t(sectionTitle)}</legend><div className="directory-form-grid">{sectionFields.map(renderField)}{editing && sectionTitle === 'Login Credentials' && (hasPermission('users:manage') || hasPermission('users:create')) && <div className="field-wrap full-field" style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4 }}>
+            {form.user ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{t('Linked account')}: {linkedEmail || t('Linked')}</span>
+                  <span style={{ fontSize: 12, color: '#64748b' }}>{t('Login account status')}: <strong style={{ color: linkedActive ? '#0f766e' : '#b91c1c' }}>{t(linkedActive ? 'Active' : 'Inactive')}</strong>{linkedUserObj?.employeeId ? ` · ${linkedUserObj.employeeId}` : ''}</span>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {hasPermission('users:manage') && <button type="button" className="btn-secondary" disabled={togglingLogin} onClick={() => toggleDoctorLoginAccess(form.user)}>{togglingLogin ? t('Updating...') : t(linkedActive ? 'Deactivate Login' : 'Activate Login')}</button>}
+                  {hasPermission('users:manage') && <button type="button" className="btn-secondary" onClick={() => setPendingDoctorReset({ _id: form.user, name: linkedUserObj?.name || form.fullName || editing.fullName, email: linkedEmail })}><KeyRound size={14} /> {t('Reset Password')}</button>}
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <small className="schedule-empty-hint" style={{ margin: 0 }}>{t('Link or create a staff account first to enable password reset.')}</small>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button type="button" className="btn-primary" onClick={openCreateDoctorLogin}><Plus size={14} /> {t('Create Login Account')}</button>
+                  {hasPermission('users:manage') && <button type="button" className="btn-secondary" disabled><KeyRound size={14} /> {t('Reset Password')}</button>}
+                </div>
+              </div>
+            )}
+          </div>}</div></fieldset>
         })}</div> : <div className="directory-form-grid">{config.fields.map(renderField)}</div>}
         {module === 'patients' && <p className="form-note"><Shield size={14} /> {t('Medical diagnoses belong in a future encounter record, not this demographic profile.')}</p>}{module === 'doctors' && <p className="form-note"><Shield size={14} /> {t('The selected department must be active in this hospital.')}</p>}{module === 'staff' && !editing && <p className="form-note"><Shield size={14} /> {t('Temporary password must be at least 10 characters.')}</p>}
       </form>
@@ -593,6 +691,21 @@ export default function DirectoryPage({ module, initialDepartment = '', initialO
     <ConfirmDialog isOpen={!!pendingDoctorReset} onClose={() => setPendingDoctorReset(null)} onConfirm={() => { const target = pendingDoctorReset; setPendingDoctorReset(null); setResetTarget(target); setResetPasswordInput(''); setResetIssuedPassword('') }} title={t('Reset doctor login password?')} confirmLabel={t('Continue')} message={t('This will reset the linked doctor staff account password, revoke active sessions, and require a password change on next sign-in.')} />
     <Modal isOpen={!!resetTarget} onClose={() => !resetting && setResetTarget(null)} title={t('Reset temporary password')} size="sm" footer={resetIssuedPassword ? <button className="primary-btn" onClick={() => setResetTarget(null)}>{t('Done')}</button> : <><button className="btn-secondary" onClick={() => setResetTarget(null)} disabled={resetting}>{t('Cancel')}</button><button className="primary-btn" form="reset-pw-form" disabled={resetting}>{resetting ? t('Resetting...') : t('Issue temporary password')}</button></>}>
       {resetTarget && (resetIssuedPassword ? <div className="directory-form"><p className="form-note">{t('Share this temporary password securely. The employee will be required to change it on next sign-in.')}</p><code style={{ display: 'block', padding: 10, background: '#f1f5f9', borderRadius: 6, fontSize: 14 }}>{resetIssuedPassword}</code></div> : <form id="reset-pw-form" className="directory-form" onSubmit={submitResetPassword}><p>{resetTarget.name} ({resetTarget.email})</p><label>{t('Temporary password (leave blank to auto-generate)')}<input type="password" minLength={10} autoComplete="new-password" value={resetPasswordInput} onChange={(e) => setResetPasswordInput(e.target.value)} /></label></form>)}
+    </Modal>
+    <Modal isOpen={createLoginOpen} onClose={() => { setCreateLoginOpen(false); setCreatedLoginCreds(null); setCreateLoginPassword('') }} title={t('Create Login Account')} footer={createdLoginCreds ? <button type="button" className="btn-primary" onClick={() => { setCreateLoginOpen(false); setCreatedLoginCreds(null) }}>{t('Done')}</button> : <><button type="button" className="btn-secondary" onClick={() => setCreateLoginOpen(false)}>{t('Cancel')}</button><button type="submit" form="create-doc-login-form" className="btn-primary" disabled={creatingLogin}>{creatingLogin ? t('Creating...') : t('Create Login Account')}</button></>}>
+      {createdLoginCreds ? (
+        <div className="directory-form">
+          <p className="form-note">{t('Share this temporary password securely. The doctor will be required to change it on next sign-in.')}</p>
+          <p style={{ margin: '4px 0' }}><strong>{t('Email address')}:</strong> {createdLoginCreds.email}</p>
+          <code style={{ display: 'block', padding: 10, background: '#f1f5f9', borderRadius: 6, fontSize: 14 }}>{createdLoginCreds.temporaryPassword}</code>
+        </div>
+      ) : (
+        <form id="create-doc-login-form" className="directory-form" onSubmit={submitCreateDoctorLogin}>
+          <p style={{ marginTop: 0 }}>{editing?.fullName} ({editing?.doctorId})</p>
+          <label>{t('Email address')} *<input type="email" required value={createLoginEmail} onChange={(e) => setCreateLoginEmail(e.target.value)} /></label>
+          <label>{t('Temporary password (leave blank to auto-generate)')}<input type="password" minLength={10} autoComplete="new-password" value={createLoginPassword} onChange={(e) => setCreateLoginPassword(e.target.value)} /></label>
+        </form>
+      )}
     </Modal>
     <Modal isOpen={!!activityTarget} onClose={() => setActivityTarget(null)} title={t('Employee activity history')} size="lg">
       {activityTarget && (activityLoading ? <p role="status">{t('Loading activity...')}</p> : activityLogs.length ? <div className="hospital-table-wrap"><table className="hospital-table"><thead><tr><th>{t('Action')}</th><th>{t('Resource')}</th><th>{t('Time')}</th></tr></thead><tbody>{activityLogs.map((log) => <tr key={log._id}><td>{log.action}</td><td>{log.resource || '-'}</td><td>{formatDateTime(log.createdAt, config.language, user?.hospital?.settings?.timezone || 'Asia/Kolkata')}</td></tr>)}</tbody></table></div> : <p>{t('No recorded activity yet.')}</p>)}

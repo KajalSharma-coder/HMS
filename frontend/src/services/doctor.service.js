@@ -5,4 +5,5 @@ export const doctorService = {
   create: (data) => api.post('/doctors', data),
   update: (id, data, params) => api.put(`/doctors/${encodeURIComponent(id)}`, data, { params }),
   toggleStatus: (id, params) => api.patch(`/doctors/${encodeURIComponent(id)}/toggle-status`, {}, { params }),
+  createLoginAccount: (id, data, params) => api.post(`/doctors/${encodeURIComponent(id)}/login-account`, data, { params }),
 }

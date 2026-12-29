@@ -13,6 +13,7 @@ const userSchema = new mongoose.Schema({
   jobTitle: { type: String, trim: true, maxlength: 100, default: '' },
   employeeId: { type: String, trim: true, uppercase: true, maxlength: 40, default: '' },
   department: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null, index: true },
+  doctorProfileId: { type: mongoose.Schema.Types.ObjectId, ref: 'Doctor', default: null },
   reportingManager: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   employmentStatus: { type: String, enum: ['active', 'suspended', 'terminated', 'on_leave'], default: 'active' },
   joiningDate: { type: Date, default: null },

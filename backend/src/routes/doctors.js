@@ -1,4 +1,5 @@
 const { Router } = require('express')
+const crypto = require('node:crypto')
 const express = require('express')
 const mongoose = require('mongoose')
 const { body, validationResult } = require('express-validator')
@@ -8,7 +9,7 @@ const Hospital = require('../models/Hospital')
 const User = require('../models/User')
 const AuditLog = require('../models/AuditLog')
 const BrandingAsset = require('../models/BrandingAsset')
-const { protect, requirePermission } = require('../middleware/auth')
+const { protect, requirePermission, requireAnyPermission, requireRoles, publicUser } = require('../middleware/auth')
 const { enforceSubscriptionEntitlement } = require('../middleware/licenseEntitlement')
 const { ROLE_PERMISSIONS } = require('../config/constants')
 const { hospitalFilter, resolveHospital } = require('../services/tenant')
@@ -146,7 +147,7 @@ router.get('/', requirePermission('doctors:view'), async (req, res, next) => {
     }
     const { page, limit } = pagination(req.query)
     const [doctors, total] = await Promise.all([
-      Doctor.find(filter).populate('department', 'name slug').populate('hospital', 'name code').populate('user', 'name email').sort({ fullName: 1 }).skip((page - 1) * limit).limit(limit),
+      Doctor.find(filter).populate('department', 'name slug').populate('hospital', 'name code').populate('user', 'name email isActive employeeId').sort({ fullName: 1 }).skip((page - 1) * limit).limit(limit),
       Doctor.countDocuments(filter),
     ])
     return res.json({ success: true, data: { doctors, pagination: { page, limit, total, pages: Math.ceil(total / limit) } } })
@@ -167,6 +168,7 @@ router.post('/', requirePermission('doctors:create'), enforceSubscriptionEntitle
     if (scope.error) return sendScopeError(res, scope)
     if (!await validateDepartment(req.body.department, scope.hospitalId)) return res.status(400).json({ success: false, message: 'Select an active department in this hospital', fieldErrors: { department: 'Select an active department in this hospital' } })
     if (req.body.user && !await User.exists({ _id: req.body.user, hospital: scope.hospitalId, role: 'doctor', isActive: true })) return res.status(400).json({ success: false, message: 'Select an active doctor staff account in this hospital', fieldErrors: { user: 'Select an active doctor staff account in this hospital' } })
+    if (req.body.user && await Doctor.exists({ user: req.body.user })) return res.status(409).json({ success: false, message: 'This staff account is already linked to another doctor profile', fieldErrors: { user: 'This staff account is already linked to another doctor profile' } })
 
     const shouldCreateLogin = Boolean(req.body.createLoginAccount || req.body.temporaryPassword) && !req.body.user
     if (shouldCreateLogin) {
@@ -183,6 +185,7 @@ router.post('/', requirePermission('doctors:create'), enforceSubscriptionEntitle
 
     let createdDoctorId
     await session.withTransaction(async () => {
+      const docId = new mongoose.Types.ObjectId()
       let linkedUserId = req.body.user || null
       if (shouldCreateLogin) {
         const employeeId = await nextIdentifier('EMP')
@@ -193,6 +196,7 @@ router.post('/', requirePermission('doctors:create'), enforceSubscriptionEntitle
           jobTitle: req.body.designation || req.body.specialization || 'Doctor',
           employeeId,
           department: req.body.department,
+          doctorProfileId: docId,
           password: await User.hashPassword(req.body.temporaryPassword),
           mustChangePassword: true,
           role: 'doctor',
@@ -200,9 +204,12 @@ router.post('/', requirePermission('doctors:create'), enforceSubscriptionEntitle
           customPermissions: ROLE_PERMISSIONS.doctor || [],
         }], { session })
         linkedUserId = newUser._id
-        await AuditLog.create([{ actor: req.user._id, hospital: scope.hospitalId, action: 'user.create', resource: 'User', resourceId: newUser._id.toString(), ip: req.ip, metadata: { role: 'doctor', employeeId } }], { session })
+        await AuditLog.create([{ actor: req.user._id, hospital: scope.hospitalId, action: 'user.create', resource: 'User', resourceId: newUser._id.toString(), ip: req.ip, metadata: { role: 'doctor', employeeId, doctorProfileId: docId } }], { session })
+      } else if (linkedUserId) {
+        await User.updateOne({ _id: linkedUserId, hospital: scope.hospitalId, role: 'doctor' }, { $set: { doctorProfileId: docId } }, { session })
       }
       const [doc] = await Doctor.create([{
+        _id: docId,
         ...doctorData,
         doctorId: await nextIdentifier('DOC'),
         hospital: scope.hospitalId,
@@ -213,7 +220,7 @@ router.post('/', requirePermission('doctors:create'), enforceSubscriptionEntitle
       await AuditLog.create([{ actor: req.user._id, hospital: scope.hospitalId, action: 'doctor.create', resource: 'Doctor', resourceId: doc._id.toString(), ip: req.ip }], { session })
       createdDoctorId = doc._id
     })
-    const populatedDoctor = await Doctor.findById(createdDoctorId).populate('department', 'name slug').populate('user', 'name email employeeId')
+    const populatedDoctor = await Doctor.findById(createdDoctorId).populate('department', 'name slug').populate('user', 'name email isActive employeeId')
     return res.status(201).json({ success: true, data: { doctor: populatedDoctor } })
   } catch (error) {
     console.error('[doctors.create] failed:', error?.stack || error?.message || error)
@@ -228,7 +235,7 @@ router.post('/', requirePermission('doctors:create'), enforceSubscriptionEntitle
 router.get('/:id', requirePermission('doctors:view'), async (req, res, next) => {
   try {
     const query = mongoose.isValidObjectId(req.params.id) ? { _id: req.params.id } : { doctorId: req.params.id.toUpperCase() }
-    const doctor = await Doctor.findOne({ ...query, ...hospitalFilter(req, req.query.hospital) }).populate('department', 'name slug').populate('hospital', 'name code').populate('user', 'name email')
+    const doctor = await Doctor.findOne({ ...query, ...hospitalFilter(req, req.query.hospital) }).populate('department', 'name slug').populate('hospital', 'name code').populate('user', 'name email isActive employeeId')
     if (!doctor) return res.status(404).json({ success: false, message: 'Doctor not found' })
     return res.json({ success: true, data: { doctor } })
   } catch (error) { return next(error) }
@@ -240,19 +247,114 @@ router.put('/:id', requirePermission('doctors:edit'), doctorUpdateFields, async 
     if (validationErr) return res.status(400).json({ success: false, message: validationErr.message, fieldErrors: validationErr.fieldErrors })
     const scope = await resolveHospital(req, req.body.hospital || req.query.hospital)
     if (scope.error) return sendScopeError(res, scope)
-    if (req.body.department && !await validateDepartment(req.body.department, scope.hospitalId)) return res.status(400).json({ success: false, message: 'Select an active department in this hospital', fieldErrors: { department: 'Select an active department in this hospital' } })
-    if (req.body.user && !await require('../models/User').exists({ _id: req.body.user, hospital: scope.hospitalId, role: 'doctor', isActive: true })) return res.status(400).json({ success: false, message: 'Select an active doctor staff account in this hospital', fieldErrors: { user: 'Select an active doctor staff account in this hospital' } })
     const query = mongoose.isValidObjectId(req.params.id) ? { _id: req.params.id } : { doctorId: req.params.id.toUpperCase() }
+    const existingDoctor = await Doctor.findOne({ ...query, hospital: scope.hospitalId })
+    if (!existingDoctor) return res.status(404).json({ success: false, message: 'Doctor not found' })
+    if (req.body.department && !await validateDepartment(req.body.department, scope.hospitalId)) return res.status(400).json({ success: false, message: 'Select an active department in this hospital', fieldErrors: { department: 'Select an active department in this hospital' } })
+    if (req.body.user) {
+      if (!await User.exists({ _id: req.body.user, hospital: scope.hospitalId, role: 'doctor', isActive: true })) return res.status(400).json({ success: false, message: 'Select an active doctor staff account in this hospital', fieldErrors: { user: 'Select an active doctor staff account in this hospital' } })
+      if (await Doctor.exists({ user: req.body.user, _id: { $ne: existingDoctor._id } })) return res.status(409).json({ success: false, message: 'This staff account is already linked to another doctor profile', fieldErrors: { user: 'This staff account is already linked to another doctor profile' } })
+    }
     const editable = ['fullName', 'department', 'gender', 'dateOfBirth', 'profilePhoto', 'qualification', 'specialization', 'registrationNumber', 'designation', 'experience', 'mobile', 'email', 'consultationFees', 'revisitAllowed', 'appointmentDurationMinutes', 'mobilePublicApproved', 'emailPublicApproved', 'availableDays', 'availableFrom', 'availableTo', 'leaveDates', 'blockedSlots', 'user']
     const updates = Object.fromEntries(Object.entries(req.body).filter(([key]) => editable.includes(key)))
-    const doctor = await Doctor.findOneAndUpdate({ ...query, hospital: scope.hospitalId }, { $set: updates }, { returnDocument: 'after', runValidators: true }).populate('department', 'name slug')
+    if (Object.prototype.hasOwnProperty.call(updates, 'user') && !updates.user) updates.user = null
+    const doctor = await Doctor.findOneAndUpdate({ _id: existingDoctor._id, hospital: scope.hospitalId }, { $set: updates }, { returnDocument: 'after', runValidators: true }).populate('department', 'name slug').populate('user', 'name email isActive employeeId')
     if (!doctor) return res.status(404).json({ success: false, message: 'Doctor not found' })
+    if (Object.prototype.hasOwnProperty.call(updates, 'user')) {
+      const previousUserId = existingDoctor.user ? String(existingDoctor.user) : null
+      const nextUserId = updates.user ? String(updates.user) : null
+      if (previousUserId && previousUserId !== nextUserId) {
+        await User.updateOne({ _id: previousUserId, hospital: scope.hospitalId, doctorProfileId: existingDoctor._id }, { $set: { doctorProfileId: null } })
+      }
+      if (nextUserId) {
+        await User.updateOne({ _id: nextUserId, hospital: scope.hospitalId, role: 'doctor' }, { $set: { doctorProfileId: existingDoctor._id } })
+      }
+    }
     await recordAudit(req, { action: 'doctor.update', hospital: scope.hospitalId, resource: 'Doctor', resourceId: doctor._id })
     return res.json({ success: true, data: { doctor } })
   } catch (error) {
     if (error.code === 11000 || error.errorResponse?.code === 11000) return res.status(409).json({ success: false, message: 'A doctor or staff login with this email or ID already exists' })
     if (error.name === 'ValidationError') return res.status(400).json({ success: false, message: error.message || 'Check the doctor details and try again' })
     return next(error)
+  }
+})
+
+router.post('/:id/login-account', requirePermission('doctors:edit'), requireAnyPermission('users:manage', 'users:create'), requireRoles('super_admin', 'hospital_admin'), enforceSubscriptionEntitlement({ limitKey: 'maxUsers' }), [
+  body('email').optional({ values: 'falsy' }).isEmail().normalizeEmail(),
+  body('temporaryPassword').optional({ values: 'falsy' }).isString().isLength({ min: 10, max: 128 }),
+], async (req, res, next) => {
+  const session = await mongoose.startSession()
+  try {
+    if (!validationResult(req).isEmpty()) {
+      return res.status(400).json({ success: false, message: 'Provide a valid email and a temporary password of at least 10 characters' })
+    }
+    const scope = await resolveHospital(req, req.body.hospital || req.query.hospital)
+    if (scope.error) return sendScopeError(res, scope)
+    const query = mongoose.isValidObjectId(req.params.id) ? { _id: req.params.id } : { doctorId: req.params.id.toUpperCase() }
+    const existingDoctor = await Doctor.findOne({ ...query, hospital: scope.hospitalId })
+    if (!existingDoctor) return res.status(404).json({ success: false, message: 'Doctor not found' })
+    if (existingDoctor.user) {
+      return res.status(409).json({ success: false, message: 'This doctor already has a linked login account' })
+    }
+    const loginEmail = String(req.body.email || existingDoctor.email || '').toLowerCase().trim()
+    if (!loginEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(loginEmail)) {
+      return res.status(400).json({ success: false, message: 'A valid email address is required to create a doctor login account', fieldErrors: { email: 'A valid email address is required' } })
+    }
+    if (await User.exists({ email: loginEmail })) {
+      return res.status(409).json({ success: false, message: 'A staff or doctor login with this email already exists', fieldErrors: { email: 'A staff or doctor login with this email already exists' } })
+    }
+    const temporaryPassword = req.body.temporaryPassword ? String(req.body.temporaryPassword) : `${crypto.randomBytes(6).toString('base64url')}Aa1!`
+    let createdUserId
+    await session.withTransaction(async () => {
+      const employeeId = await nextIdentifier('EMP')
+      const [newUser] = await User.create([{
+        name: existingDoctor.fullName,
+        email: loginEmail,
+        mobile: existingDoctor.mobile || '',
+        jobTitle: existingDoctor.designation || existingDoctor.specialization || 'Doctor',
+        employeeId,
+        department: existingDoctor.department || null,
+        doctorProfileId: existingDoctor._id,
+        password: await User.hashPassword(temporaryPassword),
+        mustChangePassword: true,
+        role: 'doctor',
+        hospital: scope.hospitalId,
+        customPermissions: ROLE_PERMISSIONS.doctor || [],
+      }], { session })
+      createdUserId = newUser._id
+      await Doctor.updateOne(
+        { _id: existingDoctor._id, hospital: scope.hospitalId },
+        { $set: { user: newUser._id, ...(existingDoctor.email ? {} : { email: loginEmail }) } },
+        { session },
+      )
+      await AuditLog.create([{
+        actor: req.user._id,
+        hospital: scope.hospitalId,
+        action: 'doctor.login_account.create',
+        resource: 'Doctor',
+        resourceId: existingDoctor._id.toString(),
+        ip: req.ip,
+        metadata: { userId: newUser._id.toString(), employeeId, role: 'doctor' },
+      }], { session })
+    })
+    const [populatedDoctor, createdUser] = await Promise.all([
+      Doctor.findById(existingDoctor._id).populate('department', 'name slug').populate('user', 'name email isActive employeeId'),
+      User.findById(createdUserId),
+    ])
+    return res.status(201).json({
+      success: true,
+      data: {
+        doctor: populatedDoctor,
+        user: publicUser(createdUser),
+        temporaryPassword,
+      },
+    })
+  } catch (error) {
+    if (error.code === 11000 || error.errorResponse?.code === 11000) return res.status(409).json({ success: false, message: 'A staff or doctor login with this email already exists' })
+    if (error.name === 'ValidationError') return res.status(400).json({ success: false, message: error.message || 'Could not create doctor login account' })
+    return next(error)
+  } finally {
+    await session.endSession()
   }
 })
 
