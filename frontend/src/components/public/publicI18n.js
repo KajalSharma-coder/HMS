@@ -590,6 +590,13 @@ export const PUBLIC_TEXT = {
     gu: 'દરેક ત્રિમાસિકમાં',
     te: 'ప్రతి త్రైమాసికానికి',
   },
+  lifetimeShortDesc: {
+    en: 'Own Careflow HMS outright with full access to all clinical, administrative, and billing modules.',
+    hi: 'सभी नैदानिक, प्रशासनिक और बिलिंग मॉड्यूल की पूर्ण सुविधा के साथ Careflow HMS का स्थायी स्वामित्व प्राप्त करें।',
+    mr: 'सर्व वैद्यकीय, प्रशासकीय आणि बिलिंग मॉड्यूल्सच्या पूर्ण प्रवेशासह Careflow HMS चे कायमस्वरूपी स्वामित्व मिळवा.',
+    gu: 'તમામ ક્લિનિકલ, વહીવટી અને બિલિંગ મોડ્યુલ્સની સંપૂર્ણ સુવિધા સાથે Careflow HMS ની કાયમી માલિકી મેળવો.',
+    te: 'అన్ని క్లినికల్, పరిపాలనా మరియు బిల్లింగ్ మాడ్యూళ్లకు పూర్తి యాక్సెస్‌తో Careflow HMS శాశ్వత యాజమాన్యాన్ని పొందండి.',
+  },
   contactTechTitle: {
     en: 'Platform Technical & Privacy Support',
     hi: 'प्लेटफॉर्म तकनीकी व गोपनीयता सहायता',

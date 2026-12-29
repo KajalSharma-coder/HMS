@@ -1577,8 +1577,12 @@ function ServicesPage({ lang, onOpenEnquiry }) {
                         )}
                       </div>
                     )}
-                    <h3>{p.name}</h3>
-                    <p className="pub-price-desc">{p.shortDescription || 'Complete multi-department hospital management suite.'}</p>
+                    {!isOneTime && <h3>{p.name}</h3>}
+                    <p className="pub-price-desc">
+                      {isOneTime
+                        ? pickLang(lang, PUBLIC_TEXT.lifetimeShortDesc)
+                        : (p.shortDescription || 'Complete multi-department hospital management suite.')}
+                    </p>
                     <div className="pub-price-amount">
                       {isQuarterly && quarterlySavedPaise > 0 && (
                         <del className="pub-price-strike">{formatPublicInr(monthlyPaise)}</del>
@@ -1657,8 +1661,7 @@ function ServicesPage({ lang, onOpenEnquiry }) {
               {!plans.some((p) => p.licensingModel === 'lifetime_perpetual' || p.planCode === 'LIFETIME') && (
                 <article className="pub-price-card">
                   <span className="pub-price-badge">Perpetual Enterprise License</span>
-                  <h3>Lifetime Software License</h3>
-                  <p className="pub-price-desc">One-time perpetual Careflow HMS license with all modules. AMC &amp; hosting billed separately.</p>
+                  <p className="pub-price-desc">{pickLang(lang, PUBLIC_TEXT.lifetimeShortDesc)}</p>
                   <div className="pub-price-amount">
                     <strong>₹1,50,000</strong>
                     <span>one-time license</span>
