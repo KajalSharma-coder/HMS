@@ -75,7 +75,7 @@ const COMMERCIAL_PLANS = [
     billingCycles: {
       monthlyPaise: 500000,    // INR 5,000
       quarterlyPaise: 1100000, // INR 11,000
-      yearlyPaise: 3000000,    // INR 30,000
+      yearlyPaise: 2500000,    // INR 25,000
     },
     oneTimePaise: 0,
     setupFeePaise: 2000000,    // INR 20,000
@@ -98,7 +98,7 @@ const COMMERCIAL_PLANS = [
     billingCycles: {
       monthlyPaise: 700000,    // INR 7,000
       quarterlyPaise: 1500000, // INR 15,000
-      yearlyPaise: 4000000,    // INR 40,000
+      yearlyPaise: 3500000,    // INR 35,000
     },
     oneTimePaise: 0,
     setupFeePaise: 2000000,    // INR 20,000
