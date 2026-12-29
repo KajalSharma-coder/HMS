@@ -541,7 +541,22 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   }
 
   async function submitAdmissionWizard() {
-    if (busy || !wizardForm.selectedPatient) return
+    if (busy) return
+    if (!wizardForm.selectedPatient?.patientId) {
+      toast.error(t('Select or register a patient first'))
+      setWizardStep(1)
+      return
+    }
+    if (wizardForm.reason.trim().length < 5) {
+      toast.error(t('Enter admission reason (min 5 characters)'))
+      setWizardStep(2)
+      return
+    }
+    if (!wizardForm.preferredCategory) {
+      toast.error(t('Select a ward category'))
+      setWizardStep(3)
+      return
+    }
     setBusy(true)
     try {
       await api.post('/admissions/manual', {
@@ -553,7 +568,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
         bed: wizardForm.bed || undefined,
         isEmergency: wizardForm.isEmergency,
         guardianName: wizardForm.guardianName.trim(),
-        guardianMobile: wizardForm.guardianMobile.trim(),
+        guardianMobile: wizardForm.guardianMobile.trim() || undefined,
         admissionNotes: wizardForm.admissionNotes.trim(),
         ...tenantParams,
       })
@@ -946,6 +961,14 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
     () => availableBedsList.filter((b) => !wizardForm.preferredCategory || b.category === wizardForm.preferredCategory),
     [availableBedsList, wizardForm.preferredCategory]
   )
+
+  useEffect(() => {
+    if (!wizardOpen) return
+    if (!wizardForm.preferredCategory && categories.length) {
+      const firstActive = categories.find((c) => c.isActive)?.key || ''
+      if (firstActive) setWizardForm((f) => (f.preferredCategory ? f : { ...f, preferredCategory: firstActive }))
+    }
+  }, [wizardOpen, wizardForm.preferredCategory, categories])
 
   const selectedRoom = useMemo(
     () => rooms.find((r) => r._id === selectedRoomId) || rooms[0] || null,
@@ -1952,6 +1975,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
             <div className="ad-field full">
               <label>{t('Ward category')}</label>
               <select className="ad-select" value={wizardForm.preferredCategory} onChange={(e) => setWizardForm((f) => ({ ...f, preferredCategory: e.target.value, bed: '' }))}>
+                <option value="">{t('Select ward category')}</option>
                 {categories.filter((c) => c.isActive).map((c) => {
                   const avail = availableBedsList.filter((b) => b.category === c.key).length
                   return (
@@ -1964,7 +1988,20 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
             </div>
             <div className="ad-field full">
               <label>{t('Select available bed (optional when assigning doctor)')}</label>
-              <select className="ad-select" disabled={!wizardForm.assignedDoctor} value={wizardForm.bed} onChange={(e) => setWizardForm((f) => ({ ...f, bed: e.target.value }))}>
+              <select
+                className="ad-select"
+                disabled={!wizardForm.assignedDoctor}
+                value={wizardForm.bed}
+                onChange={(e) => {
+                  const bedId = e.target.value
+                  const chosen = availableBedsList.find((b) => b._id === bedId)
+                  setWizardForm((f) => ({
+                    ...f,
+                    bed: bedId,
+                    preferredCategory: f.preferredCategory || chosen?.category || '',
+                  }))
+                }}
+              >
                 <option value="">{t('Allocate bed during approval')}</option>
                 {activeRoomsForSelectedCategory.map((b) => (
                   <option key={b._id} value={b._id}>{b.roomObj?.roomNumber} · {b.bedNumber} ({formatCurrency(b.roomObj?.perDayCharge || 0, lang, currency)}/{t('day')})</option>
@@ -1999,16 +2036,22 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
           </div>
         )}
 
-        {wizardStep === 5 && (
-          <div className="ad-summary-box">
-            <div className="ad-summary-row"><span>{t('Patient')}</span><strong>{wizardForm.selectedPatient?.fullName} ({wizardForm.selectedPatient?.patientId})</strong></div>
-            <div className="ad-summary-row"><span>{t('Reason')}</span><strong>{wizardForm.reason}</strong></div>
-            <div className="ad-summary-row"><span>{t('Attending doctor')}</span><strong>{doctors.find((d) => d._id === wizardForm.assignedDoctor)?.fullName || t('Assign later')}</strong></div>
-            <div className="ad-summary-row"><span>{t('Ward category')}</span><strong>{categoryLabel(wizardForm.preferredCategory)}</strong></div>
-            <div className="ad-summary-row"><span>{t('Bed')}</span><strong>{availableBedsList.find((b) => b._id === wizardForm.bed)?.bedNumber || t('Allocate during approval')}</strong></div>
-            <div className="ad-summary-row"><span>{t('Admission type')}</span><strong>{wizardForm.isEmergency ? t('Emergency') : t('Standard')}</strong></div>
-          </div>
-        )}
+        {wizardStep === 5 && (() => {
+          const chosenBed = availableBedsList.find((b) => b._id === wizardForm.bed)
+          const effectiveDaily = chosenBed?.roomObj?.perDayCharge ?? categoryByKey.get(wizardForm.preferredCategory)?.dailyCharge ?? 0
+          return (
+            <div className="ad-summary-box">
+              <div className="ad-summary-row"><span>{t('Patient')}</span><strong>{wizardForm.selectedPatient?.fullName} ({wizardForm.selectedPatient?.patientId})</strong></div>
+              <div className="ad-summary-row"><span>{t('Reason')}</span><strong>{wizardForm.reason}</strong></div>
+              {wizardForm.diagnosis?.trim() && <div className="ad-summary-row"><span>{t('Diagnosis')}</span><strong>{wizardForm.diagnosis}</strong></div>}
+              <div className="ad-summary-row"><span>{t('Attending doctor')}</span><strong>{doctors.find((d) => d._id === wizardForm.assignedDoctor)?.fullName || t('Assign later')}</strong></div>
+              <div className="ad-summary-row"><span>{t('Ward category')}</span><strong>{wizardForm.preferredCategory ? categoryLabel(wizardForm.preferredCategory) : '—'}</strong></div>
+              <div className="ad-summary-row"><span>{t('Room & Bed')}</span><strong>{chosenBed ? `${chosenBed.roomObj?.roomNumber || '—'} · ${chosenBed.bedNumber}` : t('Allocate during approval')}</strong></div>
+              <div className="ad-summary-row"><span>{t('Estimated daily charge')}</span><strong>{formatCurrency(effectiveDaily, lang, currency)}/{t('day')}</strong></div>
+              <div className="ad-summary-row"><span>{t('Admission type')}</span><strong>{wizardForm.isEmergency ? t('Emergency') : t('Standard')}</strong></div>
+            </div>
+          )
+        })()}
 
         <div className="ad-modal-foot">
           {wizardStep > 1 && (
@@ -2021,7 +2064,14 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
               className="primary-btn"
               onClick={() => {
                 if (wizardStep === 1 && !wizardForm.selectedPatient) { toast.error(t('Select or register a patient first')); return }
-                if (wizardStep === 2 && wizardForm.reason.trim().length < 5) { toast.error(t('Enter admission reason (min 5 characters)')); return }
+                if (wizardStep === 2) {
+                  if (wizardForm.reason.trim().length < 5) { toast.error(t('Enter admission reason (min 5 characters)')); return }
+                  if (wizardForm.guardianMobile.trim() && !/^[+\d][\d\s().-]{6,22}$/.test(wizardForm.guardianMobile.trim())) {
+                    toast.error(t('Enter a valid guardian mobile number'))
+                    return
+                  }
+                }
+                if (wizardStep === 3 && !wizardForm.preferredCategory) { toast.error(t('Select a ward category')); return }
                 setWizardStep((s) => s + 1)
               }}
             >
