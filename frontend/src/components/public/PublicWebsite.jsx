@@ -797,6 +797,8 @@ function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
         </div>
       </section>
 
+      <ClientTestimonialsSection lang={lang} />
+
       <section id="portal-access" className="pub-section pub-section-closing">
         <div className="pub-container pub-closing-inner">
           <div>
@@ -830,6 +832,161 @@ function HomePage({ lang, nav, isAuthenticated, onOpenEnquiry }) {
         </div>
       </section>
     </>
+  )
+}
+
+function isTestimonialEmbedUrl(url) {
+  return /^https:\/\/(www\.youtube-nocookie\.com\/embed\/|player\.vimeo\.com\/video\/)/i.test(String(url || ''))
+}
+
+function ClientTestimonialsSection({ lang }) {
+  const [items, setItems] = useState([])
+  const [loaded, setLoaded] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [playingId, setPlayingId] = useState('')
+
+  useEffect(() => {
+    let active = true
+    api
+      .get('/public/testimonials')
+      .then((res) => {
+        if (!active) return
+        setItems(res.data?.data?.testimonials || [])
+      })
+      .catch(() => {
+        if (active) setItems([])
+      })
+      .finally(() => {
+        if (active) setLoaded(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  if (!loaded || items.length === 0) return null
+
+  const hasMultiple = items.length > 1
+  const safeIndex = Math.min(activeIndex, items.length - 1)
+  const visibleItems =
+    items.length <= 2
+      ? items
+      : [items[safeIndex], items[(safeIndex + 1) % items.length]]
+
+  return (
+    <section className="pub-testimonials-section" aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsHeading)}>
+      <div className="pub-container">
+        <div className="pub-testimonials-head">
+          <div>
+            <span className="pub-kicker">{pickLang(lang, PUBLIC_TEXT.testimonialsEyebrow)}</span>
+            <h2>{pickLang(lang, PUBLIC_TEXT.testimonialsHeading)}</h2>
+            <p>{pickLang(lang, PUBLIC_TEXT.testimonialsSub)}</p>
+          </div>
+          {hasMultiple && (
+            <div className="pub-testimonials-controls">
+              <button
+                type="button"
+                className="pub-testimonials-nav"
+                aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsPrev)}
+                onClick={() => setActiveIndex((i) => (i - 1 + items.length) % items.length)}
+              >
+                <ChevronLeft size={18} />
+              </button>
+              <button
+                type="button"
+                className="pub-testimonials-nav"
+                aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsNext)}
+                onClick={() => setActiveIndex((i) => (i + 1) % items.length)}
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className={`pub-testimonials-grid ${items.length === 1 ? 'is-single' : ''}`}>
+          {visibleItems.map((item) => {
+            const approvedQuote = String(item.translatedQuotes?.[lang] || '').trim() || item.testimonialText
+            const isPlaying = playingId === item._id
+            return (
+              <article key={item._id} className="pub-testimonial-card" data-testid="homepage-testimonial-card">
+                {/* 1. Client hospital/company logo */}
+                <div className="pub-testimonial-logo">
+                  {item.logoUrl ? (
+                    <img src={item.logoUrl} alt={item.organizationName} loading="lazy" />
+                  ) : (
+                    <span className="pub-testimonial-org">{item.organizationName}</span>
+                  )}
+                </div>
+
+                {/* 2. Written testimonial */}
+                <blockquote className="pub-testimonial-quote">“{approvedQuote}”</blockquote>
+
+                {/* 3. Client name and designation */}
+                <div className="pub-testimonial-author">
+                  <strong>{item.clientName}</strong>
+                  <span>{item.designation} · {item.organizationName}</span>
+                </div>
+
+                {/* 4. Video testimonial with thumbnail and play button */}
+                {item.videoUrl && (
+                  <div className="pub-testimonial-video">
+                    {!isPlaying ? (
+                      <button
+                        type="button"
+                        className="pub-testimonial-thumb-btn"
+                        aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsPlayVideo)}
+                        onClick={() => setPlayingId(item._id)}
+                      >
+                        {item.thumbnailUrl ? (
+                          <img src={item.thumbnailUrl} alt={item.clientName} loading="lazy" />
+                        ) : (
+                          <div className="pub-testimonial-thumb-fallback" />
+                        )}
+                        <span className="pub-testimonial-play-btn" aria-hidden="true">
+                          <Play size={20} />
+                        </span>
+                      </button>
+                    ) : isTestimonialEmbedUrl(item.videoUrl) ? (
+                      <iframe
+                        src={item.videoUrl}
+                        title={item.clientName}
+                        loading="lazy"
+                        allow="encrypted-media; picture-in-picture"
+                        allowFullScreen
+                      />
+                    ) : (
+                      <video
+                        src={item.videoUrl}
+                        controls
+                        playsInline
+                        preload="none"
+                      />
+                    )}
+                  </div>
+                )}
+              </article>
+            )
+          })}
+        </div>
+
+        {hasMultiple && (
+          <div className="pub-testimonials-dots" role="tablist" aria-label={pickLang(lang, PUBLIC_TEXT.testimonialsHeading)}>
+            {items.map((item, idx) => (
+              <button
+                key={item._id}
+                type="button"
+                role="tab"
+                aria-selected={idx === safeIndex}
+                aria-label={`${idx + 1}`}
+                className={`pub-testimonials-dot ${idx === safeIndex ? 'active' : ''}`}
+                onClick={() => setActiveIndex(idx)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
   )
 }
 

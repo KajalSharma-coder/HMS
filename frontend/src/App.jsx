@@ -5,7 +5,7 @@ import {
   Clock3, LayoutDashboard, LogOut, Menu, Settings,
   ShieldCheck, ScrollText, Stethoscope, Users, X, QrCode, ClipboardList, HeartPulse, Database,
   BedDouble, WalletCards, Pill, CreditCard,
-  Languages, Plus, MessageSquare,
+  Languages, Plus, MessageSquare, Quote,
 } from 'lucide-react'
 import toast, { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './contexts/AuthContext'
@@ -56,6 +56,7 @@ import ScrollToTop from './components/ui/ScrollToTop'
 const CustomizationPage = lazy(() => import('./components/admin/CustomizationPage'))
 const BrandingPage = lazy(() => import('./components/admin/BrandingPage'))
 const SystemStatusPanel = lazy(() => import('./components/admin/SystemStatusPanel'))
+const TestimonialsPage = lazy(() => import('./components/admin/TestimonialsPage'))
 
 const YEAR = new Date().getFullYear()
 
@@ -66,6 +67,7 @@ const SUPER_ADMIN_NAV = [
   { id: 'SaasBilling', label: 'Subscriptions & Billing', icon: CreditCard },
   { id: 'Payment Settings', label: 'Payment Gateways', icon: ShieldCheck },
   { id: 'AI Assistant', label: 'AI Assistant', icon: MessageSquare },
+  { id: 'Testimonials', label: 'Testimonials', icon: Quote },
   { id: 'BackupExport', label: 'Backup & DR', icon: Database },
   { id: 'Audit & Activity', label: 'Audit & Activity', icon: ScrollText },
   { id: 'Settings', label: 'Settings', icon: Settings },
@@ -583,6 +585,7 @@ function Dashboard() {
       if (currentNavItem?.id === 'SaasBilling') return <SaasBillingPage />
       if (currentNavItem?.id === 'Payment Settings') return <PaymentSettingsPage user={user} />
       if (currentNavItem?.id === 'AI Assistant') return <AiAssistantSettingsPage user={user} />
+      if (currentNavItem?.id === 'Testimonials') return <TestimonialsPage />
       if (currentNavItem?.id === 'BackupExport') return <BackupExportPage />
       if (currentNavItem?.id === 'Audit & Activity') return <OperationsPage view="Audit Logs" />
       if (currentNavItem?.id === 'Settings') return <CustomizationPage user={user} />
