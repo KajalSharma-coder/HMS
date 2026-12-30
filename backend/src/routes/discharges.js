@@ -1306,6 +1306,12 @@ router.post(
             ? existingClearances[dept]
             : { status: 'not_applicable', notes: simpleNote }
 
+        if (overrideReason) {
+          record.billing.billingOverrideReason = overrideReason
+          record.billing.billingOverrideBy = req.user._id
+          record.billing.billingOverrideAt = now
+        }
+
         const setFields = {
           status: 'completed',
           doctorApproval: 'approved',
@@ -1330,11 +1336,6 @@ router.post(
             : (pendingBalance === 0
                 ? { status: 'cleared', updatedBy: req.user._id, updatedAt: now, notes: 'Payment reconciled' }
                 : (existingClearances.billing || { status: 'pending', notes: '' })),
-        }
-        if (overrideReason) {
-          setFields['billing.billingOverrideReason'] = overrideReason
-          setFields['billing.billingOverrideBy'] = req.user._id
-          setFields['billing.billingOverrideAt'] = now
         }
 
         completed = await Discharge.findOneAndUpdate(

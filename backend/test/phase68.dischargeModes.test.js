@@ -356,5 +356,131 @@ describe('Phase 68 — Simple & Advanced Discharge Modes + Ready Counter', { con
     assert.equal(polRes.status, 200)
     assert.equal((await polRes.json()).data.hospital.settings.dischargeMode, 'simple')
   })
+
+  test('Migrated approved & documented request with unpaid balance + billingOverrideReason completes cleanly in Simple Mode', async () => {
+    const migHospital = await Hospital.create({
+      name: 'P68 Migrated Hospital',
+      code: `P68M-${Date.now()}`,
+      settings: { dischargeMode: 'simple', requireBillingClearance: true, allowBillingOverride: true, bedReleaseStatus: 'cleaning' },
+    })
+    const migAdmin = await User.create({
+      name: 'P68 Mig Admin',
+      email: `p68-madmin-${Date.now()}@example.test`,
+      password: await User.hashPassword('Synthetic-Pass-123!'),
+      role: 'hospital_admin',
+      hospital: migHospital._id,
+      customPermissions: ROLE_PERMISSIONS.hospital_admin || [],
+    })
+    const migAdminCookie = signCookie(migAdmin)
+    const migDept = await Department.create({ name: 'Cardiology', slug: `p68m-${Date.now()}`, hospital: migHospital._id })
+    const migDocUser = await User.create({
+      name: 'Dr. Migrated',
+      email: `p68-mdoc-${Date.now()}@example.test`,
+      password: await User.hashPassword('Synthetic-Pass-123!'),
+      role: 'doctor',
+      hospital: migHospital._id,
+      department: migDept._id,
+      customPermissions: [...(ROLE_PERMISSIONS.doctor || []), 'discharges:view', 'discharges:edit', 'discharges:approve'],
+    })
+    const migDoc = await Doctor.create({
+      doctorId: `DOC-P68M-${Date.now()}`,
+      hospital: migHospital._id,
+      department: migDept._id,
+      user: migDocUser._id,
+      fullName: 'Dr. Migrated',
+      qualification: 'MD',
+      specialization: 'Cardiology',
+      experience: 12,
+      mobile: '9876503333',
+      consultationFees: 1000,
+    })
+    const migDocCookie = signCookie(migDocUser)
+    const migPatient = await Patient.create({
+      patientId: `HMS-2099-${String(Math.floor(Math.random() * 999999)).padStart(6, '0')}`,
+      hospital: migHospital._id,
+      fullName: 'P68 Migrated Patient',
+      age: 60,
+      gender: 'male',
+      mobile: '9876503399',
+    })
+    const migRoom = await Room.create({
+      hospital: migHospital._id,
+      roomNumber: `RM-${Date.now()}`,
+      wardName: 'Cardio Ward',
+      category: 'general',
+      perDayCharge: 1000,
+      capacity: 1,
+    })
+    const migBed = await Bed.create({
+      hospital: migHospital._id,
+      room: migRoom._id,
+      bedNumber: 'B1',
+      category: 'general',
+      status: 'occupied',
+    })
+    const migAdm = await Admission.create({
+      admissionId: `ADM-P68M-${Date.now()}`,
+      hospital: migHospital._id,
+      patient: migPatient._id,
+      assignedDoctor: migDoc._id,
+      room: migRoom._id,
+      bed: migBed._id,
+      preferredCategory: 'general',
+      admissionDate: new Date(),
+      status: 'admitted',
+      reason: 'Chest pain evaluation',
+    })
+    await Bed.updateOne({ _id: migBed._id }, { $set: { currentAdmission: migAdm._id } })
+
+    // Simulate a discharge request created earlier under Advanced Mode, already approved & documented
+    const migDis = await DischargeRequest.create({
+      dischargeId: `DIS-P68M-${Date.now()}`,
+      hospital: migHospital._id,
+      admission: migAdm._id,
+      patient: migPatient._id,
+      doctor: migDoc._id,
+      initiatedBy: migAdmin._id,
+      proposedDate: new Date(),
+      reason: 'Stable for discharge',
+      status: 'approved',
+      doctorApproval: 'approved',
+      doctorApprovedAt: new Date(),
+      documentsComplete: true,
+      isFinalizedSummary: true,
+      billing: { roomCharges: 1000, totalAmount: 1000, amountPaid: 0, pendingAmount: 1000, paymentStatus: 'pending' },
+      clearances: {
+        nursing: { status: 'pending' },
+        pharmacy: { status: 'not_applicable' },
+        billing: { status: 'pending' },
+        insurance: { status: 'not_applicable' },
+        handover: { status: 'pending' },
+      },
+    })
+
+    // Without billingOverrideReason, returns meaningful 409 (not 500)
+    const noOverrideRes = await api(`/discharges/${migDis.dischargeId}/simple-complete`, 'POST', {}, migDocCookie)
+    assert.equal(noOverrideRes.status, 409)
+
+    // With valid billingOverrideReason, completes atomically & preserves INR 1000 unpaid balance
+    const okRes = await api(`/discharges/${migDis.dischargeId}/simple-complete`, 'POST', {
+      billingOverrideReason: 'Approved deferred settlement by hospital admin',
+      medicallyNecessary: true,
+    }, migDocCookie)
+    assert.equal(okRes.status, 200)
+    const okJson = await okRes.json()
+    assert.equal(okJson.data.status, 'completed')
+    assert.equal(okJson.data.billing.pendingAmount, 1000)
+    assert.equal(okJson.data.billing.paymentStatus, 'pending')
+    assert.equal(okJson.data.billing.billingOverrideReason, 'Approved deferred settlement by hospital admin')
+
+    const dbDis = await DischargeRequest.findById(migDis._id).lean()
+    assert.equal(dbDis.clearances.nursing.status, 'not_applicable')
+    assert.equal(dbDis.clearances.handover.status, 'not_applicable')
+    assert.equal(dbDis.clearances.billing.status, 'exceptional_override')
+
+    const dbBed = await Bed.findById(migBed._id).lean()
+    assert.equal(dbBed.status, 'cleaning')
+    assert.equal(dbBed.currentAdmission, null)
+  })
 })
 
