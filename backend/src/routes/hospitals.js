@@ -574,7 +574,7 @@ router.get('/:id/qr', async (req, res, next) => {
   } catch (error) { return next(error) }
 })
 
-router.put('/:id', requireRoles('super_admin', 'hospital_admin'), [body('name').optional().trim().isLength({ min: 2, max: 120 }), body('logoUrl').optional({ values: 'falsy' }).isURL({ require_protocol: true, protocols: ['http','https'] }), body('email').optional({ nullable: true }).isEmail(), body('settings.revisitFreeDays').optional().isInt({ min: 0, max: 365 }), body('settings.appointmentCancellationCutoffHours').optional().isInt({ min: 0, max: 168 }), body('settings.timezone').optional().isString().isLength({ min: 3, max: 80 }), body('settings.admissionRequiresDoctorApproval').optional().isBoolean(), body('settings.requireBillingClearance').optional().isBoolean(), body('settings.allowBillingOverride').optional().isBoolean(), body('settings.requireDepartmentClearances').optional().isBoolean(), body('settings.bedReleaseStatus').optional().isIn(['cleaning','available'])], async (req, res, next) => {
+router.put('/:id', requireRoles('super_admin', 'hospital_admin'), [body('name').optional().trim().isLength({ min: 2, max: 120 }), body('logoUrl').optional({ values: 'falsy' }).isURL({ require_protocol: true, protocols: ['http','https'] }), body('email').optional({ nullable: true }).isEmail(), body('settings.revisitFreeDays').optional().isInt({ min: 0, max: 365 }), body('settings.appointmentCancellationCutoffHours').optional().isInt({ min: 0, max: 168 }), body('settings.timezone').optional().isString().isLength({ min: 3, max: 80 }), body('settings.admissionRequiresDoctorApproval').optional().isBoolean(), body('settings.requireBillingClearance').optional().isBoolean(), body('settings.allowBillingOverride').optional().isBoolean(), body('settings.dischargeMode').optional().isIn(['simple', 'advanced']), body('settings.requireDepartmentClearances').optional().isBoolean(), body('settings.bedReleaseStatus').optional().isIn(['cleaning','available'])], async (req, res, next) => {
   try {
     if (!validationResult(req).isEmpty()) return res.status(400).json({ success: false, message: 'Invalid hospital fields' })
     if (!['super_admin', 'hospital_admin'].includes(req.user.role)) return res.status(403).json({ success: false, message: 'Hospital administration access is required' })
@@ -585,7 +585,12 @@ router.put('/:id', requireRoles('super_admin', 'hospital_admin'), [body('name').
     if (updates.settings) {
       delete set.settings
       if (updates.settings.timezone) { try { new Intl.DateTimeFormat('en-US', { timeZone: updates.settings.timezone }) } catch { return res.status(400).json({ success: false, message: 'Invalid hospital timezone' }) } }
-      for (const [key, value] of Object.entries(updates.settings)) if (['revisitFreeDays','appointmentCancellationCutoffHours','timezone','admissionRequiresDoctorApproval','requireBillingClearance','allowBillingOverride','requireDepartmentClearances','bedReleaseStatus'].includes(key)) set[`settings.${key}`] = value
+      for (const [key, value] of Object.entries(updates.settings)) if (['revisitFreeDays','appointmentCancellationCutoffHours','timezone','admissionRequiresDoctorApproval','requireBillingClearance','allowBillingOverride','dischargeMode','requireDepartmentClearances','bedReleaseStatus'].includes(key)) set[`settings.${key}`] = value
+      if (updates.settings.dischargeMode === 'simple' && updates.settings.requireDepartmentClearances === undefined) {
+        set['settings.requireDepartmentClearances'] = false
+      } else if (updates.settings.dischargeMode === 'advanced' && updates.settings.requireDepartmentClearances === undefined) {
+        set['settings.requireDepartmentClearances'] = true
+      }
     }
     const hospital = await Hospital.findByIdAndUpdate(req.params.id, { $set: set }, { returnDocument: 'after', runValidators: true })
     if (!hospital) return res.status(404).json({ success: false, message: 'Hospital not found' })

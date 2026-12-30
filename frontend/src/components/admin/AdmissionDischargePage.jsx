@@ -179,10 +179,17 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const [trackerPrompt, setTrackerPrompt] = useState(null) // null | { type: 'hold'|'cancel'|'override', dept?: string }
   const [policyOpen, setPolicyOpen] = useState(false)
   const [policyForm, setPolicyForm] = useState({
+    dischargeMode: 'simple',
     requireDepartmentClearances: false,
     requireBillingClearance: true,
     allowBillingOverride: false,
     bedReleaseStatus: 'cleaning',
+  })
+  const [dischargePolicy, setDischargePolicy] = useState({
+    dischargeMode: 'simple',
+    requireDepartmentClearances: false,
+    requireBillingClearance: true,
+    allowBillingOverride: false,
   })
   const [selectedRoomId, setSelectedRoomId] = useState('')
 
@@ -254,15 +261,26 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
       setAdmissions(admRes.data.data.admissions || [])
       setDischarges(disRes.data.data.discharges || [])
       setDisSummary(disRes.data.data.summary || null)
+      if (disRes.data.data?.dischargePolicy) {
+        setDischargePolicy(disRes.data.data.dischargePolicy)
+      }
       setDoctors(docRes.data.data?.doctors || [])
       const loadedHosp = hospRes.data.data?.hospital || null
       setHospitalDoc(loadedHosp)
       if (loadedHosp?.settings) {
+        const mode = loadedHosp.settings.dischargeMode || (loadedHosp.settings.requireDepartmentClearances ? 'advanced' : 'simple')
         setPolicyForm({
+          dischargeMode: mode,
           requireDepartmentClearances: Boolean(loadedHosp.settings.requireDepartmentClearances),
           requireBillingClearance: loadedHosp.settings.requireBillingClearance !== false,
           allowBillingOverride: Boolean(loadedHosp.settings.allowBillingOverride),
           bedReleaseStatus: loadedHosp.settings.bedReleaseStatus === 'available' ? 'available' : 'cleaning',
+        })
+        setDischargePolicy({
+          dischargeMode: mode,
+          requireDepartmentClearances: Boolean(loadedHosp.settings.requireDepartmentClearances),
+          requireBillingClearance: loadedHosp.settings.requireBillingClearance !== false,
+          allowBillingOverride: Boolean(loadedHosp.settings.allowBillingOverride),
         })
       }
     } catch (err) {
@@ -345,7 +363,20 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
       return getPendingClearanceKeys(d).some((k) => ['nursing', 'pharmacy', 'billing', 'insurance', 'handover'].includes(k))
     })
     const summary_pending = discharges.filter((d) => d.status === 'approved' && d.doctorApproval === 'approved' && !d.documentsComplete && !d.isFinalizedSummary)
-    const ready = discharges.filter((d) => d.status === 'approved' && d.doctorApproval === 'approved' && Boolean(d.documentsComplete))
+    const ready = discharges.filter((d) => {
+      if (!(d.status === 'approved' && d.doctorApproval === 'approved' && Boolean(d.documentsComplete))) return false
+      const c = d.clearances || {}
+      const requireDepts = dischargePolicy.dischargeMode === 'advanced' || Boolean(dischargePolicy.requireDepartmentClearances)
+      if (requireDepts && ['nursing', 'pharmacy', 'insurance', 'handover'].some((k) => (c[k]?.status || 'pending') === 'pending')) {
+        return false
+      }
+      if (dischargePolicy.requireBillingClearance !== false) {
+        const pendingAmt = Number(d.billing?.pendingAmount || 0)
+        const billSt = c.billing?.status || (pendingAmt === 0 ? 'cleared' : 'pending')
+        if (pendingAmt > 0 && billSt !== 'exceptional_override') return false
+      }
+      return true
+    })
     const on_hold = discharges.filter((d) => d.status === 'on_hold')
     const discharged_today = discharges.filter((d) => d.status === 'completed' && d.dischargedAt && new Date(d.dischargedAt).toISOString().slice(0, 10) === todayIso)
     const completed = discharges.filter((d) => d.status === 'completed')
@@ -360,7 +391,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
       return true
     })
     return { requested, clinical_pending, clearance_pending, summary_pending, ready, on_hold, discharged_today, completed, cancelled, my_queue, all: discharges }
-  }, [discharges, user?.role])
+  }, [discharges, dischargePolicy, user?.role])
 
   const filteredDischarges = useMemo(() => {
     const source = dischargeQueues[disQueue] || discharges
@@ -820,9 +851,40 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
     try {
       const res = await api.put(`/hospitals/${hospitalDoc._id}`, { settings: policyForm })
       setHospitalDoc(res.data?.data?.hospital || hospitalDoc)
+      setDischargePolicy({
+        dischargeMode: policyForm.dischargeMode,
+        requireDepartmentClearances: Boolean(policyForm.requireDepartmentClearances),
+        requireBillingClearance: Boolean(policyForm.requireBillingClearance),
+        allowBillingOverride: Boolean(policyForm.allowBillingOverride),
+      })
       toast.success(t('Discharge policy updated'))
+      await loadAll()
     } catch (err) {
       toast.error(err.response?.data?.message || t('Could not update discharge policy'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function completeSimpleDischarge() {
+    if (!dischargeModal || busy) return
+    setBusy(true)
+    try {
+      await api.post(`/discharges/${dischargeModal.dischargeId}/simple-complete`, {
+        doctorNotes: docApprovalForm.doctorNotes,
+        dischargeInstructions: docApprovalForm.dischargeInstructions,
+        followUpRecommendations: docApprovalForm.followUpRecommendations,
+        treatmentsSummary: docForm.treatmentsSummary,
+        medicationInstructions: docForm.medicationInstructions,
+        ...(billingOverrideReason.trim() ? { billingOverrideReason: billingOverrideReason.trim(), medicallyNecessary: true } : {}),
+        ...tenantParams,
+      })
+      toast.success(t('Patient discharged and bed updated'))
+      setBillingOverrideReason('')
+      setDischargeModal(null)
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Could not complete simple discharge'))
     } finally {
       setBusy(false)
     }
@@ -1534,10 +1596,37 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                     </div>
                   </div>
                   <div className="ad-form-grid">
-                    <label className="ad-check-row">
-                      <input type="checkbox" checked={policyForm.requireDepartmentClearances} onChange={(e) => setPolicyForm({ ...policyForm, requireDepartmentClearances: e.target.checked })} />
-                      <span>{t('Require Department Clearances')}</span>
-                    </label>
+                    <div className="ad-field">
+                      <label>{t('Discharge Mode')}</label>
+                      <select
+                        className="ad-select"
+                        value={policyForm.dischargeMode}
+                        onChange={(e) => {
+                          const mode = e.target.value
+                          setPolicyForm({
+                            ...policyForm,
+                            dischargeMode: mode,
+                            requireDepartmentClearances: mode === 'advanced',
+                          })
+                        }}
+                      >
+                        <option value="simple">{t('Simple Discharge (Doctor approves & discharges)')}</option>
+                        <option value="advanced">{t('Advanced Department Clearance')}</option>
+                      </select>
+                    </div>
+                    <div className="ad-field">
+                      <label>{t('Bed status after discharge')}</label>
+                      <select className="ad-select" value={policyForm.bedReleaseStatus} onChange={(e) => setPolicyForm({ ...policyForm, bedReleaseStatus: e.target.value })}>
+                        <option value="cleaning">{t('Cleaning')}</option>
+                        <option value="available">{t('Available')}</option>
+                      </select>
+                    </div>
+                    {policyForm.dischargeMode === 'advanced' && (
+                      <label className="ad-check-row">
+                        <input type="checkbox" checked={policyForm.requireDepartmentClearances} onChange={(e) => setPolicyForm({ ...policyForm, requireDepartmentClearances: e.target.checked })} />
+                        <span>{t('Require Department Clearances')}</span>
+                      </label>
+                    )}
                     <label className="ad-check-row">
                       <input type="checkbox" checked={policyForm.requireBillingClearance} onChange={(e) => setPolicyForm({ ...policyForm, requireBillingClearance: e.target.checked })} />
                       <span>{t('Require billing clearance')}</span>
@@ -1546,13 +1635,6 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                       <input type="checkbox" checked={policyForm.allowBillingOverride} onChange={(e) => setPolicyForm({ ...policyForm, allowBillingOverride: e.target.checked })} />
                       <span>{t('Allow documented billing override')}</span>
                     </label>
-                    <div className="ad-field">
-                      <label>{t('Bed status after discharge')}</label>
-                      <select className="ad-select" value={policyForm.bedReleaseStatus} onChange={(e) => setPolicyForm({ ...policyForm, bedReleaseStatus: e.target.value })}>
-                        <option value="cleaning">{t('Cleaning')}</option>
-                        <option value="available">{t('Available')}</option>
-                      </select>
-                    </div>
                   </div>
                   <div className="admin-actions-row">
                     <button type="submit" className="primary-btn" disabled={busy}>{busy ? t('Saving...') : t('Save policy')}</button>
@@ -2229,6 +2311,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
         size="lg"
         footer={dischargeModal ? (() => {
           const isOpen = ['requested', 'approved', 'on_hold'].includes(dischargeModal.status)
+          const isSimpleMode = dischargePolicy.dischargeMode === 'simple'
           const c = dischargeModal.clearances || {}
           const role = user?.role
           const nursingSt = c.nursing?.status || 'pending'
@@ -2237,13 +2320,15 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
           const insuranceSt = c.insurance?.status || 'not_applicable'
           const billingSt = c.billing?.status || (Number(dischargeModal.billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending')
           const summaryDone = Boolean(dischargeModal.documentsComplete || dischargeModal.isFinalizedSummary)
-          const applicablePendingDepts = [
-            { dept: 'nursing', label: t('Nursing checklist'), st: nursingSt, can: canClearNursing },
-            { dept: 'pharmacy', label: t('Pharmacy clearance'), st: pharmacySt, can: canClearPharmacy },
-            { dept: 'billing', label: t('Billing reconciliation'), st: billingSt, can: canClearBilling },
-            { dept: 'insurance', label: t('Insurance / TPA clearance'), st: insuranceSt, can: canClearInsurance },
-            { dept: 'handover', label: t('Patient handover'), st: handoverSt, can: canClearNursing },
-          ].filter((item) => item.st !== 'not_applicable' && item.st === 'pending')
+          const applicablePendingDepts = isSimpleMode
+            ? (billingSt === 'pending' ? [{ dept: 'billing', label: t('Billing reconciliation'), st: billingSt, can: canClearBilling }] : [])
+            : [
+                { dept: 'nursing', label: t('Nursing checklist'), st: nursingSt, can: canClearNursing },
+                { dept: 'pharmacy', label: t('Pharmacy clearance'), st: pharmacySt, can: canClearPharmacy },
+                { dept: 'billing', label: t('Billing reconciliation'), st: billingSt, can: canClearBilling },
+                { dept: 'insurance', label: t('Insurance / TPA clearance'), st: insuranceSt, can: canClearInsurance },
+                { dept: 'handover', label: t('Patient handover'), st: handoverSt, can: canClearNursing },
+              ].filter((item) => item.st !== 'not_applicable' && item.st === 'pending')
 
           let primaryBtn = null
           if (dischargeModal.status === 'completed') {
@@ -2256,6 +2341,12 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
             primaryBtn = (
               <button type="button" className="primary-btn" disabled={busy} onClick={resumeDischargeWorkflow}>
                 {t('Resume workflow')}
+              </button>
+            )
+          } else if (isOpen && isSimpleMode && ['doctor', 'hospital_admin', 'super_admin'].includes(role) && (canApproveDischarge || canEditDischarge || canManageDischarge)) {
+            primaryBtn = (
+              <button type="button" className="primary-btn" disabled={busy} onClick={completeSimpleDischarge}>
+                {busy ? t('Processing...') : t('Approve & Discharge')}
               </button>
             )
           } else if (isOpen) {
@@ -2370,16 +2461,22 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
           ]
           // Hide Not Applicable stages from main view
           const applicableClearances = clearanceItems.filter((item) => item.st !== 'not_applicable')
-          const clearancesDone = applicableClearances.every((item) => ['cleared', 'exceptional_override'].includes(item.st))
+          const isSimpleMode = dischargePolicy.dischargeMode === 'simple'
+          const clearancesDone = isSimpleMode ? true : applicableClearances.every((item) => ['cleared', 'exceptional_override'].includes(item.st))
           const summaryDone = Boolean(dischargeModal.documentsComplete || dischargeModal.isFinalizedSummary)
           const dischargeDone = dischargeModal.status === 'completed'
 
-          const stages = [
-            { num: 1, label: t('Clinical'), done: clinicalDone, active: !clinicalDone && isOpen, hold: dischargeModal.status === 'on_hold' && !clinicalDone },
-            { num: 2, label: t('Clearances'), done: clearancesDone, active: clinicalDone && !clearancesDone && isOpen, hold: dischargeModal.status === 'on_hold' && clinicalDone && !clearancesDone },
-            { num: 3, label: t('Summary'), done: summaryDone, active: clinicalDone && !summaryDone && isOpen, hold: false },
-            { num: 4, label: t('Discharge'), done: dischargeDone, active: clinicalDone && clearancesDone && summaryDone && !dischargeDone && isOpen, hold: dischargeModal.status === 'on_hold' },
-          ]
+          const stages = isSimpleMode
+            ? [
+                { num: 1, label: t('Clinical & Summary'), done: clinicalDone && summaryDone, active: isOpen && !dischargeDone, hold: dischargeModal.status === 'on_hold' },
+                { num: 2, label: t('Discharge'), done: dischargeDone, active: false, hold: dischargeModal.status === 'on_hold' },
+              ]
+            : [
+                { num: 1, label: t('Clinical'), done: clinicalDone, active: !clinicalDone && isOpen, hold: dischargeModal.status === 'on_hold' && !clinicalDone },
+                { num: 2, label: t('Clearances'), done: clearancesDone, active: clinicalDone && !clearancesDone && isOpen, hold: dischargeModal.status === 'on_hold' && clinicalDone && !clearancesDone },
+                { num: 3, label: t('Summary'), done: summaryDone, active: clinicalDone && !summaryDone && isOpen, hold: false },
+                { num: 4, label: t('Discharge'), done: dischargeDone, active: clinicalDone && clearancesDone && summaryDone && !dischargeDone && isOpen, hold: dischargeModal.status === 'on_hold' },
+              ]
 
           const pendingTasks = [
             ...(!clinicalDone ? [{ key: 'clinical', label: t('Doctor clinical approval'), owner: t('Doctor') }] : []),
@@ -2420,8 +2517,8 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                 )}
               </div>
 
-              {/* 4-Stage Progress Indicator */}
-              <div className="ad-dt-stages" aria-label={t('Discharge stages')}>
+              {/* 4-Stage (or 2-Stage Simple) Progress Indicator */}
+              <div className="ad-dt-stages" style={isSimpleMode ? { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } : undefined} aria-label={t('Discharge stages')}>
                 {stages.map((st) => (
                   <div key={st.num} className={`ad-dt-stage ${st.done ? 'done' : st.hold ? 'hold' : st.active ? 'active' : ''}`}>
                     <span className="ad-dt-stage-num">{st.done ? '✓' : st.num}</span>
@@ -2466,8 +2563,32 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                 </div>
               )}
 
-              {/* Role-Specific Action Focus */}
-              {role === 'doctor' && isOpen && (
+              {/* Simple Discharge Mode: One Compact Form */}
+              {isSimpleMode && isOpen && ['doctor', 'hospital_admin', 'super_admin'].includes(role) && (
+                <div className="ad-dt-focus-card">
+                  <div className="ad-dt-focus-head">
+                    <h4>{t('Simple Discharge')}</h4>
+                    <span className="ad-badge info">{t('Simple Mode')}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: '#64748b' }}>{t('Separate nursing, pharmacy, insurance, and handover sign-offs are not required by policy.')}</div>
+                  <div className="ad-form-grid">
+                    <div className="ad-field"><label>{t('Treatments summary')}</label><textarea className="ad-textarea" value={docForm.treatmentsSummary} onChange={(e) => setDocForm({ ...docForm, treatmentsSummary: e.target.value })} /></div>
+                    <div className="ad-field"><label>{t('Medication instructions')}</label><textarea className="ad-textarea" value={docForm.medicationInstructions} onChange={(e) => setDocForm({ ...docForm, medicationInstructions: e.target.value })} /></div>
+                    <div className="ad-field"><label>{t('Discharge instructions')}</label><textarea className="ad-textarea" value={docApprovalForm.dischargeInstructions} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, dischargeInstructions: e.target.value })} /></div>
+                    <div className="ad-field"><label>{t('Doctor notes')}</label><textarea className="ad-textarea" value={docApprovalForm.doctorNotes} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, doctorNotes: e.target.value })} /></div>
+                    <div className="ad-field full"><label>{t('Follow-up recommendations')}</label><input className="ad-input" value={docApprovalForm.followUpRecommendations} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, followUpRecommendations: e.target.value })} /></div>
+                    {dischargePolicy.requireBillingClearance && Number(dischargeModal.billing?.pendingAmount || 0) > 0 && (
+                      <div className="ad-field full">
+                        <label>{t('Exceptional billing override reason (if hospital requires clearance)')}</label>
+                        <input className="ad-input" placeholder={t('e.g. Approved deferred settlement / humanitarian waiver')} value={billingOverrideReason} onChange={(e) => setBillingOverrideReason(e.target.value)} />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Role-Specific Action Focus (Advanced Mode) */}
+              {!isSimpleMode && role === 'doctor' && isOpen && (
                 <div className="ad-dt-focus-card">
                   {dischargeModal.status === 'requested' && canApproveDischarge ? (
                     <>
@@ -2583,7 +2704,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                 </div>
               )}
 
-              {['hospital_admin', 'super_admin'].includes(role) && isOpen && (
+              {!isSimpleMode && ['hospital_admin', 'super_admin'].includes(role) && isOpen && (
                 <div className="ad-dt-focus-card">
                   <div className="ad-dt-focus-head">
                     <h4>{t('Remaining Actionable Tasks')}</h4>

@@ -53,7 +53,7 @@ describe('Phase 64 — Discharge Status Queue, Clearances, Hold/Resume/Cancel, R
     hospital = await Hospital.create({
       name: 'Phase 64 Discharge Hospital',
       code: `P64-${stamp}`,
-      settings: { bedReleaseStatus: 'cleaning', requireBillingClearance: false },
+      settings: { dischargeMode: 'advanced', bedReleaseStatus: 'cleaning', requireBillingClearance: false },
     })
     otherHospital = await Hospital.create({ name: 'Phase 64 Other Hospital', code: `P64O-${stamp}` })
     slug = hospital.publicSlug

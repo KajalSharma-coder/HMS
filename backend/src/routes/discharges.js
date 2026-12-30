@@ -119,7 +119,24 @@ async function initialBilling(admission) {
   }
 }
 
-async function initialClearances(admission, billing) {
+function resolveHospitalDischargeMode(hospital) {
+  const explicit = hospital?.settings?.dischargeMode
+  if (explicit === 'advanced' || explicit === 'simple') return explicit
+  return hospital?.settings?.requireDepartmentClearances ? 'advanced' : 'simple'
+}
+
+async function initialClearances(admission, billing, hospital = null) {
+  const mode = resolveHospitalDischargeMode(hospital)
+  if (mode === 'simple') {
+    const simpleNote = 'Not required by Simple Discharge policy'
+    return {
+      nursing: { status: 'not_applicable', notes: simpleNote },
+      pharmacy: { status: 'not_applicable', notes: simpleNote },
+      billing: { status: Number(billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending', notes: '' },
+      insurance: { status: 'not_applicable', notes: simpleNote },
+      handover: { status: 'not_applicable', notes: simpleNote },
+    }
+  }
   const { DispensingEvent } = require('../models/Operations')
   const hasUnpaidPharmacy = await DispensingEvent.exists({
     hospital: admission.hospital,
@@ -170,7 +187,7 @@ function isSameDayInTz(date, tz = 'Asia/Kolkata') {
   }
 }
 
-function matchesQueue(d, queueKey, tz) {
+function matchesQueue(d, queueKey, tz, policySettings = {}) {
   if (!queueKey || queueKey === 'all') return true
   const pending = getPendingClearances(d)
   const deptPending = pending.some((k) => ['nursing', 'pharmacy', 'billing', 'insurance', 'handover'].includes(k))
@@ -185,8 +202,22 @@ function matchesQueue(d, queueKey, tz) {
       return !['completed', 'rejected', 'cancelled', 'on_hold'].includes(d.status) && deptPending
     case 'summary_pending':
       return d.status === 'approved' && d.doctorApproval === 'approved' && !d.documentsComplete && !d.isFinalizedSummary
-    case 'ready':
-      return d.status === 'approved' && d.doctorApproval === 'approved' && Boolean(d.documentsComplete)
+    case 'ready': {
+      if (!(d.status === 'approved' && d.doctorApproval === 'approved' && Boolean(d.documentsComplete))) return false
+      const c = d.clearances || {}
+      const requireDepts = policySettings.dischargeMode === 'advanced' || Boolean(policySettings.requireDepartmentClearances)
+      if (requireDepts) {
+        const hasPendingDept = ['nursing', 'pharmacy', 'insurance', 'handover'].some((k) => (c[k]?.status || 'pending') === 'pending')
+        if (hasPendingDept) return false
+      }
+      const requireBilling = policySettings.requireBillingClearance !== false
+      if (requireBilling) {
+        const pendingAmt = Number(d.billing?.pendingAmount || 0)
+        const billSt = c.billing?.status || (pendingAmt === 0 ? 'cleared' : 'pending')
+        if (pendingAmt > 0 && billSt !== 'exceptional_override') return false
+      }
+      return true
+    }
     case 'on_hold':
       return d.status === 'on_hold'
     case 'discharged_today':
@@ -344,7 +375,12 @@ router.get(
       }
       const sortOrder = req.query.sort === 'oldest' || req.query.sort === 'waiting_desc' ? { createdAt: 1 } : { createdAt: -1 }
       const allItems = await populate(Discharge.find(filter).sort(sortOrder).limit(500)).lean()
-      const tz = allItems[0]?.hospital?.settings?.timezone || 'Asia/Kolkata'
+      const policyHospitalId = filter.hospital || allItems[0]?.hospital?._id || allItems[0]?.hospital || null
+      const policyHospital = policyHospitalId
+        ? await Hospital.findById(policyHospitalId).select('settings.timezone settings.dischargeMode settings.requireDepartmentClearances settings.requireBillingClearance settings.allowBillingOverride').lean()
+        : null
+      const policySettings = policyHospital?.settings || allItems[0]?.hospital?.settings || {}
+      const tz = policySettings.timezone || 'Asia/Kolkata'
 
       const summary = {
         requested: 0,
@@ -358,13 +394,13 @@ router.get(
         all: allItems.length,
       }
       for (const d of allItems) {
-        if (matchesQueue(d, 'requested', tz)) summary.requested += 1
-        if (matchesQueue(d, 'clinical_pending', tz)) summary.clinicalPending += 1
-        if (matchesQueue(d, 'clearance_pending', tz)) summary.clearancePending += 1
-        if (matchesQueue(d, 'summary_pending', tz)) summary.summaryPending += 1
-        if (matchesQueue(d, 'ready', tz)) summary.ready += 1
-        if (matchesQueue(d, 'on_hold', tz)) summary.onHold += 1
-        if (matchesQueue(d, 'discharged_today', tz)) summary.dischargedToday += 1
+        if (matchesQueue(d, 'requested', tz, policySettings)) summary.requested += 1
+        if (matchesQueue(d, 'clinical_pending', tz, policySettings)) summary.clinicalPending += 1
+        if (matchesQueue(d, 'clearance_pending', tz, policySettings)) summary.clearancePending += 1
+        if (matchesQueue(d, 'summary_pending', tz, policySettings)) summary.summaryPending += 1
+        if (matchesQueue(d, 'ready', tz, policySettings)) summary.ready += 1
+        if (matchesQueue(d, 'on_hold', tz, policySettings)) summary.onHold += 1
+        if (matchesQueue(d, 'discharged_today', tz, policySettings)) summary.dischargedToday += 1
         if (d.status === 'completed') summary.completed += 1
       }
 
@@ -373,7 +409,7 @@ router.get(
       const myQueueOnly = String(req.query.myQueue || '').toLowerCase() === 'true'
       const filtered = allItems.filter((d) => {
         if (myQueueOnly && !matchesRoleQueue(d, req.user.role)) return false
-        if (!matchesQueue(d, queueKey, tz)) return false
+        if (!matchesQueue(d, queueKey, tz, policySettings)) return false
         if (!term) return true
         const hay = [
           d.dischargeId,
@@ -400,6 +436,12 @@ router.get(
         data: {
           discharges: paged,
           summary,
+          dischargePolicy: {
+            dischargeMode: resolveHospitalDischargeMode({ settings: policySettings }),
+            requireDepartmentClearances: Boolean(policySettings.requireDepartmentClearances),
+            requireBillingClearance: policySettings.requireBillingClearance !== false,
+            allowBillingOverride: Boolean(policySettings.allowBillingOverride),
+          },
           pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
         },
       })
@@ -444,8 +486,9 @@ router.post(
         return res.status(409).json({ success: false, message: 'A discharge request already exists for this admission' })
       }
 
+      const hospital = await Hospital.findById(scope.hospitalId).select('settings.dischargeMode settings.requireDepartmentClearances').lean()
       const billing = await initialBilling(admission)
-      const clearances = await initialClearances(admission, billing)
+      const clearances = await initialClearances(admission, billing, hospital)
 
       let record
       if (existing && ['cancelled', 'rejected'].includes(existing.status)) {
@@ -1138,6 +1181,218 @@ router.patch(
         variables: { serviceName: completed.dischargeId, portalLink: process.env.FRONTEND_URL ? `${process.env.FRONTEND_URL}/portal` : '/portal' },
       })
       return res.json({ success: true, data: { dischargeId: completed.dischargeId, status: completed.status, dischargedAt: completed.dischargedAt, bedStatus } })
+    } catch (e) {
+      return next(e)
+    } finally {
+      await session.endSession()
+    }
+  }
+)
+
+router.post(
+  '/:id/simple-complete',
+  requireAnyPermission('discharges:approve', 'discharges:edit', 'discharges:manage'),
+  requireRoles('super_admin', 'hospital_admin', 'doctor'),
+  [
+    body('doctorNotes').optional().trim().isLength({ max: 2000 }),
+    body('dischargeInstructions').optional().trim().isLength({ max: 3000 }),
+    body('followUpRecommendations').optional().trim().isLength({ max: 2000 }),
+    body('treatmentsSummary').optional().trim().isLength({ max: 3000 }),
+    body('medicationInstructions').optional().trim().isLength({ max: 3000 }),
+    body('billingOverrideReason').optional().trim().isLength({ max: 500 }),
+    body('medicallyNecessary').optional().isBoolean(),
+  ],
+  async (req, res, next) => {
+    const session = await mongoose.startSession()
+    try {
+      if (!validationResult(req).isEmpty()) {
+        return res.status(400).json({ success: false, message: 'Check simple discharge details and try again' })
+      }
+      const scope = await resolveHospital(req, req.body.hospital || req.query.hospital)
+      if (scope.error) return res.status(scope.status).json({ success: false, message: scope.error })
+
+      const hospital = await Hospital.findById(scope.hospitalId).select(
+        'settings.dischargeMode settings.requireDepartmentClearances settings.requireBillingClearance settings.allowBillingOverride settings.bedReleaseStatus'
+      )
+      if (resolveHospitalDischargeMode(hospital) !== 'simple') {
+        return res.status(409).json({
+          success: false,
+          message: 'Simple discharge is only available when Simple Discharge Mode is enabled in hospital policy',
+        })
+      }
+
+      const bedStatus = hospital?.settings?.bedReleaseStatus === 'available' ? 'available' : 'cleaning'
+      const simpleNote = 'Not required by Simple Discharge policy'
+      let completed
+      let overrideReason = ''
+
+      await session.withTransaction(async () => {
+        const record = await Discharge.findOne({
+          dischargeId: String(req.params.id).toUpperCase(),
+          hospital: scope.hospitalId,
+          status: { $in: ['requested', 'approved'] },
+        }).session(session)
+        if (!record) throw Object.assign(new Error('Active discharge request not found'), { status: 404 })
+        if (req.user.role === 'doctor' && String(record.doctor) !== String(req.user.doctorProfileId)) {
+          throw Object.assign(new Error('Only the assigned attending doctor can approve & discharge this patient'), { status: 403 })
+        }
+
+        const admission = await Admission.findOne({ _id: record.admission, hospital: scope.hospitalId, status: 'admitted' }).session(session)
+        if (!admission) throw Object.assign(new Error('Admission is no longer active'), { status: 409 })
+
+        const freshBilling = await initialBilling(admission)
+        record.billing = {
+          ...(record.billing?.toObject ? record.billing.toObject() : (record.billing || {})),
+          ...freshBilling,
+          discounts: Number(record.billing?.discounts || 0),
+          otherCharges: Number(record.billing?.otherCharges || 0),
+        }
+        const totalAmt = Math.max(
+          0,
+          Number(freshBilling.roomCharges || 0) +
+            Number(freshBilling.testCharges || 0) +
+            Number(freshBilling.consultationCharges || 0) +
+            Number(freshBilling.pharmacyCharges || 0) +
+            Number(record.billing.otherCharges || 0) -
+            Number(record.billing.discounts || 0)
+        )
+        const paidAmt = Number(freshBilling.amountPaid || 0)
+        const pendingBalance = Math.max(0, Math.round((totalAmt - paidAmt) * 100) / 100)
+        record.billing.totalAmount = Math.round(totalAmt * 100) / 100
+        record.billing.amountPaid = Math.round(paidAmt * 100) / 100
+        record.billing.pendingAmount = pendingBalance
+        record.billing.paymentStatus = pendingBalance === 0 ? 'paid' : (paidAmt > 0 ? 'partially_paid' : 'pending')
+
+        const billingOverridden = record.clearances?.billing?.status === 'exceptional_override'
+        const medicallyNecessary = Boolean(req.body?.medicallyNecessary || record.medicallyNecessary)
+        if (hospital?.settings?.requireBillingClearance && pendingBalance > 0 && !billingOverridden) {
+          overrideReason = String(req.body?.billingOverrideReason || '').trim()
+          const overrideAuthorized = Boolean(hospital?.settings?.allowBillingOverride || medicallyNecessary)
+          if (!overrideAuthorized || overrideReason.length < 5) {
+            throw Object.assign(new Error('Billing clearance or override reason (min 5 chars) is required for pending dues'), { status: 409 })
+          }
+        }
+
+        const bed = await Bed.findOneAndUpdate(
+          { _id: admission.bed, hospital: scope.hospitalId, status: 'occupied', currentAdmission: admission._id },
+          { $set: { status: bedStatus, currentAdmission: null } },
+          { returnDocument: 'after', session }
+        )
+        if (!bed) throw Object.assign(new Error('Assigned bed is no longer occupied by this admission'), { status: 409 })
+
+        const admissionResult = await Admission.updateOne(
+          { _id: admission._id, hospital: scope.hospitalId, status: 'admitted' },
+          { $set: { status: 'discharged', dischargeDate: new Date() } },
+          { session }
+        )
+        if (admissionResult.modifiedCount !== 1) throw Object.assign(new Error('Admission state changed during discharge'), { status: 409 })
+
+        const { MedicationAdministration, NursingCareTask } = require('../models/InpatientCare')
+        await MedicationAdministration.updateMany(
+          { hospital: scope.hospitalId, admission: admission._id, status: 'scheduled' },
+          { $set: { status: 'withheld', reason: 'Patient discharged' } },
+          { session }
+        )
+        await NursingCareTask.updateMany(
+          { hospital: scope.hospitalId, admission: admission._id, status: 'pending' },
+          { $set: { status: 'cancelled', notes: 'Closed on discharge' } },
+          { session }
+        )
+
+        const now = new Date()
+        const existingClearances = record.clearances || {}
+        const preserveOrNotReq = (dept) =>
+          ['cleared', 'exceptional_override'].includes(existingClearances[dept]?.status)
+            ? existingClearances[dept]
+            : { status: 'not_applicable', notes: simpleNote }
+
+        const setFields = {
+          status: 'completed',
+          doctorApproval: 'approved',
+          doctorApprovedAt: record.doctorApprovedAt || now,
+          doctorNotes: req.body.doctorNotes !== undefined ? req.body.doctorNotes : (record.doctorNotes || ''),
+          dischargeInstructions: req.body.dischargeInstructions !== undefined ? req.body.dischargeInstructions : (record.dischargeInstructions || ''),
+          followUpRecommendations: req.body.followUpRecommendations !== undefined ? req.body.followUpRecommendations : (record.followUpRecommendations || ''),
+          treatmentsSummary: req.body.treatmentsSummary !== undefined ? req.body.treatmentsSummary : (record.treatmentsSummary || ''),
+          medicationInstructions: req.body.medicationInstructions !== undefined ? req.body.medicationInstructions : (record.medicationInstructions || ''),
+          documentsComplete: true,
+          isFinalizedSummary: true,
+          completedBy: req.user._id,
+          dischargedAt: now,
+          bedReleaseStatus: bedStatus,
+          billing: record.billing,
+          'clearances.nursing': preserveOrNotReq('nursing'),
+          'clearances.pharmacy': preserveOrNotReq('pharmacy'),
+          'clearances.insurance': preserveOrNotReq('insurance'),
+          'clearances.handover': preserveOrNotReq('handover'),
+          'clearances.billing': overrideReason
+            ? { status: 'exceptional_override', updatedBy: req.user._id, updatedAt: now, notes: overrideReason }
+            : (pendingBalance === 0
+                ? { status: 'cleared', updatedBy: req.user._id, updatedAt: now, notes: 'Payment reconciled' }
+                : (existingClearances.billing || { status: 'pending', notes: '' })),
+        }
+        if (overrideReason) {
+          setFields['billing.billingOverrideReason'] = overrideReason
+          setFields['billing.billingOverrideBy'] = req.user._id
+          setFields['billing.billingOverrideAt'] = now
+        }
+
+        completed = await Discharge.findOneAndUpdate(
+          { _id: record._id, hospital: scope.hospitalId, status: { $in: ['requested', 'approved'] } },
+          {
+            $set: setFields,
+            $push: {
+              workflowHistory: {
+                action: 'discharge.simple_completed',
+                fromStatus: record.status,
+                toStatus: 'completed',
+                stage: 'simple_discharge',
+                note: overrideReason
+                  ? `Simple discharge approved & completed with billing override: ${overrideReason}`
+                  : `Simple discharge approved & completed; bed moved to ${bedStatus}`,
+                actor: req.user._id,
+                actorName: req.user.fullName || req.user.name || '',
+                actorRole: req.user.role || '',
+                at: now,
+              },
+            },
+          },
+          { returnDocument: 'after', session }
+        )
+        if (!completed) throw Object.assign(new Error('Discharge state changed during confirmation'), { status: 409 })
+      })
+
+      await recordAudit(req, {
+        action: 'discharge.simple_complete',
+        hospital: scope.hospitalId,
+        resource: 'DischargeRequest',
+        resourceId: completed._id,
+        details: overrideReason ? { billingOverrideReason: overrideReason } : {},
+      })
+      void notifyEvent({
+        hospitalId: completed.hospital,
+        patientId: completed.patient,
+        eventType: 'discharge_completed',
+        idempotencyKey: `discharge:${completed._id}:completed`,
+        variables: { serviceName: completed.dischargeId, portalLink: process.env.FRONTEND_URL ? `${process.env.FRONTEND_URL}/portal` : '/portal' },
+      })
+      void notifyEvent({
+        hospitalId: completed.hospital,
+        patientId: completed.patient,
+        eventType: 'discharge_documents_available',
+        idempotencyKey: `discharge:${completed._id}:documents`,
+        variables: { serviceName: completed.dischargeId, portalLink: process.env.FRONTEND_URL ? `${process.env.FRONTEND_URL}/portal` : '/portal' },
+      })
+      return res.json({
+        success: true,
+        data: {
+          dischargeId: completed.dischargeId,
+          status: completed.status,
+          dischargedAt: completed.dischargedAt,
+          bedStatus,
+          billing: completed.billing,
+        },
+      })
     } catch (e) {
       return next(e)
     } finally {
