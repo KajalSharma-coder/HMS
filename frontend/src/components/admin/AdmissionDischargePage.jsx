@@ -2577,7 +2577,7 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
                     <div className="ad-field"><label>{t('Discharge instructions')}</label><textarea className="ad-textarea" value={docApprovalForm.dischargeInstructions} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, dischargeInstructions: e.target.value })} /></div>
                     <div className="ad-field"><label>{t('Doctor notes')}</label><textarea className="ad-textarea" value={docApprovalForm.doctorNotes} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, doctorNotes: e.target.value })} /></div>
                     <div className="ad-field full"><label>{t('Follow-up recommendations')}</label><input className="ad-input" value={docApprovalForm.followUpRecommendations} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, followUpRecommendations: e.target.value })} /></div>
-                    {dischargePolicy.requireBillingClearance && Number(dischargeModal.billing?.pendingAmount || 0) > 0 && (
+                    {dischargePolicy.requireBillingClearance && Number(dischargeModal.billing?.pendingAmount || 0) > 0 && dischargeModal.clearances?.billing?.status !== 'exceptional_override' && (
                       <div className="ad-field full">
                         <label>{t('Exceptional billing override reason (if hospital requires clearance)')}</label>
                         <input className="ad-input" placeholder={t('e.g. Approved deferred settlement / humanitarian waiver')} value={billingOverrideReason} onChange={(e) => setBillingOverrideReason(e.target.value)} />

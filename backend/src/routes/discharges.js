@@ -59,14 +59,17 @@ function appendHistory(record, req, { action, fromStatus = '', toStatus = '', st
   })
 }
 
-async function initialBilling(admission) {
-  const room = admission.room ? await Room.findById(admission.room).select('perDayCharge') : null
+async function initialBilling(admission, dischargeRecordId = null, session = null) {
+  const roomQ = admission.room ? Room.findById(admission.room).select('perDayCharge') : null
+  if (roomQ && session) roomQ.session(session)
+  const room = roomQ ? await roomQ : null
   const now = Date.now()
-  const days = Math.max(1, Math.ceil((now - admission.admissionDate.getTime()) / 86400000))
+  const admDate = admission.admissionDate ? new Date(admission.admissionDate) : new Date()
+  const days = Math.max(1, Math.ceil((now - admDate.getTime()) / 86400000))
   let roomCharges
   if (admission.bedHistory?.length) {
     roomCharges = admission.bedHistory.reduce((sum, stay) => {
-      const start = new Date(stay.startedAt || admission.admissionDate).getTime()
+      const start = new Date(stay.startedAt || admDate).getTime()
       const end = new Date(stay.endedAt || now).getTime()
       const stayDays = Math.max(1, Math.ceil((end - start) / 86400000))
       return sum + Math.round((stay.roomRatePaise || 0) * stayDays) / 100
@@ -75,33 +78,55 @@ async function initialBilling(admission) {
     roomCharges = Math.round((admission.roomRatePaise ?? Math.round((room?.perDayCharge || 0) * 100)) * days) / 100
   }
   const { DispensingEvent } = require('../models/Operations')
-  const testBookings = await TestBooking.find({
+  const testQ = TestBooking.find({
     hospital: admission.hospital,
     patient: admission.patient,
     bookingStatus: { $ne: 'cancelled' },
-    bookingDate: { $gte: admission.admissionDate },
+    bookingDate: { $gte: admDate },
   }).select('totalAmount paymentStatus amountPaid')
+  if (session) testQ.session(session)
+  const testBookings = await testQ
   const testCharges = testBookings.reduce((sum, b) => sum + (b.paymentStatus === 'paid' ? 0 : Math.max(0, b.totalAmount - (b.amountPaid || 0))), 0)
-  const unpaidPharmacy = await DispensingEvent.find({
+
+  const pharmQ = DispensingEvent.find({
     hospital: admission.hospital,
     patient: admission.patient,
     admission: admission._id,
     settledByDischarge: null,
     paymentStatus: { $in: ['pending', 'partially_paid'] },
   }).select('totalAmount totalPaise returnedPaise amountPaidPaise').lean()
+  if (session) pharmQ.session(session)
+  const unpaidPharmacy = await pharmQ
   const pharmacyCharges = unpaidPharmacy.reduce((sum, d) => sum + Math.max(0, (d.totalPaise ? d.totalPaise / 100 : d.totalAmount) - (d.returnedPaise || 0) / 100 - (d.amountPaidPaise || 0) / 100), 0)
-  const visits = await Appointment.find({
+
+  const visitsQ = Appointment.find({
     hospital: admission.hospital,
     patient: admission.patient,
     bookingStatus: 'completed',
-    appointmentDate: { $gte: admission.admissionDate },
+    appointmentDate: { $gte: admDate },
   }).populate('doctor', 'consultationFees').select('doctor')
+  if (session) visitsQ.session(session)
+  const visits = await visitsQ
   const consultationCharges = visits.reduce((sum, a) => sum + (a.doctor?.consultationFees || 0), 0)
+
   const totalAmount = roomCharges + testCharges + consultationCharges + pharmacyCharges
-  const captured = await Payment.aggregate([
-    { $match: { hospital: admission.hospital, patient: admission.patient, serviceType: 'admission', serviceReference: admission._id, status: 'captured' } },
+  const matchOr = [{ serviceType: 'admission', serviceReference: admission._id }]
+  if (dischargeRecordId) {
+    matchOr.push({ serviceType: 'discharge', serviceReference: dischargeRecordId })
+  }
+  const capturedQ = Payment.aggregate([
+    {
+      $match: {
+        hospital: admission.hospital,
+        patient: admission.patient,
+        status: 'captured',
+        $or: matchOr,
+      },
+    },
     { $group: { _id: null, total: { $sum: '$amountPaise' } } },
   ])
+  if (session) capturedQ.session(session)
+  const captured = await capturedQ
   const amountPaid = Math.min(totalAmount, (captured[0]?.total || 0) / 100)
   const pendingAmount = Math.max(0, totalAmount - amountPaid)
   return {
@@ -116,6 +141,54 @@ async function initialBilling(admission) {
     amountPaid,
     pendingAmount,
     paymentStatus: amountPaid === 0 ? 'pending' : pendingAmount === 0 ? 'paid' : 'partially_paid',
+  }
+}
+
+async function computeLiveDischargeBilling(record, admission, session = null) {
+  const baseBilling = await initialBilling(admission, record?._id || null, session)
+  const existingBilling = record?.billing?.toObject ? record.billing.toObject() : (record?.billing || {})
+  const otherCharges = Number(existingBilling.otherCharges || 0)
+  const discounts = Number(existingBilling.discounts || 0)
+  const totalAmount = Math.max(
+    0,
+    Math.round(
+      (Number(baseBilling.roomCharges || 0) +
+        Number(baseBilling.testCharges || 0) +
+        Number(baseBilling.consultationCharges || 0) +
+        Number(baseBilling.pharmacyCharges || 0) +
+        otherCharges -
+        discounts) * 100
+    ) / 100
+  )
+
+  const matchOr = [{ serviceType: 'admission', serviceReference: admission._id }]
+  if (record?._id) matchOr.push({ serviceType: 'discharge', serviceReference: record._id })
+  const capturedQ = Payment.aggregate([
+    {
+      $match: {
+        hospital: admission.hospital,
+        patient: admission.patient,
+        status: 'captured',
+        $or: matchOr,
+      },
+    },
+    { $group: { _id: null, total: { $sum: '$amountPaise' } } },
+  ])
+  if (session) capturedQ.session(session)
+  const captured = await capturedQ
+  const amountPaid = Math.min(totalAmount, Math.round(((captured[0]?.total || 0) / 100) * 100) / 100)
+  const pendingAmount = Math.max(0, Math.round((totalAmount - amountPaid) * 100) / 100)
+  const paymentStatus = pendingAmount === 0 ? 'paid' : (amountPaid > 0 ? 'partially_paid' : 'pending')
+
+  return {
+    ...existingBilling,
+    ...baseBilling,
+    otherCharges,
+    discounts,
+    totalAmount,
+    amountPaid,
+    pendingAmount,
+    paymentStatus,
   }
 }
 
@@ -375,6 +448,30 @@ router.get(
       }
       const sortOrder = req.query.sort === 'oldest' || req.query.sort === 'waiting_desc' ? { createdAt: 1 } : { createdAt: -1 }
       const allItems = await populate(Discharge.find(filter).sort(sortOrder).limit(500)).lean()
+      const openAdmissionIds = allItems
+        .filter((d) => ['requested', 'approved', 'on_hold'].includes(d.status) && d.admission?._id)
+        .map((d) => d.admission._id)
+      if (openAdmissionIds.length) {
+        const openAdmissions = await Admission.find({ _id: { $in: openAdmissionIds } }).lean()
+        const admMap = new Map(openAdmissions.map((a) => [String(a._id), a]))
+        await Promise.all(
+          allItems.map(async (d) => {
+            if (!['requested', 'approved', 'on_hold'].includes(d.status) || !d.admission?._id) return
+            const adm = admMap.get(String(d.admission._id))
+            if (!adm) return
+            d.billing = await computeLiveDischargeBilling(d, adm)
+            if (d.clearances?.billing?.status !== 'exceptional_override') {
+              d.clearances = {
+                ...(d.clearances || {}),
+                billing: {
+                  ...(d.clearances?.billing || {}),
+                  status: Number(d.billing.pendingAmount || 0) === 0 ? 'cleared' : 'pending',
+                },
+              }
+            }
+          })
+        )
+      }
       const policyHospitalId = filter.hospital || allItems[0]?.hospital?._id || allItems[0]?.hospital || null
       const policyHospital = policyHospitalId
         ? await Hospital.findById(policyHospitalId).select('settings.timezone settings.dischargeMode settings.requireDepartmentClearances settings.requireBillingClearance settings.allowBillingOverride').lean()
@@ -1240,28 +1337,8 @@ router.post(
         const admission = await Admission.findOne({ _id: record.admission, hospital: scope.hospitalId, status: 'admitted' }).session(session)
         if (!admission) throw Object.assign(new Error('Admission is no longer active'), { status: 409 })
 
-        const freshBilling = await initialBilling(admission)
-        record.billing = {
-          ...(record.billing?.toObject ? record.billing.toObject() : (record.billing || {})),
-          ...freshBilling,
-          discounts: Number(record.billing?.discounts || 0),
-          otherCharges: Number(record.billing?.otherCharges || 0),
-        }
-        const totalAmt = Math.max(
-          0,
-          Number(freshBilling.roomCharges || 0) +
-            Number(freshBilling.testCharges || 0) +
-            Number(freshBilling.consultationCharges || 0) +
-            Number(freshBilling.pharmacyCharges || 0) +
-            Number(record.billing.otherCharges || 0) -
-            Number(record.billing.discounts || 0)
-        )
-        const paidAmt = Number(freshBilling.amountPaid || 0)
-        const pendingBalance = Math.max(0, Math.round((totalAmt - paidAmt) * 100) / 100)
-        record.billing.totalAmount = Math.round(totalAmt * 100) / 100
-        record.billing.amountPaid = Math.round(paidAmt * 100) / 100
-        record.billing.pendingAmount = pendingBalance
-        record.billing.paymentStatus = pendingBalance === 0 ? 'paid' : (paidAmt > 0 ? 'partially_paid' : 'pending')
+        record.billing = await computeLiveDischargeBilling(record, admission, session)
+        const pendingBalance = Number(record.billing.pendingAmount || 0)
 
         const billingOverridden = record.clearances?.billing?.status === 'exceptional_override'
         const medicallyNecessary = Boolean(req.body?.medicallyNecessary || record.medicallyNecessary)

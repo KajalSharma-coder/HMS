@@ -14,6 +14,7 @@ const Room = require('../src/models/Room')
 const Bed = require('../src/models/Bed')
 const Admission = require('../src/models/Admission')
 const DischargeRequest = require('../src/models/DischargeRequest')
+const Payment = require('../src/models/Payment')
 const { ROLE_PERMISSIONS } = require('../src/config/constants')
 
 describe('Phase 68 — Simple & Advanced Discharge Modes + Ready Counter', { concurrency: 1 }, () => {
@@ -481,6 +482,148 @@ describe('Phase 68 — Simple & Advanced Discharge Modes + Ready Counter', { con
     const dbBed = await Bed.findById(migBed._id).lean()
     assert.equal(dbBed.status, 'cleaning')
     assert.equal(dbBed.currentAdmission, null)
+  })
+
+  test('Consistent billing across GET & simple-complete: paid discharge succeeds, partial/manual-cleared stays pending', async () => {
+    const payHospital = await Hospital.create({
+      name: 'P68 Payment Sync Hospital',
+      code: `P68P-${Date.now()}`,
+      settings: { dischargeMode: 'simple', requireBillingClearance: true, allowBillingOverride: false, bedReleaseStatus: 'cleaning' },
+    })
+    const payAdmin = await User.create({
+      name: 'P68 Pay Admin',
+      email: `p68-padmin-${Date.now()}@example.test`,
+      password: await User.hashPassword('Synthetic-Pass-123!'),
+      role: 'hospital_admin',
+      hospital: payHospital._id,
+      customPermissions: ROLE_PERMISSIONS.hospital_admin || [],
+    })
+    const payAdminCookie = signCookie(payAdmin)
+    const payDept = await Department.create({ name: 'Ortho', slug: `p68p-${Date.now()}`, hospital: payHospital._id })
+    const payDocUser = await User.create({
+      name: 'Dr. PaySync',
+      email: `p68-pdoc-${Date.now()}@example.test`,
+      password: await User.hashPassword('Synthetic-Pass-123!'),
+      role: 'doctor',
+      hospital: payHospital._id,
+      department: payDept._id,
+      customPermissions: [...(ROLE_PERMISSIONS.doctor || []), 'discharges:view', 'discharges:edit', 'discharges:approve'],
+    })
+    const payDoc = await Doctor.create({
+      doctorId: `DOC-P68P-${Date.now()}`,
+      hospital: payHospital._id,
+      department: payDept._id,
+      user: payDocUser._id,
+      fullName: 'Dr. PaySync',
+      qualification: 'MS',
+      specialization: 'Ortho',
+      experience: 8,
+      mobile: '9876504444',
+      consultationFees: 500,
+    })
+    const payDocCookie = signCookie(payDocUser)
+    const payPatient = await Patient.create({
+      patientId: `HMS-2099-${String(Math.floor(Math.random() * 999999)).padStart(6, '0')}`,
+      hospital: payHospital._id,
+      fullName: 'P68 Pay Patient',
+      age: 42,
+      gender: 'female',
+      mobile: '9876504499',
+    })
+    const payRoom = await Room.create({
+      hospital: payHospital._id,
+      roomNumber: `RP-${Date.now()}`,
+      wardName: 'Ortho Ward',
+      category: 'general',
+      perDayCharge: 1000,
+      capacity: 1,
+    })
+    const payBed = await Bed.create({
+      hospital: payHospital._id,
+      room: payRoom._id,
+      bedNumber: 'B1',
+      category: 'general',
+      status: 'occupied',
+    })
+    const payAdm = await Admission.create({
+      admissionId: `ADM-P68P-${Date.now()}`,
+      hospital: payHospital._id,
+      patient: payPatient._id,
+      assignedDoctor: payDoc._id,
+      room: payRoom._id,
+      bed: payBed._id,
+      preferredCategory: 'general',
+      admissionDate: new Date(),
+      status: 'admitted',
+      reason: 'Fracture care',
+    })
+    await Bed.updateOne({ _id: payBed._id }, { $set: { currentAdmission: payAdm._id } })
+
+    const payDis = await DischargeRequest.create({
+      dischargeId: `DIS-P68P-${Date.now()}`,
+      hospital: payHospital._id,
+      admission: payAdm._id,
+      patient: payPatient._id,
+      doctor: payDoc._id,
+      initiatedBy: payAdmin._id,
+      proposedDate: new Date(),
+      reason: 'Ready',
+      status: 'approved',
+      doctorApproval: 'approved',
+      documentsComplete: true,
+      billing: { roomCharges: 0, totalAmount: 0, amountPaid: 0, pendingAmount: 0, paymentStatus: 'paid' },
+      clearances: { billing: { status: 'cleared', notes: 'Manual stale' } },
+    })
+
+    const list1 = await (await api('/discharges', 'GET', undefined, payAdminCookie)).json()
+    const item1 = list1.data.discharges.find((d) => d.dischargeId === payDis.dischargeId)
+    assert.equal(item1.billing.pendingAmount, 1000)
+    assert.equal(item1.clearances.billing.status, 'pending')
+
+    await Payment.create({
+      paymentId: `PAY-P68P1-${Date.now()}`,
+      hospital: payHospital._id,
+      patient: payPatient._id,
+      serviceType: 'discharge',
+      serviceReference: payDis._id,
+      description: 'Partial discharge bill payment',
+      amountPaise: 40000,
+      paymentMode: 'upi',
+      status: 'captured',
+    })
+    const list2 = await (await api('/discharges', 'GET', undefined, payAdminCookie)).json()
+    const item2 = list2.data.discharges.find((d) => d.dischargeId === payDis.dischargeId)
+    assert.equal(item2.billing.amountPaid, 400)
+    assert.equal(item2.billing.pendingAmount, 600)
+    assert.equal(item2.billing.paymentStatus, 'partially_paid')
+    assert.equal(item2.clearances.billing.status, 'pending')
+
+    const partialRes = await api(`/discharges/${payDis.dischargeId}/simple-complete`, 'POST', {}, payDocCookie)
+    assert.equal(partialRes.status, 409)
+
+    await Payment.create({
+      paymentId: `PAY-P68P2-${Date.now()}`,
+      hospital: payHospital._id,
+      patient: payPatient._id,
+      serviceType: 'discharge',
+      serviceReference: payDis._id,
+      description: 'Remaining discharge bill payment',
+      amountPaise: 60000,
+      paymentMode: 'upi',
+      status: 'captured',
+    })
+    const list3 = await (await api('/discharges', 'GET', undefined, payAdminCookie)).json()
+    const item3 = list3.data.discharges.find((d) => d.dischargeId === payDis.dischargeId)
+    assert.equal(item3.billing.pendingAmount, 0)
+    assert.equal(item3.billing.paymentStatus, 'paid')
+    assert.equal(item3.clearances.billing.status, 'cleared')
+
+    const paidRes = await api(`/discharges/${payDis.dischargeId}/simple-complete`, 'POST', {}, payDocCookie)
+    assert.equal(paidRes.status, 200)
+    const paidJson = await paidRes.json()
+    assert.equal(paidJson.data.status, 'completed')
+    assert.equal(paidJson.data.billing.pendingAmount, 0)
+    assert.equal(paidJson.data.billing.amountPaid, 1000)
   })
 })
 
