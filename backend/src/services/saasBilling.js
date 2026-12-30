@@ -8,6 +8,8 @@ const {
   SaasLifecycleEvent,
 } = require('../models/SaasBilling')
 const { SaasAgreement, SaasServiceAgreement } = require('../models/SaasCommercial')
+const DigiskyPlatformGateway = require('../models/DigiskyPlatformGateway')
+const { decryptGatewaySecret, maskSecret } = require('../utils/gatewayCrypto')
 const Hospital = require('../models/Hospital')
 const User = require('../models/User')
 const Doctor = require('../models/Doctor')
@@ -24,10 +26,37 @@ function maskKey(keyId) {
   return s.length <= 12 ? `${s.slice(0, 4)}****` : `${s.slice(0, 9)}****${s.slice(-4)}`
 }
 
+let cachedPlatformGateway = null
+let cachedPlatformGatewayLoadedAt = 0
+
+function setPlatformGatewayCache(doc) {
+  cachedPlatformGateway = doc && typeof doc.toObject === 'function' ? doc.toObject() : (doc || null)
+  cachedPlatformGatewayLoadedAt = Date.now()
+}
+
+async function loadPlatformGatewayCache(force = false) {
+  if (!force && cachedPlatformGateway && Date.now() - cachedPlatformGatewayLoadedAt < 30_000) {
+    return cachedPlatformGateway
+  }
+  try {
+    const doc = await DigiskyPlatformGateway.findOne({ singletonKey: 'digisky_platform' }).lean()
+    setPlatformGatewayCache(doc)
+    return doc
+  } catch {
+    return cachedPlatformGateway
+  }
+}
+
 function isDigiskyLiveAllowed() {
   if (process.env.NODE_ENV !== 'production') return false
-  if (String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase() !== 'production') return false
-  if (String(process.env.DIGISKY_RAZORPAY_LIVE_ENABLED || 'false').trim().toLowerCase() !== 'true') return false
+  const appEnv = String(process.env.APP_ENV || '').trim().toLowerCase()
+  const deployEnv = String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase()
+  if (appEnv === 'staging' || deployEnv !== 'production') return false
+  if (appEnv && appEnv !== 'production') return false
+  const liveFlag =
+    String(process.env.RAZORPAY_LIVE_ALLOWED || '').trim().toLowerCase() === 'true' ||
+    String(process.env.DIGISKY_RAZORPAY_LIVE_ENABLED || '').trim().toLowerCase() === 'true'
+  if (!liveFlag) return false
   const dbName = String(mongoose.connection?.name || '').trim().toLowerCase()
   if (!dbName || ['careflow_hms_staging', 'careflow_hms_dev', 'careflow_hms_phase7_test'].includes(dbName) || dbName.startsWith('careflow_hms_restorecheck_')) {
     return false
@@ -37,23 +66,122 @@ function isDigiskyLiveAllowed() {
 }
 
 function resolveDigiskyCredentials(requestedMode = null) {
+  const dbGw = cachedPlatformGateway
+  const dbMode = dbGw?.mode === 'live' ? 'live' : dbGw?.mode === 'test' ? 'test' : null
   const envMode = String(process.env.DIGISKY_RAZORPAY_MODE || 'test').trim().toLowerCase()
-  const mode = requestedMode === 'live' ? 'live' : requestedMode === 'test' ? 'test' : (envMode === 'live' ? 'live' : 'test')
+  const mode = requestedMode === 'live' ? 'live' : requestedMode === 'test' ? 'test' : (dbMode || (envMode === 'live' ? 'live' : 'test'))
+
+  if (dbGw && dbGw.enabled === false) {
+    return {
+      configured: false,
+      mode,
+      keyId: '',
+      keySecret: '',
+      webhookSecret: '',
+      source: 'db',
+      reason: 'DIGISKY platform payment gateway is disabled by Super Admin',
+    }
+  }
+
   if (mode === 'live') {
     if (!isDigiskyLiveAllowed()) {
       return { configured: false, mode: 'live', keyId: '', keySecret: '', webhookSecret: '', reason: 'DIGISKY SaaS Live Mode is disabled in this environment' }
+    }
+    const slot = dbGw?.liveCredentials || {}
+    if (slot.keyId && slot.encryptedKeySecret) {
+      const aad = { hospitalId: 'digisky_platform', provider: 'razorpay', mode: 'live', keyVersion: Number(slot.keyVersion || 1) }
+      const keySecret = decryptGatewaySecret(slot.encryptedKeySecret, aad)
+      const webhookSecret = slot.encryptedWebhookSecret ? decryptGatewaySecret(slot.encryptedWebhookSecret, aad) : ''
+      const configured = Boolean(String(slot.keyId).startsWith('rzp_live_') && keySecret)
+      return {
+        configured,
+        mode: 'live',
+        keyId: slot.keyId,
+        keySecret,
+        webhookSecret,
+        source: 'db',
+        reason: configured ? '' : 'DIGISKY live Razorpay credentials not configured',
+      }
     }
     const keyId = String(process.env.DIGISKY_RAZORPAY_LIVE_KEY_ID || '').trim()
     const keySecret = String(process.env.DIGISKY_RAZORPAY_LIVE_KEY_SECRET || '').trim()
     const webhookSecret = String(process.env.DIGISKY_RAZORPAY_LIVE_WEBHOOK_SECRET || '').trim()
     const configured = Boolean(keyId.startsWith('rzp_live_') && keySecret)
-    return { configured, mode: 'live', keyId, keySecret, webhookSecret, reason: configured ? '' : 'DIGISKY live Razorpay credentials not configured' }
+    return { configured, mode: 'live', keyId, keySecret, webhookSecret, source: 'env', reason: configured ? '' : 'DIGISKY live Razorpay credentials not configured' }
+  }
+
+  const slot = dbGw?.testCredentials || {}
+  if (slot.keyId && slot.encryptedKeySecret) {
+    const aad = { hospitalId: 'digisky_platform', provider: 'razorpay', mode: 'test', keyVersion: Number(slot.keyVersion || 1) }
+    const keySecret = decryptGatewaySecret(slot.encryptedKeySecret, aad)
+    const webhookSecret = slot.encryptedWebhookSecret ? decryptGatewaySecret(slot.encryptedWebhookSecret, aad) : ''
+    const configured = Boolean(String(slot.keyId).startsWith('rzp_test_') && keySecret)
+    return {
+      configured,
+      mode: 'test',
+      keyId: slot.keyId,
+      keySecret,
+      webhookSecret,
+      source: 'db',
+      reason: configured ? '' : 'DIGISKY test Razorpay credentials not configured',
+    }
   }
   const keyId = String(process.env.DIGISKY_RAZORPAY_TEST_KEY_ID || '').trim()
   const keySecret = String(process.env.DIGISKY_RAZORPAY_TEST_KEY_SECRET || '').trim()
   const webhookSecret = String(process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET || '').trim()
   const configured = Boolean(keyId.startsWith('rzp_test_') && keySecret)
-  return { configured, mode: 'test', keyId, keySecret, webhookSecret, reason: configured ? '' : 'DIGISKY test Razorpay credentials not configured' }
+  return { configured, mode: 'test', keyId, keySecret, webhookSecret, source: 'env', reason: configured ? '' : 'DIGISKY test Razorpay credentials not configured' }
+}
+
+function sanitizePlatformGateway(doc = null, baseUrl = '') {
+  const cleanBase = String(baseUrl || '').replace(/\/+$/, '')
+  const testSlot = doc?.testCredentials || {}
+  const liveSlot = doc?.liveCredentials || {}
+  const testEnvCreds = {
+    keyId: String(process.env.DIGISKY_RAZORPAY_TEST_KEY_ID || '').trim(),
+    hasSecret: Boolean(process.env.DIGISKY_RAZORPAY_TEST_KEY_SECRET),
+    hasWebhookSecret: Boolean(process.env.DIGISKY_RAZORPAY_TEST_WEBHOOK_SECRET),
+  }
+  const liveEnvCreds = {
+    keyId: String(process.env.DIGISKY_RAZORPAY_LIVE_KEY_ID || '').trim(),
+    hasSecret: Boolean(process.env.DIGISKY_RAZORPAY_LIVE_KEY_SECRET),
+    hasWebhookSecret: Boolean(process.env.DIGISKY_RAZORPAY_LIVE_WEBHOOK_SECRET),
+  }
+  const activeMode = doc?.mode === 'live' ? 'live' : 'test'
+  const resolved = resolveDigiskyCredentials(activeMode)
+  return {
+    provider: 'razorpay',
+    enabled: doc ? Boolean(doc.enabled) : true,
+    mode: activeMode,
+    liveApproved: Boolean(doc?.liveApproved),
+    liveAllowed: isDigiskyLiveAllowed(),
+    configured: resolved.configured,
+    source: resolved.source || (resolved.configured ? 'env' : 'unconfigured'),
+    verificationStatus: doc?.verificationStatus || (resolved.configured ? 'unverified' : 'unconfigured'),
+    lastVerifiedAt: doc?.lastVerifiedAt || null,
+    lastVerificationError: doc?.lastVerificationError || '',
+    webhookLastReceivedAt: doc?.webhookLastReceivedAt || null,
+    webhookPath: '/api/v1/saas/webhook',
+    webhookUrl: cleanBase ? `${cleanBase}/api/v1/saas/webhook` : '/api/v1/saas/webhook',
+    testCredentials: {
+      configured: Boolean((testSlot.keyId && testSlot.encryptedKeySecret) || (testEnvCreds.keyId && testEnvCreds.hasSecret)),
+      keyId: testSlot.keyId || '',
+      keyIdMasked: testSlot.keyIdMasked || maskSecret(testSlot.keyId || testEnvCreds.keyId),
+      hasKeySecret: Boolean(testSlot.encryptedKeySecret || testEnvCreds.hasSecret),
+      hasWebhookSecret: Boolean(testSlot.encryptedWebhookSecret || testEnvCreds.hasWebhookSecret),
+      keyVersion: Number(testSlot.keyVersion || 1),
+      updatedAt: testSlot.updatedAt || null,
+    },
+    liveCredentials: {
+      configured: Boolean((liveSlot.keyId && liveSlot.encryptedKeySecret) || (liveEnvCreds.keyId && liveEnvCreds.hasSecret)),
+      keyId: liveSlot.keyId || '',
+      keyIdMasked: liveSlot.keyIdMasked || maskSecret(liveSlot.keyId || liveEnvCreds.keyId),
+      hasKeySecret: Boolean(liveSlot.encryptedKeySecret || liveEnvCreds.hasSecret),
+      hasWebhookSecret: Boolean(liveSlot.encryptedWebhookSecret || liveEnvCreds.hasWebhookSecret),
+      keyVersion: Number(liveSlot.keyVersion || 1),
+      updatedAt: liveSlot.updatedAt || null,
+    },
+  }
 }
 
 function verifyDigiskyCheckoutSignature(orderId, paymentId, signature, mode = 'test') {
@@ -992,6 +1120,9 @@ module.exports = {
   isDigiskyLiveAllowed,
   isSaasSimulationAllowed,
   resolveDigiskyCredentials,
+  loadPlatformGatewayCache,
+  setPlatformGatewayCache,
+  sanitizePlatformGateway,
   verifyDigiskyCheckoutSignature,
   verifyDigiskySubscriptionSignature,
   verifyAndFetchDigiskyPayment,

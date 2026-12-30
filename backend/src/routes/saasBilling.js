@@ -38,6 +38,9 @@ const {
   isDigiskyLiveAllowed,
   isSaasSimulationAllowed,
   resolveDigiskyCredentials,
+  loadPlatformGatewayCache,
+  setPlatformGatewayCache,
+  sanitizePlatformGateway,
   verifyDigiskyCheckoutSignature,
   verifyDigiskySubscriptionSignature,
   verifyAndFetchDigiskyPayment,
@@ -63,8 +66,14 @@ const {
   createSaasPaymentReceiptPdf,
 } = require('../services/saasBilling')
 const { notifySaasPaymentCaptured, notifySaasRefundCompleted } = require('../services/paymentNotifications')
+const DigiskyPlatformGateway = require('../models/DigiskyPlatformGateway')
+const { encryptGatewaySecret, maskSecret } = require('../utils/gatewayCrypto')
 
 const router = Router()
+router.use(async (_req, _res, next) => {
+  await loadPlatformGatewayCache()
+  return next()
+})
 
 // ── Dedicated DIGISKY SaaS Razorpay Webhook (NEVER shares patient payment webhook) ─
 router.post('/webhook', async (req, res) => {
@@ -366,7 +375,7 @@ router.post('/webhook', async (req, res) => {
 router.use(protect)
 
 // ── Super Admin: Subscription Plans, Overview, Assignments, Invoices, Refunds ─
-router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => {
+router.get('/overview', requireRoles('super_admin'), async (req, res, next) => {
   try {
     const [plans, subs, invoices, payments, events, inquiries, quotations, agreements, serviceAgreements, onboardingSessions] = await Promise.all([
       SubscriptionPlan.find({}).sort({ displayOrder: 1, createdAt: -1 }).lean(),
@@ -450,6 +459,8 @@ router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => 
       return s + Math.max(0, bal)
     }, 0)
     const creds = resolveDigiskyCredentials()
+    const gwDoc = await DigiskyPlatformGateway.findOne({ singletonKey: 'digisky_platform' }).lean()
+    const reqBase = `${req.protocol}://${req.get('host') || ''}`
 
     return res.json({
       success: true,
@@ -479,6 +490,7 @@ router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => 
           keyIdMasked: maskKey(creds.keyId),
           liveAllowed: isDigiskyLiveAllowed(),
         },
+        platformGateway: sanitizePlatformGateway(gwDoc, reqBase),
         plans,
         subscriptions: subs,
         invoices,
@@ -491,6 +503,139 @@ router.get('/overview', requireRoles('super_admin'), async (_req, res, next) => 
         onboardingSessions,
       },
     })
+  } catch (err) { return next(err) }
+})
+
+// ── Super Admin: DIGISKY Platform Payment Gateway Settings ────────────────────
+router.get('/platform-gateway', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const doc = await DigiskyPlatformGateway.findOne({ singletonKey: 'digisky_platform' }).lean()
+    setPlatformGatewayCache(doc)
+    const reqBase = `${req.protocol}://${req.get('host') || ''}`
+    return res.json({ success: true, data: { gateway: sanitizePlatformGateway(doc, reqBase) } })
+  } catch (err) { return next(err) }
+})
+
+router.put('/platform-gateway', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    const b = req.body || {}
+    let doc = await DigiskyPlatformGateway.findOne({ singletonKey: 'digisky_platform' })
+    if (!doc) doc = new DigiskyPlatformGateway({ singletonKey: 'digisky_platform' })
+
+    const nextMode = b.mode === 'live' ? 'live' : 'test'
+    if (nextMode === 'live' && !isDigiskyLiveAllowed()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Live Mode is disabled in this environment (requires NODE_ENV=production, HMS_DEPLOY_ENV=production, and RAZORPAY_LIVE_ALLOWED=true).',
+      })
+    }
+    if (nextMode === 'live' && b.liveApproved === false) {
+      return res.status(400).json({ success: false, message: 'Explicit live approval is required before switching DIGISKY gateway to Live Mode.' })
+    }
+
+    const applySlot = (slotKey, prefix, keyIdVal, keySecretVal, webhookSecretVal) => {
+      const slotMode = slotKey === 'liveCredentials' ? 'live' : 'test'
+      const slot = doc[slotKey] || {}
+      const cleanKeyId = keyIdVal !== undefined ? String(keyIdVal || '').trim() : slot.keyId
+      if (cleanKeyId && !cleanKeyId.startsWith(prefix)) {
+        throw Object.assign(new Error(`${slotMode === 'live' ? 'Live' : 'Test'} Key ID must start with ${prefix}`), { status: 400 })
+      }
+      if (keyIdVal !== undefined) {
+        slot.keyId = cleanKeyId
+        slot.keyIdMasked = maskSecret(cleanKeyId)
+      }
+      const hasNewSecret = keySecretVal !== undefined && Boolean(String(keySecretVal).trim())
+      const hasNewWebhook = webhookSecretVal !== undefined && Boolean(String(webhookSecretVal).trim())
+      if (hasNewSecret || hasNewWebhook) {
+        const nextVersion = slot.encryptedKeySecret ? Number(slot.keyVersion || 1) + 1 : Number(slot.keyVersion || 1)
+        const aad = { hospitalId: 'digisky_platform', provider: 'razorpay', mode: slotMode, keyVersion: nextVersion }
+        if (hasNewSecret) {
+          slot.encryptedKeySecret = encryptGatewaySecret(String(keySecretVal).trim(), aad)
+        }
+        if (hasNewWebhook) {
+          slot.encryptedWebhookSecret = encryptGatewaySecret(String(webhookSecretVal).trim(), aad)
+        }
+        slot.keyVersion = nextVersion
+      }
+      slot.updatedAt = new Date()
+      slot.updatedBy = req.user._id
+      doc[slotKey] = slot
+    }
+
+    applySlot('testCredentials', 'rzp_test_', b.testKeyId, b.testKeySecret, b.testWebhookSecret)
+    applySlot('liveCredentials', 'rzp_live_', b.liveKeyId, b.liveKeySecret, b.liveWebhookSecret)
+
+    if (b.enabled !== undefined) doc.enabled = Boolean(b.enabled)
+    if (b.mode !== undefined) doc.mode = nextMode
+    if (b.liveApproved !== undefined) doc.liveApproved = Boolean(b.liveApproved)
+    doc.updatedBy = req.user._id
+    const activeSlot = doc.mode === 'live' ? doc.liveCredentials : doc.testCredentials
+    doc.verificationStatus = activeSlot?.keyId && activeSlot?.encryptedKeySecret ? 'unverified' : 'unconfigured'
+    await doc.save()
+    setPlatformGatewayCache(doc)
+
+    await recordAudit(req, {
+      action: 'saas.platform_gateway.updated',
+      resource: 'DigiskyPlatformGateway',
+      resourceId: doc._id,
+      metadata: {
+        enabled: doc.enabled,
+        mode: doc.mode,
+        liveApproved: doc.liveApproved,
+        testKeyIdMasked: doc.testCredentials?.keyIdMasked || '',
+        liveKeyIdMasked: doc.liveCredentials?.keyIdMasked || '',
+      },
+    })
+
+    const reqBase = `${req.protocol}://${req.get('host') || ''}`
+    return res.json({ success: true, data: { gateway: sanitizePlatformGateway(doc.toObject(), reqBase) } })
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ success: false, message: err.message })
+    return next(err)
+  }
+})
+
+router.post('/platform-gateway/test', requireRoles('super_admin'), async (req, res, next) => {
+  try {
+    let doc = await DigiskyPlatformGateway.findOne({ singletonKey: 'digisky_platform' })
+    const requestedMode = req.body?.mode === 'live' ? 'live' : req.body?.mode === 'test' ? 'test' : (doc?.mode || 'test')
+    const creds = resolveDigiskyCredentials(requestedMode)
+    if (!creds.configured) {
+      return res.status(400).json({ success: false, message: creds.reason || 'DIGISKY platform credentials are not configured for this mode' })
+    }
+
+    const resp = await fetch('https://api.razorpay.com/v1/orders?count=1', {
+      method: 'GET',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}`,
+      },
+      signal: AbortSignal.timeout(10_000),
+    })
+    const ok = resp.ok
+    if (!doc) doc = new DigiskyPlatformGateway({ singletonKey: 'digisky_platform' })
+    doc.verificationStatus = ok ? 'verified' : 'failed'
+    doc.lastVerifiedAt = new Date()
+    doc.lastVerificationError = ok ? '' : `Razorpay API returned HTTP ${resp.status}`
+    doc.updatedBy = req.user._id
+    await doc.save()
+    setPlatformGatewayCache(doc)
+
+    await recordAudit(req, {
+      action: 'saas.platform_gateway.tested',
+      resource: 'DigiskyPlatformGateway',
+      resourceId: doc._id,
+      metadata: { mode: requestedMode, ok, httpStatus: resp.status },
+    })
+
+    const reqBase = `${req.protocol}://${req.get('host') || ''}`
+    if (!ok) {
+      return res.status(502).json({
+        success: false,
+        message: `Razorpay connection verification failed (HTTP ${resp.status})`,
+        data: { gateway: sanitizePlatformGateway(doc.toObject(), reqBase) },
+      })
+    }
+    return res.json({ success: true, data: { gateway: sanitizePlatformGateway(doc.toObject(), reqBase) } })
   } catch (err) { return next(err) }
 })
 

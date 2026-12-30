@@ -338,6 +338,18 @@ export default function SaasBillingPage() {
 
   // Hospital Admin state
   const [myData, setMyData] = useState(null)
+  const [platformGwForm, setPlatformGwForm] = useState({
+    enabled: true,
+    mode: 'test',
+    liveApproved: false,
+    testKeyId: '',
+    testKeySecret: '',
+    testWebhookSecret: '',
+    liveKeyId: '',
+    liveKeySecret: '',
+    liveWebhookSecret: '',
+  })
+  const [testingPlatformGw, setTestingPlatformGw] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false)
   const [upgradeForm, setUpgradeForm] = useState({ planId: '', billingCycle: 'monthly', note: '' })
@@ -347,7 +359,23 @@ export default function SaasBillingPage() {
     try {
       if (isSuper) {
         const [ovRes, hospRes] = await Promise.all([api.get('/saas/overview'), api.get('/hospitals')])
-        setOverview(ovRes.data?.data || null)
+        const ovData = ovRes.data?.data || null
+        setOverview(ovData)
+        if (ovData?.platformGateway) {
+          const pg = ovData.platformGateway
+          setPlatformGwForm((prev) => ({
+            ...prev,
+            enabled: pg.enabled !== false,
+            mode: pg.mode === 'live' ? 'live' : 'test',
+            liveApproved: Boolean(pg.liveApproved),
+            testKeyId: pg.testCredentials?.keyId || '',
+            testKeySecret: '',
+            testWebhookSecret: '',
+            liveKeyId: pg.liveCredentials?.keyId || '',
+            liveKeySecret: '',
+            liveWebhookSecret: '',
+          }))
+        }
         const hList = hospRes.data?.data?.hospitals || hospRes.data?.data || []
         setHospitals(Array.isArray(hList) ? hList : [])
       } else {
@@ -542,6 +570,34 @@ export default function SaasBillingPage() {
       toast.error(err.response?.data?.message || 'Failed to assign subscription')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleSavePlatformGateway = async (e) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      await api.put('/saas/platform-gateway', platformGwForm)
+      toast.success(t('DIGISKY platform gateway configuration saved'))
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('Could not save DIGISKY platform gateway configuration'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleTestPlatformGateway = async () => {
+    setTestingPlatformGw(true)
+    try {
+      const res = await api.post('/saas/platform-gateway/test', { mode: platformGwForm.mode })
+      if (res.data?.success) toast.success(t('DIGISKY Razorpay connection verified'))
+      await loadAll()
+    } catch (err) {
+      toast.error(err.response?.data?.message || t('DIGISKY Razorpay connection verification failed'))
+      await loadAll()
+    } finally {
+      setTestingPlatformGw(false)
     }
   }
 
@@ -1313,7 +1369,98 @@ export default function SaasBillingPage() {
             <button type="button" role="tab" aria-selected={tab === 'audit'} className={`saas-tab ${tab === 'audit' ? 'active' : ''}`} onClick={() => setTab('audit')}>
               {t('Lifecycle History')}
             </button>
+            <button type="button" role="tab" aria-selected={tab === 'gateway'} className={`saas-tab ${tab === 'gateway' ? 'active' : ''}`} onClick={() => setTab('gateway')}>
+              {t('Platform Gateway')}
+            </button>
           </div>
+
+          {tab === 'gateway' && overview && (
+            <div className="saas-card">
+              <div className="saas-card-header">
+                <div>
+                  <h2>{t('DIGISKY Platform Payment Gateway (Razorpay)')}</h2>
+                  <p className="saas-subtext">{t('Used exclusively for Careflow HMS subscriptions, renewals, commercial invoices, and lifetime licenses. Patient payments never use this gateway.')}</p>
+                </div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <StatusBadge value={overview.platformGateway?.enabled ? 'active' : 'cancelled'} />
+                  <StatusBadge value={overview.platformGateway?.verificationStatus === 'verified' ? 'authorized' : 'pending'} />
+                </div>
+              </div>
+
+              <div className="saas-section-box" style={{ marginBottom: 14 }}>
+                <div className="saas-form-grid">
+                  <div>
+                    <div className="saas-subtext">{t('Platform Webhook URL (Read-Only)')}</div>
+                    <code style={{ fontSize: 12.5, wordBreak: 'break-all' }}>{overview.platformGateway?.webhookUrl || '/api/v1/saas/webhook'}</code>
+                  </div>
+                  <div>
+                    <div className="saas-subtext">{t('Required Webhook Events')}</div>
+                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>payment.captured, payment.failed, subscription.charged, subscription.halted, subscription.cancelled, refund.processed</div>
+                  </div>
+                </div>
+              </div>
+
+              <form onSubmit={handleSavePlatformGateway} className="saas-form-grid">
+                <div className="saas-field">
+                  <label>{t('Gateway Status')}</label>
+                  <select className="saas-select" value={platformGwForm.enabled ? 'enabled' : 'disabled'} onChange={(e) => setPlatformGwForm({ ...platformGwForm, enabled: e.target.value === 'enabled' })}>
+                    <option value="enabled">{t('Enabled')}</option>
+                    <option value="disabled">{t('Disabled')}</option>
+                  </select>
+                </div>
+                <div className="saas-field">
+                  <label>{t('Gateway Mode')}</label>
+                  <select className="saas-select" value={platformGwForm.mode} onChange={(e) => setPlatformGwForm({ ...platformGwForm, mode: e.target.value })}>
+                    <option value="test">{t('Test Mode (rzp_test_*)')}</option>
+                    <option value="live" disabled={!overview.platformGateway?.liveAllowed}>{t('Live Mode (rzp_live_*)')}</option>
+                  </select>
+                  {!overview.platformGateway?.liveAllowed && (
+                    <span className="saas-subtext">{t('Live Mode is locked in development/staging until production authorization is enabled.')}</span>
+                  )}
+                </div>
+
+                <div className="saas-field">
+                  <label>{t('Test Key ID')} {overview.platformGateway?.testCredentials?.configured ? `(${overview.platformGateway.testCredentials.keyIdMasked})` : ''}</label>
+                  <input type="text" className="saas-input" placeholder="rzp_test_..." value={platformGwForm.testKeyId} onChange={(e) => setPlatformGwForm({ ...platformGwForm, testKeyId: e.target.value })} />
+                </div>
+                <div className="saas-field">
+                  <label>{t('Test Key Secret')} {overview.platformGateway?.testCredentials?.hasKeySecret ? `(${t('Configured')})` : ''}</label>
+                  <input type="password" className="saas-input" autoComplete="new-password" placeholder={t('Leave blank to keep existing secret')} value={platformGwForm.testKeySecret} onChange={(e) => setPlatformGwForm({ ...platformGwForm, testKeySecret: e.target.value })} />
+                </div>
+                <div className="saas-field">
+                  <label>{t('Test Webhook Secret')} {overview.platformGateway?.testCredentials?.hasWebhookSecret ? `(${t('Configured')})` : ''}</label>
+                  <input type="password" className="saas-input" autoComplete="new-password" placeholder={t('Leave blank to keep existing webhook secret')} value={platformGwForm.testWebhookSecret} onChange={(e) => setPlatformGwForm({ ...platformGwForm, testWebhookSecret: e.target.value })} />
+                </div>
+
+                <div className="saas-field">
+                  <label>{t('Live Key ID')} {overview.platformGateway?.liveCredentials?.configured ? `(${overview.platformGateway.liveCredentials.keyIdMasked})` : ''}</label>
+                  <input type="text" className="saas-input" placeholder="rzp_live_..." value={platformGwForm.liveKeyId} onChange={(e) => setPlatformGwForm({ ...platformGwForm, liveKeyId: e.target.value })} />
+                </div>
+                <div className="saas-field">
+                  <label>{t('Live Key Secret')} {overview.platformGateway?.liveCredentials?.hasKeySecret ? `(${t('Configured')})` : ''}</label>
+                  <input type="password" className="saas-input" autoComplete="new-password" placeholder={t('Leave blank to keep existing live secret')} value={platformGwForm.liveKeySecret} onChange={(e) => setPlatformGwForm({ ...platformGwForm, liveKeySecret: e.target.value })} />
+                </div>
+                <div className="saas-field">
+                  <label>{t('Live Webhook Secret')} {overview.platformGateway?.liveCredentials?.hasWebhookSecret ? `(${t('Configured')})` : ''}</label>
+                  <input type="password" className="saas-input" autoComplete="new-password" placeholder={t('Leave blank to keep existing live webhook secret')} value={platformGwForm.liveWebhookSecret} onChange={(e) => setPlatformGwForm({ ...platformGwForm, liveWebhookSecret: e.target.value })} />
+                </div>
+
+                <div className="saas-field" style={{ gridColumn: '1 / -1' }}>
+                  <label className="saas-checkbox-item">
+                    <input type="checkbox" checked={platformGwForm.liveApproved} onChange={(e) => setPlatformGwForm({ ...platformGwForm, liveApproved: e.target.checked })} />
+                    <span>{t('Super Admin explicit approval for DIGISKY Live Mode')}</span>
+                  </label>
+                </div>
+
+                <div className="saas-form-actions" style={{ gridColumn: '1 / -1' }}>
+                  <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{saving ? t('Saving...') : t('Save Platform Gateway')}</button>
+                  <button type="button" className="saas-btn saas-btn-secondary" disabled={testingPlatformGw} onClick={handleTestPlatformGateway}>
+                    <ShieldCheck size={14} /> {testingPlatformGw ? t('Verifying...') : t('Test Connection')}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
           {tab === 'subscriptions' && overview && (
             <div className="saas-card">
