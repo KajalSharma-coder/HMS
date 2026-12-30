@@ -22,6 +22,7 @@ const {
 const { protect, requireRoles } = require('../middleware/auth')
 const { nextIdentifier, nextCounter } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
+const { ALL_HMS_MODULES, expandEffectiveModules, buildModuleMap: buildFullModuleMap } = require('../config/saasModules')
 const { retryFailedSalesEnquiryEmails } = require('../services/salesEnquiryEmail')
 const {
   buildPlanSnapshot,
@@ -550,7 +551,7 @@ router.post('/plans', requireRoles('super_admin'), async (req, res, next) => {
         maxBeds: Math.max(0, Number(b.maxBeds ?? 50)),
         maxStorageBytes: Math.max(0, Number(b.maxStorageBytes ?? 5 * 1024 * 1024 * 1024)),
       },
-      enabledModules: Array.isArray(b.enabledModules) ? b.enabledModules.map(String) : [],
+      enabledModules: expandEffectiveModules(Array.isArray(b.enabledModules) ? b.enabledModules.map(String) : []),
       publicFeatures: Array.isArray(b.publicFeatures) ? b.publicFeatures.map(String) : [],
       includedServices: Array.isArray(b.includedServices) ? b.includedServices.map(String) : [],
       supportLevel: String(b.supportLevel || 'Standard Business Support').trim().slice(0, 80),
@@ -637,7 +638,7 @@ router.patch('/plans/:id', requireRoles('super_admin'), async (req, res, next) =
     if (b.maxStorageBytes !== undefined || b.limits?.maxStorageBytes !== undefined) {
       plan.limits.maxStorageBytes = Math.max(0, Math.round(Number(b.maxStorageBytes ?? b.limits.maxStorageBytes)))
     }
-    if (Array.isArray(b.enabledModules)) plan.enabledModules = b.enabledModules.map(String)
+    if (Array.isArray(b.enabledModules)) plan.enabledModules = expandEffectiveModules(b.enabledModules.map(String))
     if (Array.isArray(b.publicFeatures)) plan.publicFeatures = b.publicFeatures.map(String)
     if (Array.isArray(b.includedServices)) plan.includedServices = b.includedServices.map(String)
     if (b.supportLevel !== undefined) plan.supportLevel = String(b.supportLevel).trim().slice(0, 80)
@@ -791,17 +792,63 @@ router.patch('/subscriptions/:id', requireRoles('super_admin'), async (req, res,
         discountPaise: b.discountPaise !== undefined ? Math.max(0, Math.round(Number(b.discountPaise))) : Number(sub.customPricing?.discountPaise || 0),
       }
     }
+    let entitlementCorrected = false
+    if (b.enabledModulesOverride !== undefined || b.limitsOverride !== undefined) {
+      const reason = String(b.entitlementReason || b.reason || '').trim()
+      if (reason.length < 5) {
+        return res.status(400).json({ success: false, message: 'An audit reason (min 5 characters) is required to update entitlement overrides.' })
+      }
+      if (b.enabledModulesOverride !== undefined) {
+        sub.enabledModulesOverride = Array.isArray(b.enabledModulesOverride)
+          ? expandEffectiveModules(b.enabledModulesOverride.map(String))
+          : []
+      }
+      if (b.limitsOverride && typeof b.limitsOverride === 'object') {
+        sub.limitsOverride = {
+          ...(sub.limitsOverride?.toObject ? sub.limitsOverride.toObject() : (sub.limitsOverride || {})),
+          ...(b.limitsOverride.maxUsers !== undefined ? { maxUsers: Math.max(1, Number(b.limitsOverride.maxUsers)) } : {}),
+          ...(b.limitsOverride.maxDoctors !== undefined ? { maxDoctors: Math.max(1, Number(b.limitsOverride.maxDoctors)) } : {}),
+          ...(b.limitsOverride.maxBeds !== undefined ? { maxBeds: Math.max(0, Number(b.limitsOverride.maxBeds)) } : {}),
+          ...(b.limitsOverride.maxStorageBytes !== undefined ? { maxStorageBytes: Math.max(0, Number(b.limitsOverride.maxStorageBytes)) } : {}),
+        }
+      }
+      const effectiveAfter = sub.enabledModulesOverride?.length
+        ? sub.enabledModulesOverride
+        : expandEffectiveModules(sub.planSnapshot?.enabledModules || [])
+      if (effectiveAfter.length > 0) {
+        await Hospital.updateOne(
+          { _id: sub.hospital },
+          { $set: { 'settings.modules': buildFullModuleMap(effectiveAfter) } },
+        )
+      }
+      entitlementCorrected = true
+    }
     sub.updatedBy = req.user._id
     await sub.save()
     await SaasLifecycleEvent.create({
       hospital: sub.hospital,
       subscription: sub._id,
-      eventType: 'saas.subscription.updated',
+      eventType: entitlementCorrected ? 'saas.subscription.entitlement_corrected' : 'saas.subscription.updated',
       actorRole: req.user.role,
       actor: req.user._id,
       source: 'super_admin_api',
-      summary: `Updated subscription ${sub.subscriptionId} (status=${sub.status})`,
+      summary: entitlementCorrected
+        ? `Corrected entitlements for ${sub.subscriptionId} (${String(b.entitlementReason || b.reason || '').trim()})`
+        : `Updated subscription ${sub.subscriptionId} (status=${sub.status})`,
     })
+    if (entitlementCorrected) {
+      await recordAudit(req, {
+        action: 'saas.subscription.entitlement_corrected',
+        hospital: sub.hospital,
+        resource: 'HospitalSubscription',
+        resourceId: sub._id,
+        metadata: {
+          reason: String(b.entitlementReason || b.reason || '').trim(),
+          enabledModulesOverride: sub.enabledModulesOverride,
+          limitsOverride: sub.limitsOverride,
+        },
+      })
+    }
     return res.json({ success: true, data: { subscription: sub } })
   } catch (err) { return next(err) }
 })
@@ -1041,7 +1088,13 @@ router.post('/quotations', requireRoles('super_admin'), async (req, res, next) =
       },
       licensingModel: ['monthly_subscription', 'yearly_subscription', 'lifetime_perpetual', 'fixed_term', 'custom_enterprise'].includes(b.licensingModel) ? b.licensingModel : 'lifetime_perpetual',
       termMonths: b.termMonths ? Number(b.termMonths) : null,
-      selectedModules: Array.isArray(b.selectedModules) ? b.selectedModules.map(String) : ['patients', 'appointments', 'doctors', 'staff', 'tests', 'admissions', 'pharmacy'],
+      selectedModules: expandEffectiveModules(
+        Array.isArray(b.selectedModules) && b.selectedModules.length
+          ? b.selectedModules.map(String)
+          : ((b.licensingModel || 'lifetime_perpetual') === 'lifetime_perpetual'
+              ? ALL_HMS_MODULES
+              : ['dashboard', 'patients', 'appointments', 'doctors', 'staff', 'tests', 'admissions', 'discharges', 'nursing', 'pharmacy', 'accounts'])
+      ),
       limits: {
         maxUsers: Math.max(1, Number(b.maxUsers ?? 50)),
         maxDoctors: Math.max(1, Number(b.maxDoctors ?? 20)),
@@ -1118,7 +1171,7 @@ router.patch('/quotations/:id', requireRoles('super_admin'), async (req, res, ne
     if (b.address !== undefined) quotation.customerSnapshot.address = String(b.address).trim()
     if (b.gstin !== undefined) quotation.customerSnapshot.gstin = String(b.gstin).trim().toUpperCase()
     if (b.licensingModel) quotation.licensingModel = b.licensingModel
-    if (Array.isArray(b.selectedModules)) quotation.selectedModules = b.selectedModules.map(String)
+    if (Array.isArray(b.selectedModules)) quotation.selectedModules = expandEffectiveModules(b.selectedModules.map(String))
     if (b.maxDoctors !== undefined || b.maxUsers !== undefined || b.maxBeds !== undefined || b.maxStorageBytes !== undefined) {
       quotation.limits = {
         maxDoctors: Math.max(1, Number(b.maxDoctors ?? quotation.limits?.maxDoctors ?? 20)),
@@ -1517,12 +1570,17 @@ router.post('/agreements/:id/activate-license', requireRoles('super_admin'), asy
 
     const now = new Date()
     const isPerpetual = Boolean(agr.isPerpetual || agr.licensingModel === 'lifetime_perpetual')
+    const effectiveAgrModules = expandEffectiveModules(
+      Array.isArray(agr.selectedModules) && agr.selectedModules.length
+        ? agr.selectedModules
+        : (isPerpetual ? ALL_HMS_MODULES : [])
+    )
     const snapshot = {
       planCode: agr.agreementNumber,
       name: `${String(agr.licensingModel || '').replace(/_/g, ' ').toUpperCase()} Agreement`,
       licensingModel: agr.licensingModel,
       limits: agr.limits || { maxUsers: 50, maxDoctors: 20, maxBeds: 100, maxStorageBytes: 10 * 1024 * 1024 * 1024 },
-      enabledModules: agr.selectedModules || [],
+      enabledModules: effectiveAgrModules,
     }
 
     let sub = await HospitalSubscription.findOne({ hospital: hospital._id })
@@ -1570,7 +1628,7 @@ router.post('/agreements/:id/activate-license', requireRoles('super_admin'), asy
     }
 
     hospital.isActive = true
-    hospital.settings = { ...(hospital.settings || {}), modules: buildModuleMap(agr.selectedModules || []) }
+    hospital.settings = { ...(hospital.settings || {}), modules: buildFullModuleMap(effectiveAgrModules) }
     await hospital.save()
 
     agr.subscription = sub._id
@@ -1659,7 +1717,13 @@ router.post('/agreements', requireRoles('super_admin'), async (req, res, next) =
       discountPaise: Number(b.discountPaise ?? quotation?.discountPaise ?? 0),
       gstRatePercent: Number(b.gstRatePercent ?? quotation?.gstRatePercent ?? 18),
       totalTaxPaise: Number(b.totalTaxPaise ?? quotation?.totalTaxPaise ?? 0),
-      selectedModules: b.selectedModules ?? quotation?.selectedModules ?? [],
+      selectedModules: expandEffectiveModules(
+        Array.isArray(b.selectedModules) && b.selectedModules.length
+          ? b.selectedModules
+          : (Array.isArray(quotation?.selectedModules) && quotation.selectedModules.length
+              ? quotation.selectedModules
+              : (isPerpetual ? ALL_HMS_MODULES : []))
+      ),
       limits: b.limits ?? quotation?.limits ?? undefined,
       implementationScope: String(b.implementationScope || quotation?.serviceConfig?.implementationScope || ''),
       updateEligibility: String(b.updateEligibility || quotation?.serviceConfig?.updateEligibility || ''),

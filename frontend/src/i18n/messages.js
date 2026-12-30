@@ -6181,4 +6181,9 @@ Object.assign(messages.hi, {
   "Share this temporary password securely. The doctor will be required to change it on next sign-in.": "यह अस्थायी पासवर्ड सुरक्षित रूप से साझा करें। डॉक्टर को अगले साइन-इन पर इसे बदलना होगा।",
   "Creating...": "बनाया जा रहा है...",
   "Done": "हो गया",
+  "Module Entitlement Override": "मॉड्यूल पात्रता ओवरराइड",
+  "Select All": "सभी चुनें",
+  "Entitlement Correction Reason (required if modules changed)": "पात्रता सुधार कारण (यदि मॉड्यूल बदले गए हों तो आवश्यक)",
+  "e.g. Enable missing discharges module for active Enterprise agreement": "जैसे सक्रिय एंटरप्राइज अनुबंध के लिए छूटा हुआ डिस्चार्ज मॉड्यूल सक्षम करें",
+  "Please enter an audit reason (min 5 characters) for module entitlement changes.": "कृपया मॉड्यूल पात्रता परिवर्तन के लिए ऑडिट कारण (न्यूनतम 5 अक्षर) दर्ज करें।",
 })

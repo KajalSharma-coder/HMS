@@ -3633,4 +3633,9 @@ export const teExtra = {
   "Share this temporary password securely. The doctor will be required to change it on next sign-in.": "ఈ తాత్కాలిక పాస్‌వర్డ్‌ను సురక్షితంగా షేర్ చేయండి. డాక్టర్ తదుపరి సైన్-ఇన్ వద్ద దీన్ని మార్చాల్సి ఉంటుంది.",
   "Creating...": "సృష్టిస్తోంది...",
   "Done": "పూర్తయింది",
+  "Module Entitlement Override": "మాడ్యూల్ హక్కు ఓవర్‌రైడ్",
+  "Select All": "అన్నీ ఎంచుకోండి",
+  "Entitlement Correction Reason (required if modules changed)": "హక్కు సవరణ కారణం (మాడ్యూల్స్ మారితే అవసరం)",
+  "e.g. Enable missing discharges module for active Enterprise agreement": "ఉదా. సక్రియ ఎంటర్‌ప్రైజ్ ఒప్పందం కోసం లేని డిశ్చార్జ్ మాడ్యూల్‌ను ప్రారంభించండి",
+  "Please enter an audit reason (min 5 characters) for module entitlement changes.": "దయచేసి మాడ్యూల్ హక్కు మార్పుల కోసం ఆడిట్ కారణం (కనీసం 5 అక్షరాలు) నమోదు చేయండి.",
 }

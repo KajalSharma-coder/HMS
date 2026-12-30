@@ -24,23 +24,29 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import './SaasBillingPage.css'
 
 const ALL_HMS_MODULES = [
+  'dashboard',
   'patients',
   'appointments',
   'doctors',
   'staff',
-  'departments',
+  'my_workspace',
+  'accounts',
   'tests',
+  'radiology',
   'admissions',
   'discharges',
+  'revisits',
+  'nursing',
   'pharmacy',
   'inventory',
-  'emergency',
-  'radiology',
-  'ot',
-  'bloodbank',
-  'insurance',
-  'accounts',
+  'reports',
   'hr',
+  'ot',
+  'insurance',
+  'emergency',
+  'blood_bank',
+  'notifications',
+  'audit',
   'exports',
 ]
 
@@ -295,7 +301,7 @@ export default function SaasBillingPage() {
     maxUsers: 50,
     maxBeds: 100,
     maxStorageGb: 10,
-    selectedModules: ['patients', 'appointments', 'doctors', 'staff', 'tests', 'admissions', 'pharmacy', 'accounts'],
+    selectedModules: [...ALL_HMS_MODULES],
     additionalModules: '',
     licenseStartDate: new Date().toISOString().slice(0, 10),
     licenseExpiryDate: '',
@@ -542,6 +548,12 @@ export default function SaasBillingPage() {
   const handleUpdateSubscription = async (e) => {
     e.preventDefault()
     if (!managingSub) return
+    const currentModules = Array.isArray(managingSub.enabledModulesOverride) ? [...managingSub.enabledModulesOverride].sort() : []
+    const modulesChanged = JSON.stringify(currentModules) !== JSON.stringify(managingSub.initialModulesSorted || [])
+    if (modulesChanged && String(managingSub.entitlementReason || '').trim().length < 5) {
+      toast.error(t('Please enter an audit reason (min 5 characters) for module entitlement changes.'))
+      return
+    }
     setSaving(true)
     try {
       await api.patch(`/saas/subscriptions/${managingSub._id}`, {
@@ -550,6 +562,7 @@ export default function SaasBillingPage() {
         customPricingEnabled: Boolean(managingSub.customPricingEnabled || Number(managingSub.discountPercent || 0) > 0),
         ...(managingSub.currentPeriodEndDate ? { currentPeriodEnd: new Date(managingSub.currentPeriodEndDate).toISOString() } : {}),
         ...(managingSub.graceEndsAtDate ? { graceEndsAt: new Date(managingSub.graceEndsAtDate).toISOString() } : {}),
+        ...(modulesChanged ? { enabledModulesOverride: currentModules, entitlementReason: String(managingSub.entitlementReason || '').trim() } : {}),
       })
       toast.success('Subscription updated')
       setManagingSub(null)
@@ -1379,15 +1392,21 @@ export default function SaasBillingPage() {
                             <button
                               type="button"
                               className="saas-btn saas-btn-secondary saas-btn-sm"
-                              onClick={() =>
+                              onClick={() => {
+                                const effectiveMods = s.enabledModulesOverride?.length
+                                  ? s.enabledModulesOverride
+                                  : (s.planSnapshot?.enabledModules?.length ? s.planSnapshot.enabledModules : (s.plan?.enabledModules || []))
                                 setManagingSub({
                                   ...s,
                                   discountPercent: s.customPricing?.discountPercent || 0,
                                   customPricingEnabled: Boolean(s.customPricing?.enabled),
                                   currentPeriodEndDate: s.currentPeriodEnd ? new Date(s.currentPeriodEnd).toISOString().slice(0, 10) : '',
                                   graceEndsAtDate: s.graceEndsAt ? new Date(s.graceEndsAt).toISOString().slice(0, 10) : '',
+                                  enabledModulesOverride: [...effectiveMods],
+                                  initialModulesSorted: [...effectiveMods].sort(),
+                                  entitlementReason: '',
                                 })
-                              }
+                              }}
                             >
                               <SlidersHorizontal size={13} /> {t('Manage')}
                             </button>
@@ -3604,6 +3623,47 @@ export default function SaasBillingPage() {
                   </div>
                 </div>
               )}
+              <div className="saas-section-box" style={{ gridColumn: '1 / -1' }}>
+                <div className="saas-card-header" style={{ marginBottom: 8 }}>
+                  <h4 style={{ margin: 0 }}>{t('Module Entitlement Override')} ({(managingSub.enabledModulesOverride || []).length})</h4>
+                  <button
+                    type="button"
+                    className="saas-btn saas-btn-secondary saas-btn-sm"
+                    onClick={() => setManagingSub({ ...managingSub, enabledModulesOverride: [...ALL_PRESET_MODULES] })}
+                  >
+                    {t('Select All')}
+                  </button>
+                </div>
+                <div className="saas-module-grid" style={{ maxHeight: 170, overflowY: 'auto' }}>
+                  {HMS_MODULE_CATALOG.map((m) => {
+                    const checked = (managingSub.enabledModulesOverride || []).includes(m.key)
+                    return (
+                      <label key={m.key} className="saas-checkbox-item">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const cur = managingSub.enabledModulesOverride || []
+                            const next = e.target.checked ? [...new Set([...cur, m.key])] : cur.filter((x) => x !== m.key)
+                            setManagingSub({ ...managingSub, enabledModulesOverride: next })
+                          }}
+                        />
+                        <span>{t(m.label)}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+                <div className="saas-field" style={{ marginTop: 10 }}>
+                  <label>{t('Entitlement Correction Reason (required if modules changed)')}</label>
+                  <input
+                    type="text"
+                    className="saas-input"
+                    placeholder={t('e.g. Enable missing discharges module for active Enterprise agreement')}
+                    value={managingSub.entitlementReason || ''}
+                    onChange={(e) => setManagingSub({ ...managingSub, entitlementReason: e.target.value })}
+                  />
+                </div>
+              </div>
               <div className="saas-form-actions">
                 <button type="button" className="saas-btn saas-btn-secondary" onClick={() => setManagingSub(null)}>{t('Cancel')}</button>
                 <button type="submit" className="saas-btn saas-btn-primary" disabled={saving}>{t(saving ? 'Saving...' : 'Update Subscription')}</button>

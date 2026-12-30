@@ -201,7 +201,10 @@ function hasPerm(user, permission) {
 
 function isModuleEnabled(user, moduleKey) {
   if (!moduleKey || user?.role === 'super_admin') return true
-  return user?.hospital?.modules?.[moduleKey] !== false
+  const modules = user?.hospital?.modules
+  if (!modules) return true
+  if (moduleKey === 'discharges' && modules.discharges === undefined && modules.admissions !== false) return true
+  return modules[moduleKey] !== false
 }
 
 function Login() {

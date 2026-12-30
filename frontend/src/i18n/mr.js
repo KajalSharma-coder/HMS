@@ -3633,4 +3633,9 @@ export const mrExtra = {
   "Share this temporary password securely. The doctor will be required to change it on next sign-in.": "हा तात्पुरता पासवर्ड सुरक्षितपणे शेअर करा. डॉक्टरांना पुढील साइन-इनवर तो बदलावा लागेल.",
   "Creating...": "तयार करत आहे...",
   "Done": "पूर्ण",
+  "Module Entitlement Override": "मॉड्यूल हक्क ओव्हरराइड",
+  "Select All": "सर्व निवडा",
+  "Entitlement Correction Reason (required if modules changed)": "हक्क दुरुस्ती कारण (मॉड्यूल बदलल्यास आवश्यक)",
+  "e.g. Enable missing discharges module for active Enterprise agreement": "उदा. सक्रिय एंटरप्राइझ करारासाठी गहाळ डिस्चार्ज मॉड्यूल सक्षम करा",
+  "Please enter an audit reason (min 5 characters) for module entitlement changes.": "कृपया मॉड्यूल हक्क बदलांसाठी ऑडिट कारण (किमान 5 अक्षरे) प्रविष्ट करा.",
 }

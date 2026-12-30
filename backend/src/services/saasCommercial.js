@@ -16,6 +16,7 @@ const { nextIdentifier, nextCounter } = require('./sequence')
 const { getSellerIdentity, resolveDigiskyCredentials, addBillingPeriod } = require('./saasBilling')
 const { sendEmailMessage } = require('./notificationProviders')
 const { notifySaasPaymentCaptured } = require('./paymentNotifications')
+const { buildModuleMap } = require('../config/saasModules')
 
 function isProdEnvironment() {
   return process.env.NODE_ENV === 'production' && String(process.env.HMS_DEPLOY_ENV || '').trim().toLowerCase() === 'production'
@@ -432,14 +433,7 @@ async function generateUniqueHospitalCode(hospitalName) {
   return `CF-${Date.now().toString(36).toUpperCase()}`
 }
 
-function buildModuleMap(enabledModules = []) {
-  const map = {}
-  for (const m of enabledModules) {
-    const key = String(m || '').trim()
-    if (key) map[key] = true
-  }
-  return map
-}
+// buildModuleMap is imported from ../config/saasModules (includes explicit false for disabled modules)
 
 async function provisionHospitalFromOnboarding(sessionId, { paymentDoc = null, source = 'self_service_onboarding' } = {}) {
   // Atomic claim prevents concurrent duplicate provisioning

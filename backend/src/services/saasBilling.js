@@ -14,6 +14,7 @@ const Doctor = require('../models/Doctor')
 const Bed = require('../models/Bed')
 const StoredFile = require('../models/StoredFile')
 const { nextCounter } = require('./sequence')
+const { expandEffectiveModules } = require('../config/saasModules')
 const { createTextPdf } = require('../utils/pdf')
 const { notifySaasPaymentCaptured } = require('./paymentNotifications')
 
@@ -630,9 +631,10 @@ async function getHospitalEntitlement(hospitalId) {
     maxStorageBytes: sub.limitsOverride?.maxStorageBytes ?? planLimits.maxStorageBytes ?? (5 * 1024 * 1024 * 1024),
   }
 
-  const enabledModules = sub.enabledModulesOverride?.length
+  const rawEnabledModules = sub.enabledModulesOverride?.length
     ? sub.enabledModulesOverride
     : (sub.planSnapshot?.enabledModules?.length ? sub.planSnapshot.enabledModules : (sub.plan?.enabledModules || []))
+  const enabledModules = expandEffectiveModules(rawEnabledModules)
 
   return {
     hasSubscription: true,

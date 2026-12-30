@@ -9,33 +9,7 @@
  */
 const mongoose = require('mongoose')
 const { SubscriptionPlan } = require('../models/SaasBilling')
-
-const ALL_HMS_MODULES = [
-  'dashboard',
-  'patients',
-  'appointments',
-  'doctors',
-  'staff',
-  'my_workspace',
-  'accounts',
-  'tests',
-  'radiology',
-  'admissions',
-  'discharges',
-  'revisits',
-  'nursing',
-  'pharmacy',
-  'inventory',
-  'reports',
-  'hr',
-  'ot',
-  'insurance',
-  'emergency',
-  'blood_bank',
-  'notifications',
-  'audit',
-  'exports',
-]
+const { ALL_HMS_MODULES } = require('../config/saasModules')
 
 const COMMERCIAL_PLANS = [
   {

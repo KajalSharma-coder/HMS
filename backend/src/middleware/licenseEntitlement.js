@@ -1,4 +1,5 @@
 const { getHospitalEntitlement } = require('../services/saasBilling')
+const Admission = require('../models/Admission')
 
 const EXEMPT_PATH_PREFIXES = ['/api/v1/emergency', '/api/v1/backup/exports', '/api/v1/saas', '/api/v1/auth']
 
@@ -23,11 +24,18 @@ function enforceSubscriptionEntitlement({ featureModule = '', limitKey = '' } = 
       }
 
       if (featureModule && Array.isArray(ent.enabledModules) && ent.enabledModules.length > 0 && !ent.enabledModules.includes(featureModule)) {
-        return res.status(403).json({
-          success: false,
-          code: 'MODULE_NOT_IN_PLAN',
-          message: `Module '${featureModule}' is not included in your current subscription plan (${ent.planName}).`,
-        })
+        // Clinical safety net: never trap already-admitted patients without a discharge workflow
+        const hasDischargeBypass =
+          featureModule === 'discharges' &&
+          (ent.enabledModules.includes('admissions') ||
+            Boolean(await Admission.exists({ hospital: req.user.hospital?._id || req.user.hospital, status: { $in: ['admitted', 'discharge_requested'] } })))
+        if (!hasDischargeBypass) {
+          return res.status(403).json({
+            success: false,
+            code: 'MODULE_NOT_IN_PLAN',
+            message: `Module '${featureModule}' is not included in your current subscription plan (${ent.planName}).`,
+          })
+        }
       }
 
       if (limitKey && req.method === 'POST' && ent.limits && ent.usage) {

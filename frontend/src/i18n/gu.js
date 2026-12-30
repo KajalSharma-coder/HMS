@@ -3633,4 +3633,9 @@ export const guExtra = {
   "Share this temporary password securely. The doctor will be required to change it on next sign-in.": "આ કામચલાઉ પાસવર્ડ સુરક્ષિત રીતે શેર કરો. ડોક્ટરને આગલા સાઇન-ઇન પર તે બદલવો પડશે.",
   "Creating...": "બનાવી રહ્યું છે...",
   "Done": "પૂર્ણ",
+  "Module Entitlement Override": "મોડ્યુલ હક ઓવરરાઇડ",
+  "Select All": "બધું પસંદ કરો",
+  "Entitlement Correction Reason (required if modules changed)": "હક સુધારણાનું કારણ (જો મોડ્યુલ બદલાય તો જરૂરી)",
+  "e.g. Enable missing discharges module for active Enterprise agreement": "દા.ત. સક્રિય એન્ટરપ્રાઇઝ કરાર માટે ખૂટતું ડિસ્ચાર્જ મોડ્યુલ સક્ષમ કરો",
+  "Please enter an audit reason (min 5 characters) for module entitlement changes.": "કૃપા કરીને મોડ્યુલ હક ફેરફારો માટે ઓડિટ કારણ (ઓછામાં ઓછા 5 અક્ષરો) દાખલ કરો.",
 };
