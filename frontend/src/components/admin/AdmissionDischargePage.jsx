@@ -3,6 +3,7 @@ import {
   ArrowRightLeft,
   BedDouble,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Clock3,
   Download,
@@ -174,6 +175,8 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
   const [cancelReason, setCancelReason] = useState('')
   const [billingOverrideReason, setBillingOverrideReason] = useState('')
   const [clearanceNote, setClearanceNote] = useState('')
+  const [trackerSecMenu, setTrackerSecMenu] = useState(false)
+  const [trackerPrompt, setTrackerPrompt] = useState(null) // null | { type: 'hold'|'cancel'|'override', dept?: string }
   const [policyOpen, setPolicyOpen] = useState(false)
   const [policyForm, setPolicyForm] = useState({
     requireDepartmentClearances: false,
@@ -2218,185 +2221,481 @@ export default function AdmissionDischargePage({ initialTab = 'overview', initia
         </form>
       </Modal>
 
-      {/* MODAL: DISCHARGE WORKFLOW & PROGRESS TRACKER */}
+      {/* MODAL: COMPACT ROLE-SPECIFIC DISCHARGE PROGRESS TRACKER */}
       <Modal
         isOpen={Boolean(dischargeModal)}
-        onClose={() => setDischargeModal(null)}
+        onClose={() => { setDischargeModal(null); setTrackerSecMenu(false); setTrackerPrompt(null) }}
         title={dischargeModal ? `${t('Discharge Progress Tracker')} · ${dischargeModal.dischargeId}` : ''}
         size="lg"
-      >
-        {dischargeModal && (
-          <div style={{ display: 'grid', gap: 16 }}>
-            <div className="ad-summary-box">
-              <div className="ad-summary-row"><span>{t('Patient')}</span><strong>{dischargeModal.patient?.fullName} ({dischargeModal.patient?.patientId})</strong></div>
-              <div className="ad-summary-row"><span>{t('Admission & Bed')}</span><strong>{dischargeModal.admission?.admissionId} · {dischargeModal.admission?.room?.roomNumber || dischargeModal.admission?.preferredCategory || '—'} {dischargeModal.admission?.bed?.bedNumber ? `(${dischargeModal.admission.bed.bedNumber})` : ''}</strong></div>
-              <div className="ad-summary-row"><span>{t('Treating doctor')}</span><strong>{dischargeModal.doctor?.fullName || '—'}</strong></div>
-              <div className="ad-summary-row"><span>{t('Room charges')}</span><strong>{formatCurrency(dischargeModal.billing?.roomCharges || 0, lang, currency)}</strong></div>
-              <div className="ad-summary-row"><span>{t('Tests, consultations & pharmacy')}</span><strong>{formatCurrency((dischargeModal.billing?.testCharges || 0) + (dischargeModal.billing?.consultationCharges || 0) + (dischargeModal.billing?.pharmacyCharges || 0), lang, currency)}</strong></div>
-              <div className="ad-summary-row"><span>{t('Total / Verified paid / Pending')}</span><strong>{formatCurrency(dischargeModal.billing?.totalAmount || 0, lang, currency)} / {formatCurrency(dischargeModal.billing?.amountPaid || 0, lang, currency)} / {formatCurrency(dischargeModal.billing?.pendingAmount || 0, lang, currency)}</strong></div>
-              {dischargeModal.status === 'on_hold' && dischargeModal.holdReason && (
-                <div className="ad-summary-row"><span>{t('Hold reason')}</span><strong style={{ color: '#b91c1c' }}>{dischargeModal.holdReason}</strong></div>
-              )}
-              {dischargeModal.status === 'cancelled' && dischargeModal.cancelReason && (
-                <div className="ad-summary-row"><span>{t('Cancellation reason')}</span><strong style={{ color: '#b91c1c' }}>{dischargeModal.cancelReason}</strong></div>
-              )}
-            </div>
+        footer={dischargeModal ? (() => {
+          const isOpen = ['requested', 'approved', 'on_hold'].includes(dischargeModal.status)
+          const c = dischargeModal.clearances || {}
+          const role = user?.role
+          const nursingSt = c.nursing?.status || 'pending'
+          const handoverSt = c.handover?.status || 'pending'
+          const pharmacySt = c.pharmacy?.status || 'not_applicable'
+          const insuranceSt = c.insurance?.status || 'not_applicable'
+          const billingSt = c.billing?.status || (Number(dischargeModal.billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending')
+          const summaryDone = Boolean(dischargeModal.documentsComplete || dischargeModal.isFinalizedSummary)
+          const applicablePendingDepts = [
+            { dept: 'nursing', label: t('Nursing checklist'), st: nursingSt, can: canClearNursing },
+            { dept: 'pharmacy', label: t('Pharmacy clearance'), st: pharmacySt, can: canClearPharmacy },
+            { dept: 'billing', label: t('Billing reconciliation'), st: billingSt, can: canClearBilling },
+            { dept: 'insurance', label: t('Insurance / TPA clearance'), st: insuranceSt, can: canClearInsurance },
+            { dept: 'handover', label: t('Patient handover'), st: handoverSt, can: canClearNursing },
+          ].filter((item) => item.st !== 'not_applicable' && item.st === 'pending')
 
-            <div className="ad-panel" style={{ padding: 14 }}>
-              <div className="ad-panel-head" style={{ marginBottom: 10 }}>
-                <h3>{t('Discharge Progress Tracker')}</h3>
-                <span className={`ad-badge ${statusTone[dischargeModal.status] || 'neutral'}`}>{t(titleFromKey(dischargeModal.status))}</span>
+          let primaryBtn = null
+          if (dischargeModal.status === 'completed') {
+            primaryBtn = (
+              <button type="button" className="primary-btn" onClick={() => downloadDischargePdf(dischargeModal.dischargeId)}>
+                <Download size={14} /> {t('Download Summary PDF')}
+              </button>
+            )
+          } else if (dischargeModal.status === 'on_hold' && canHoldOrCancel) {
+            primaryBtn = (
+              <button type="button" className="primary-btn" disabled={busy} onClick={resumeDischargeWorkflow}>
+                {t('Resume workflow')}
+              </button>
+            )
+          } else if (isOpen) {
+            if (role === 'doctor' && canApproveDischarge && dischargeModal.status === 'requested') {
+              primaryBtn = (
+                <button type="button" className="primary-btn" disabled={busy} onClick={() => saveDoctorDischargeDecision('approved')}>
+                  {t('Approve discharge')}
+                </button>
+              )
+            } else if ((role === 'doctor' || ['super_admin', 'hospital_admin'].includes(role)) && canEditDischarge && dischargeModal.status === 'approved' && !summaryDone) {
+              primaryBtn = (
+                <button type="button" className="primary-btn" disabled={busy} onClick={saveDischargeDocumentation}>
+                  {t('Save documentation')}
+                </button>
+              )
+            } else if (['nursing_staff', 'ward_manager'].includes(role) && canClearNursing) {
+              const nextNurse = nursingSt === 'pending' ? { dept: 'nursing', label: t('Mark Nursing Cleared') } : (handoverSt === 'pending' ? { dept: 'handover', label: t('Mark Handover Cleared') } : null)
+              if (nextNurse) {
+                primaryBtn = (
+                  <button type="button" className="primary-btn" disabled={busy} onClick={() => updateDepartmentClearance(nextNurse.dept, 'cleared')}>
+                    {nextNurse.label}
+                  </button>
+                )
+              }
+            } else if (role === 'pharmacist' && canClearPharmacy && pharmacySt === 'pending') {
+              primaryBtn = (
+                <button type="button" className="primary-btn" disabled={busy} onClick={() => updateDepartmentClearance('pharmacy', 'cleared')}>
+                  {t('Mark Pharmacy Cleared')}
+                </button>
+              )
+            } else if (role === 'accountant' && canClearBilling) {
+              if (billingSt === 'pending') {
+                primaryBtn = (
+                  <button type="button" className="primary-btn" disabled={busy} onClick={() => updateDepartmentClearance('billing', 'cleared')}>
+                    {t('Mark Billing Cleared')}
+                  </button>
+                )
+              } else if (insuranceSt === 'pending' && canClearInsurance) {
+                primaryBtn = (
+                  <button type="button" className="primary-btn" disabled={busy} onClick={() => updateDepartmentClearance('insurance', 'cleared')}>
+                    {t('Mark Insurance Cleared')}
+                  </button>
+                )
+              }
+            } else if (['super_admin', 'hospital_admin'].includes(role) && canManageDischarge && dischargeModal.status === 'approved' && dischargeModal.documentsComplete) {
+              primaryBtn = (
+                <button type="button" className="primary-btn" disabled={busy} onClick={completeDischarge}>
+                  {t('Complete discharge & release bed')}
+                </button>
+              )
+            }
+          }
+
+          const hasSecondary = isOpen && (canHoldOrCancel || (canOverrideClearance && applicablePendingDepts.length > 0))
+          return (
+            <div className="ad-dt-footer">
+              <div className="ad-dt-sec-menu-wrap">
+                {hasSecondary && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setTrackerSecMenu((v) => !v)}
+                    >
+                      {t('More actions')} <ChevronDown size={14} />
+                    </button>
+                    {trackerSecMenu && (
+                      <div className="ad-dt-sec-menu" role="menu">
+                        {canHoldOrCancel && dischargeModal.status !== 'on_hold' && (
+                          <button type="button" onClick={() => { setTrackerPrompt({ type: 'hold' }); setTrackerSecMenu(false) }}>
+                            {t('Put on hold')}
+                          </button>
+                        )}
+                        {canOverrideClearance && applicablePendingDepts
+                          .filter((item) => role !== 'accountant' || ['billing', 'insurance'].includes(item.dept))
+                          .map((item) => (
+                            <button key={`ovr-${item.dept}`} type="button" onClick={() => { setTrackerPrompt({ type: 'override', dept: item.dept, label: item.label }); setTrackerSecMenu(false) }}>
+                              {`${t('Exceptional Override')}: ${item.label}`}
+                            </button>
+                          ))}
+                        {canHoldOrCancel && (
+                          <button type="button" className="danger" onClick={() => { setTrackerPrompt({ type: 'cancel' }); setTrackerSecMenu(false) }}>
+                            {t('Cancel request')}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
-              {['requested', 'approved', 'on_hold'].includes(dischargeModal.status) && (
-                <div className="ad-field" style={{ marginBottom: 10 }}>
-                  <input className="ad-input" placeholder={t('Optional department clearance note...')} value={clearanceNote} onChange={(e) => setClearanceNote(e.target.value)} />
+              <div className="ad-dt-footer-right" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <button type="button" className="btn-secondary" onClick={() => { setDischargeModal(null); setTrackerSecMenu(false); setTrackerPrompt(null) }}>
+                  {t('Close')}
+                </button>
+                {primaryBtn}
+              </div>
+            </div>
+          )
+        })() : null}
+      >
+        {dischargeModal && (() => {
+          const isOpen = ['requested', 'approved', 'on_hold'].includes(dischargeModal.status)
+          const c = dischargeModal.clearances || {}
+          const role = user?.role
+          const clinicalDone = dischargeModal.doctorApproval === 'approved'
+          const clearanceItems = [
+            { key: 'nursing', label: t('Nursing checklist'), st: c.nursing?.status || 'pending', canAct: canClearNursing, dept: 'nursing', detail: c.nursing?.notes || t('Vitals, IV removal & ward checklist') },
+            { key: 'pharmacy', label: t('Pharmacy clearance'), st: c.pharmacy?.status || 'not_applicable', canAct: canClearPharmacy, dept: 'pharmacy', detail: c.pharmacy?.notes || t('Medication return & pharmacy settlement') },
+            { key: 'billing', label: t('Billing reconciliation'), st: c.billing?.status || (Number(dischargeModal.billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending'), canAct: canClearBilling, dept: 'billing', detail: `${t('Pending')}: ${formatCurrency(dischargeModal.billing?.pendingAmount || 0, lang, currency)}` },
+            { key: 'insurance', label: t('Insurance / TPA clearance'), st: c.insurance?.status || 'not_applicable', canAct: canClearInsurance, dept: 'insurance', detail: c.insurance?.notes || t('Pre-auth & claim settlement') },
+            { key: 'handover', label: t('Patient handover'), st: c.handover?.status || 'pending', canAct: canClearNursing, dept: 'handover', detail: c.handover?.notes || t('Patient education & handover') },
+          ]
+          // Hide Not Applicable stages from main view
+          const applicableClearances = clearanceItems.filter((item) => item.st !== 'not_applicable')
+          const clearancesDone = applicableClearances.every((item) => ['cleared', 'exceptional_override'].includes(item.st))
+          const summaryDone = Boolean(dischargeModal.documentsComplete || dischargeModal.isFinalizedSummary)
+          const dischargeDone = dischargeModal.status === 'completed'
+
+          const stages = [
+            { num: 1, label: t('Clinical'), done: clinicalDone, active: !clinicalDone && isOpen, hold: dischargeModal.status === 'on_hold' && !clinicalDone },
+            { num: 2, label: t('Clearances'), done: clearancesDone, active: clinicalDone && !clearancesDone && isOpen, hold: dischargeModal.status === 'on_hold' && clinicalDone && !clearancesDone },
+            { num: 3, label: t('Summary'), done: summaryDone, active: clinicalDone && !summaryDone && isOpen, hold: false },
+            { num: 4, label: t('Discharge'), done: dischargeDone, active: clinicalDone && clearancesDone && summaryDone && !dischargeDone && isOpen, hold: dischargeModal.status === 'on_hold' },
+          ]
+
+          const pendingTasks = [
+            ...(!clinicalDone ? [{ key: 'clinical', label: t('Doctor clinical approval'), owner: t('Doctor') }] : []),
+            ...applicableClearances.filter((x) => x.st === 'pending').map((x) => ({ key: x.key, label: x.label, owner: x.dept })),
+            ...(!summaryDone ? [{ key: 'summary', label: t('Discharge summary & instructions'), owner: t('Doctor') }] : []),
+          ]
+
+          return (
+            <div className="ad-dt-wrap">
+              {/* Compact Header */}
+              <div className="ad-dt-header">
+                <div className="ad-dt-header-top">
+                  <div>
+                    <div className="ad-dt-patient">{dischargeModal.patient?.fullName} <span style={{ fontWeight: 500, color: '#64748b', fontSize: 13 }}>({dischargeModal.patient?.patientId})</span></div>
+                    <div style={{ fontSize: 12, color: '#64748b' }}>{t('Admission')}: {dischargeModal.admission?.admissionId}</div>
+                  </div>
+                  <span className={`ad-badge ${statusTone[dischargeModal.status] || 'neutral'}`}>{t(titleFromKey(dischargeModal.status))}</span>
+                </div>
+                <div className="ad-dt-meta-grid">
+                  <div className="ad-dt-meta-item">
+                    <span>{t('Treating doctor')}</span>
+                    <strong>{dischargeModal.doctor?.fullName || '—'}</strong>
+                  </div>
+                  <div className="ad-dt-meta-item">
+                    <span>{t('Ward & Bed')}</span>
+                    <strong>{dischargeModal.admission?.room?.wardName || dischargeModal.admission?.room?.roomNumber || dischargeModal.admission?.preferredCategory || '—'}{dischargeModal.admission?.bed?.bedNumber ? ` · ${dischargeModal.admission.bed.bedNumber}` : ''}</strong>
+                  </div>
+                  <div className="ad-dt-meta-item">
+                    <span>{t('Pending balance')}</span>
+                    <strong>{formatCurrency(dischargeModal.billing?.pendingAmount || 0, lang, currency)}</strong>
+                  </div>
+                </div>
+                {dischargeModal.status === 'on_hold' && dischargeModal.holdReason && (
+                  <div style={{ fontSize: 12.5, color: '#b91c1c', fontWeight: 600 }}>{t('Hold reason')}: {dischargeModal.holdReason}</div>
+                )}
+                {dischargeModal.status === 'cancelled' && dischargeModal.cancelReason && (
+                  <div style={{ fontSize: 12.5, color: '#b91c1c', fontWeight: 600 }}>{t('Cancellation reason')}: {dischargeModal.cancelReason}</div>
+                )}
+              </div>
+
+              {/* 4-Stage Progress Indicator */}
+              <div className="ad-dt-stages" aria-label={t('Discharge stages')}>
+                {stages.map((st) => (
+                  <div key={st.num} className={`ad-dt-stage ${st.done ? 'done' : st.hold ? 'hold' : st.active ? 'active' : ''}`}>
+                    <span className="ad-dt-stage-num">{st.done ? '✓' : st.num}</span>
+                    <span>{st.label}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Inline Prompt for Secondary Actions requiring a reason */}
+              {trackerPrompt && isOpen && (
+                <div className="ad-dt-inline-prompt">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ fontSize: 13 }}>
+                      {trackerPrompt.type === 'hold'
+                        ? t('Put on hold reason')
+                        : trackerPrompt.type === 'cancel'
+                          ? t('Cancel request reason')
+                          : `${t('Exceptional Override')}: ${trackerPrompt.label}`}
+                    </strong>
+                    <button type="button" className="btn-secondary" style={{ padding: '2px 8px', fontSize: 11.5 }} onClick={() => setTrackerPrompt(null)}>{t('Cancel')}</button>
+                  </div>
+                  <div className="admin-actions-row">
+                    {trackerPrompt.type === 'hold' && (
+                      <>
+                        <input className="ad-input" placeholder={t('Reason for hold...')} value={holdReason} onChange={(e) => setHoldReason(e.target.value)} />
+                        <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={async () => { await placeDischargeOnHold(); setTrackerPrompt(null) }}>{t('Put on hold')}</button>
+                      </>
+                    )}
+                    {trackerPrompt.type === 'cancel' && (
+                      <>
+                        <input className="ad-input" placeholder={t('Reason for cancellation...')} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+                        <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={async () => { await cancelDischargeRequest(); setTrackerPrompt(null) }}>{t('Cancel request')}</button>
+                      </>
+                    )}
+                    {trackerPrompt.type === 'override' && (
+                      <>
+                        <input className="ad-input" placeholder={t('Mandatory override reason (min 5 chars)...')} value={clearanceNote} onChange={(e) => setClearanceNote(e.target.value)} />
+                        <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={async () => { await overrideDepartmentClearance(trackerPrompt.dept); setTrackerPrompt(null) }}>{t('Confirm override')}</button>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
-              <div className="ad-timeline">
-                {[
-                  { key: 'clinical', label: t('1. Clinical authorization'), st: dischargeModal.doctorApproval || 'pending', detail: dischargeModal.doctorApprovedAt ? new Date(dischargeModal.doctorApprovedAt).toLocaleString() : t('Assigned doctor approval required') },
-                  { key: 'nursing', label: t('2. Nursing checklist'), st: dischargeModal.clearances?.nursing?.status || 'pending', canAct: canClearNursing, dept: 'nursing', detail: dischargeModal.clearances?.nursing?.notes || t('Vitals, IV removal & ward checklist') },
-                  { key: 'pharmacy', label: t('3. Pharmacy clearance'), st: dischargeModal.clearances?.pharmacy?.status || 'not_applicable', canAct: canClearPharmacy, dept: 'pharmacy', detail: dischargeModal.clearances?.pharmacy?.notes || t('Medication return & pharmacy settlement') },
-                  { key: 'billing', label: t('4. Billing reconciliation'), st: dischargeModal.clearances?.billing?.status || (Number(dischargeModal.billing?.pendingAmount || 0) === 0 ? 'cleared' : 'pending'), canAct: canClearBilling, dept: 'billing', detail: `${t('Pending')}: ${formatCurrency(dischargeModal.billing?.pendingAmount || 0, lang, currency)}` },
-                  { key: 'insurance', label: t('5. Insurance / TPA clearance'), st: dischargeModal.clearances?.insurance?.status || 'not_applicable', canAct: canClearInsurance, dept: 'insurance', detail: dischargeModal.clearances?.insurance?.notes || t('Pre-auth & claim settlement') },
-                  { key: 'summary', label: t('6. Discharge summary'), st: (dischargeModal.documentsComplete || dischargeModal.isFinalizedSummary) ? 'cleared' : 'pending', detail: dischargeModal.isFinalizedSummary ? t('Finalized') : t('Clinical summary & medications') },
-                  { key: 'handover', label: t('7. Discharge instructions & handover'), st: dischargeModal.clearances?.handover?.status || 'pending', canAct: canClearNursing, dept: 'handover', detail: dischargeModal.clearances?.handover?.notes || t('Patient education & handover') },
-                  { key: 'final', label: t('8. Final discharge'), st: dischargeModal.status === 'completed' ? 'cleared' : (dischargeModal.status === 'on_hold' ? 'on_hold' : 'pending'), detail: dischargeModal.dischargedAt ? new Date(dischargeModal.dischargedAt).toLocaleString() : t('Authorized completion') },
-                  { key: 'bed', label: t('9. Bed release & housekeeping'), st: dischargeModal.status === 'completed' ? (dischargeModal.admission?.bed?.status || dischargeModal.bedReleaseStatus || 'cleaning') : 'pending', detail: dischargeModal.status === 'completed' ? t(titleFromKey(dischargeModal.admission?.bed?.status || dischargeModal.bedReleaseStatus || 'cleaning')) : t('Bed remains occupied until final discharge') },
-                ].map((step) => {
-                  const isDone = ['cleared', 'approved', 'available', 'exceptional_override'].includes(step.st)
-                  const isOpen = ['requested', 'approved', 'on_hold'].includes(dischargeModal.status)
-                  const canOverrideThis = canOverrideClearance && step.dept && step.st === 'pending' && (user?.role !== 'accountant' || ['billing', 'insurance'].includes(step.dept))
-                  return (
-                    <div key={step.key} className={`ad-timeline-step ${isDone ? 'done' : step.st === 'on_hold' ? 'hold' : ''}`}>
-                      <div className="ad-timeline-meta">
+
+              {/* Role-Specific Action Focus */}
+              {role === 'doctor' && isOpen && (
+                <div className="ad-dt-focus-card">
+                  {dischargeModal.status === 'requested' && canApproveDischarge ? (
+                    <>
+                      <div className="ad-dt-focus-head">
+                        <h4>{t('Doctor clinical clearance')}</h4>
+                        <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={() => saveDoctorDischargeDecision('rejected')}>{t('Reject')}</button>
+                      </div>
+                      <div className="ad-field"><label>{t('Doctor notes')}</label><textarea className="ad-textarea" value={docApprovalForm.doctorNotes} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, doctorNotes: e.target.value })} /></div>
+                      <div className="ad-field"><label>{t('Discharge instructions')}</label><textarea className="ad-textarea" value={docApprovalForm.dischargeInstructions} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, dischargeInstructions: e.target.value })} /></div>
+                      <div className="ad-field"><label>{t('Follow-up recommendations')}</label><input className="ad-input" value={docApprovalForm.followUpRecommendations} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, followUpRecommendations: e.target.value })} /></div>
+                    </>
+                  ) : dischargeModal.status === 'approved' && canEditDischarge ? (
+                    <>
+                      <div className="ad-dt-focus-head">
+                        <h4>{t('Discharge documentation')}</h4>
+                        <span className={`ad-badge ${summaryDone ? 'success' : 'warning'}`}>{t(summaryDone ? 'Finalized' : 'Pending')}</span>
+                      </div>
+                      <div className="ad-field"><label>{t('Treatments summary')}</label><textarea className="ad-textarea" value={docForm.treatmentsSummary} onChange={(e) => setDocForm({ ...docForm, treatmentsSummary: e.target.value })} /></div>
+                      <div className="ad-field"><label>{t('Medication instructions')}</label><textarea className="ad-textarea" value={docForm.medicationInstructions} onChange={(e) => setDocForm({ ...docForm, medicationInstructions: e.target.value })} /></div>
+                      <label className="ad-check-row"><input type="checkbox" checked={docForm.documentsComplete} onChange={(e) => setDocForm({ ...docForm, documentsComplete: e.target.checked })} /><span>{t('Discharge documents complete')}</span></label>
+                    </>
+                  ) : (
+                    <div style={{ fontSize: 13, color: '#475569' }}>{t('Your clinical action for this stage is complete.')}</div>
+                  )}
+                </div>
+              )}
+
+              {['nursing_staff', 'ward_manager'].includes(role) && isOpen && (
+                <div className="ad-dt-focus-card">
+                  <div className="ad-dt-focus-head">
+                    <h4>{t('Nursing & Handover Tasks')}</h4>
+                  </div>
+                  <div className="ad-dt-task-list">
+                    {applicableClearances.filter((x) => ['nursing', 'handover'].includes(x.key)).map((step) => (
+                      <div key={step.key} className="ad-dt-task-row">
+                        <div>
+                          <strong>{step.label}</strong>
+                          <div style={{ fontSize: 11.5, color: '#64748b' }}>{step.detail}</div>
+                        </div>
+                        <div className="ad-timeline-actions">
+                          <span className={`ad-badge ${statusTone[step.st] || 'neutral'}`}>{t(titleFromKey(step.st))}</span>
+                          {step.canAct && step.st !== 'cleared' && (
+                            <button type="button" className="admin-action-btn activate" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'cleared')}>{t('Mark cleared')}</button>
+                          )}
+                          {step.canAct && step.st === 'cleared' && (
+                            <button type="button" className="admin-action-btn" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'pending')}>{t('Reopen')}</button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {role === 'accountant' && isOpen && (
+                <div className="ad-dt-focus-card">
+                  <div className="ad-dt-focus-head">
+                    <h4>{t('Billing & Insurance Reconciliation')}</h4>
+                  </div>
+                  <div className="ad-dt-task-list">
+                    {applicableClearances.filter((x) => ['billing', 'insurance'].includes(x.key)).map((step) => (
+                      <div key={step.key} className="ad-dt-task-row">
+                        <div>
+                          <strong>{step.label}</strong>
+                          <div style={{ fontSize: 11.5, color: '#64748b' }}>{step.detail}</div>
+                        </div>
+                        <div className="ad-timeline-actions">
+                          <span className={`ad-badge ${statusTone[step.st] || 'neutral'}`}>{t(titleFromKey(step.st))}</span>
+                          {step.canAct && step.st !== 'cleared' && (
+                            <button type="button" className="admin-action-btn activate" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'cleared')}>{t('Mark cleared')}</button>
+                          )}
+                          {step.canAct && step.st === 'cleared' && (
+                            <button type="button" className="admin-action-btn" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'pending')}>{t('Reopen')}</button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {canEditBilling && (
+                    <div className="ad-form-grid" style={{ marginTop: 4 }}>
+                      <div className="ad-field"><label>{`${t('Other charges')} (${currency})`}</label><input className="ad-input" type="number" min={0} value={billForm.otherCharges} onChange={(e) => setBillForm({ ...billForm, otherCharges: e.target.value })} /></div>
+                      <div className="ad-field"><label>{`${t('Discounts')} (${currency})`}</label><input className="ad-input" type="number" min={0} value={billForm.discounts} onChange={(e) => setBillForm({ ...billForm, discounts: e.target.value })} /></div>
+                      <div className="ad-field full">
+                        <button type="button" className="btn-secondary" disabled={busy} onClick={saveDischargeBilling}>{t('Update billing')}</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {role === 'pharmacist' && isOpen && (
+                <div className="ad-dt-focus-card">
+                  <div className="ad-dt-focus-head">
+                    <h4>{t('Pharmacy Clearance')}</h4>
+                  </div>
+                  {applicableClearances.filter((x) => x.key === 'pharmacy').length ? (
+                    <div className="ad-dt-task-list">
+                      {applicableClearances.filter((x) => x.key === 'pharmacy').map((step) => (
+                        <div key={step.key} className="ad-dt-task-row">
+                          <div><strong>{step.label}</strong><div style={{ fontSize: 11.5, color: '#64748b' }}>{step.detail}</div></div>
+                          <div className="ad-timeline-actions">
+                            <span className={`ad-badge ${statusTone[step.st] || 'neutral'}`}>{t(titleFromKey(step.st))}</span>
+                            {step.canAct && step.st !== 'cleared' && (
+                              <button type="button" className="admin-action-btn activate" disabled={busy} onClick={() => updateDepartmentClearance('pharmacy', 'cleared')}>{t('Mark cleared')}</button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 13, color: '#475569' }}>{t('Pharmacy clearance is not required for this discharge.')}</div>
+                  )}
+                </div>
+              )}
+
+              {['hospital_admin', 'super_admin'].includes(role) && isOpen && (
+                <div className="ad-dt-focus-card">
+                  <div className="ad-dt-focus-head">
+                    <h4>{t('Remaining Actionable Tasks')}</h4>
+                    <span className={`ad-badge ${pendingTasks.length === 0 ? 'success' : 'warning'}`}>
+                      {pendingTasks.length === 0 ? t('Ready for discharge') : `${pendingTasks.length} ${t('pending')}`}
+                    </span>
+                  </div>
+                  {pendingTasks.length > 0 ? (
+                    <div className="ad-dt-task-list">
+                      {pendingTasks.map((task) => (
+                        <div key={task.key} className="ad-dt-task-row">
+                          <strong>{task.label}</strong>
+                          <span className="ad-badge neutral">{task.owner}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 13, color: '#047857', fontWeight: 600 }}>{t('All required clearances and documentation are complete.')}</div>
+                  )}
+                  {dischargeModal.status === 'approved' && canEditDischarge && !dischargeModal.documentsComplete && (
+                    <div style={{ display: 'grid', gap: 8, paddingTop: 6, borderTop: '1px solid #f1f5f9' }}>
+                      <div className="ad-field"><label>{t('Treatments summary')}</label><textarea className="ad-textarea" value={docForm.treatmentsSummary} onChange={(e) => setDocForm({ ...docForm, treatmentsSummary: e.target.value })} /></div>
+                      <div className="ad-field"><label>{t('Medication instructions')}</label><textarea className="ad-textarea" value={docForm.medicationInstructions} onChange={(e) => setDocForm({ ...docForm, medicationInstructions: e.target.value })} /></div>
+                      <label className="ad-check-row"><input type="checkbox" checked={docForm.documentsComplete} onChange={(e) => setDocForm({ ...docForm, documentsComplete: e.target.checked })} /><span>{t('Discharge documents complete')}</span></label>
+                    </div>
+                  )}
+                  {canManageDischarge && dischargeModal.status === 'approved' && dischargeModal.documentsComplete && Number(dischargeModal.billing?.pendingAmount || 0) > 0 && (
+                    <div className="ad-field">
+                      <label>{t('Exceptional billing override reason (if hospital requires clearance)')}</label>
+                      <input className="ad-input" placeholder={t('e.g. Approved deferred settlement / humanitarian waiver')} value={billingOverrideReason} onChange={(e) => setBillingOverrideReason(e.target.value)} />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Collapsible: Department Clearances */}
+              <details className="ad-dt-collapse">
+                <summary>
+                  <span>{t('Detailed clearances')} ({applicableClearances.filter((x) => ['cleared', 'exceptional_override'].includes(x.st)).length}/{applicableClearances.length})</span>
+                  <ChevronDown size={14} />
+                </summary>
+                <div className="ad-dt-collapse-body">
+                  {applicableClearances.map((step) => (
+                    <div key={step.key} className="ad-dt-task-row">
+                      <div>
                         <strong>{step.label}</strong>
-                        <small>{step.detail}</small>
+                        <div style={{ fontSize: 11.5, color: '#64748b' }}>{step.detail}</div>
                       </div>
                       <div className="ad-timeline-actions">
                         <span className={`ad-badge ${statusTone[step.st] || 'neutral'}`}>{t(titleFromKey(step.st))}</span>
-                        {step.canAct && isOpen && (
-                          <>
-                            {step.st !== 'cleared' && (
-                              <button type="button" className="admin-action-btn activate" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'cleared')}>{t('Mark cleared')}</button>
-                            )}
-                            {step.st !== 'not_applicable' && ['pharmacy', 'insurance'].includes(step.dept) && (
-                              <button type="button" className="admin-action-btn" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'not_applicable')}>{t('N/A')}</button>
-                            )}
-                            {step.st === 'cleared' && (
-                              <button type="button" className="admin-action-btn" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'pending')}>{t('Reopen')}</button>
-                            )}
-                          </>
+                        {step.canAct && isOpen && step.st !== 'cleared' && (
+                          <button type="button" className="admin-action-btn activate" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'cleared')}>{t('Mark cleared')}</button>
                         )}
-                        {canOverrideThis && isOpen && (
-                          <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={() => overrideDepartmentClearance(step.dept)}>{t('Override')}</button>
+                        {step.canAct && isOpen && step.st !== 'not_applicable' && ['pharmacy', 'insurance'].includes(step.dept) && (
+                          <button type="button" className="admin-action-btn" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'not_applicable')}>{t('N/A')}</button>
+                        )}
+                        {step.canAct && isOpen && step.st === 'cleared' && (
+                          <button type="button" className="admin-action-btn" disabled={busy} onClick={() => updateDepartmentClearance(step.dept, 'pending')}>{t('Reopen')}</button>
                         )}
                       </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-
-            {user?.role === 'doctor' && canApproveDischarge && dischargeModal.status === 'requested' && (
-              <div className="ad-panel" style={{ padding: 14 }}>
-                <h3>{t('Doctor clinical clearance')}</h3>
-                <div className="ad-field"><label>{t('Doctor notes')}</label><textarea className="ad-textarea" value={docApprovalForm.doctorNotes} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, doctorNotes: e.target.value })} /></div>
-                <div className="ad-field"><label>{t('Discharge instructions')}</label><textarea className="ad-textarea" value={docApprovalForm.dischargeInstructions} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, dischargeInstructions: e.target.value })} /></div>
-                <div className="ad-field"><label>{t('Follow-up recommendations')}</label><input className="ad-input" value={docApprovalForm.followUpRecommendations} onChange={(e) => setDocApprovalForm({ ...docApprovalForm, followUpRecommendations: e.target.value })} /></div>
-                <div className="admin-actions-row">
-                  <button type="button" className="admin-action-btn activate" disabled={busy} onClick={() => saveDoctorDischargeDecision('approved')}>{t('Approve discharge')}</button>
-                  <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={() => saveDoctorDischargeDecision('rejected')}>{t('Reject')}</button>
-                </div>
-              </div>
-            )}
-
-            {canEditBilling && ['requested', 'approved', 'on_hold'].includes(dischargeModal.status) && (
-              <div className="ad-panel" style={{ padding: 14 }}>
-                <h3>{t('Billing & deposit adjustments')}</h3>
-                <div className="ad-form-grid">
-                  <div className="ad-field"><label>{`${t('Other charges')} (${currency})`}</label><input className="ad-input" type="number" min={0} value={billForm.otherCharges} onChange={(e) => setBillForm({ ...billForm, otherCharges: e.target.value })} /></div>
-                  <div className="ad-field"><label>{`${t('Discounts')} (${currency})`}</label><input className="ad-input" type="number" min={0} value={billForm.discounts} onChange={(e) => setBillForm({ ...billForm, discounts: e.target.value })} /></div>
-                </div>
-                <div><button type="button" className="btn-secondary" disabled={busy} onClick={saveDischargeBilling}>{t('Update billing')}</button></div>
-              </div>
-            )}
-
-            {canEditDischarge && ['super_admin', 'hospital_admin', 'doctor'].includes(user?.role) && dischargeModal.status === 'approved' && (
-              <div className="ad-panel" style={{ padding: 14 }}>
-                <h3>{t('Discharge documentation')}</h3>
-                <div className="ad-field"><label>{t('Treatments summary')}</label><textarea className="ad-textarea" value={docForm.treatmentsSummary} onChange={(e) => setDocForm({ ...docForm, treatmentsSummary: e.target.value })} /></div>
-                <div className="ad-field"><label>{t('Medication instructions')}</label><textarea className="ad-textarea" value={docForm.medicationInstructions} onChange={(e) => setDocForm({ ...docForm, medicationInstructions: e.target.value })} /></div>
-                <label className="ad-check-row"><input type="checkbox" checked={docForm.documentsComplete} onChange={(e) => setDocForm({ ...docForm, documentsComplete: e.target.checked })} /><span>{t('Discharge documents complete')}</span></label>
-                {canManageDischarge && ['super_admin', 'hospital_admin'].includes(user?.role) && dischargeModal.documentsComplete && Number(dischargeModal.billing?.pendingAmount || 0) > 0 && (
-                  <div className="ad-field" style={{ marginTop: 8 }}>
-                    <label>{t('Exceptional billing override reason (if hospital requires clearance)')}</label>
-                    <input className="ad-input" placeholder={t('e.g. Approved deferred settlement / humanitarian waiver')} value={billingOverrideReason} onChange={(e) => setBillingOverrideReason(e.target.value)} />
-                  </div>
-                )}
-                <div className="admin-actions-row">
-                  <button type="button" className="btn-secondary" disabled={busy} onClick={saveDischargeDocumentation}>{t('Save documentation')}</button>
-                  {canManageDischarge && ['super_admin', 'hospital_admin'].includes(user?.role) && dischargeModal.documentsComplete && (
-                    <button type="button" className="primary-btn" disabled={busy} onClick={completeDischarge}>{t('Complete discharge & release bed')}</button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {canHoldOrCancel && ['requested', 'approved', 'on_hold'].includes(dischargeModal.status) && (
-              <div className="ad-panel" style={{ padding: 14 }}>
-                <h3>{t('Workflow controls')}</h3>
-                <div className="ad-form-grid">
-                  {dischargeModal.status === 'on_hold' ? (
-                    <div className="ad-field full">
-                      <button type="button" className="admin-action-btn activate" disabled={busy} onClick={resumeDischargeWorkflow}>{t('Resume workflow')}</button>
-                    </div>
-                  ) : (
-                    <div className="ad-field">
-                      <label>{t('Put on hold reason')}</label>
-                      <div className="admin-actions-row">
-                        <input className="ad-input" placeholder={t('Reason for hold...')} value={holdReason} onChange={(e) => setHoldReason(e.target.value)} />
-                        <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={placeDischargeOnHold}>{t('Put on hold')}</button>
-                      </div>
-                    </div>
-                  )}
-                  <div className="ad-field">
-                    <label>{t('Cancel request reason')}</label>
-                    <div className="admin-actions-row">
-                      <input className="ad-input" placeholder={t('Reason for cancellation...')} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
-                      <button type="button" className="admin-action-btn deactivate" disabled={busy} onClick={cancelDischargeRequest}>{t('Cancel request')}</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {Array.isArray(dischargeModal.workflowHistory) && dischargeModal.workflowHistory.length > 0 && (
-              <div className="ad-panel" style={{ padding: 14 }}>
-                <h3>{t('Audit & workflow history')}</h3>
-                <div className="ad-history-list">
-                  {[...dischargeModal.workflowHistory].reverse().map((h, i) => (
-                    <div key={`${h.action}-${i}`} className="ad-history-row">
-                      <div>
-                        <strong>{h.action}</strong> {h.note ? `· ${h.note}` : ''}
-                        <div style={{ color: '#64748b' }}>{h.actorName || h.actorRole || 'System'}</div>
-                      </div>
-                      <span style={{ color: '#64748b', whiteSpace: 'nowrap' }}>{h.at ? new Date(h.at).toLocaleString() : ''}</span>
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
+              </details>
 
-            {dischargeModal.status === 'completed' && (
-              <div className="admin-actions-row">
-                <button type="button" className="primary-btn" onClick={() => downloadDischargePdf(dischargeModal.dischargeId)}>
-                  <Download size={14} /> {t('Download Summary PDF')}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+              {/* Collapsible: Billing Breakdown */}
+              <details className="ad-dt-collapse">
+                <summary>
+                  <span>{t('Billing breakdown')} · {formatCurrency(dischargeModal.billing?.totalAmount || 0, lang, currency)}</span>
+                  <ChevronDown size={14} />
+                </summary>
+                <div className="ad-dt-collapse-body">
+                  <div className="ad-summary-box">
+                    <div className="ad-summary-row"><span>{t('Room charges')}</span><strong>{formatCurrency(dischargeModal.billing?.roomCharges || 0, lang, currency)}</strong></div>
+                    <div className="ad-summary-row"><span>{t('Tests, consultations & pharmacy')}</span><strong>{formatCurrency((dischargeModal.billing?.testCharges || 0) + (dischargeModal.billing?.consultationCharges || 0) + (dischargeModal.billing?.pharmacyCharges || 0), lang, currency)}</strong></div>
+                    <div className="ad-summary-row"><span>{t('Total / Verified paid / Pending')}</span><strong>{formatCurrency(dischargeModal.billing?.totalAmount || 0, lang, currency)} / {formatCurrency(dischargeModal.billing?.amountPaid || 0, lang, currency)} / {formatCurrency(dischargeModal.billing?.pendingAmount || 0, lang, currency)}</strong></div>
+                  </div>
+                  {canEditBilling && isOpen && role !== 'accountant' && (
+                    <div className="ad-form-grid">
+                      <div className="ad-field"><label>{`${t('Other charges')} (${currency})`}</label><input className="ad-input" type="number" min={0} value={billForm.otherCharges} onChange={(e) => setBillForm({ ...billForm, otherCharges: e.target.value })} /></div>
+                      <div className="ad-field"><label>{`${t('Discounts')} (${currency})`}</label><input className="ad-input" type="number" min={0} value={billForm.discounts} onChange={(e) => setBillForm({ ...billForm, discounts: e.target.value })} /></div>
+                      <div className="ad-field full"><button type="button" className="btn-secondary" disabled={busy} onClick={saveDischargeBilling}>{t('Update billing')}</button></div>
+                    </div>
+                  )}
+                </div>
+              </details>
+
+              {/* Collapsible: Audit & Workflow History */}
+              {Array.isArray(dischargeModal.workflowHistory) && dischargeModal.workflowHistory.length > 0 && (
+                <details className="ad-dt-collapse">
+                  <summary>
+                    <span>{t('Audit & workflow history')} ({dischargeModal.workflowHistory.length})</span>
+                    <ChevronDown size={14} />
+                  </summary>
+                  <div className="ad-dt-collapse-body">
+                    <div className="ad-history-list">
+                      {[...dischargeModal.workflowHistory].reverse().map((h, i) => (
+                        <div key={`${h.action}-${i}`} className="ad-history-row">
+                          <div>
+                            <strong>{h.action}</strong> {h.note ? `· ${h.note}` : ''}
+                            <div style={{ color: '#64748b' }}>{h.actorName || h.actorRole || 'System'}</div>
+                          </div>
+                          <span style={{ color: '#64748b', whiteSpace: 'nowrap' }}>{h.at ? new Date(h.at).toLocaleString() : ''}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </details>
+              )}
+            </div>
+          )
+        })()}
       </Modal>
 
       <ConfirmDialog
