@@ -14,6 +14,8 @@ const app = require('../src/app')
 const { resolveTestTarget, verifyConnectedTestDatabase } = require('../src/config/testTarget')
 const User = require('../src/models/User')
 const { BackupJob, BackupSchedule, RestoreVerification } = require('../src/models/Backup')
+const SchedulerLock = require('../src/models/SchedulerLock')
+const { reconcileInterruptedBackupOperations } = require('../src/services/backupExecutor')
 
 const ORIGIN = 'http://localhost:5173'
 
@@ -157,5 +159,102 @@ describe('Phase 71 — Backup & DR UI Responsiveness, Async Triggers & Verificat
     assert.equal(body.success, true)
     assert.equal(body.data.skipped, true)
     assert.equal(body.data.reason, 'backup_already_running')
+  })
+
+  it('recovers interrupted backup/restore jobs on process restart and expired stale locks for safe retry', async () => {
+    const staleJob = await BackupJob.create({
+      backupId: `BKP-P71-STALE-${Date.now()}`,
+      environment: 'synthetic_test',
+      databaseName: mongoose.connection.db.databaseName,
+      status: 'running',
+      lockOwner: 'dead-worker:1234',
+      lockUntil: new Date(Date.now() + 120_000),
+      startedAt: new Date(Date.now() - 30_000),
+    })
+    createdJobIds.push(staleJob._id)
+
+    const staleVer = await RestoreVerification.create({
+      verificationId: `RVF-P71-STALE-${Date.now()}`,
+      backupJob: staleJob._id,
+      targetDatabase: 'careflow_hms_restorecheck_stale',
+      status: 'running',
+      verifiedBy: superAdmin._id,
+    })
+    createdVerIds.push(staleVer._id)
+
+    await BackupSchedule.findOneAndUpdate(
+      { scheduleKey: 'default:synthetic_test' },
+      {
+        $setOnInsert: {
+          scheduleKey: 'default:synthetic_test',
+          environment: 'synthetic_test',
+          frequency: 'daily',
+          timezone: 'Asia/Kolkata',
+        },
+        $set: {
+          lockOwner: 'dead-sched-worker',
+          lockUntil: new Date(Date.now() + 120_000),
+        },
+      },
+      { upsert: true }
+    )
+
+    const lockKey = `backup_restore:careflow_hms_restorecheck_stale_${Date.now()}`
+    await SchedulerLock.create({
+      lockKey,
+      ownerInstance: 'dead-pid:abcd',
+      lockedUntil: new Date(Date.now() + 120_000),
+    })
+
+    // Simulate process restart reconciliation (bootTime slightly after job/verification creation)
+    const rec = await reconcileInterruptedBackupOperations({
+      environment: 'synthetic_test',
+      onStartup: true,
+      bootTime: new Date(Date.now() + 5000),
+    })
+    assert.ok(rec.failedBackupJobs >= 1)
+    assert.ok(rec.clearedScheduleLocks >= 1)
+    assert.ok(rec.failedRestoreVerifications >= 1)
+
+    const updatedJob = await BackupJob.findById(staleJob._id).lean()
+    assert.equal(updatedJob.status, 'failed')
+    assert.match(updatedJob.failureReason, /server restart/i)
+    assert.equal(updatedJob.lockOwner, '')
+    assert.equal(updatedJob.lockUntil, null)
+
+    const updatedVer = await RestoreVerification.findById(staleVer._id).lean()
+    assert.equal(updatedVer.status, 'failed')
+    assert.match(updatedVer.notes, /server restart/i)
+
+    const updatedSched = await BackupSchedule.findOne({ scheduleKey: 'default:synthetic_test' }).lean()
+    assert.equal(updatedSched.lockOwner, '')
+    assert.equal(updatedSched.lockUntil, null)
+
+    const updatedLock = await SchedulerLock.findOne({ lockKey }).lean()
+    assert.equal(updatedLock.lockedUntil, null)
+
+    // Also verify runtime expired-lease recovery (onStartup: false)
+    const expiredJob = await BackupJob.create({
+      backupId: `BKP-P71-EXP-${Date.now()}`,
+      environment: 'synthetic_test',
+      databaseName: mongoose.connection.db.databaseName,
+      status: 'uploaded',
+      lockOwner: 'crashed-worker:9999',
+      lockUntil: new Date(Date.now() - 5000),
+      startedAt: new Date(Date.now() - 60_000),
+    })
+    createdJobIds.push(expiredJob._id)
+
+    const recRuntime = await reconcileInterruptedBackupOperations({
+      environment: 'synthetic_test',
+      onStartup: false,
+      now: new Date(),
+    })
+    assert.ok(recRuntime.failedBackupJobs >= 1)
+    const afterExp = await BackupJob.findById(expiredJob._id).lean()
+    assert.equal(afterExp.status, 'failed')
+    assert.match(afterExp.failureReason, /lease expired/i)
+
+    await SchedulerLock.deleteOne({ lockKey })
   })
 })

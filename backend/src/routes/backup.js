@@ -31,7 +31,7 @@ const { resolveHospital } = require('../services/tenant')
 const { nextIdentifier } = require('../services/sequence')
 const { recordAudit } = require('../utils/audit')
 const { toSafeCsv, toSafeXlsx, toSafePdf, sha256Hex, getEncryptionStatus } = require('../services/backupCrypto')
-const { executeBackupJob, verifyBackupRestore, detectMongoTool, getMongoToolInfo, getBackupS3Config, resolveBackupStorageMode, resolveRestoreTargetConfig } = require('../services/backupExecutor')
+const { executeBackupJob, verifyBackupRestore, reconcileInterruptedBackupOperations, detectMongoTool, getMongoToolInfo, getBackupS3Config, resolveBackupStorageMode, resolveRestoreTargetConfig } = require('../services/backupExecutor')
 const {
   resolveActiveBackupEnvironment,
   isValidTimeZone,
@@ -268,6 +268,7 @@ router.get('/dr-status', requireRoles('super_admin'), async (req, res, next) => 
     const activeEnvironment = BACKUP_ENVIRONMENTS.includes(req.query.environment)
       ? req.query.environment
       : resolveActiveBackupEnvironment()
+    await reconcileInterruptedBackupOperations({ environment: activeEnvironment }).catch(() => {})
     const activeSchedule = await ensureBackupSchedule(activeEnvironment)
 
     const [latestVerified, latestRestore, activeRestoreVerification, restoreHistory, totalBackups, failedBackupsCount, successfulVerificationsCount, failedVerificationsCount, schedules, idx] = await Promise.all([
@@ -483,6 +484,9 @@ router.post('/retention/enforce', requireRoles('super_admin'), async (req, res, 
 // ── Platform-Only Backup Jobs (Hospital Admin STRICTLY Blocked: 403) ─────────
 router.get('/jobs', requireRoles('super_admin'), async (req, res, next) => {
   try {
+    await reconcileInterruptedBackupOperations({
+      environment: BACKUP_ENVIRONMENTS.includes(req.query.environment) ? req.query.environment : undefined,
+    }).catch(() => {})
     const filter = {}
     if (req.query.environment && BACKUP_ENVIRONMENTS.includes(req.query.environment)) filter.environment = req.query.environment
     const jobs = await BackupJob.find(filter).sort({ createdAt: -1 }).limit(100).lean()
@@ -557,6 +561,7 @@ router.post('/jobs/:id/execute', requireRoles('super_admin'), async (req, res, n
 router.post('/jobs/:id/verify-restore', requireRoles('super_admin'), async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid backup job ID' })
+    await reconcileInterruptedBackupOperations().catch(() => {})
     const asyncMode = Boolean(req.body?.async)
     if (asyncMode) {
       const job = await BackupJob.findById(req.params.id).lean()

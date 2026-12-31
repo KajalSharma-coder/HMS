@@ -95,6 +95,9 @@ async function start() {
           reconnectDelayMs = 5_000
           console.log(`[server] MongoDB connected (${conn.name || 'default'}, env=${deployEnv})`)
           void queueDueReminders().catch(() => console.error('Notification reminder scan failed'))
+          const { reconcileInterruptedBackupOperations } = require('./services/backupExecutor')
+          const { resolveActiveBackupEnvironment } = require('./services/backupScheduler')
+          void reconcileInterruptedBackupOperations({ environment: resolveActiveBackupEnvironment(), onStartup: true }).catch(() => {})
           return
         }
         reconnectDelayMs = Math.min(120_000, reconnectDelayMs * 2)
@@ -116,6 +119,9 @@ async function start() {
     .then((conn) => {
       if (conn && isDbConnected()) {
         void queueDueReminders().catch(() => console.error('Notification reminder scan failed'))
+        const { reconcileInterruptedBackupOperations } = require('./services/backupExecutor')
+        const { resolveActiveBackupEnvironment } = require('./services/backupScheduler')
+        void reconcileInterruptedBackupOperations({ environment: resolveActiveBackupEnvironment(), onStartup: true }).catch(() => {})
       } else if (!shuttingDown) {
         scheduleReconnect()
       }

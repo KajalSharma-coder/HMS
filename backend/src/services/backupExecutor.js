@@ -7,8 +7,9 @@ const { pipeline } = require('node:stream/promises')
 const { execFileSync, spawn } = require('node:child_process')
 const zlib = require('node:zlib')
 const mongoose = require('mongoose')
-const { BackupJob, RestoreVerification } = require('../models/Backup')
+const { BackupJob, BackupSchedule, RestoreVerification } = require('../models/Backup')
 const SchedulerLock = require('../models/SchedulerLock')
+const PROCESS_BOOT_TIME = new Date()
 const {
   encryptFileToFile,
   decryptFileToFile,
@@ -1022,9 +1023,109 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
   }
 }
 
+async function reconcileInterruptedBackupOperations({ environment, onStartup = false, now = new Date(), bootTime = PROCESS_BOOT_TIME } = {}) {
+  const staleCutoff = new Date(now.getTime() - 10 * 60_000)
+  const envFilter = environment ? { environment } : {}
+
+  // 1. Recover interrupted or lease-expired BackupJobs
+  const jobOrConditions = [
+    { lockUntil: { $ne: null, $lte: now } },
+    { status: 'requested', lockUntil: null, createdAt: { $lte: staleCutoff } },
+    { status: { $in: ['running', 'archive_created', 'uploaded'] }, lockUntil: null, updatedAt: { $lte: staleCutoff } },
+  ]
+  if (onStartup) {
+    jobOrConditions.push({ updatedAt: { $lt: bootTime } })
+  }
+
+  const jobReason = onStartup
+    ? 'Interrupted by server restart before completion. Safe to retry.'
+    : 'Interrupted before completion (worker lease expired). Safe to retry.'
+
+  const jobsResult = await BackupJob.updateMany(
+    {
+      ...envFilter,
+      status: { $in: ['requested', 'running', 'archive_created', 'uploaded'] },
+      $or: jobOrConditions,
+    },
+    {
+      $set: {
+        status: 'failed',
+        failureReason: jobReason,
+        lockOwner: '',
+        lockUntil: null,
+      },
+    }
+  )
+
+  // 2. Clear stale BackupSchedule locks
+  const schedOrConditions = [{ lockUntil: { $ne: null, $lte: now } }]
+  if (onStartup) {
+    schedOrConditions.push({ lockOwner: { $ne: '' }, updatedAt: { $lt: bootTime } })
+  }
+  const scheduleResult = await BackupSchedule.updateMany(
+    {
+      ...envFilter,
+      $or: schedOrConditions,
+    },
+    {
+      $set: {
+        lockOwner: '',
+        lockUntil: null,
+      },
+    }
+  )
+
+  // 3. Recover interrupted RestoreVerifications (only when not actively running in this process)
+  let verificationsModified = 0
+  if (onStartup || activeRestoreJobs.size === 0) {
+    const verOrConditions = [{ createdAt: { $lte: staleCutoff } }]
+    if (onStartup) {
+      verOrConditions.push({ updatedAt: { $lt: bootTime } })
+    }
+    const verReason = onStartup
+      ? 'Restore verification interrupted by server restart. Safe to retry.'
+      : 'Restore verification interrupted (worker lease expired). Safe to retry.'
+    const verResult = await RestoreVerification.updateMany(
+      {
+        status: 'running',
+        $or: verOrConditions,
+      },
+      {
+        $set: {
+          status: 'failed',
+          notes: verReason,
+        },
+      }
+    )
+    verificationsModified = verResult.modifiedCount || 0
+
+    // Release stale distributed restore locks
+    const lockOrConditions = [{ lockedUntil: { $ne: null, $lte: now } }]
+    if (onStartup) {
+      lockOrConditions.push({ lockedUntil: { $ne: null }, updatedAt: { $lt: bootTime } })
+    }
+    await SchedulerLock.updateMany(
+      {
+        lockKey: /^backup_restore:/,
+        $or: lockOrConditions,
+      },
+      {
+        $set: { lockedUntil: null },
+      }
+    )
+  }
+
+  return {
+    failedBackupJobs: jobsResult.modifiedCount || 0,
+    clearedScheduleLocks: scheduleResult.modifiedCount || 0,
+    failedRestoreVerifications: verificationsModified,
+  }
+}
+
 module.exports = {
   executeBackupJob,
   verifyBackupRestore,
+  reconcileInterruptedBackupOperations,
   deleteBackupArchive,
   getBackupS3Config,
   resolveBackupStorageMode,

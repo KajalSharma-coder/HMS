@@ -1,7 +1,7 @@
 const crypto = require('node:crypto')
 const { BackupJob, BackupSchedule } = require('../models/Backup')
 const AuditLog = require('../models/AuditLog')
-const { executeBackupJob, deleteBackupArchive, resolveBackupStorageMode, DEFAULT_BACKUP_DIR } = require('./backupExecutor')
+const { executeBackupJob, deleteBackupArchive, resolveBackupStorageMode, reconcileInterruptedBackupOperations, DEFAULT_BACKUP_DIR } = require('./backupExecutor')
 const { sendTransactionalEmail } = require('./notificationProviders')
 const { nextIdentifier } = require('./sequence')
 
@@ -216,6 +216,7 @@ async function runScheduledBackupTick({
   emailSender,
 } = {}) {
   const now = new Date()
+  await reconcileInterruptedBackupOperations({ environment, now }).catch(() => {})
   const schedule = await ensureBackupSchedule(environment)
   const missed = detectMissedBackup(schedule, now)
   if (missed.missed) {
