@@ -597,3 +597,16 @@
   }
 }
 
+.bkp-spin {
+  animation: bkpSpin 1s linear infinite;
+}
+
+@keyframes bkpSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+

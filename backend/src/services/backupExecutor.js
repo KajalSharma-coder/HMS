@@ -437,6 +437,22 @@ async function releaseDistributedRestoreLock(restoreDb, ownerId) {
   ).catch(() => {})
 }
 
+async function mapWithConcurrency(items, concurrency, worker) {
+  const list = Array.isArray(items) ? items : []
+  if (list.length === 0) return []
+  const results = new Array(list.length)
+  let nextIdx = 0
+  const limit = Math.max(1, Math.min(concurrency, list.length))
+  async function runner() {
+    while (nextIdx < list.length) {
+      const idx = nextIdx++
+      results[idx] = await worker(list[idx], idx)
+    }
+  }
+  await Promise.all(Array.from({ length: limit }, () => runner()))
+  return results
+}
+
 async function collectAndBackupStoredAssets({ conn, job, fenceId, storageMode, backupDir, tempFiles }) {
   const storedFiles = await conn.db.collection('storedfiles').find({ status: 'active' }).toArray()
   if (storedFiles.length === 0) {
@@ -451,11 +467,8 @@ async function collectAndBackupStoredAssets({ conn, job, fenceId, storageMode, b
     }
   }
 
-  const zipEntries = []
-  const objectManifest = []
   let missingCount = 0
-
-  for (const sf of storedFiles) {
+  const fetched = await mapWithConcurrency(storedFiles, 6, async (sf) => {
     const safeName = path.basename(String(sf.originalFilename || 'asset.bin')).replace(/[^a-zA-Z0-9._-]/g, '_')
     const entryName = `objects/${sf.fileId}_${safeName}`
     try {
@@ -466,8 +479,39 @@ async function collectAndBackupStoredAssets({ conn, job, fenceId, storageMode, b
         expectedSha256: sf.sha256,
       })
       if (!obj || !obj.buffer) {
-        missingCount += 1
-        objectManifest.push({
+        return {
+          entry: null,
+          manifest: {
+            kind: 'stored_file_object',
+            fileId: sf.fileId,
+            hospital: String(sf.hospital),
+            module: sf.module,
+            storageKey: sf.storageKey,
+            sha256: sf.sha256,
+            sizeBytes: sf.sizeBytes,
+            status: 'missing',
+          },
+          missing: true,
+        }
+      }
+      return {
+        entry: { name: entryName, data: obj.buffer },
+        manifest: {
+          kind: 'stored_file_object',
+          fileId: sf.fileId,
+          hospital: String(sf.hospital),
+          module: sf.module,
+          storageKey: sf.storageKey,
+          sha256: sf.sha256,
+          sizeBytes: obj.buffer.length,
+          status: 'backed_up',
+        },
+        missing: false,
+      }
+    } catch {
+      return {
+        entry: null,
+        manifest: {
           kind: 'stored_file_object',
           fileId: sf.fileId,
           hospital: String(sf.hospital),
@@ -476,33 +520,18 @@ async function collectAndBackupStoredAssets({ conn, job, fenceId, storageMode, b
           sha256: sf.sha256,
           sizeBytes: sf.sizeBytes,
           status: 'missing',
-        })
-        continue
+        },
+        missing: true,
       }
-      zipEntries.push({ name: entryName, data: obj.buffer })
-      objectManifest.push({
-        kind: 'stored_file_object',
-        fileId: sf.fileId,
-        hospital: String(sf.hospital),
-        module: sf.module,
-        storageKey: sf.storageKey,
-        sha256: sf.sha256,
-        sizeBytes: obj.buffer.length,
-        status: 'backed_up',
-      })
-    } catch {
-      missingCount += 1
-      objectManifest.push({
-        kind: 'stored_file_object',
-        fileId: sf.fileId,
-        hospital: String(sf.hospital),
-        module: sf.module,
-        storageKey: sf.storageKey,
-        sha256: sf.sha256,
-        sizeBytes: sf.sizeBytes,
-        status: 'missing',
-      })
     }
+  })
+
+  const zipEntries = []
+  const objectManifest = []
+  for (const item of fetched) {
+    if (item.missing) missingCount += 1
+    if (item.entry) zipEntries.push(item.entry)
+    objectManifest.push(item.manifest)
   }
 
   const summary = {
@@ -629,41 +658,57 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
     }
 
     const enc = await encryptFileToFile(tempPlain, tempEnc)
-    const uploaded = await uploadBackupFile({
-      mode: storageMode,
-      environment: job.environment,
-      fileName: encFileName,
-      filePath: tempEnc,
-      sha256: enc.sha256,
-      sizeBytes: enc.sizeBytes,
-      backupDir,
-    })
 
-    const dbUri = new URL(baseUri)
-    dbUri.pathname = `/${targetDb}`
-    conn = await mongoose.createConnection(dbUri.toString()).asPromise()
-    const cols = await conn.db.listCollections({}, { nameOnly: true }).toArray()
-    const manifest = []
-    for (const col of cols) {
-      const [docCount, idxs] = await Promise.all([
-        conn.db.collection(col.name).countDocuments(),
-        conn.db.collection(col.name).indexes(),
-      ])
-      manifest.push({ name: col.name, documentCount: docCount, indexCount: idxs.length })
+    const canReusePrimary = mongoose.connection?.readyState === 1 && mongoose.connection?.db?.databaseName === targetDb
+    let dbHandle
+    if (canReusePrimary) {
+      dbHandle = mongoose.connection.db
+    } else {
+      const dbUri = new URL(baseUri)
+      dbUri.pathname = `/${targetDb}`
+      conn = await mongoose.createConnection(dbUri.toString()).asPromise()
+      dbHandle = conn.db
     }
+    const dbConnProxy = { db: dbHandle }
 
-    const assetResult = await collectAndBackupStoredAssets({
-      conn,
-      job,
-      fenceId,
-      storageMode,
-      backupDir,
-      tempFiles,
-    })
+    const [uploaded, manifest, assetResult] = await Promise.all([
+      uploadBackupFile({
+        mode: storageMode,
+        environment: job.environment,
+        fileName: encFileName,
+        filePath: tempEnc,
+        sha256: enc.sha256,
+        sizeBytes: enc.sizeBytes,
+        backupDir,
+      }),
+      (async () => {
+        const cols = await dbHandle.listCollections({}, { nameOnly: true }).toArray()
+        return mapWithConcurrency(cols, 12, async (col) => {
+          const [docCount, idxs] = await Promise.all([
+            dbHandle.collection(col.name).countDocuments(),
+            dbHandle.collection(col.name).indexes(),
+          ])
+          return { name: col.name, documentCount: docCount, indexCount: idxs.length }
+        })
+      })(),
+      collectAndBackupStoredAssets({
+        conn: dbConnProxy,
+        job,
+        fenceId,
+        storageMode,
+        backupDir,
+        tempFiles,
+      }),
+    ])
     const durationMs = Date.now() - startedMs
 
-    const finalized = await BackupJob.findOneAndUpdate(
+    await BackupJob.updateOne(
       { _id: job._id, status: 'running', lockOwner: fencedOwner },
+      { $set: { status: 'uploaded' } }
+    ).catch(() => {})
+
+    const finalized = await BackupJob.findOneAndUpdate(
+      { _id: job._id, status: { $in: ['running', 'uploaded'] }, lockOwner: fencedOwner },
       {
         $set: {
           encrypted: true,
@@ -700,7 +745,7 @@ async function executeBackupJob(jobId, { workerId = `worker-${process.pid}`, loc
   } catch (err) {
     if (err.code !== 'STALE_WORKER_FENCED') {
       await BackupJob.updateOne(
-        { _id: job._id, status: 'running', lockOwner: fencedOwner },
+        { _id: job._id, status: { $in: ['running', 'uploaded'] }, lockOwner: fencedOwner },
         { $set: { status: 'failed', failureReason: String(err.message || 'Backup execution failed').slice(0, 1000), lockOwner: '', lockUntil: null } }
       )
     }
@@ -731,6 +776,7 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
   let isolatedAssetDir = ''
   let dstConn = null
   let job = null
+  let verificationDoc = null
   const startedMs = Date.now()
   try {
     const mongorestore = detectMongoTool('mongorestore')
@@ -797,6 +843,18 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
       }
     }
 
+    if (distributedLockHeld && restoreDb && actorId) {
+      const verificationId = await nextIdentifier('RVF')
+      verificationDoc = await RestoreVerification.create({
+        verificationId,
+        backupJob: job._id,
+        targetDatabase: restoreDb,
+        status: 'running',
+        notes: `Isolated restore drill running on ${restoreDb}`,
+        verifiedBy: actorId,
+      })
+    }
+
     const tempEnc = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz.cfbk`)
     const tempPlain = path.join(os.tmpdir(), `cf_rst_${job.backupId}_${Date.now()}.archive.gz`)
     const tempCfg = path.join(os.tmpdir(), `cf_rst_cfg_${job.backupId}_${Date.now()}.yaml`)
@@ -835,13 +893,23 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     let collectionCountsMatch = true
     let indexesMatch = true
 
-    for (const col of job.collectionManifest || []) {
-      sourceDocCount += Number(col.documentCount || 0)
-      const dstCount = await dstConn.db.collection(col.name).countDocuments()
-      restoredDocCount += dstCount
-      if (dstCount !== Number(col.documentCount || 0)) collectionCountsMatch = false
-      const dstIdxs = await dstConn.db.collection(col.name).indexes()
-      if (dstIdxs.length < Number(col.indexCount || 0)) indexesMatch = false
+    const colChecks = await mapWithConcurrency(job.collectionManifest || [], 12, async (col) => {
+      const [dstCount, dstIdxs] = await Promise.all([
+        dstConn.db.collection(col.name).countDocuments(),
+        dstConn.db.collection(col.name).indexes(),
+      ])
+      return {
+        expectedDocs: Number(col.documentCount || 0),
+        dstCount,
+        expectedIndexes: Number(col.indexCount || 0),
+        dstIndexCount: dstIdxs.length,
+      }
+    })
+    for (const c of colChecks) {
+      sourceDocCount += c.expectedDocs
+      restoredDocCount += c.dstCount
+      if (c.dstCount !== c.expectedDocs) collectionCountsMatch = false
+      if (c.dstIndexCount < c.expectedIndexes) indexesMatch = false
     }
 
     // Isolated binary asset verification
@@ -875,12 +943,8 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     }
 
     const durationMs = Date.now() - startedMs
-    const verificationId = await nextIdentifier('RVF')
     const allMatched = collectionCountsMatch && indexesMatch && assetsMatch
-    const verification = await RestoreVerification.create({
-      verificationId,
-      backupJob: job._id,
-      targetDatabase: restoreDb,
+    const verificationPayload = {
       status: allMatched ? 'verified' : 'failed',
       sourceDocCount,
       restoredDocCount,
@@ -891,8 +955,20 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
       assetsMatch,
       durationMs,
       notes: `Isolated restore drill into ${restoreDb} (${restoredDocCount}/${sourceDocCount} docs, ${restoredAssetCount}/${sourceAssetCount} binary assets, ${durationMs}ms)`,
-      verifiedBy: actorId,
-    })
+    }
+    const verification = verificationDoc
+      ? await RestoreVerification.findByIdAndUpdate(
+        verificationDoc._id,
+        { $set: verificationPayload },
+        { returnDocument: 'after' }
+      )
+      : await RestoreVerification.create({
+        verificationId: await nextIdentifier('RVF'),
+        backupJob: job._id,
+        targetDatabase: restoreDb,
+        verifiedBy: actorId,
+        ...verificationPayload,
+      })
 
     if (allMatched) {
       job.restoreVerificationStatus = 'verified'
@@ -902,7 +978,12 @@ async function verifyBackupRestore(jobId, { actorId, backupDir = DEFAULT_BACKUP_
     }
     return { verification: verification.toObject(), job: job.toObject(), durationMs }
   } catch (err) {
-    if (job && actorId && restoreDb) {
+    if (verificationDoc) {
+      await RestoreVerification.updateOne(
+        { _id: verificationDoc._id },
+        { $set: { status: 'failed', durationMs: Date.now() - startedMs, notes: sanitizeRestoreError(err.message) } }
+      ).catch(() => {})
+    } else if (job && actorId && restoreDb) {
       const verificationId = await nextIdentifier('RVF').catch(() => `RVF-${Date.now()}`)
       await RestoreVerification.create({
         verificationId,

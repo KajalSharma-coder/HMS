@@ -33,10 +33,38 @@ function formatBytes(bytes) {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`
 }
 
+function formatElapsed(startIso, nowMs) {
+  if (!startIso) return '0s'
+  const diffSec = Math.max(0, Math.floor((nowMs - new Date(startIso).getTime()) / 1000))
+  const mins = Math.floor(diffSec / 60)
+  const secs = diffSec % 60
+  return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`
+}
+
+function formatBackupStatusLabel(status, t) {
+  const s = String(status || '').toLowerCase()
+  if (s === 'requested') return t('Queued')
+  if (s === 'running' || s === 'archive_created') return t('Running')
+  if (s === 'uploaded') return t('Verifying')
+  if (s === 'integrity_verified') return `${t('Completed')} · ${t('Integrity Verified')}`
+  if (s === 'restore_verified') return `${t('Completed')} · ${t('Restore Verified')}`
+  if (s === 'failed') return t('Failed')
+  return t(s.replace(/_/g, ' '))
+}
+
+function formatVerificationStatusLabel(status, t) {
+  const s = String(status || '').toLowerCase()
+  if (s === 'running' || s === 'verifying') return t('Verifying')
+  if (s === 'queued') return t('Queued')
+  if (s === 'verified') return t('Completed')
+  if (s === 'failed') return t('Failed')
+  return t(s.replace(/_/g, ' '))
+}
+
 function statusTone(status) {
   const s = String(status || '').toLowerCase()
   if (['restore_verified', 'integrity_verified', 'verified', 'completed', 'ready', 'configured', 'approved'].includes(s)) return 'success'
-  if (['running', 'in_progress', 'pending', 'pending_approval', 'queued'].includes(s)) return 'info'
+  if (['running', 'in_progress', 'pending', 'pending_approval', 'queued', 'requested', 'archive_created', 'uploaded', 'verifying'].includes(s)) return 'info'
   if (['warning', 'unconfigured', 'disabled', 'partial_object_archive'].includes(s)) return 'warning'
   if (['failed', 'error', 'unavailable', 'missing', 'rejected'].includes(s)) return 'danger'
   return 'neutral'
@@ -59,6 +87,9 @@ export default function BackupExportPage() {
   const [saving, setSaving] = useState(false)
   const [runningBackup, setRunningBackup] = useState(false)
   const [verifyingJobId, setVerifyingJobId] = useState('')
+  const [verifyStartedAt, setVerifyStartedAt] = useState(null)
+  const [backupStartedAt, setBackupStartedAt] = useState(null)
+  const [nowTick, setNowTick] = useState(() => Date.now())
   const [restoreFeedback, setRestoreFeedback] = useState(null)
   const [dr, setDr] = useState(null)
   const [jobs, setJobs] = useState([])
@@ -96,8 +127,8 @@ export default function BackupExportPage() {
   const [indexAnalysis, setIndexAnalysis] = useState(null)
   const [r2Reconcile, setR2Reconcile] = useState(null)
 
-  const loadAll = useCallback(async () => {
-    setLoading(true)
+  const loadAll = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true)
     setLoadError('')
     try {
       if (isSuper) {
@@ -131,23 +162,80 @@ export default function BackupExportPage() {
           backupJobId: prev.backupJobId || firstVerified?._id || '',
           targetEnvironment: drData?.activeEnvironment || prev.targetEnvironment,
         }))
+        return { drData, jobsData }
       } else {
         const exR = await api.get('/backup/exports')
         setExportsList(exR.data?.data?.exports || [])
         if (exR.data?.data?.datasets?.length) setDatasets(exR.data.data.datasets)
       }
     } catch (err) {
-      const msg = err.response?.data?.message || t('Failed to load Backup & Export status')
-      setLoadError(msg)
-      toast.error(msg)
+      if (!silent) {
+        const msg = err.response?.data?.message || t('Failed to load Backup & Export status')
+        setLoadError(msg)
+        toast.error(msg)
+      }
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
+    return null
   }, [isSuper, t])
 
   useEffect(() => {
     void loadAll()
   }, [loadAll])
+
+  const activeBackupJob = useMemo(
+    () => jobs.find((j) => ['requested', 'running', 'archive_created', 'uploaded'].includes(j.status)) || null,
+    [jobs]
+  )
+
+  const activeRestoreVerification = useMemo(
+    () => dr?.activeRestoreVerification || (dr?.restoreHistory || []).find((rv) => ['running', 'verifying', 'queued'].includes(rv.status)) || null,
+    [dr]
+  )
+
+  const hasActiveOperation = Boolean(activeBackupJob || activeRestoreVerification || runningBackup || verifyingJobId)
+
+  useEffect(() => {
+    if (!isSuper || !hasActiveOperation) return undefined
+    const pollTimer = setInterval(() => {
+      void loadAll({ silent: true })
+    }, 5000)
+    const tickTimer = setInterval(() => {
+      setNowTick(Date.now())
+    }, 1000)
+    return () => {
+      clearInterval(pollTimer)
+      clearInterval(tickTimer)
+    }
+  }, [isSuper, hasActiveOperation, loadAll])
+
+  useEffect(() => {
+    if (!runningBackup || activeBackupJob) return
+    if (backupStartedAt && Date.now() - backupStartedAt > 4000) {
+      setRunningBackup(false)
+      setBackupStartedAt(null)
+    }
+  }, [runningBackup, activeBackupJob, backupStartedAt])
+
+  useEffect(() => {
+    if (!verifyingJobId) return
+    if (activeRestoreVerification) return
+    const latestForJob = (dr?.restoreHistory || []).find((rv) => String(rv.backupJob) === String(verifyingJobId))
+    if (latestForJob && ['verified', 'failed'].includes(latestForJob.status) && verifyStartedAt && new Date(latestForJob.createdAt).getTime() >= verifyStartedAt - 5000) {
+      if (latestForJob.status === 'verified') {
+        const msg = `${t('Restore verification completed')} (${latestForJob.verificationId}: ${latestForJob.restoredDocCount ?? 0} ${t('docs')}, ${latestForJob.restoredAssetCount ?? 0} ${t('files')}, ${latestForJob.durationMs ?? 0} ms)`
+        setRestoreFeedback({ type: 'success', message: msg })
+        toast.success(msg)
+      } else {
+        const msg = latestForJob.notes || t('Restore verification failed')
+        setRestoreFeedback({ type: 'danger', message: msg })
+        toast.error(msg)
+      }
+      setVerifyingJobId('')
+      setVerifyStartedAt(null)
+    }
+  }, [verifyingJobId, activeRestoreVerification, dr, verifyStartedAt, t])
 
   const filteredJobs = useMemo(() => {
     const q = jobSearch.trim().toLowerCase()
@@ -289,19 +377,31 @@ export default function BackupExportPage() {
   }
 
   const handleManualBackup = async () => {
+    if (runningBackup || activeBackupJob) return
     setRunningBackup(true)
+    setBackupStartedAt(Date.now())
     try {
       const res = await api.post('/backup/schedule/run', {
         environment: dr?.activeEnvironment,
         force: true,
+        async: true,
       })
-      const backupId = res.data?.data?.job?.backupId
-      toast.success(backupId ? `${t('Backup')} ${backupId} ${t('completed & verified')}` : t('Backup run completed'))
-      await loadAll()
+      const payload = res.data?.data || {}
+      const backupId = payload.job?.backupId
+      if (payload.skipped && payload.reason === 'backup_already_running') {
+        toast(t('A backup job is already running. Auto-refreshing status...'))
+      } else if (payload.accepted) {
+        toast.success(backupId ? `${t('Backup')} ${backupId} ${t('queued. Auto-refreshing every 5s...')}` : t('Backup queued'))
+      } else {
+        toast.success(backupId ? `${t('Backup')} ${backupId} ${t('completed & verified')}` : t('Backup run completed'))
+        setRunningBackup(false)
+        setBackupStartedAt(null)
+      }
+      await loadAll({ silent: true })
     } catch (err) {
       toast.error(err.response?.data?.message || t('Backup execution failed'))
-    } finally {
       setRunningBackup(false)
+      setBackupStartedAt(null)
     }
   }
 
@@ -330,25 +430,32 @@ export default function BackupExportPage() {
   }
 
   const handleVerifyRestore = async (job) => {
-    if (!job || verifyingJobId || saving) return
+    if (!job || verifyingJobId || activeRestoreVerification || saving) return
     setRestoreConfirmJob(null)
     setVerifyingJobId(job._id)
+    setVerifyStartedAt(Date.now())
     setRestoreFeedback(null)
-    setSaving(true)
     try {
-      const res = await api.post(`/backup/jobs/${job._id}/verify-restore`)
-      const rv = res.data?.data?.verification || {}
-      const msg = `${t('Restore verified for')} ${job.backupId} (${rv.verificationId || 'RVF'}: ${rv.restoredDocCount ?? 0} ${t('docs')}, ${rv.restoredAssetCount ?? 0} ${t('files')}, ${rv.durationMs ?? 0} ms)`
-      setRestoreFeedback({ type: 'success', message: msg })
-      toast.success(msg)
-      await loadAll()
+      const res = await api.post(`/backup/jobs/${job._id}/verify-restore`, { async: true })
+      const data = res.data?.data || {}
+      if (data.accepted) {
+        toast.success(`${t('Isolated restore verification started for')} ${job.backupId}`)
+        await loadAll({ silent: true })
+      } else {
+        const rv = data.verification || {}
+        const msg = `${t('Restore verified for')} ${job.backupId} (${rv.verificationId || 'RVF'}: ${rv.restoredDocCount ?? 0} ${t('docs')}, ${rv.restoredAssetCount ?? 0} ${t('files')}, ${rv.durationMs ?? 0} ms)`
+        setRestoreFeedback({ type: 'success', message: msg })
+        toast.success(msg)
+        setVerifyingJobId('')
+        setVerifyStartedAt(null)
+        await loadAll({ silent: true })
+      }
     } catch (err) {
       const msg = err.response?.data?.message || err.message || t('Restore verification failed')
       setRestoreFeedback({ type: 'danger', message: msg })
       toast.error(msg)
-    } finally {
       setVerifyingJobId('')
-      setSaving(false)
+      setVerifyStartedAt(null)
     }
   }
 
@@ -420,15 +527,62 @@ export default function BackupExportPage() {
         </div>
         <div className="bkp-header-actions">
           {isSuper && (
-            <button type="button" className="bkp-btn bkp-btn-primary" onClick={handleManualBackup} disabled={runningBackup || loading}>
-              <Play size={14} /> {t(runningBackup ? 'Running Backup...' : 'Trigger Manual Backup')}
+            <button
+              type="button"
+              className="bkp-btn bkp-btn-primary"
+              onClick={handleManualBackup}
+              disabled={runningBackup || Boolean(activeBackupJob) || loading}
+            >
+              <Play size={14} /> {t(activeBackupJob ? `${formatBackupStatusLabel(activeBackupJob.status, t)}...` : runningBackup ? 'Queuing Backup...' : 'Trigger Manual Backup')}
             </button>
           )}
-          <button type="button" className="bkp-btn bkp-btn-secondary" onClick={loadAll} disabled={loading}>
-            <RefreshCw size={14} /> {t('Refresh')}
+          <button type="button" className="bkp-btn bkp-btn-secondary" onClick={() => loadAll()} disabled={loading}>
+            <RefreshCw size={14} className={hasActiveOperation ? 'bkp-spin' : ''} /> {t('Refresh')}
           </button>
         </div>
       </div>
+
+      {isSuper && hasActiveOperation && (
+        <div className="bkp-alert info" role="status" aria-live="polite">
+          <RefreshCw size={16} className="bkp-spin" style={{ flexShrink: 0, marginTop: 2 }} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
+            {activeBackupJob ? (
+              <>
+                <strong>
+                  {t('Backup')} {activeBackupJob.backupId} · {formatBackupStatusLabel(activeBackupJob.status, t)}
+                  {' · '}
+                  {t('Elapsed')}: {formatElapsed(activeBackupJob.startedAt || activeBackupJob.createdAt || backupStartedAt, nowTick)}
+                </strong>
+                <span>
+                  {activeBackupJob.status === 'requested'
+                    ? t('Queued for execution. Auto-refreshing status every 5 seconds...')
+                    : activeBackupJob.status === 'uploaded'
+                      ? t('Verifying collection manifest and encrypted binary asset integrity...')
+                      : t('Running mongodump, AES-256-GCM encryption, and Cloudflare R2 upload...')}
+                </span>
+              </>
+            ) : activeRestoreVerification || verifyingJobId ? (
+              <>
+                <strong>
+                  {t('Isolated Restore Verification')} {activeRestoreVerification?.verificationId || ''} · {t('Verifying')}
+                  {' · '}
+                  {t('Elapsed')}: {formatElapsed(activeRestoreVerification?.createdAt || verifyStartedAt, nowTick)}
+                </strong>
+                <span>
+                  {t('Downloading archive, checking SHA-256, decrypting, and restoring into isolated temporary database. Auto-refreshing every 5 seconds...')}
+                </span>
+              </>
+            ) : (
+              <>
+                <strong>
+                  {t('Backup Queued')} · {t('Elapsed')}: {formatElapsed(backupStartedAt, nowTick)}
+                </strong>
+                <span>{t('Waiting for worker lock and initial job status. Auto-refreshing every 5 seconds...')}</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {loadError && (
         <div className="bkp-alert danger" role="alert">
@@ -451,7 +605,7 @@ export default function BackupExportPage() {
         )}
         {isSuper && (
           <button type="button" role="tab" aria-selected={tab === 'restore'} className={`bkp-tab ${tab === 'restore' ? 'active' : ''}`} onClick={() => setTab('restore')}>
-            {t('Restore Requests')} ({restoreRequests.length})
+            {t('DR Restore Requests')} ({restoreRequests.length})
           </button>
         )}
         {isSuper && (
@@ -539,7 +693,7 @@ export default function BackupExportPage() {
                 {t(testedReady ? 'Restore Verified' : (dr.latestVerifiedBackup?.verificationStatus || 'Pending'))}
               </strong>
               <span className="bkp-kpi-sub">
-                <CheckCircle2 size={12} /> {t('Total backups')}: {dr.totalBackups ?? 0}
+                <CheckCircle2 size={12} /> {t('Successful Verifications')}: {dr.successfulVerificationsCount ?? (dr.restoreHistory || []).filter((r) => r.status === 'verified').length} · {t('Total Backups')}: {dr.totalBackups ?? 0}
               </span>
             </div>
 
@@ -702,11 +856,14 @@ export default function BackupExportPage() {
 
             <div className="bkp-card">
               <div className="bkp-card-header">
-                <h3>{t('Restore Verification History')}</h3>
-                <span className="bkp-badge neutral">{dr.restoreHistory?.length || 0} {t('Drills')}</span>
+                <h3>{t('Isolated Restore Verification History')}</h3>
+                <div className="bkp-row-actions">
+                  <span className="bkp-badge success">{dr.successfulVerificationsCount ?? (dr.restoreHistory || []).filter((r) => r.status === 'verified').length} {t('Verified')}</span>
+                  <span className="bkp-badge neutral">{dr.restoreHistory?.length || 0} {t('Recent Drills')}</span>
+                </div>
               </div>
               <p className="bkp-card-subtitle">
-                {t('Isolated non-destructive restore drills verifying archive decryption, document counts, and binary assets.')}
+                {t('Non-destructive isolated drills into temporary restorecheck_* databases. Does not modify staging/production or create DR Restore Requests.')}
               </p>
 
               <div className="bkp-table-wrap">
@@ -735,14 +892,20 @@ export default function BackupExportPage() {
                           <strong>{rv.verificationId}</strong>
                           <span className="bkp-subtext">{formatDateTime(rv.createdAt)}</span>
                         </td>
-                        <td><StatusBadge value={rv.status} /></td>
+                        <td><StatusBadge value={rv.status} label={formatVerificationStatusLabel(rv.status, t)} /></td>
                         <td>
-                          {rv.restoredDocCount} / {rv.sourceDocCount} {t('docs')}
-                          {rv.sourceAssetCount > 0 ? (
-                            <span className="bkp-subtext">{rv.restoredAssetCount} / {rv.sourceAssetCount} {t('files')}</span>
-                          ) : null}
+                          {rv.status === 'running'
+                            ? `${t('Elapsed')}: ${formatElapsed(rv.createdAt, nowTick)}`
+                            : (
+                              <>
+                                {rv.restoredDocCount} / {rv.sourceDocCount} {t('docs')}
+                                {rv.sourceAssetCount > 0 ? (
+                                  <span className="bkp-subtext">{rv.restoredAssetCount} / {rv.sourceAssetCount} {t('files')}</span>
+                                ) : null}
+                              </>
+                            )}
                         </td>
-                        <td>{rv.durationMs} ms</td>
+                        <td>{rv.status === 'running' ? '—' : `${rv.durationMs} ms`}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -755,15 +918,7 @@ export default function BackupExportPage() {
 
       {isSuper && tab === 'jobs' && (
         <div className="bkp-card">
-          {verifyingJobId && (
-            <div className="bkp-alert info" role="status" style={{ marginBottom: 14 }}>
-              <RefreshCw size={16} style={{ flexShrink: 0 }} />
-              <span>
-                {t('Running isolated restore verification (downloading, verifying SHA-256, decrypting, and restoring to temporary database)...')}
-              </span>
-            </div>
-          )}
-          {restoreFeedback && !verifyingJobId && (
+          {restoreFeedback && !verifyingJobId && !activeRestoreVerification && (
             <div className={`bkp-alert ${restoreFeedback.type === 'danger' ? 'danger' : 'info'}`} role={restoreFeedback.type === 'danger' ? 'alert' : 'status'} style={{ marginBottom: 14 }}>
               {restoreFeedback.type === 'danger' ? <AlertTriangle size={16} style={{ flexShrink: 0 }} /> : <CheckCircle2 size={16} style={{ flexShrink: 0 }} />}
               <span>{restoreFeedback.message}</span>
@@ -835,7 +990,10 @@ export default function BackupExportPage() {
                       <span className="bkp-subtext">{j.durationMs ? `${j.durationMs} ms` : '—'}</span>
                     </td>
                     <td>
-                      <StatusBadge value={j.status} />
+                      <StatusBadge value={j.status} label={formatBackupStatusLabel(j.status, t)} />
+                      {['requested', 'running', 'archive_created', 'uploaded'].includes(j.status) && (
+                        <span className="bkp-subtext">{t('Elapsed')}: {formatElapsed(j.startedAt || j.createdAt, nowTick)}</span>
+                      )}
                       {j.failureReason ? <span className="bkp-subtext" style={{ color: '#b91c1c' }}>{j.failureReason.slice(0, 60)}</span> : null}
                     </td>
                     <td>
@@ -857,10 +1015,10 @@ export default function BackupExportPage() {
                           <button
                             type="button"
                             className="bkp-btn bkp-btn-secondary bkp-btn-sm"
-                            disabled={saving || Boolean(verifyingJobId)}
+                            disabled={saving || Boolean(verifyingJobId) || Boolean(activeRestoreVerification)}
                             onClick={() => setRestoreConfirmJob(j)}
                           >
-                            {t(verifyingJobId === j._id ? 'Verifying...' : 'Verify Restore')}
+                            {t((verifyingJobId === j._id || activeRestoreVerification?.backupJob === j._id) ? 'Verifying...' : 'Verify Restore')}
                           </button>
                         )}
                         {!j.protected && !j.legalHold && j.status !== 'deleted' && (
@@ -882,10 +1040,10 @@ export default function BackupExportPage() {
         <div className="bkp-grid-2">
           <form className="bkp-card" onSubmit={handleCreateRestoreRequest}>
             <div className="bkp-card-header">
-              <h3>{t('Submit Restore Request (Approval Workflow)')}</h3>
+              <h3>{t('Submit DR Restore Request (Environment Cutover)')}</h3>
             </div>
             <p className="bkp-card-subtitle">
-              {t('Production and staging restores require explicit approval and isolated cutover per BACKUP_AND_RECOVERY.md.')}
+              {t('Formal approval workflow for full staging/production environment recovery. For non-destructive backup drills, use Verify Restore on the Backup Jobs tab.')}
             </p>
             <div className="bkp-form-grid">
               <div className="bkp-field full">
@@ -950,7 +1108,7 @@ export default function BackupExportPage() {
 
           <div className="bkp-card">
             <div className="bkp-card-header">
-              <h3>{t('Restore Requests')} ({restoreRequests.length})</h3>
+              <h3>{t('DR Restore Requests (Environment Recovery)')} ({restoreRequests.length})</h3>
             </div>
             <div className="bkp-table-wrap">
               <table className="bkp-table">

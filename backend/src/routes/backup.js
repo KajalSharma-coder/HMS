@@ -236,9 +236,11 @@ router.post('/schedule/run', requireBackupIndexes, async (req, res, next) => {
       try {
         const environment = BACKUP_ENVIRONMENTS.includes(req.body?.environment) ? req.body.environment : resolveActiveBackupEnvironment()
         const force = req.body?.force !== undefined ? Boolean(req.body.force) : true
+        const asyncMode = Boolean(req.body?.async)
         const result = await runScheduledBackupTick({
           environment,
           force,
+          async: asyncMode,
           triggerSource: 'manual_admin',
           actorId: req.user._id,
         })
@@ -246,9 +248,9 @@ router.post('/schedule/run', requireBackupIndexes, async (req, res, next) => {
           action: 'backup.schedule.run',
           resource: 'BackupSchedule',
           resourceId: String(result.schedule?._id || result.job?._id || environment),
-          details: { environment, skipped: result.skipped, backupId: result.job?.backupId || null },
+          details: { environment, skipped: result.skipped, accepted: Boolean(result.accepted), backupId: result.job?.backupId || null },
         })
-        return res.status(result.skipped ? 200 : 201).json({ success: true, data: result })
+        return res.status(result.skipped ? 200 : (result.accepted ? 202 : 201)).json({ success: true, data: result })
       } catch (err) {
         if (err.status) return res.status(err.status).json({ success: false, code: err.code, message: err.message })
         return next(err)
@@ -268,12 +270,15 @@ router.get('/dr-status', requireRoles('super_admin'), async (req, res, next) => 
       : resolveActiveBackupEnvironment()
     const activeSchedule = await ensureBackupSchedule(activeEnvironment)
 
-    const [latestVerified, latestRestore, restoreHistory, totalBackups, failedBackupsCount, schedules, idx] = await Promise.all([
+    const [latestVerified, latestRestore, activeRestoreVerification, restoreHistory, totalBackups, failedBackupsCount, successfulVerificationsCount, failedVerificationsCount, schedules, idx] = await Promise.all([
       BackupJob.findOne({ status: { $in: ['integrity_verified', 'restore_verified'] } }).sort({ completedAt: -1 }).lean(),
       RestoreVerification.findOne({ status: 'verified' }).sort({ createdAt: -1 }).lean(),
+      RestoreVerification.findOne({ status: 'running' }).sort({ createdAt: -1 }).lean(),
       RestoreVerification.find({}).sort({ createdAt: -1 }).limit(10).lean(),
       BackupJob.countDocuments({ status: { $ne: 'deleted' } }),
       BackupJob.countDocuments({ status: 'failed' }),
+      RestoreVerification.countDocuments({ status: 'verified' }),
+      RestoreVerification.countDocuments({ status: 'failed' }),
       BackupSchedule.find({}).sort({ environment: 1 }).lean(),
       verifyBackupIndexes(),
     ])
@@ -310,9 +315,12 @@ router.get('/dr-status', requireRoles('super_admin'), async (req, res, next) => 
         activeSchedule: activeSchedule.toObject(),
         latestVerifiedBackup: latestVerified || null,
         latestRestoreDrill: latestRestore || null,
+        activeRestoreVerification: activeRestoreVerification || null,
         restoreHistory,
         totalBackups,
         failedBackupsCount,
+        successfulVerificationsCount,
+        failedVerificationsCount,
         schedules,
         missedBackupAlert,
         backupAgeHours: latestVerified?.completedAt ? Math.round((Date.now() - new Date(latestVerified.completedAt).getTime()) / 3600_000) : null,
@@ -549,6 +557,44 @@ router.post('/jobs/:id/execute', requireRoles('super_admin'), async (req, res, n
 router.post('/jobs/:id/verify-restore', requireRoles('super_admin'), async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid backup job ID' })
+    const asyncMode = Boolean(req.body?.async)
+    if (asyncMode) {
+      const job = await BackupJob.findById(req.params.id).lean()
+      if (!job) return res.status(404).json({ success: false, message: 'Backup job not found' })
+      if (['deleted', 'failed', 'running', 'requested'].includes(job.status)) {
+        return res.status(409).json({ success: false, code: 'INVALID_BACKUP_STATUS', message: `Backup job ${job.backupId} cannot be verified in status '${job.status}'` })
+      }
+      if (!job.encrypted || !job.sha256 || !job.sizeBytes || !job.storageRef) {
+        return res.status(409).json({ success: false, code: 'METADATA_ONLY_BACKUP', message: 'Cannot verify restore for metadata-only or unencrypted backup job' })
+      }
+      const runningVerification = await RestoreVerification.findOne({
+        status: 'running',
+        createdAt: { $gt: new Date(Date.now() - 10 * 60_000) },
+      }).lean()
+      if (runningVerification) {
+        return res.status(409).json({ success: false, code: 'RESTORE_ALREADY_RUNNING', message: `Restore verification ${runningVerification.verificationId} is already in progress` })
+      }
+      setImmediate(() => {
+        verifyBackupRestore(req.params.id, { actorId: req.user._id })
+          .then((result) => recordAudit(req, {
+            action: 'backup.job.verify_restore',
+            resource: 'BackupJob',
+            resourceId: String(req.params.id),
+            details: { verificationId: result.verification.verificationId, restoredDocCount: result.verification.restoredDocCount },
+          }))
+          .catch(() => {})
+      })
+      return res.status(202).json({
+        success: true,
+        data: {
+          accepted: true,
+          jobId: String(job._id),
+          backupId: job.backupId,
+          status: 'verifying',
+        },
+      })
+    }
+
     const result = await verifyBackupRestore(req.params.id, { actorId: req.user._id })
     await recordAudit(req, { action: 'backup.job.verify_restore', resource: 'BackupJob', resourceId: String(req.params.id), details: { verificationId: result.verification.verificationId, restoredDocCount: result.verification.restoredDocCount } })
     return res.json({ success: true, data: result })

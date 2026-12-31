@@ -208,6 +208,7 @@ async function ensureBackupSchedule(environment = resolveActiveBackupEnvironment
 async function runScheduledBackupTick({
   environment = resolveActiveBackupEnvironment(),
   force = false,
+  async: asyncMode = false,
   triggerSource = 'scheduler_cron',
   actorId = null,
   backupDir = DEFAULT_BACKUP_DIR,
@@ -235,6 +236,18 @@ async function runScheduledBackupTick({
     return { skipped: true, reason: 'not_due_yet', missed, schedule: schedule.toObject() }
   }
 
+  const activeJob = await BackupJob.findOne({
+    environment,
+    status: { $in: ['requested', 'running', 'archive_created', 'uploaded'] },
+    $or: [
+      { lockUntil: { $gt: now } },
+      { status: 'requested', createdAt: { $gt: new Date(now.getTime() - 10 * 60_000) } },
+    ],
+  }).lean()
+  if (activeJob) {
+    return { skipped: true, reason: 'backup_already_running', activeJob, missed, schedule: schedule.toObject() }
+  }
+
   const workerId = `sched-${crypto.randomUUID().slice(0, 8)}`
   const locked = await BackupSchedule.findOneAndUpdate(
     {
@@ -255,29 +268,7 @@ async function runScheduledBackupTick({
   }
 
   let job = null
-  try {
-    // Validate persistent storage config before creating/running scheduled backup
-    resolveBackupStorageMode()
-
-    const backupId = await nextIdentifier('BKP')
-    const idempotencyKey = `sched:${environment}:${now.toISOString().slice(0, 16)}:${crypto.randomUUID().slice(0, 6)}`
-    job = await BackupJob.create({
-      backupId,
-      idempotencyKey,
-      backupType: triggerSource === 'manual_admin' ? 'manual' : 'scheduled',
-      triggeredBy: triggerSource,
-      scheduleKey: locked.scheduleKey,
-      environment,
-      databaseName: ENV_DB_MAP[environment] || 'careflow_hms_dev',
-      status: 'requested',
-      consistencyMethod: 'logical_mongodump',
-      maxRetries: locked.maxRetries,
-      expiresAt: new Date(now.getTime() + Number(locked.retentionDays || 30) * 86400_000),
-      reason: `Automated ${locked.frequency} backup (${triggerSource})`,
-      requestedBy: actorId || null,
-    })
-
-    const completedJob = await executeBackupJob(job._id, { workerId, backupDir, sourceDbOverride })
+  const finalizeSuccess = async (completedJob) => {
     const nextRunAt = computeNextRunAt(locked, new Date())
     await BackupSchedule.updateOne(
       { _id: locked._id, lockOwner: workerId },
@@ -305,14 +296,16 @@ async function runScheduledBackupTick({
       nextRunAt,
       missed,
     }
-  } catch (err) {
+  }
+
+  const handleFailure = async (err) => {
     const failures = Number(locked.consecutiveFailures || 0) + 1
     const backoffMinutes = Math.min(60, Math.pow(2, Math.max(0, failures - 1)) * 5)
     const retryAt = new Date(Date.now() + backoffMinutes * 60_000)
 
     if (job) {
       await BackupJob.updateOne(
-        { _id: job._id },
+        { _id: job._id, status: { $in: ['requested', 'running', 'archive_created', 'uploaded'] } },
         {
           $set: {
             status: 'failed',
@@ -345,7 +338,48 @@ async function runScheduledBackupTick({
       summary: `Scheduled backup failed (attempt #${failures}): ${err.message}`,
       emailSender,
     })
+  }
 
+  try {
+    // Validate persistent storage config before creating/running scheduled backup
+    resolveBackupStorageMode()
+
+    const backupId = await nextIdentifier('BKP')
+    const idempotencyKey = `sched:${environment}:${now.toISOString().slice(0, 16)}:${crypto.randomUUID().slice(0, 6)}`
+    job = await BackupJob.create({
+      backupId,
+      idempotencyKey,
+      backupType: triggerSource === 'manual_admin' ? 'manual' : 'scheduled',
+      triggeredBy: triggerSource,
+      scheduleKey: locked.scheduleKey,
+      environment,
+      databaseName: ENV_DB_MAP[environment] || 'careflow_hms_dev',
+      status: 'requested',
+      consistencyMethod: 'logical_mongodump',
+      maxRetries: locked.maxRetries,
+      expiresAt: new Date(now.getTime() + Number(locked.retentionDays || 30) * 86400_000),
+      reason: `Automated ${locked.frequency} backup (${triggerSource})`,
+      requestedBy: actorId || null,
+    })
+
+    if (asyncMode) {
+      setImmediate(() => {
+        executeBackupJob(job._id, { workerId, backupDir, sourceDbOverride })
+          .then((completedJob) => finalizeSuccess(completedJob))
+          .catch((err) => handleFailure(err))
+      })
+      return {
+        skipped: false,
+        accepted: true,
+        job: job.toObject(),
+        missed,
+      }
+    }
+
+    const completedJob = await executeBackupJob(job._id, { workerId, backupDir, sourceDbOverride })
+    return await finalizeSuccess(completedJob)
+  } catch (err) {
+    await handleFailure(err)
     throw err
   }
 }
