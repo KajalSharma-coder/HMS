@@ -106,18 +106,40 @@ const COMMERCIAL_PLANS = [
   },
 ]
 
-async function runProvisionCommercialPlans({ apply = false, allowCloud = false, expectedDb = 'careflow_hms_staging' } = {}) {
+async function runProvisionCommercialPlans({
+  apply = false,
+  allowCloud = false,
+  production = false,
+  expectedDb = undefined,
+  env = process.env,
+} = {}) {
   const dbName = mongoose.connection?.db?.databaseName || mongoose.connection?.name || ''
-  const isTest = process.env.NODE_ENV === 'test' && dbName === 'careflow_hms_phase7_test'
-  if (!isTest && dbName !== expectedDb) {
-    throw new Error(`ABORTED: Connected database "${dbName}" does not match strict target "${expectedDb}".`)
+  const deployEnv = String(env.HMS_DEPLOY_ENV || '').trim().toLowerCase()
+  const isTest = String(env.NODE_ENV || '').trim().toLowerCase() === 'test' && dbName === 'careflow_hms_phase7_test'
+
+  if (production && deployEnv !== 'production') {
+    throw new Error('ABORTED: --production requires HMS_DEPLOY_ENV=production.')
+  }
+  if (!production && deployEnv === 'production' && !isTest) {
+    throw new Error('ABORTED: HMS_DEPLOY_ENV=production requires explicit --production flag.')
+  }
+
+  const prodDb = String(env.HMS_PROD_DB_NAME || 'careflow_hms_prod').trim()
+  const targetDb = expectedDb || (production ? prodDb : 'careflow_hms_staging')
+
+  if (!isTest && dbName !== targetDb) {
+    throw new Error(`ABORTED: Connected database "${dbName}" does not match strict target "${targetDb}".`)
   }
   if (!isTest && apply && !allowCloud) {
-    throw new Error('ABORTED: --apply against staging requires explicit --allow-cloud flag.')
+    throw new Error(`ABORTED: --apply against ${production ? 'production' : 'staging'} requires explicit --allow-cloud flag.`)
+  }
+  if (!isTest && apply && production && (!allowCloud || deployEnv !== 'production')) {
+    throw new Error('ABORTED: Production --apply requires HMS_DEPLOY_ENV=production, --production, and --allow-cloud.')
   }
 
   const report = {
     database: dbName,
+    target: production ? 'production' : 'staging',
     mode: apply ? 'Apply' : 'DryRun',
     conflicts: [],
     created: [],
@@ -157,13 +179,14 @@ async function runProvisionCommercialPlans({ apply = false, allowCloud = false, 
 if (require.main === module) {
   const apply = process.argv.includes('--apply')
   const allowCloud = process.argv.includes('--allow-cloud')
+  const production = process.argv.includes('--production')
   const uri = process.env.HMS_ATLAS_URI || process.env.MONGODB_URI || ''
   if (!uri) {
-    console.error('ERROR: Set MONGODB_URI or HMS_ATLAS_URI to careflow_hms_staging.')
+    console.error('ERROR: Set MONGODB_URI or HMS_ATLAS_URI to the target database.')
     process.exit(1)
   }
   mongoose.connect(uri, { autoIndex: false, autoCreate: false })
-    .then(() => runProvisionCommercialPlans({ apply, allowCloud }))
+    .then(() => runProvisionCommercialPlans({ apply, allowCloud, production }))
     .then((res) => console.log(JSON.stringify(res, null, 2)))
     .catch((err) => {
       console.error(err?.message || err)
